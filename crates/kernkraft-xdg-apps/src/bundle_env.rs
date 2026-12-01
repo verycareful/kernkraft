@@ -16,13 +16,19 @@
 //! started program gets the environment without the bundle: a variable whose
 //! entries all lie inside the bundle is removed, and in a list variable
 //! (separated by `:`) the entries inside the bundle are dropped and the rest
-//! kept in order. Nothing else is touched. Outside a bundle `APPDIR` is unset
-//! and the environment passes through as it is.
+//! kept in order. Outside a bundle `APPDIR` is unset and this rule changes
+//! nothing.
+//!
+//! Inside a bundle or not, the variables the application set for itself
+//! (see [`crate::own_env`]) are removed, and so is their record. Nothing else
+//! is touched.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::process::Command;
+
+use crate::own_env::{names, OWN_VARS};
 
 /// The variable that names the bundle's root.
 const APPDIR: &str = "APPDIR";
@@ -34,8 +40,9 @@ const RUNTIME_VARS: [&str; 4] = [APPDIR, "APPIMAGE", "ARGV0", "OWD"];
 /// How one variable changes: set to a value, or removed.
 type Change = (OsString, Option<OsString>);
 
-/// Makes `cmd` start with the environment of this process minus the bundle.
-pub(crate) fn leave_bundle(cmd: &mut Command) {
+/// Makes `cmd` start with the environment of this process minus the bundle
+/// and minus the application's own variables.
+pub(crate) fn child_env(cmd: &mut Command) {
     let vars: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     for (key, value) in changes(&vars) {
         match value {
@@ -45,9 +52,30 @@ pub(crate) fn leave_bundle(cmd: &mut Command) {
     }
 }
 
+/// What changes in `vars` for a started program: the bundle's changes, then
+/// the removal of the application's own variables. A removal comes last, so
+/// it wins over a bundle change to the same variable.
+fn changes(vars: &[(OsString, OsString)]) -> Vec<Change> {
+    let mut out = bundle_changes(vars);
+    out.extend(own_removals(vars));
+    out
+}
+
+/// The removal of every variable named in `KERNKRAFT_OWN_VARS`, and of that
+/// record; empty when it is unset.
+fn own_removals(vars: &[(OsString, OsString)]) -> Vec<Change> {
+    let Some((_, record)) = vars.iter().find(|(k, _)| k == OWN_VARS) else {
+        return Vec::new();
+    };
+    names(record)
+        .map(|n| (OsStr::from_bytes(n).to_os_string(), None))
+        .chain(std::iter::once((OsString::from(OWN_VARS), None)))
+        .collect()
+}
+
 /// What changes in `vars` to leave the bundle named by `APPDIR`; empty when
 /// `APPDIR` is unset, empty or not absolute.
-fn changes(vars: &[(OsString, OsString)]) -> Vec<Change> {
+fn bundle_changes(vars: &[(OsString, OsString)]) -> Vec<Change> {
     let appdir = vars
         .iter()
         .find(|(k, _)| k == APPDIR)
@@ -198,6 +226,57 @@ mod tests {
         for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
             assert_eq!(change(&all, key), Some(&None), "{key}");
         }
+    }
+
+    #[test]
+    fn own_variables_and_their_record_are_removed_outside_a_bundle() {
+        let all = changes(&vars(&[
+            ("KERNKRAFT_OWN_VARS", "WEBKIT_FORCE_VBLANK_TIMER:OTHER"),
+            ("WEBKIT_FORCE_VBLANK_TIMER", "1"),
+            ("OTHER", "x"),
+            ("HOME", "/home/u"),
+        ]));
+        for key in ["WEBKIT_FORCE_VBLANK_TIMER", "OTHER", "KERNKRAFT_OWN_VARS"] {
+            assert_eq!(change(&all, key), Some(&None), "{key}");
+        }
+        assert_eq!(change(&all, "HOME"), None);
+    }
+
+    #[test]
+    fn own_variables_are_removed_inside_a_bundle_too() {
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("KERNKRAFT_OWN_VARS", "WEBKIT_FORCE_VBLANK_TIMER"),
+            ("WEBKIT_FORCE_VBLANK_TIMER", "1"),
+            ("PYTHONHOME", "/tmp/.mount_kernAbc/usr"),
+        ]));
+        for key in [
+            "WEBKIT_FORCE_VBLANK_TIMER",
+            "KERNKRAFT_OWN_VARS",
+            "PYTHONHOME",
+            "APPDIR",
+        ] {
+            assert_eq!(change(&all, key), Some(&None), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_variable_the_user_set_is_not_removed() {
+        // Not in the record: the user's own value reaches the program.
+        let all = changes(&vars(&[("WEBKIT_FORCE_VBLANK_TIMER", "1")]));
+        assert!(all.is_empty());
+    }
+
+    #[test]
+    fn an_own_removal_wins_over_a_bundle_change_to_the_same_variable() {
+        // `changes` is applied in order; the last entry for a key decides.
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("KERNKRAFT_OWN_VARS", "PATH"),
+            ("PATH", "/tmp/.mount_kernAbc/usr/bin:/usr/bin"),
+        ]));
+        let last = all.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v);
+        assert_eq!(last, Some(&None));
     }
 
     #[test]

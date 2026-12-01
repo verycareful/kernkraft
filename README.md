@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.2.4.0-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.2.5.0-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -61,7 +61,7 @@ kernkraft is in alpha: its public API will change.
 | `kernkraft-font` | core | font programs (TrueType, OpenType, bare CFF, Type 1) with glyph lookup, outlines and metrics, a font list built from the files an application names and matched by the CSS Fonts Level 4 order, variable-font instances, and subsetting |
 | `kernkraft-pdf-engine` | core | the PDF session that both adapters wrap: open documents behind handles, typed requests and answers, cancellable and observable long operations, change detection by file stamp |
 | `kernkraft-text` | core | text decode, UTF-8 BOM and line-ending preservation, read-only reasons, atomic save |
-| `kernkraft-xdg-apps` | core | MIME type lookup (Shared MIME-info Database), desktop entries, default applications, launching through `Exec` lines, and terminal discovery |
+| `kernkraft-xdg-apps` | core | MIME type lookup (Shared MIME-info Database), desktop entries, default applications, launching through `Exec` lines (a started program gets neither an AppImage's variables nor the application's own), and terminal discovery |
 | `kernkraft-thumb` | core | image thumbnails (PNG, JPEG, WebP, GIF, SVG) and the freedesktop thumbnail cache shared with other file managers |
 | `kernkraft-bus` | core | D-Bus session and system connections that resolve the bus address themselves and only ever use a Unix socket |
 | `kernkraft-theme` | core | system theme sources (Hyprland `hyprtoolkit.conf`, portal appearance, GTK, fontconfig), Kern's design tokens and the token resolver that emits CSS custom properties |

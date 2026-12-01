@@ -21,6 +21,7 @@ mod launch;
 mod mime;
 mod mimeapps;
 mod open;
+mod own_env;
 mod terminal;
 mod terminal_spec;
 
@@ -31,4 +32,5 @@ pub use launch::{launch, launch_in_terminal, set_default, set_default_command};
 pub use mime::{MimeDb, SNIFF_LEN};
 pub use mimeapps::AppRegistry;
 pub use open::{default_groups, launch_groups, open_default, DefaultGroup, GroupOutcome};
+pub use own_env::set_own_default;
 pub use terminal::{open_terminal, terminal_command, terminal_command_for, TerminalPrefs};

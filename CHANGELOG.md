@@ -2,6 +2,27 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.5.0] - 2026-12-01 18:18 (IST)
+
+An application can set an environment variable for itself that the programs it starts do not inherit. Still alpha; nothing existing changes except as listed under Changed.
+
+### Added
+- **`set_own_default(key, value)`** in `kernkraft-xdg-apps`: sets `key` to `value` in the calling process when it is unset, and records the name in `KERNKRAFT_OWN_VARS` (names separated by `:`). A `key` the user already set is left as it is and not recorded. A `key` inherited together with its record (the application restarting itself) stays recorded. It changes the process environment, so it is called first thing in `main`, before any thread starts. Kern Desktop uses it for `WEBKIT_FORCE_VBLANK_TIMER`.
+
+### Changed
+- **A started program does not get the application's own variables**: every program started through `kernkraft-xdg-apps` (`launch`, `launch_in_terminal`, the default application of a file, and `xdg-mime` for `set_default`) gets the environment without the variables named in `KERNKRAFT_OWN_VARS` and without that record. This applies inside an AppImage and outside one. Inside one, the bundle's variables are removed as before, and a variable that is both a bundle variable and recorded is removed. A variable the user set is not recorded, so it still reaches the program.
+
+### Tests
+- `crates/kernkraft-xdg-apps/src/own_env.rs` (6, new): an unset variable is set and recorded; a value the user set, an empty one included, is left alone and not recorded; an inherited own variable stays as it is; a new name is added to an existing record; a recorded name whose variable is gone is set again without a second entry; empty entries in the record are skipped.
+- `crates/kernkraft-xdg-apps/src/bundle_env.rs` (4): own variables and their record are removed outside a bundle and inside one; a variable the user set is not removed; a removal wins over a bundle change to the same variable.
+- `crates/kernkraft-xdg-apps/tests/own_env.rs` (1, new): a launched program does not see a variable set with `set_own_default` or the record, and does see one the user set.
+
+### Handover
+For Kern Desktop, tag `0.2.5.0`: bump the five `tag =` lines in `src-tauri/Cargo.toml`, run `tools/lock-git-form.sh`, and call `kernkraft_xdg_apps::set_own_default("WEBKIT_FORCE_VBLANK_TIMER", "1")` first in `run()`. Kern Android does not use `kernkraft-xdg-apps` and needs nothing.
+
+### Results
+- 2752 tests across 110 suites, all passed (355s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.4.0] - 2026-11-26 23:07 (IST)
 
 The text of a page is read once while no step changes it, and an annotation no longer makes the next text read start over. Still alpha; nothing existing changes except as listed under Changed.

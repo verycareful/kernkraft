@@ -195,6 +195,41 @@ fn division() {
     );
 }
 
+/// `86 27771 100 div hsbw`: `div` takes the two numbers on top, so the side
+/// bearing under them is still there for `hsbw`.
+#[test]
+fn division_keeps_the_operands_below_it() {
+    let spec = one(start()
+        .with(&[86, 27771, 100], "div")
+        .op("hsbw")
+        .with(&[0, 0], "rmoveto")
+        .op("closepath")
+        .op("endchar"));
+    assert_eq!(segments(&spec), vec![moveto(86.0, 0.0), Segment::Close]);
+    let bytes = spec.flat();
+    let prog = Program::parse(&bytes, 0).unwrap();
+    assert_eq!(
+        prog.advance(prog.glyph_by_name("g").unwrap()),
+        Some(27771.0 / 100.0)
+    );
+}
+
+#[test]
+fn a_quotient_joins_the_operands_below_it() {
+    // `10 100 4 div rlineto` is `10 25 rlineto`.
+    let spec = one(start()
+        .with(&[0, 500], "hsbw")
+        .with(&[0, 0], "rmoveto")
+        .with(&[10, 100, 4], "div")
+        .op("rlineto")
+        .op("closepath")
+        .op("endchar"));
+    assert_eq!(
+        segments(&spec),
+        vec![moveto(0.0, 0.0), lineto(10.0, 25.0), Segment::Close]
+    );
+}
+
 #[test]
 fn flex_becomes_two_curves() {
     // Points (absolute): reference (50,0), then (10,5) (20,8) (30,8) (40,8)

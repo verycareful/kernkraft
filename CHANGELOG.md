@@ -2,6 +2,33 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.5.1] - 2026-12-03 23:51 (IST)
+
+PDFs from pdfLaTeX, and sans and monospaced text in fonts that are not embedded, draw on Android, and new text takes a text face before any other. Still alpha; nothing existing changes except as listed under Changed.
+
+### Added
+- **`FontList::covering_all(text, query)`** in `kernkraft-font`: the face of the whole list, closest in style to `query`, that has a glyph for every character of `text`.
+
+### Changed
+- **The face new text is set in** (`edit_text` and `add_text`, when the block's own font cannot show the text): the face the block's font was made from; else the first face of the named families that has every character, the families being the one asked for, then those of the block's kind (sans, serif or monospaced), then the other text families; else the face of the whole list closest in style that has every character. Before, when the named families failed, one face was tried, the first by file path among those closest in style that had the first missing character.
+- **`Roboto`** is the last of the sans families and **`Droid Sans Mono`** the last of the monospaced ones that stand in for a font with no program, in rendering and in editing. A system with one of the families listed before them is as it was.
+
+### Fixed
+- **Type 1 `div` kept only its quotient**: it cleared the whole operand stack, so the numbers under the two it divides were lost. A glyph written as `86 27771 100 div hsbw`, as every glyph of `cm-super` is, failed and was not drawn: pdfLaTeX documents with the `T1` font encoding showed almost no text.
+- **Fonts that are not embedded drew nothing on Android** when they asked for a sans or a monospaced face: no family of either list exists there. `Symbol` and `ZapfDingbats` still find none.
+- **New text was written into the file in a decorative face** (small capitals or a script face on a phone) when no named family was in the list.
+- **An edit was refused although a face of the list had every character**, when the one face tried did not.
+- **The refusal named the wrong character**: when each character was in some face and no face had them all, `NoGlyphForCharacter` named the first character of the text. It names a character no face has, else the first that the preferred face lacks.
+
+### Tests
+- `crates/kernkraft-font/tests/type1.rs` (2): a side bearing under a `div` reaches `hsbw`, and a quotient joins the operand under it for `rlineto`.
+- `crates/kernkraft-font/tests/list.rs` (1): `covering_all` wants one face with every character, whatever families are asked for.
+- `crates/kernkraft-pdf/tests/edit_text/face.rs` (6, new): the block's kind before another text family, a text family before a face that sorts first, the one face with every character, and the character a refusal names in three cases.
+- `crates/kernkraft-pdf/tests/raster/text.rs` (3): `Helvetica` with no program is drawn with `Roboto` and `Courier` with `Droid Sans Mono`, and the families listed before them still come first.
+
+### Results
+- 2764 tests across 110 suites, all passed (305s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.5.0] - 2026-12-01 18:18 (IST)
 
 An application can set an environment variable for itself that the programs it starts do not inherit. Still alpha; nothing existing changes except as listed under Changed.

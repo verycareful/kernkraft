@@ -414,6 +414,66 @@ fn a_font_with_no_program_is_drawn_with_a_face_from_the_list() {
     assert_eq!(found.len(), 1, "{:?}", doc.diagnostics());
 }
 
+/// Draws an `A` of the standard font `base`, which has no program, with a
+/// list of one face for each of `families`, given in that order, and gives the
+/// family the substitution names.
+fn standard_font_drawn_from(base: &str, families: &[&'static str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = families
+        .iter()
+        .enumerate()
+        .map(|(number, family)| {
+            let path = dir.path().join(format!("{number}.ttf"));
+            std::fs::write(&path, truetype(family)).unwrap();
+            path
+        })
+        .collect();
+    let list = FontList::index(&paths, &NoProgress).unwrap();
+    let font =
+        format!("<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>");
+    let doc = page_with("BT /F1 20 Tf 2 2 Td (A) Tj ET", &[(20, font.into_bytes())]);
+    let options = RenderOptions {
+        fonts: Some(&list),
+        ..Default::default()
+    };
+    let raster = render_with(&doc, &options).unwrap();
+    assert_box(&raster, 2, 4, 12, 18, BLACK);
+    doc.diagnostics()
+        .into_iter()
+        .find_map(|d| match d.kind {
+            DiagnosticKind::FontSubstituted { family, .. } => Some(family),
+            _ => None,
+        })
+        .unwrap()
+}
+
+// Android's own sans and monospaced families (`sans-serif` and `monospace`
+// of its fonts.xml).
+#[test]
+fn a_sans_font_with_no_program_is_drawn_with_androids_sans() {
+    assert_eq!(standard_font_drawn_from("Helvetica", &["Roboto"]), "Roboto");
+}
+
+#[test]
+fn a_monospaced_font_with_no_program_is_drawn_with_androids_monospaced_face() {
+    assert_eq!(
+        standard_font_drawn_from("Courier", &["Droid Sans Mono"]),
+        "Droid Sans Mono"
+    );
+}
+
+#[test]
+fn the_desktop_families_come_before_androids() {
+    assert_eq!(
+        standard_font_drawn_from("Helvetica", &["Roboto", "Liberation Sans"]),
+        "Liberation Sans"
+    );
+    assert_eq!(
+        standard_font_drawn_from("Courier", &["Droid Sans Mono", "Liberation Mono"]),
+        "Liberation Mono"
+    );
+}
+
 #[test]
 fn a_damaged_program_falls_back_to_the_list_and_is_reported() {
     let dir = tempfile::tempdir().unwrap();

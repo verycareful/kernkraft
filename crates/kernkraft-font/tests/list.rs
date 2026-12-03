@@ -439,6 +439,22 @@ fn covering_prefers_the_asked_families_then_any_face() {
 }
 
 #[test]
+fn covering_all_wants_one_face_with_every_character() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = family_set(dir.path());
+    let fam = ["Test Sans"];
+    let q = query(&fam, 400, false);
+    // 'Z' is only in Other Serif, which also has 'A': the families asked for
+    // do not keep it out.
+    assert_eq!(
+        list.covering_all("AZ", &q).unwrap().families[0],
+        "Other Serif"
+    );
+    // 'B' is only in Test Sans, so no face has 'B' and 'Z'.
+    assert!(list.covering_all("BZ", &q).is_none());
+}
+
+#[test]
 fn a_type_1_file_is_listed_by_name_with_no_coverage() {
     let dir = tempfile::tempdir().unwrap();
     let spec = Type1Spec::new(vec![(

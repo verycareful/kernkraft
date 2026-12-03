@@ -17,6 +17,7 @@ mod add;
 mod bidi;
 mod edit;
 mod editability;
+mod face;
 mod form;
 mod remove;
 mod rotated;

@@ -45,6 +45,9 @@ const NORMAL_WIDTH: u8 = 5;
 /// A subset font's name starts with six capital letters and a plus (9.6.4).
 const SUBSET_PREFIX_LETTERS: usize = 6;
 
+/// The families a substitute is looked for in, in order. The last of `SANS`
+/// and of `MONO` are Android's own (`sans-serif` and `monospace` of its
+/// fonts.xml; its `serif` is Noto Serif).
 const SANS: &[&str] = &[
     "Helvetica",
     "Arial",
@@ -53,6 +56,7 @@ const SANS: &[&str] = &[
     "Nimbus Sans L",
     "DejaVu Sans",
     "Noto Sans",
+    "Roboto",
 ];
 const SERIF: &[&str] = &[
     "Times New Roman",
@@ -71,9 +75,12 @@ const MONO: &[&str] = &[
     "Nimbus Mono L",
     "DejaVu Sans Mono",
     "Noto Sans Mono",
+    "Droid Sans Mono",
 ];
 const SYMBOL: &[&str] = &["Symbol", "Standard Symbols PS", "Standard Symbols L"];
 const DINGBATS: &[&str] = &["ZapfDingbats", "Dingbats", "D050000L"];
+/// The families that set running text.
+pub(crate) const TEXT_FAMILIES: [&[&str]; 3] = [SANS, SERIF, MONO];
 
 /// Where a font's glyphs come from.
 enum Origin {

@@ -142,6 +142,17 @@ impl FontList {
             .filter(|f| f.covers(c))
             .min_by(|a, b| style_order(q, a, b))
     }
+
+    /// The face of the whole list, closest in style to `q`, with a glyph for
+    /// every character of `text`. The families of `q` are not looked at, and
+    /// faces whose coverage is unknown are never chosen for a text that has
+    /// characters.
+    pub fn covering_all<'l>(&'l self, text: &str, q: &Query<'_>) -> Option<&'l FaceInfo> {
+        self.faces
+            .iter()
+            .filter(|f| text.chars().all(|c| f.covers(c)))
+            .min_by(|a, b| style_order(q, a, b))
+    }
 }
 
 #[cfg(test)]

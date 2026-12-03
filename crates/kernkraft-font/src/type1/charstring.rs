@@ -251,11 +251,17 @@ impl<'a> Run<'a> {
                 }
                 self.ended = true;
             }
+            // div: the quotient replaces the two operands on top; those
+            // under them belong to the command that follows.
             0x10C => {
-                let [a, b] = self.take::<2>()?;
+                let [a, b] = {
+                    let top = self.args(2)?;
+                    [top[0], top[1]]
+                };
                 if b == 0.0 {
                     return Err("a division by zero");
                 }
+                self.stack.truncate(self.stack.len() - 2);
                 self.push(a / b)?;
             }
             0x110 => self.call_other_subr()?,

@@ -961,7 +961,7 @@ fn choose_face(
         (None, Some(op)) => face::postscript_name(op),
         _ => None,
     };
-    let embedded = face::embed(list, &query, &shown, postscript.as_deref())?;
+    let embedded = face::embed(list, &query, wanted.families, &shown, postscript.as_deref())?;
     if let (None, Some(op)) = (&edit.style.family, op) {
         diagnostics.push(
             DiagnosticKind::FontSubstituted {

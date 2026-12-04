@@ -110,8 +110,8 @@ jobs:
   # skipped by the scripts themselves. A script that checks nothing fails.
   #
   # On a hosted runner the job takes about two and a half minutes: installing
-  # the readers 40 s, the toolchain 8 s, the first script 75 s (it builds the
-  # examples, which the others reuse), the Android bridge 11 s, and each of
+  # the readers under 40 s, the toolchain 8 s, the first script 75 s (it builds
+  # the examples, which the others reuse), the Android bridge 11 s, and each of
   # the other scripts 2 s or less. A step's limit of 10 minutes is four times
   # the whole job, and the job's 60 minutes leaves room for a runner that is
   # many times slower.
@@ -130,16 +130,19 @@ jobs:
         timeout-minutes: 1
         run: echo "OUT=$RUNNER_TEMP/oracles" >> "$GITHUB_ENV"
 
+      # The JDK is the one the runner image carries: a JDK from the package
+      # mirror is a large download that can outlast this step's limit.
       - name: Other readers
         timeout-minutes: 10
         run: |
           sudo apt-get update
-          sudo apt-get install -y qpdf mupdf-tools poppler-utils default-jdk-headless \
-            fonts-dejavu-core
+          sudo apt-get install -y qpdf mupdf-tools poppler-utils fonts-dejavu-core
           qpdf --version | head -n 1
           mutool -v 2>&1 | head -n 1
           pdftotext -v 2>&1 | head -n 1
-          javac -version
+          test -x "$JAVA_HOME_25_X64/bin/javac"
+          "$JAVA_HOME_25_X64/bin/javac" -version
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
           test -f "$FONT"
 
       - uses: dtolnay/rust-toolchain@stable

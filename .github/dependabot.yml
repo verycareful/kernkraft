@@ -11,9 +11,17 @@ updates:
     labels: ["dependencies"]
     commit-message:
       prefix: "chore(deps)"
+    # Only patch updates share a pull request. Below 1.0 a minor update can
+    # break the build, so every minor and major update has one of its own.
     groups:
       cargo:
         patterns: ["*"]
+        update-types: ["patch"]
+    # zbus 6 always depends on socket2, which deny.toml bans: kernkraft opens
+    # no inet socket.
+    ignore:
+      - dependency-name: "zbus"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

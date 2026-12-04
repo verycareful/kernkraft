@@ -2,6 +2,26 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.5.2] - 2026-12-04 11:21 (IST)
+
+A maintenance release: a yanked dependency is replaced, and CI no longer downloads a JDK. Still alpha; no source code and no API changes.
+
+### Changed
+- **`pin-project-lite` 0.2.19** in `Cargo.lock`, from 0.2.17. It comes in through `zbus` and `tauri`.
+- **The CI job that compares against other readers** uses the JDK 25 of the runner image, and installs only `qpdf`, `mupdf-tools`, `poppler-utils` and `fonts-dejavu-core`.
+- **Dependabot** groups only the patch updates of cargo dependencies into one pull request; each minor or major update has its own.
+- **Dependabot** proposes no new major version of `zbus`: `zbus` 6 depends on `socket2`, which `deny.toml` bans.
+
+### Fixed
+- **`cargo deny` failed on the 0.2.5.1 tree**: `pin-project-lite` 0.2.17 was yanked after 0.2.5.0, and `deny.toml` denies yanked crates.
+- **The comparison with other readers could time out** while downloading the JDK from the package mirror.
+
+### Handover
+An application's own `Cargo.lock` decides what it builds, so moving the `kernkraft` tag does not move `pin-project-lite`. Kern Desktop's `src-tauri/Cargo.lock` also has 0.2.17 and its `deny.toml` denies yanked crates, so `pin-project-lite` has to be updated in that lockfile too. The Android graph of `kernkraft-jni` does not contain the crate.
+
+### Results
+- 2764 tests across 110 suites, all passed (307s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.5.1] - 2026-12-03 23:51 (IST)
 
 PDFs from pdfLaTeX, and sans and monospaced text in fonts that are not embedded, draw on Android, and new text takes a text face before any other. Still alpha; nothing existing changes except as listed under Changed.

@@ -143,8 +143,11 @@ enum Step {
     /// One `mimeapps.list` file. `desktop` is set on the last file of an
     /// applications directory: the desktop files of that directory (its
     /// rank) are walked after the file's additions and removals.
+    /// `users` is set on a file of `$XDG_CONFIG_HOME` or of
+    /// `$XDG_DATA_HOME/applications`.
     List {
         list: MimeApps,
+        users: bool,
         desktop: Option<usize>,
     },
     /// The desktop files of an applications directory that has no
@@ -210,12 +213,16 @@ impl AppRegistry {
         let first_app_dir = 1 + base.config_dirs.len();
         for (index, dir) in list_dirs(base, &app_dirs).into_iter().enumerate() {
             let start = registry.steps.len();
+            // `list_dirs` starts with `$XDG_CONFIG_HOME`, and the first
+            // applications directory is the one in `$XDG_DATA_HOME`.
+            let users = index == 0 || index == first_app_dir;
             for name in list_names(base) {
                 let path = dir.join(name);
                 match fs::read_to_string(&path) {
                     Ok(text) => match parse_mimeapps(&path, &text) {
                         Ok(list) => registry.steps.push(Step::List {
                             list,
+                            users,
                             desktop: None,
                         }),
                         Err(e) => registry.skipped.push(e),
@@ -312,7 +319,7 @@ impl AppRegistry {
         let mut passed: HashSet<&'a str> = HashSet::new();
         for step in &self.steps {
             match step {
-                Step::List { list, desktop } => {
+                Step::List { list, desktop, .. } => {
                     for name in level {
                         for id in list.added.get(name).into_iter().flatten() {
                             if !removed.contains(id.as_str()) && !passed.contains(id.as_str()) {
@@ -408,7 +415,7 @@ impl AppRegistry {
     pub fn default_for(&self, mime: &str, db: &MimeDb) -> Option<&DesktopEntry> {
         let mut removed: HashSet<&str> = HashSet::new();
         for level in levels(mime, db) {
-            if let Some(entry) = self.named_default(&level) {
+            if let Some(entry) = self.named_default(&level, false) {
                 return Some(entry);
             }
             let mut out = Vec::new();
@@ -420,24 +427,37 @@ impl AppRegistry {
         None
     }
 
-    /// The application chosen for `mime` itself, nothing inferred: the first
-    /// installed desktop file ID that a `[Default Applications]` group names
-    /// for the type or one of its other names ([`MimeDb::names`]), taking the
-    /// files in priority order (MIME Applications Associations 1.0.1,
-    /// sections 2 and 4). Parent types, `[Added Associations]` and desktop
-    /// files' `MimeType=` play no part; [`AppRegistry::default_for`] is the
-    /// answer to what opens a file.
+    /// The application the user chose for `mime` itself, nothing inferred:
+    /// the first installed desktop file ID that a `[Default Applications]`
+    /// group of the user's own association files names for the type or one of
+    /// its other names ([`MimeDb::names`]), taking the files in priority
+    /// order (MIME Applications Associations 1.0.1, sections 2 and 4). The
+    /// user's own files are those in `$XDG_CONFIG_HOME` and in
+    /// `$XDG_DATA_HOME/applications`, desktop-specific names included. The
+    /// files of `$XDG_CONFIG_DIRS` and of the `$XDG_DATA_DIRS` applications
+    /// directories are installed by a distribution or an administrator, so
+    /// what they name is not counted. The application named may be installed
+    /// in any data directory. Parent types, `[Added Associations]` and
+    /// desktop files' `MimeType=` play no part.
+    ///
+    /// This is not what opens a file: [`AppRegistry::default_for`] answers
+    /// that, system files included, and a file of `$XDG_CONFIG_DIRS` ranks
+    /// above one in `$XDG_DATA_HOME/applications` there.
     pub fn explicit_default(&self, mime: &str, db: &MimeDb) -> Option<&DesktopEntry> {
-        self.named_default(&db.names(mime))
+        self.named_default(&db.names(mime), true)
     }
 
     /// The first installed entry `[Default Applications]` names for one of
-    /// the names of `level`, file by file, highest priority first.
-    fn named_default(&self, level: &[String]) -> Option<&DesktopEntry> {
+    /// the names of `level`, file by file, highest priority first. With
+    /// `users_only`, only the user's own files are read.
+    fn named_default(&self, level: &[String], users_only: bool) -> Option<&DesktopEntry> {
         for step in &self.steps {
-            let Step::List { list, .. } = step else {
+            let Step::List { list, users, .. } = step else {
                 continue;
             };
+            if users_only && !users {
+                continue;
+            }
             for name in level {
                 for id in list.defaults.get(name).into_iter().flatten() {
                     if let Some(entry) = self.entries.get(id).filter(|e| self.installed(e)) {

@@ -475,3 +475,88 @@ fn explicit_default_takes_the_files_in_priority_order() {
     let r = t.registry(None);
     assert_eq!(chosen(&r, "image/png", &db).unwrap(), "user.desktop");
 }
+
+// A list in `$XDG_CONFIG_DIRS` or in a data directory of `$XDG_DATA_DIRS` is
+// the distribution's or the administrator's, so what it names opens the file
+// and is not the user's choice.
+#[test]
+fn explicit_default_ignores_system_lists() {
+    for list in [
+        "sys/config/mimeapps.list",
+        "sys/config/hyprland-mimeapps.list",
+        "sys/data/applications/mimeapps.list",
+        "sys2/data/applications/mimeapps.list",
+        "sys2/data/applications/hyprland-mimeapps.list",
+    ] {
+        let t = Tree::new();
+        t.app("sys/data", "shipped.desktop", &[]);
+        t.write(list, "[Default Applications]\nimage/png=shipped.desktop;\n");
+        let r = t.registry(Some("Hyprland"));
+        let db = MimeDb::default();
+        assert_eq!(chosen(&r, "image/png", &db), None, "{list}");
+        assert_eq!(
+            default_id(&r, "image/png").unwrap(),
+            "shipped.desktop",
+            "{list}"
+        );
+    }
+}
+
+// The user's data directory holds lists of the user's own.
+#[test]
+fn explicit_default_reads_the_user_data_lists() {
+    for list in [
+        "data/applications/mimeapps.list",
+        "data/applications/hyprland-mimeapps.list",
+    ] {
+        let t = Tree::new();
+        t.app("sys/data", "mine.desktop", &[]);
+        t.write(list, "[Default Applications]\nimage/png=mine.desktop;\n");
+        let r = t.registry(Some("Hyprland"));
+        assert_eq!(
+            chosen_plain(&r, "image/png").unwrap(),
+            "mine.desktop",
+            "{list}"
+        );
+    }
+}
+
+// `$XDG_CONFIG_DIRS` ranks above the user's data directory (section 2), so
+// the system's application opens the file while the user's list still says
+// what the user chose.
+#[test]
+fn explicit_default_reads_the_user_data_list_under_a_system_config_list() {
+    let t = Tree::new();
+    t.app("sys/data", "mine.desktop", &[]);
+    t.app("sys/data", "shipped.desktop", &[]);
+    t.write(
+        "sys/config/mimeapps.list",
+        "[Default Applications]\nimage/png=shipped.desktop;\n",
+    );
+    t.write(
+        "data/applications/mimeapps.list",
+        "[Default Applications]\nimage/png=mine.desktop;\n",
+    );
+    let r = t.registry(None);
+    assert_eq!(chosen_plain(&r, "image/png").unwrap(), "mine.desktop");
+    assert_eq!(default_id(&r, "image/png").unwrap(), "shipped.desktop");
+}
+
+// A user's list that names only what is not installed gives no choice, even
+// when a system list names something that is.
+#[test]
+fn explicit_default_does_not_fall_through_to_a_system_list() {
+    let t = Tree::new();
+    t.app("sys/data", "shipped.desktop", &[]);
+    t.write(
+        "config/mimeapps.list",
+        "[Default Applications]\nimage/png=gone.desktop;\n",
+    );
+    t.write(
+        "sys/config/mimeapps.list",
+        "[Default Applications]\nimage/png=shipped.desktop;\n",
+    );
+    let r = t.registry(None);
+    assert_eq!(chosen_plain(&r, "image/png"), None);
+    assert_eq!(default_id(&r, "image/png").unwrap(), "shipped.desktop");
+}

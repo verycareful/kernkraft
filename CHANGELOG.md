@@ -2,6 +2,23 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.6.1] - 2026-12-04 15:49 (IST)
+
+A fix in `kernkraft-xdg-apps`: a default application that a distribution or an administrator set is no longer reported as the user's choice. Still alpha; no signature changes.
+
+### Changed
+- **`AppRegistry::explicit_default` reads only the user's own association files**: those in `$XDG_CONFIG_HOME` and in `$XDG_DATA_HOME/applications`, desktop-specific names included. The application they name may be installed in any data directory. `AppRegistry::default_for` is unchanged and still reads every file.
+- **The two can differ for a file in `$XDG_DATA_HOME/applications`**: a file of `$XDG_CONFIG_DIRS` ranks above it, so `default_for` returns the system's application while `explicit_default` returns the user's.
+
+### Fixed
+- **`explicit_default` counted system files**: a default named only in `$XDG_CONFIG_DIRS` or in a `$XDG_DATA_DIRS/applications` directory was returned as an explicit default.
+
+### Tests
+- `crates/kernkraft-xdg-apps/tests/default_for.rs` (4): `explicit_default` gives nothing for a default named only in a system file, reads both kinds of file in the user data directory, reads such a file even under a system configuration file, and does not fall through to a system file when the user's names nothing installed.
+
+### Results
+- 2779 tests across 111 suites, all passed (305s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.6.0] - 2026-12-04 13:12 (IST)
 
 Three additions to `kernkraft-xdg-apps` for choosing default applications, and longer CI limits for package downloads. Still alpha; nothing existing changes except as listed under Changed.

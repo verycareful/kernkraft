@@ -63,7 +63,7 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 # skrifa reads TrueType and OpenType; read-fonts reads a bare CFF program (the
 # FontFile3 of a PDF) and the name and cmap tables of a font read in part.
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
-read-fonts = { version = "0.41", default-features = false, features = ["std"] }
+read-fonts = { version = "0.47", default-features = false, features = ["std"] }
 # Reduces an sfnt to the glyphs a PDF shows. Its variable-font feature (on by
 # default) pulls skrifa, write-fonts and kurbo: it fixes a variable font at one
 # instance, and it redraws a CFF2 font as glyf outlines, which a PDF can embed.

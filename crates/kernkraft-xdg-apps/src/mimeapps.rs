@@ -408,22 +408,42 @@ impl AppRegistry {
     pub fn default_for(&self, mime: &str, db: &MimeDb) -> Option<&DesktopEntry> {
         let mut removed: HashSet<&str> = HashSet::new();
         for level in levels(mime, db) {
-            for step in &self.steps {
-                let Step::List { list, .. } = step else {
-                    continue;
-                };
-                for name in &level {
-                    for id in list.defaults.get(name).into_iter().flatten() {
-                        if let Some(entry) = self.entries.get(id).filter(|e| self.installed(e)) {
-                            return Some(entry);
-                        }
-                    }
-                }
+            if let Some(entry) = self.named_default(&level) {
+                return Some(entry);
             }
             let mut out = Vec::new();
             self.associations(&level, &mut removed, &mut HashSet::new(), &mut out, true);
             if let Some(first) = out.first() {
                 return Some(first);
+            }
+        }
+        None
+    }
+
+    /// The application chosen for `mime` itself, nothing inferred: the first
+    /// installed desktop file ID that a `[Default Applications]` group names
+    /// for the type or one of its other names ([`MimeDb::names`]), taking the
+    /// files in priority order (MIME Applications Associations 1.0.1,
+    /// sections 2 and 4). Parent types, `[Added Associations]` and desktop
+    /// files' `MimeType=` play no part; [`AppRegistry::default_for`] is the
+    /// answer to what opens a file.
+    pub fn explicit_default(&self, mime: &str, db: &MimeDb) -> Option<&DesktopEntry> {
+        self.named_default(&db.names(mime))
+    }
+
+    /// The first installed entry `[Default Applications]` names for one of
+    /// the names of `level`, file by file, highest priority first.
+    fn named_default(&self, level: &[String]) -> Option<&DesktopEntry> {
+        for step in &self.steps {
+            let Step::List { list, .. } = step else {
+                continue;
+            };
+            for name in level {
+                for id in list.defaults.get(name).into_iter().flatten() {
+                    if let Some(entry) = self.entries.get(id).filter(|e| self.installed(e)) {
+                        return Some(entry);
+                    }
+                }
             }
         }
         None

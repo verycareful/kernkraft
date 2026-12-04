@@ -355,3 +355,123 @@ fn removal_for_the_child_holds_at_the_parent() {
         "gedit.desktop"
     );
 }
+
+// `AppRegistry::explicit_default`: only what a `[Default Applications]` group
+// names, for exactly the type or one of its other names.
+
+fn chosen(r: &AppRegistry, mime: &str, db: &MimeDb) -> Option<String> {
+    r.explicit_default(mime, db).map(|e| e.id.clone())
+}
+
+fn chosen_plain(r: &AppRegistry, mime: &str) -> Option<String> {
+    chosen(r, mime, &MimeDb::default())
+}
+
+#[test]
+fn explicit_default_is_the_one_named_for_the_type() {
+    let t = Tree::new();
+    t.app("data", "mine.desktop", &[]);
+    t.write(
+        "config/mimeapps.list",
+        "[Default Applications]\nimage/png=mine.desktop;\n",
+    );
+    let r = t.registry(None);
+    assert_eq!(chosen_plain(&r, "image/png").unwrap(), "mine.desktop");
+}
+
+// The file may name either name of a type, and either may be asked for.
+#[test]
+fn explicit_default_reaches_across_aliases() {
+    let t = Tree::new();
+    t.app("data", "mine.desktop", &[]);
+    t.write("mime/aliases", "text/x-old text/x-new\n");
+    let db = MimeDb::load(&[t.dir.path().to_path_buf()]).unwrap();
+    for (named, asked) in [("text/x-old", "text/x-new"), ("text/x-new", "text/x-old")] {
+        t.write(
+            "config/mimeapps.list",
+            &format!("[Default Applications]\n{named}=mine.desktop;\n"),
+        );
+        let r = t.registry(None);
+        assert_eq!(chosen(&r, asked, &db).unwrap(), "mine.desktop", "{named}");
+    }
+}
+
+#[test]
+fn explicit_default_ignores_parent_types() {
+    let t = Tree::new();
+    t.app("data", "editor.desktop", &["text/plain"]);
+    t.write(
+        "config/mimeapps.list",
+        "[Default Applications]\ntext/plain=editor.desktop;\n",
+    );
+    let db = subclass_db(&t);
+    let r = t.registry(None);
+    assert_eq!(chosen(&r, "text/x-csrc", &db), None);
+}
+
+// A registration and an added association both make a default for
+// `default_for`, and neither is a choice.
+#[test]
+fn explicit_default_ignores_associations() {
+    let t = Tree::new();
+    t.app("data", "reg.desktop", &["image/png"]);
+    t.app("data", "added.desktop", &[]);
+    t.write(
+        "config/mimeapps.list",
+        "[Added Associations]\nimage/png=added.desktop;\n",
+    );
+    let r = t.registry(None);
+    assert_eq!(default_id(&r, "image/png").unwrap(), "added.desktop");
+    assert_eq!(chosen_plain(&r, "image/png"), None);
+}
+
+// Absent, `Hidden` and missing-`TryExec` entries are passed over.
+#[test]
+fn explicit_default_passes_over_what_is_not_installed() {
+    let t = Tree::new();
+    t.app("data", "here.desktop", &[]);
+    t.write(
+        "data/applications/hidden.desktop",
+        "[Desktop Entry]\nType=Application\nName=h\nExec=true\nHidden=true\n",
+    );
+    t.write(
+        "data/applications/noprogram.desktop",
+        "[Desktop Entry]\nType=Application\nName=n\nExec=true\nTryExec=/definitely/not/a/program\n",
+    );
+    t.write(
+        "config/mimeapps.list",
+        "[Default Applications]\nimage/png=gone.desktop;hidden.desktop;noprogram.desktop;here.desktop;\nimage/gif=gone.desktop;\n",
+    );
+    let r = t.registry(None);
+    assert_eq!(chosen_plain(&r, "image/png").unwrap(), "here.desktop");
+    assert_eq!(chosen_plain(&r, "image/gif"), None);
+}
+
+// Section 2 order: the desktop-specific file, then the user's plain one, then
+// the system's. A higher file wins even when it names an alias.
+#[test]
+fn explicit_default_takes_the_files_in_priority_order() {
+    let t = Tree::new();
+    for id in ["desk.desktop", "user.desktop", "sys.desktop"] {
+        t.app("data", id, &[]);
+    }
+    t.write(
+        "config/hyprland-mimeapps.list",
+        "[Default Applications]\nimage/png=desk.desktop;\n",
+    );
+    t.write(
+        "config/mimeapps.list",
+        "[Default Applications]\nimage/png=user.desktop;\ntext/x-old=user.desktop;\n",
+    );
+    t.write(
+        "sys/config/mimeapps.list",
+        "[Default Applications]\nimage/png=sys.desktop;\ntext/x-new=sys.desktop;\n",
+    );
+    t.write("mime/aliases", "text/x-old text/x-new\n");
+    let db = MimeDb::load(&[t.dir.path().to_path_buf()]).unwrap();
+    let r = t.registry(Some("Hyprland"));
+    assert_eq!(chosen(&r, "image/png", &db).unwrap(), "desk.desktop");
+    assert_eq!(chosen(&r, "text/x-new", &db).unwrap(), "user.desktop");
+    let r = t.registry(None);
+    assert_eq!(chosen(&r, "image/png", &db).unwrap(), "user.desktop");
+}

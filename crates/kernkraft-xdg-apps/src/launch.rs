@@ -9,6 +9,7 @@
 //! (setting a default is delegated to `xdg-mime default`, which owns the
 //! write to the user's `mimeapps.list`).
 
+use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -147,17 +148,79 @@ pub(crate) fn spawn_detached(mut cmd: Command, id: &str) -> Result<(), AppsError
 /// Fails with [`AppsError::InvalidArgument`] for an empty value or one that
 /// starts with `-`, which `xdg-mime` would read as an option.
 pub fn set_default_command(desktop_id: &str, mime: &str) -> Result<Command, AppsError> {
-    for (what, value) in [("desktop file ID", desktop_id), ("MIME type", mime)] {
-        if value.is_empty() || value.starts_with('-') {
-            return Err(AppsError::InvalidArgument {
-                what,
-                value: value.to_string(),
-            });
-        }
+    check_argument("desktop file ID", desktop_id)?;
+    check_argument("MIME type", mime)?;
+    Ok(xdg_mime_default(desktop_id, &[mime]))
+}
+
+fn check_argument(what: &'static str, value: &str) -> Result<(), AppsError> {
+    if value.is_empty() || value.starts_with('-') {
+        return Err(AppsError::InvalidArgument {
+            what,
+            value: value.to_string(),
+        });
     }
+    Ok(())
+}
+
+fn xdg_mime_default(desktop_id: &str, mimes: &[&str]) -> Command {
     let mut cmd = Command::new("xdg-mime");
-    cmd.args(["default", desktop_id, mime]);
-    Ok(cmd)
+    cmd.args(["default", desktop_id]).args(mimes);
+    cmd
+}
+
+/// The single run that names every type of `mimes`: `xdg-mime default
+/// <desktop_id> <mime>...`. `None` when `mimes` is empty, which leaves nothing
+/// to run (`xdg-mime` refuses a call without a type). Every value is checked
+/// as [`set_default_command`] checks it, the desktop file ID even when there
+/// is no type.
+///
+/// Where `xdg-mime` takes the desktop for LXQt, this command sets only the
+/// first type and still exits successfully. [`set_defaults`] gives each type
+/// a run of its own there, so call that to set the defaults.
+pub fn set_defaults_command(
+    desktop_id: &str,
+    mimes: &[&str],
+) -> Result<Option<Command>, AppsError> {
+    check_argument("desktop file ID", desktop_id)?;
+    for mime in mimes {
+        check_argument("MIME type", mime)?;
+    }
+    Ok((!mimes.is_empty()).then(|| xdg_mime_default(desktop_id, mimes)))
+}
+
+/// Makes `desktop_id` the default application for every type of `mimes`. All
+/// values are checked before anything runs; an empty `mimes` runs nothing.
+///
+/// This is one `xdg-mime default` run, except where `xdg-mime` may take the
+/// desktop for LXQt: there it exits after the first type of a run, so each
+/// type has a run of its own, and the first failure ends them.
+///
+/// A failure can leave some types set. `Ok` means `xdg-mime` exited
+/// successfully, which it also does when it could not rewrite
+/// `mimeapps.list`; and it writes `$XDG_CONFIG_HOME/mimeapps.list`, which a
+/// desktop-specific list outranks. A caller that needs to know what took
+/// effect reads it back with [`crate::AppRegistry::explicit_default`] from a
+/// newly loaded registry.
+pub fn set_defaults(desktop_id: &str, mimes: &[&str]) -> Result<(), AppsError> {
+    let Some(batch) = set_defaults_command(desktop_id, mimes)? else {
+        return Ok(());
+    };
+    if one_type_per_run(&|key| std::env::var_os(key)) {
+        return mimes
+            .iter()
+            .try_for_each(|mime| set_default(desktop_id, mime));
+    }
+    run_xdg_mime(batch)
+}
+
+/// Whether `xdg-mime` may take the desktop for LXQt, given the environment
+/// `var` reads. Its `make_default_lxqt` (xdg-utils 1.2.1) ends the script
+/// after one type. This is wider than its `detectDE`: a run per type is
+/// correct on every desktop.
+fn one_type_per_run(var: &dyn Fn(&str) -> Option<OsString>) -> bool {
+    var("XDG_CURRENT_DESKTOP").is_some_and(|v| v.to_string_lossy().split(':').any(|d| d == "LXQt"))
+        || var("LXQT_SESSION_CONFIG").is_some_and(|v| !v.is_empty())
 }
 
 /// Makes `desktop_id` the default application for `mime` by running
@@ -217,6 +280,33 @@ mod tests {
             set_default_command("a.desktop", ""),
             Err(AppsError::InvalidArgument { .. })
         ));
+    }
+
+    #[test]
+    fn batch_command_names_every_type() {
+        let cmd = set_defaults_command("a.desktop", &["text/plain", "text/markdown"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(cmd.get_program(), "xdg-mime");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(
+            args,
+            ["default", "a.desktop", "text/plain", "text/markdown"]
+        );
+        assert!(set_defaults_command("a.desktop", &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn one_type_per_run_wherever_xdg_mime_can_take_the_desktop_for_lxqt() {
+        let with = |name: &'static str, value: &'static str| {
+            one_type_per_run(&|k: &str| (k == name).then(|| value.into()))
+        };
+        assert!(with("XDG_CURRENT_DESKTOP", "LXQt"));
+        assert!(with("XDG_CURRENT_DESKTOP", "Foo:LXQt"));
+        assert!(with("LXQT_SESSION_CONFIG", "/etc/lxqt/session.conf"));
+        assert!(!with("XDG_CURRENT_DESKTOP", "KDE"));
+        assert!(!with("LXQT_SESSION_CONFIG", ""));
+        assert!(!one_type_per_run(&|_: &str| None));
     }
 
     #[test]

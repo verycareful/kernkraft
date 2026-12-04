@@ -14,12 +14,16 @@
 //! - Section 2.5 (subclassing): every `text/*` type is a subclass of
 //!   `text/plain`.
 //!
+//! [`MimeDb::types`] reads `<MIME>/types`, the list of type names
+//! `update-mime-database` writes. The specification does not describe that
+//! file: section 2.1 does not name it among the generated ones.
+//!
 //! Content sniffing is limited to text detection; the `magic` file is not
 //! read.
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::BuildHasherDefault;
 use std::io::Read;
@@ -111,14 +115,16 @@ pub struct MimeDb {
     aliases: HashMap<String, String>,
     /// type -> direct parents.
     parents: HashMap<String, Vec<String>>,
+    /// Every type the `types` files list.
+    types: BTreeSet<String>,
 }
 
 impl MimeDb {
-    /// Load `<dir>/mime/{globs2,subclasses,aliases}` for each directory in
+    /// Load `<dir>/mime/{globs2,subclasses,aliases,types}` for each directory in
     /// `data_dirs`, most important first (the user data directory, then the
     /// system ones).
     ///
-    /// A directory without `mime/`, or a `mime/` without one of the three
+    /// A directory without `mime/`, or a `mime/` without one of the four
     /// files, contributes nothing and is not an error. A line that does not
     /// have the documented shape fails the whole load with
     /// [`AppsError::MalformedMimeDb`]; nothing is skipped silently.
@@ -141,6 +147,9 @@ impl MimeDb {
             }
             if let Some((path, text)) = read_optional(&mime_dir.join("aliases"))? {
                 db.add_aliases(&path, &text)?;
+            }
+            if let Some((path, text)) = read_optional(&mime_dir.join("types"))? {
+                db.add_types(&path, &text)?;
             }
         }
         db.patterns.retain(|p| {
@@ -215,6 +224,30 @@ impl MimeDb {
             self.aliases.entry(alias).or_insert(canonical);
         }
         Ok(())
+    }
+
+    fn add_types(&mut self, path: &Path, text: &str) -> Result<(), AppsError> {
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if !line.contains('/') {
+                return Err(AppsError::MalformedMimeDb {
+                    path: path.to_path_buf(),
+                    line: index + 1,
+                });
+            }
+            self.types.insert(line.to_string());
+        }
+        Ok(())
+    }
+
+    /// Every type the database lists, sorted, each once: the lines of
+    /// `<dir>/mime/types`, the list `update-mime-database` writes, over every
+    /// data directory given to [`MimeDb::load`].
+    pub fn types(&self) -> Vec<&str> {
+        self.types.iter().map(String::as_str).collect()
     }
 
     /// The type the file name alone indicates, or `None` when no pattern

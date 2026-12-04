@@ -520,3 +520,40 @@ fn by_name_100k_under_budget() {
         "100 000 lookups took {elapsed:?}"
     );
 }
+
+// `MimeDb::types`: `<dir>/mime/types`, one type per line, merged over the data
+// directories, without repeats, sorted.
+
+fn data_dir_with_types(types: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("mime")).unwrap();
+    std::fs::write(dir.path().join("mime/types"), types).unwrap();
+    dir
+}
+
+#[test]
+fn types_are_merged_sorted_and_without_repeats() {
+    let first = data_dir_with_types("text/x-b\napplication/x-z\n");
+    let second = data_dir_with_types("# comment\n\ntext/x-a\r\ntext/x-b\n");
+    let without = tempfile::tempdir().unwrap();
+    let db = MimeDb::load(&[
+        first.path().to_path_buf(),
+        without.path().to_path_buf(),
+        second.path().to_path_buf(),
+    ])
+    .unwrap();
+    assert_eq!(db.types(), ["application/x-z", "text/x-a", "text/x-b"]);
+}
+
+#[test]
+fn a_types_line_without_a_slash_fails_the_load() {
+    let dir = data_dir_with_types("text/plain\nnonsense\n");
+    let err = MimeDb::load(&[dir.path().to_path_buf()]).unwrap_err();
+    match err {
+        kernkraft_xdg_apps::AppsError::MalformedMimeDb { path, line } => {
+            assert_eq!(path, dir.path().join("mime/types"));
+            assert_eq!(line, 2);
+        }
+        other => panic!("{other:?}"),
+    }
+}

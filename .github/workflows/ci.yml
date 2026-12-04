@@ -16,22 +16,26 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # The step limits are guards against a hang, not measurements, and
-    # nothing is cached between runs. The steps take: checkout 1 s, system
+    # The limit of the step that installs packages is sized for a slow package
+    # mirror; the other step limits are guards against a hang, not
+    # measurements. Nothing is cached between runs. The steps take: checkout 1 s, system
     # libraries 32 s, toolchain 1 s, format 2 s, clippy 266 s, test 380 s,
     # release timing 11 s, boundary 2 s, deny 15 s (run 41583328405). The
     # release timing step builds only kernkraft-xdg-apps and its few small
     # dependencies in release (`-p`), so a cache would save next to nothing.
-    # The job limit of 60 minutes sits above the slowest run seen, 43
-    # minutes 51 seconds.
-    timeout-minutes: 60
+    # The system libraries are a download from the package mirror, which can
+    # serve a runner at tens of kB/s: 83.3 MB at 36 kB/s (run 47278678584)
+    # is about 39 minutes, so that step's limit is 40. The job limit of 75
+    # minutes holds that step at its limit and the other steps, about 18
+    # minutes, and sits above the slowest run seen, 43 minutes 51 seconds.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         timeout-minutes: 5
 
       # dbus-daemon: the volume watcher tests start a private one.
       - name: System libraries for Tauri
-        timeout-minutes: 10
+        timeout-minutes: 40
         run: |
           sudo apt-get update
           sudo apt-get install -y dbus-daemon libwebkit2gtk-4.1-dev libgtk-3-dev \
@@ -112,9 +116,11 @@ jobs:
   # On a hosted runner the job takes about two and a half minutes: installing
   # the readers under 40 s, the toolchain 8 s, the first script 75 s (it builds
   # the examples, which the others reuse), the Android bridge 11 s, and each of
-  # the other scripts 2 s or less. A step's limit of 10 minutes is four times
-  # the whole job, and the job's 60 minutes leaves room for a runner that is
-  # many times slower.
+  # the other scripts 2 s or less. A script step's limit of 10 minutes is four
+  # times the whole job. The readers are a download from the package mirror,
+  # which can serve a runner at tens of kB/s: 39.2 MB at 36 kB/s (run
+  # 47278678584) is about 18 minutes before any retry, so that step's limit is
+  # 40. The job's 60 minutes holds that step at its limit and the others.
   oracles:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -133,7 +139,7 @@ jobs:
       # The JDK is the one the runner image carries: a JDK from the package
       # mirror is a large download that can outlast this step's limit.
       - name: Other readers
-        timeout-minutes: 10
+        timeout-minutes: 40
         run: |
           sudo apt-get update
           sudo apt-get install -y qpdf mupdf-tools poppler-utils fonts-dejavu-core

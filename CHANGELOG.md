@@ -2,6 +2,32 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.6.0] - 2026-12-04 13:12 (IST)
+
+Three additions to `kernkraft-xdg-apps` for choosing default applications, and longer CI limits for package downloads. Still alpha; nothing existing changes except as listed under Changed.
+
+### Added
+- **`AppRegistry::explicit_default(mime, db)`**: the application chosen for a type, nothing inferred. It is the first installed one that a `[Default Applications]` group names for the type or one of its aliases; parent types, added associations and `MimeType=` play no part.
+- **`set_defaults(desktop_id, mimes)`**: one application made the default for many types, in one `xdg-mime default` run. Every value is checked before anything runs, and an empty list runs nothing. On LXQt each type has a run of its own, because `xdg-mime` 1.2.1 stops there after the first type and reports success. A failure can leave some types set, and success is the exit status of `xdg-mime`, so a caller reads the defaults back.
+- **`set_defaults_command(desktop_id, mimes)`**: the single run naming every type, or `None` for an empty list. It is not split for LXQt.
+- **`MimeDb::types()`**: every type the MIME database lists, sorted and without repeats.
+
+### Changed
+- **`MimeDb::load` reads `mime/types`** besides `globs2`, `subclasses` and `aliases`. A line of it without a `/` fails the load with `MalformedMimeDb`.
+- **CI** allows 40 minutes for each step that installs packages (from 10), and 75 for the `check` job (from 60).
+
+### Fixed
+- **CI failed when the package mirror was slow**: the step installing the readers reached its 10 minute limit while still downloading.
+
+### Tests
+- `crates/kernkraft-xdg-apps/tests/default_for.rs` (6): `explicit_default` for the exact type, across aliases, not from a parent or an association, past entries that are not installed, and by file priority with a desktop-specific list.
+- `crates/kernkraft-xdg-apps/tests/mime.rs` (2): `types` merged over data directories, and a line without a `/`.
+- `crates/kernkraft-xdg-apps/tests/set_defaults.rs` (1): against a stub `xdg-mime`, refused values and an empty list run nothing, one run takes all types, and LXQt gets a run per type.
+- `crates/kernkraft-xdg-apps/src/launch.rs` (2): the arguments of the command, and when a run per type is used.
+
+### Results
+- 2775 tests across 111 suites, all passed (305s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.5.2] - 2026-12-04 11:21 (IST)
 
 A maintenance release: a yanked dependency is replaced, and CI no longer downloads a JDK. Still alpha; no source code and no API changes.

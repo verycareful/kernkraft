@@ -86,7 +86,7 @@ fn render_fills_the_buffer_with_the_page() {
 
     let answer = ok(&engine.render(&request.to_string(), &mut buffer));
 
-    assert_eq!(answer, asked_with_ok(&asked));
+    assert_eq!(answer, asked_with_ok_and_left_out(&asked));
     assert_eq!(&buffer[..4], PAPER, "the corner of the page is paper");
     let dark = buffer
         .chunks(4)
@@ -100,9 +100,16 @@ fn render_fills_the_buffer_with_the_page() {
     assert_eq!(buffer.len() / 4, pixels(&asked));
 }
 
-fn asked_with_ok(size: &Value) -> Value {
+/// The answer of `render`: the size, `ok`, and the text left out. The page
+/// shows its text in Helvetica-Bold (`/F1`) and Helvetica (`/F2`), neither
+/// embedded, and the bridge was given no fonts.
+fn asked_with_ok_and_left_out(size: &Value) -> Value {
     let mut value = size.clone();
     value["ok"] = Value::Bool(true);
+    value["left_out"] = json!([
+        { "kind": "font_unavailable", "font": "F1" },
+        { "kind": "font_unavailable", "font": "F2" },
+    ]);
     value
 }
 

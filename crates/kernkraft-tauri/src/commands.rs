@@ -625,7 +625,8 @@ pub(crate) async fn pdf_render_size<R: Runtime>(
     blocking(move || kk.pdf_render_size(handle, page, region, width_px)).await
 }
 
-/// The picture as raw bytes, not JSON: see [`Kernkraft::pdf_render`].
+/// The frame of the answer and the picture, as raw bytes, not JSON: see
+/// [`Kernkraft::pdf_render`].
 #[tauri::command]
 pub(crate) async fn pdf_render<R: Runtime>(
     app: AppHandle<R>,

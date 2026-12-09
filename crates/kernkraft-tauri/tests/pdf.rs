@@ -275,6 +275,15 @@ fn undo_and_redo_move_between_the_states_without_writing() {
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
+/// The answer and the pixels of a `pdf_render` frame: a 32-bit little-endian
+/// length, that many bytes of the engine's JSON answer, then the pixels.
+fn unframe(frame: &[u8]) -> (serde_json::Value, &[u8]) {
+    let (length, rest) = frame.split_at(4);
+    let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+    let (answer, pixels) = rest.split_at(length);
+    (serde_json::from_slice(answer).unwrap(), pixels)
+}
+
 #[test]
 fn a_page_is_drawn_to_the_size_it_was_asked_for_on_a_white_page() {
     let e = env();
@@ -282,7 +291,8 @@ fn a_page_is_drawn_to_the_size_it_was_asked_for_on_a_white_page() {
     let handle = handle_of(&e.kk.pdf_open(source(&path), None).unwrap());
 
     let size = e.kk.pdf_render_size(handle, 1, None, 200).unwrap();
-    let picture = e.kk.pdf_render(handle, 1, None, 200, None).unwrap();
+    let frame = e.kk.pdf_render(handle, 1, None, 200, None).unwrap();
+    let (answer, picture) = unframe(&frame);
 
     assert_eq!(size["width"], 200);
     let (width, height) = (
@@ -291,10 +301,33 @@ fn a_page_is_drawn_to_the_size_it_was_asked_for_on_a_white_page() {
     );
     assert_eq!(size["bytes"], width * height * 4);
     assert_eq!(picture.len() as u64, width * height * 4);
+    assert_eq!(answer["width"], size["width"]);
+    assert_eq!(answer["height"], size["height"]);
+    assert_eq!(answer["bytes"], size["bytes"]);
     // A page is drawn on an opaque white sheet: every alpha is 255, and
     // the corner of a page with margins is white.
     assert!(picture.chunks(4).all(|pixel| pixel[3] == 255));
     assert_eq!(&picture[..4], &[255, 255, 255, 255]);
+}
+
+#[test]
+fn the_frame_of_a_render_carries_the_text_it_left_out() {
+    // testdata/kern-sample.pdf shows its text in Helvetica-Bold (`/F1`) and
+    // Helvetica (`/F2`), neither embedded, and nothing gave the engine fonts.
+    let e = env();
+    let path = work_copy(&e);
+    let handle = handle_of(&e.kk.pdf_open(source(&path), None).unwrap());
+
+    let frame = e.kk.pdf_render(handle, 1, None, 200, None).unwrap();
+    let (answer, _) = unframe(&frame);
+
+    assert_eq!(
+        answer["left_out"],
+        json!([
+            { "kind": "font_unavailable", "font": "F1" },
+            { "kind": "font_unavailable", "font": "F2" },
+        ])
+    );
 }
 
 #[test]
@@ -469,13 +502,15 @@ fn the_commands_take_their_arguments_as_the_frontend_writes_them() {
         json!({ "handle": handle, "page": 1, "widthPx": 120 }),
     )
     .unwrap();
-    let picture = invoke_raw(
+    let frame = invoke_raw(
         &view,
         "pdf_render",
         json!({ "handle": handle, "page": 1, "region": [0.0, 0.0, 1.0, 1.0], "widthPx": 120 }),
     )
     .unwrap();
+    let (answer, picture) = unframe(&frame);
     assert_eq!(picture.len() as u64, size["bytes"].as_u64().unwrap());
+    assert_eq!(answer["bytes"], size["bytes"]);
     let found = invoke(
         &view,
         "pdf_search",

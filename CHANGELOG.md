@@ -2,6 +2,41 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.7.0] - 2026-12-09 13:05 (IST)
+
+### Added
+- `kernkraft_pdf::render::LeftOut`: text a render did not draw. `FontUnavailable` is a font with no program of its own
+  for which the application's font list holds no face, so none of its text is drawn. `GlyphMissing` is a glyph that
+  the font program lacks or holds without an outline.
+- `Raster::left_out`: the `LeftOut` list of one render. It belongs to that render alone, is not capped, names each
+  font once, and is made again by every render of the same page. The document's diagnostics are capped and do not
+  repeat a diagnostic, so they cannot answer for a single render.
+- `Engine::render` answers `left_out`, an array of `{"kind", "font"}` objects: `kind` is `font_unavailable` or
+  `glyph_missing`, and `font` is the name the page's resources give the font. The `nativeRender` export of
+  `kernkraft-jni` returns the same answer. `Engine::render_size` is unchanged.
+
+### Changed
+- `Raster` has a new public field, `left_out`. Code that builds a `Raster` with a struct literal must give it.
+- The `pdf_render` command of `kernkraft-tauri` answers one frame where it answered the bare pixels: a 32-bit
+  little-endian length, that many bytes of the engine's JSON answer (`width`, `height`, `bytes`, `left_out`), then
+  the pixels, which are laid out as before. A caller reads the length, skips the JSON or parses it, and takes the rest
+  as the picture.
+
+### Security
+- `serde_json` 1.0.154 is replaced by 1.0.157, which is not affected by RUSTSEC-2026-0649, RUSTSEC-2026-0650 or
+  RUSTSEC-2026-0659, and `serde` 1.0.229, which was yanked, by 1.0.230.
+
+### Tests
+- `kernkraft-pdf`: text that draws leaves nothing out; a glyph the font lacks is listed once; a font with no program
+  and no font list is listed; a second render of the same page lists again; a font drawn with a face from the list
+  leaves nothing out.
+- `kernkraft-pdf-engine`: the answer of `render` names the font it could not draw; a second render lists it again; a
+  page with no text has an empty list; each font a page cannot draw is listed; the answer of `render_size` has no list.
+- `kernkraft-tauri`: the frame of `pdf_render` carries the list. The two existing render tests read the frame.
+
+### Results
+- 2790 tests across 112 suites, all passed (269s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.6.1] - 2026-12-04 15:49 (IST)
 
 A fix in `kernkraft-xdg-apps`: a default application that a distribution or an administrator set is no longer reported as the user's choice. Still alpha; no signature changes.

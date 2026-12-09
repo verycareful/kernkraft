@@ -48,12 +48,12 @@ use kernkraft_font::FontList;
 use kernkraft_fs::Progress;
 
 use crate::content::{InterpretOptions, Interpreter, Matrix};
-use crate::diagnostic::Diagnostics;
+use crate::diagnostic::{DiagnosticKind, Diagnostics};
 use crate::display::PageView;
 use crate::doc::Document;
 use crate::error::Limit;
 use crate::image::ImageOptions;
-use crate::syntax::Dictionary;
+use crate::syntax::{Dictionary, Name};
 use crate::{PdfError, Rect};
 
 use canvas::Canvas;
@@ -102,6 +102,38 @@ impl Default for RenderOptions<'_> {
     }
 }
 
+/// Text a render did not draw. `font` is the name the page's resources give
+/// the font (`F1`), as in the document's diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftOut {
+    /// The font has no program of its own and the application's list holds
+    /// no face for it: none of its text is drawn.
+    FontUnavailable { font: Name },
+    /// The font's program lacks a glyph the text shows, or holds it without
+    /// an outline: that glyph is not drawn. Listed once for a font.
+    GlyphMissing { font: Name },
+}
+
+impl LeftOut {
+    /// The part of one render's diagnostics that is text left out, in the
+    /// order it was raised.
+    fn of(diagnostics: &Diagnostics) -> Vec<Self> {
+        diagnostics
+            .as_slice()
+            .iter()
+            .filter_map(|diagnostic| match &diagnostic.kind {
+                DiagnosticKind::FontUnavailable { name } => {
+                    Some(Self::FontUnavailable { font: name.clone() })
+                }
+                DiagnosticKind::GlyphMissing { name } => {
+                    Some(Self::GlyphMissing { font: name.clone() })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// A rendered page: `width * height` pixels of straight RGBA8, row by row
 /// from the top, every alpha 255.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +141,10 @@ pub struct Raster {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// The text this render did not draw, for this render alone: it is not
+    /// capped, and a second render of the same page lists it again, which
+    /// the document's diagnostics do not.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// The origin of the region on the displayed page, in points, and the size
@@ -231,6 +267,7 @@ pub fn render_page(
     if run.is_ok() && options.annotations && painter.error.is_none() {
         painter.paint_annotations(&page, base_matrix, options.scale);
     }
+    let left_out = LeftOut::of(&painter.diagnostics);
     doc.record_diagnostics(std::mem::take(&mut painter.diagnostics));
     run?;
     if let Some(error) = painter.error.take() {
@@ -241,5 +278,6 @@ pub fn render_page(
         width,
         height,
         rgba: painter.canvas.into_rgba(),
+        left_out,
     })
 }

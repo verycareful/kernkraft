@@ -369,8 +369,12 @@ impl<R: Runtime> Kernkraft<R> {
         })?)
     }
 
-    /// Draws the page: straight RGBA8, row by row from the top, every alpha
-    /// 255, exactly the `bytes` that `pdf_render_size` says.
+    /// Draws the page. The answer is one frame: a 32-bit little-endian
+    /// length, that many bytes of the engine's JSON answer (`width`,
+    /// `height`, `bytes` and `left_out`, the text the render did not draw,
+    /// as `Engine::render` gives it), then the picture: straight RGBA8, row
+    /// by row from the top, every alpha 255, exactly the `bytes` that
+    /// `pdf_render_size` says.
     pub fn pdf_render(
         &self,
         handle: i64,
@@ -402,8 +406,8 @@ impl<R: Runtime> Kernkraft<R> {
             })
         })?;
         let mut picture = vec![0_u8; length];
-        self.engine().render(request(job), &mut picture)?;
-        Ok(picture)
+        let answer = self.engine().render(request(job), &mut picture)?;
+        render_frame(&answer, &picture)
     }
 
     /// Concatenates the sources, in order, into the new file `out`, which
@@ -582,6 +586,28 @@ fn is_font_file(path: &Path) -> bool {
                 .iter()
                 .any(|known| extension.eq_ignore_ascii_case(known))
         })
+}
+
+/// Bytes of the length that opens a render frame.
+const FRAME_LENGTH_BYTES: usize = std::mem::size_of::<u32>();
+
+/// `answer` as JSON behind its length, then `picture`.
+fn render_frame(answer: &Fields, picture: &[u8]) -> Result<Vec<u8>, WireError> {
+    let answer = serde_json::to_vec(answer).map_err(|error| {
+        WireError::from(PluginError::Internal(format!(
+            "the render answer is not JSON: {error}"
+        )))
+    })?;
+    let length = u32::try_from(answer.len()).map_err(|_| {
+        WireError::from(PluginError::Internal(
+            "the render answer is longer than a frame holds".to_owned(),
+        ))
+    })?;
+    let mut frame = Vec::with_capacity(FRAME_LENGTH_BYTES + answer.len() + picture.len());
+    frame.extend_from_slice(&length.to_le_bytes());
+    frame.extend_from_slice(&answer);
+    frame.extend_from_slice(picture);
+    Ok(frame)
 }
 
 #[cfg(test)]

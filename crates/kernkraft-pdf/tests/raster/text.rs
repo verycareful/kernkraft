@@ -12,6 +12,8 @@
 
 use fontkit::sfnt::{self, Glyph, SfntSpec};
 use kernkraft_font::FontList;
+use kernkraft_pdf::render::LeftOut;
+use kernkraft_pdf::syntax::Name;
 
 use super::*;
 
@@ -558,4 +560,66 @@ fn a_bold_font_with_no_program_is_drawn_at_the_named_instance_of_a_variable_face
     let bold = draw("Helvetica-Bold");
     assert_box(&bold, 2, 4, 18, 18, BLACK);
     assert_eq!(px(&bold, 19, 10), WHITE);
+}
+
+fn unembedded_helvetica_page() -> Document {
+    let objects: Vec<(u32, Vec<u8>)> = vec![(
+        20,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
+    )];
+    page_with("BT /F1 20 Tf 2 2 Td (A) Tj ET", &objects)
+}
+
+#[test]
+fn text_that_draws_leaves_nothing_out() {
+    let raster = render(&simple_page("BT /F1 20 Tf 2 2 Td (A) Tj ET"));
+    assert_box(&raster, 2, 4, 12, 18, BLACK);
+    assert!(raster.left_out.is_empty(), "{:?}", raster.left_out);
+}
+
+#[test]
+fn a_character_the_font_lacks_is_in_the_raster_left_out_once() {
+    let raster = render(&simple_page("BT /F1 10 Tf 2 2 Td (CC) Tj ET"));
+    assert_eq!(
+        raster.left_out,
+        vec![LeftOut::GlyphMissing {
+            font: Name::new("F1")
+        }]
+    );
+}
+
+#[test]
+fn a_font_with_no_program_and_no_list_is_in_the_raster_left_out() {
+    let raster = render(&unembedded_helvetica_page());
+    assert_eq!(
+        raster.left_out,
+        vec![LeftOut::FontUnavailable {
+            font: Name::new("F1")
+        }]
+    );
+}
+
+#[test]
+fn every_render_of_the_same_page_reports_what_it_left_out() {
+    let doc = unembedded_helvetica_page();
+    let first = render(&doc);
+    let second = render(&doc);
+    assert_eq!(first.left_out.len(), 1);
+    assert_eq!(second.left_out, first.left_out);
+}
+
+#[test]
+fn a_font_drawn_with_a_face_from_the_list_leaves_nothing_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("helvetica.ttf");
+    std::fs::write(&path, truetype("Helvetica")).unwrap();
+    let list = FontList::index(&[path], &NoProgress).unwrap();
+    let options = RenderOptions {
+        fonts: Some(&list),
+        ..Default::default()
+    };
+    let raster = render_with(&unembedded_helvetica_page(), &options).unwrap();
+    assert_box(&raster, 2, 4, 12, 18, BLACK);
+    assert!(raster.left_out.is_empty(), "{:?}", raster.left_out);
 }

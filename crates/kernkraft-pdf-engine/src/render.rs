@@ -10,10 +10,10 @@
 
 use kernkraft_font::FontList;
 use kernkraft_pdf::doc::Document;
-use kernkraft_pdf::render::{raster_size, render_page, RenderOptions};
+use kernkraft_pdf::render::{raster_size, render_page, LeftOut, RenderOptions};
 use kernkraft_pdf::{PdfError, Rect};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::engine::Engine;
 use crate::error::WireError;
@@ -75,7 +75,13 @@ impl Engine {
         Ok(size_fields(target.width, target.height, target.bytes))
     }
 
-    /// Draws the page into `buffer`, which must hold the whole picture.
+    /// Draws the page into `buffer`, which must hold the whole picture. The
+    /// answer is the size of the picture, as `render_size` gives it, and
+    /// `left_out`: the text this render did not draw, a list of
+    /// `{kind, font}` made for this render alone. `kind` is
+    /// `font_unavailable` (the font has no program and the application's
+    /// fonts hold no face for it) or `glyph_missing` (a glyph the font
+    /// lacks); `font` is the name the page's resources give the font.
     pub fn render(&self, request: RenderRequest, buffer: &mut [u8]) -> Result<Fields, WireError> {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let target = self.target(&request)?;
@@ -96,7 +102,12 @@ impl Engine {
         let length = usize::try_from(target.bytes)
             .map_err(|_| WireError::buffer_too_small(target.bytes, given))?;
         buffer[..length].copy_from_slice(&raster.rgba);
-        Ok(size_fields(target.width, target.height, target.bytes))
+        let mut fields = size_fields(target.width, target.height, target.bytes);
+        fields.insert(
+            "left_out".to_owned(),
+            Value::Array(raster.left_out.iter().map(left_out_value).collect()),
+        );
+        Ok(fields)
     }
 
     fn target(&self, request: &RenderRequest) -> Result<Target, WireError> {
@@ -135,6 +146,14 @@ impl Engine {
         target.bytes = u64::from(width) * u64::from(height) * BYTES_PER_PIXEL;
         Ok(target)
     }
+}
+
+fn left_out_value(left_out: &LeftOut) -> Value {
+    let (kind, font) = match left_out {
+        LeftOut::FontUnavailable { font } => ("font_unavailable", font),
+        LeftOut::GlyphMissing { font } => ("glyph_missing", font),
+    };
+    json!({ "kind": kind, "font": String::from_utf8_lossy(font.as_bytes()) })
 }
 
 fn size_fields(width: u32, height: u32, bytes: u64) -> Fields {

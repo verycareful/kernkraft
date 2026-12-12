@@ -3,9 +3,13 @@
 # Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 # Every source file that can carry a comment starts with an SPDX licence line
-# and a copyright line. Usage: check-headers.sh [directory]; the default is the
-# repository this script lives in. Checks the first HEAD_LINES lines of every
-# tracked file and every new file git does not ignore, whatever its name.
+# and a copyright line. The copyright line names one year, the year the file
+# was written: FIRST_YEAR or later, and not after the current year by the
+# clock of the machine running the check. A range or a two-digit year fails.
+#
+# Usage: check-headers.sh [directory]; the default is the repository this
+# script lives in. Checks the first HEAD_LINES lines of every tracked file and
+# every new file git does not ignore, whatever its name.
 #
 # Fails when the directory is not inside a git work tree, and when no file at
 # all was checked, so a broken listing cannot pass as a clean one.
@@ -23,7 +27,14 @@ cd "${1:-"$(dirname "$0")/.."}"
 
 HEAD_LINES=5
 SPDX='SPDX-License-Identifier: AGPL-3.0-or-later'
-COPYRIGHT='Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)'
+# The year kernkraft was first published: no file of ours was written before it.
+FIRST_YEAR=2026
+CURRENT_YEAR=$(date +%Y)
+COPYRIGHT_FORM='Copyright (c) YYYY Sricharan Suresh (github.com/verycareful)'
+# COPYRIGHT_FORM as a regular expression. The year is the four digits between
+# 'Copyright (c) ' and the holder, so a range ('2026-2027 Sricharan') or a
+# two-digit year does not match.
+COPYRIGHT_RE='Copyright \(c\) ([0-9]{4}) Sricharan Suresh \(github\.com/verycareful\)'
 
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "error: $PWD is not inside a git work tree" >&2
@@ -31,6 +42,26 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 fi
 # Fails here, under set -e, if the listing itself cannot be made.
 git ls-files -z -co --exclude-standard >/dev/null
+
+# Passes when one of the lines in $2 is a copyright line whose year lies in
+# FIRST_YEAR..CURRENT_YEAR; otherwise names the file $1 and why it failed.
+check_copyright() {
+    local f=$1 head=$2 line year found=''
+    while IFS= read -r line; do
+        [[ $line =~ $COPYRIGHT_RE ]] || continue
+        year=$((10#${BASH_REMATCH[1]}))
+        if ((year >= FIRST_YEAR && year <= CURRENT_YEAR)); then
+            return 0
+        fi
+        found=$year
+    done <<<"$head"
+    if [[ -n $found ]]; then
+        printf "error: %s: copyright year %s is outside %s to %s\n" "$f" "$found" "$FIRST_YEAR" "$CURRENT_YEAR" >&2
+    else
+        printf "error: %s: no '%s' in the first %s lines\n" "$f" "$COPYRIGHT_FORM" "$HEAD_LINES" >&2
+    fi
+    return 1
+}
 
 status=0
 checked=0
@@ -45,12 +76,11 @@ while IFS= read -r -d '' f; do
     [[ -f $f ]] || continue
     checked=$((checked + 1))
     head=$(head -n "$HEAD_LINES" -- "$f")
-    for want in "$SPDX" "$COPYRIGHT"; do
-        if ! grep -qF -- "$want" <<<"$head"; then
-            printf "error: %s: no '%s' in the first %s lines\n" "$f" "$want" "$HEAD_LINES" >&2
-            status=1
-        fi
-    done
+    if ! grep -qF -- "$SPDX" <<<"$head"; then
+        printf "error: %s: no '%s' in the first %s lines\n" "$f" "$SPDX" "$HEAD_LINES" >&2
+        status=1
+    fi
+    check_copyright "$f" "$head" || status=1
 done < <(git ls-files -z -co --exclude-standard)
 
 if [[ $checked -eq 0 ]]; then

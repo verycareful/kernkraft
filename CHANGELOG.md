@@ -2,6 +2,22 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.7.1] - 2026-12-12 18:05 (IST)
+
+A fix to the header check, so files written from 2027 on can carry their own year. Still alpha; no library code changes.
+
+### Fixed
+- **`scripts/check-headers.sh` accepts the year a file was written.** The copyright line must name one year, from 2026 to the current year by the clock of the machine running the check. Before this, only `2026` passed, so any file dated 2027 would have failed CI. A year in the future, a year before 2026, a range such as `2026-2027`, a two-digit year and another copyright holder all fail. A failing year is named in the error.
+
+### Changed
+- `CONTRIBUTING.md`: the copyright year is the year the file is written, as one year, and a file keeps that year when it is edited later.
+
+### Tests
+- `scripts/test_check_headers.py`: the current year passes, files from every year from 2026 to now pass together, and next year fails, as do 2025, a range, malformed years (`26`, `02026`, empty, `YYYY`) and another holder's line on its own. A second copyright line beneath ours passes.
+
+### Results
+- 2790 tests across 112 suites, all passed (270s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.7.0] - 2026-12-09 13:05 (IST)
 
 ### Added

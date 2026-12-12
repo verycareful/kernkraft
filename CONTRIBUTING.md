@@ -29,6 +29,10 @@ checks the first five lines of each file for both:
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 ```
 
+The year is the year the file is written, as one year (no range), and a file keeps
+it when it is changed later: a file written in 2027 says 2027, and a 2026 file still
+says 2026 after an edit in 2027. CI accepts any year from 2026 to the current one.
+
 Use the file's own comment syntax. If you want credit for a file you wrote, add your
 own copyright line directly beneath these two.
 

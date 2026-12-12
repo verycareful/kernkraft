@@ -545,19 +545,71 @@ fn open_url_starts_the_default_for_https_with_the_url_as_it_is() {
     assert_eq!(got[0][1..], ["--new-tab", url]);
 }
 
+/// Makes `rec-browser <scheme>-<marker> %u` the default for each scheme
+/// `open_url` takes, so a record says which scheme's handler was started.
+fn handlers(e: &Env, marker: &str) {
+    let mut list = String::from("[Default Applications]\n");
+    for scheme in ["https", "http", "mailto", "tel"] {
+        let id = format!("{scheme}-handler.desktop");
+        desktop(
+            e,
+            &id,
+            &format!(
+                "[Desktop Entry]\nType=Application\nName={scheme}\nExec=rec-browser {scheme}-{marker} %u\n"
+            ),
+        );
+        list.push_str(&format!("x-scheme-handler/{scheme}={id}\n"));
+    }
+    mimeapps(e, &list);
+}
+
 #[test]
-fn open_url_refuses_anything_but_an_https_url_and_starts_nothing() {
+fn open_url_starts_the_default_for_each_scheme_it_takes_with_the_url_as_it_is() {
     stubs();
     let e = env();
-    // Every launch of this handler carries the marker, whatever its URL.
-    browser(&e, "rec-browser open-url-refused %u");
+    handlers(&e, "open-url-scheme-test");
+    let urls = [
+        ("https", "https://example.org/a?b=c#d"),
+        ("http", "http://example.org:8080/a"),
+        ("mailto", "mailto:someone@example.org?subject=Hello%20there"),
+        // RFC 6068 section 2: a message with no recipient yet.
+        ("mailto", "mailto:"),
+        ("tel", "tel:+1-201-555-0123"),
+        ("tel", "tel:7042;phone-context=example.com"),
+    ];
+    for (_, url) in urls {
+        e.kk.open_url(url.to_owned(), None).unwrap();
+    }
+    let got = records("rec-browser", "open-url-scheme-test", urls.len());
+    let mut seen: Vec<Vec<String>> = got.iter().map(|r| r[1..].to_vec()).collect();
+    seen.sort();
+    let mut want: Vec<Vec<String>> = urls
+        .iter()
+        .map(|(scheme, url)| vec![format!("{scheme}-open-url-scheme-test"), url.to_string()])
+        .collect();
+    want.sort();
+    assert_eq!(seen, want);
+}
+
+#[test]
+fn open_url_refuses_other_schemes_and_malformed_urls_and_starts_nothing() {
+    stubs();
+    let e = env();
+    // Every launch of any handler carries the marker, whatever its URL.
+    handlers(&e, "open-url-refused");
     for bad in [
-        "http://refused-scheme.example/",
         "file:///etc/passwd",
         "javascript:alert(1)",
+        "ftp://refused-scheme.example/",
+        "refused-no-scheme.example/",
+        "//refused-no-scheme.example/",
+        ":refused-empty-scheme",
         "HTTPS://refused-case.example/",
+        "Mailto:refused-case@example.org",
         "https://",
         "https:///refused-no-host",
+        "http:refused-no-authority.example",
+        "http://",
         "https://refused space.example/",
         "https://refused-quote.example/\"x",
         "https://refused-newline.example/\n",
@@ -567,6 +619,12 @@ fn open_url_refuses_anything_but_an_https_url_and_starts_nothing() {
         "https://:443/refused-port-only",
         "https://[/refused-open-bracket",
         "https://[]/refused-empty-literal",
+        "mailto:refused space@example.org",
+        "tel:",
+        "tel:+",
+        "tel:+-",
+        "tel:;phone-context=refused.example",
+        "tel:+1 201 555 0123",
         "",
     ] {
         let err = e.kk.open_url(bad.to_owned(), None).unwrap_err();
@@ -614,14 +672,30 @@ fn open_url_refuses_a_default_that_puts_the_url_in_a_shell_command_line() {
 }
 
 #[test]
-fn open_url_without_a_default_for_https_says_so() {
+fn open_url_without_a_default_for_the_scheme_names_it() {
     stubs();
     let e = env();
+    // A default for https only: tel and mailto have none.
+    browser(&e, "rec-browser no-handler-test %u");
+    for (url, scheme) in [
+        ("tel:+1-201-555-0123", "tel"),
+        ("mailto:someone@example.org", "mailto"),
+    ] {
+        let err = e.kk.open_url(url.to_owned(), None).unwrap_err();
+        assert_eq!(err.kind, "NoUrlHandler", "{url}");
+        assert!(
+            err.message.contains(&format!(" {scheme} ")),
+            "{url}: {}",
+            err.message
+        );
+    }
     mimeapps(&e, "[Default Applications]\n");
     let err =
         e.kk.open_url("https://example.org/no-handler".to_owned(), None)
             .unwrap_err();
     assert_eq!(err.kind, "NoUrlHandler");
+    assert!(err.message.contains(" https "), "{}", err.message);
+    assert!(no_records("rec-browser", "no-handler-test"));
 }
 
 #[test]

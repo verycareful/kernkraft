@@ -2,6 +2,20 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.3] - 2026-12-13 01:03 (IST)
+
+`open_url` opens `http`, `mailto` and `tel` links as well as `https`, with the same cleaned environment. Still alpha.
+
+### Fixed
+- **`open_url` takes the links a document carries, not only `https`** ([#30](https://github.com/verycareful/kernkraft/issues/30)). An application that had to open an `http:`, `mailto:` or `tel:` link went through another opener, which started the browser or mail client with the application's whole environment: an AppImage's own variables and the variables the application set for itself reached it. `open_url` now takes `https`, `http`, `mailto` and `tel` URLs. The scheme is read by the grammar of RFC 3986 section 3.1 and must be one of the four in lower case. Every character must be in RFC 3986's reserved and unreserved sets or a percent-encoding (section 2). An `http` or `https` URL needs a host (RFC 9110 sections 4.2.1 and 4.2.2). A `tel` URL needs a number before any parameter (RFC 3966 section 3), and a `mailto` URL may have no recipient (RFC 6068 section 2). Anything else is `InvalidArgument` and nothing is started. The URL is handed on as given to the default application for `x-scheme-handler/<scheme>`, started through `kernkraft-xdg-apps` so the bundle's and the application's own variables are removed. When no default is set for the scheme, the error is `NoUrlHandler` naming it.
+
+### Tests
+- `kernkraft-tauri/tests/apps.rs`: each of the four schemes starts its own handler with the URL unchanged, including `mailto:` with no recipient and a local `tel` number with a `phone-context`; `file:`, `javascript:`, `ftp:`, a URL with no scheme or an empty one, an upper-case scheme, an `http` URL with no authority or no host, a space in a `mailto` URL, and a `tel` URL with no number are refused and start nothing; a `tel` or `mailto` URL with no default answers `NoUrlHandler` naming its scheme.
+- `kernkraft-tauri/tests/open_url_env.rs`: the handler started for a `mailto` link inside a bundle gets no `APPDIR`, no bundle `PYTHONHOME` and none of the application's own variables, and keeps the user's.
+
+### Results
+- 2842 tests across 114 suites, all passed (274s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.2] - 2026-12-13 00:35 (IST)
 
 A program started from an AppImage build no longer inherits the bundle's forced `GTK_THEME`. Still alpha.

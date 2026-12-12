@@ -106,18 +106,55 @@ impl From<LaunchFailure> for LaunchFailed {
     }
 }
 
-/// The one scheme [`Kernkraft::open_url`] hands on: the links Kern shows (its
-/// source, its sibling apps) are HTTPS pages.
-const URL_SCHEME: &str = "https";
+/// The schemes [`Kernkraft::open_url`] hands on: those a document's link
+/// takes to a page or starts a message or a call with. Any other scheme
+/// (`file`, `javascript`, a desktop's own) is refused.
+const URL_SCHEMES: [&str; 4] = ["https", "http", "mailto", "tel"];
 
-/// Whether `url` is `https://` with a non-empty host, every character in
-/// RFC 3986's unreserved and reserved sets or a `%` of a percent-encoding
-/// (section 2). Spaces, controls, quotes and anything outside ASCII are not.
-/// The host is the authority (section 3.2) after any userinfo and before any
-/// port, an IP literal being what its brackets hold (section 3.2.2).
-fn is_https_url(url: &str) -> bool {
+/// The schemes of [`URL_SCHEMES`] whose URLs name a host: an `http` or
+/// `https` URL with an empty host is invalid (RFC 9110 sections 4.2.1 and
+/// 4.2.2).
+const HOST_SCHEMES: [&str; 2] = ["https", "http"];
+
+/// The scheme of `url` when it is one of [`URL_SCHEMES`] and `url` is well
+/// formed for it, `None` otherwise.
+///
+/// Every character is in RFC 3986's unreserved and reserved sets or a `%` of
+/// a percent-encoding (section 2): spaces, controls, quotes and anything
+/// outside ASCII are not. The scheme is what precedes the first `:` and
+/// follows the grammar of section 3.1; it is matched in its canonical lower
+/// case only. An `http` or `https` URL has an authority (`//`, section 3.2)
+/// whose host is not empty, the host being the authority after any userinfo
+/// and before any port, an IP literal being what its brackets hold (section
+/// 3.2.2). A `tel` URL names a number (RFC 3966 section 3): a global number,
+/// `+` and at least one digit, or a local one, with at least one hex digit,
+/// `*` or `#`, before any parameter. A `mailto` URL may be empty after the
+/// scheme (RFC 6068 section 2: a message with no recipient yet).
+fn url_scheme(url: &str) -> Option<&'static str> {
     const RESERVED_AND_UNRESERVED: &str = "-._~:/?#[]@!$&'()*+,;=%";
-    let Some(rest) = url.strip_prefix("https://") else {
+    if !url
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || RESERVED_AND_UNRESERVED.contains(c))
+    {
+        return None;
+    }
+    let (scheme, rest) = url.split_once(':')?;
+    let scheme = URL_SCHEMES.into_iter().find(|s| *s == scheme)?;
+    let well_formed = if HOST_SCHEMES.contains(&scheme) {
+        has_host(rest)
+    } else if scheme == "tel" {
+        names_a_number(rest)
+    } else {
+        true
+    };
+    well_formed.then_some(scheme)
+}
+
+/// Whether `rest`, what follows an `http` or `https` URL's scheme and `:`,
+/// starts with an authority whose host is not empty (RFC 3986 sections 3.2
+/// and 3.2.2).
+fn has_host(rest: &str) -> bool {
+    let Some(rest) = rest.strip_prefix("//") else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -127,9 +164,20 @@ fn is_https_url(url: &str) -> bool {
         None => host_port.split(':').next().unwrap_or_default(),
     };
     !host.is_empty()
-        && url
+}
+
+/// Whether `rest`, what follows a `tel` URL's scheme and `:`, names a
+/// number before any parameter (RFC 3966 section 3, `telephone-subscriber`):
+/// `+` and at least one digit for a global number, at least one hex digit,
+/// `*` or `#` for a local one.
+fn names_a_number(rest: &str) -> bool {
+    let number = rest.split(';').next().unwrap_or_default();
+    match number.strip_prefix('+') {
+        Some(global) => global.chars().any(|c| c.is_ascii_digit()),
+        None => number
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || RESERVED_AND_UNRESERVED.contains(c))
+            .any(|c| c.is_ascii_hexdigit() || c == '*' || c == '#'),
+    }
 }
 
 impl From<&DesktopEntry> for WireApp {
@@ -316,24 +364,28 @@ impl<R: Runtime> Kernkraft<R> {
     /// refused with `NoUrlArgument`, since Kern downloads nothing. Kern
     /// connects to nothing: the application started does.
     ///
-    /// Only an `https` URL with a host, made of RFC 3986 characters (section
-    /// 2), is taken; anything else is `InvalidArgument` and nothing is
-    /// started. `NoUrlHandler` when no default application is set for the
-    /// scheme. `terminal` is the user's Terminal setting, as for
+    /// Only an `https`, `http`, `mailto` or `tel` URL is taken, made of
+    /// RFC 3986 characters (section 2) with its scheme in lower case: an
+    /// `http` or `https` one with a host, a `tel` one with a number (RFC 3966
+    /// section 3), a `mailto` one with or without a recipient (RFC 6068
+    /// section 2); anything else is `InvalidArgument` and nothing is
+    /// started. The URL is handed on as given. `NoUrlHandler` naming the
+    /// scheme when no default application is set for it, as is common for
+    /// `tel` on a desktop. `terminal` is the user's Terminal setting, as for
     /// [`Kernkraft::launch_app`].
     pub fn open_url(&self, url: String, terminal: Option<String>) -> Result<(), WireError> {
-        if !is_https_url(&url) {
+        let Some(scheme) = url_scheme(&url) else {
             return Err(WireError::from(PluginError::InvalidArgument {
-                what: "https URL",
+                what: "https, http, mailto or tel URL",
                 value: url,
             }));
-        }
+        };
         let db = self.mime()?;
         let registry = self.registry()?;
-        let handler = format!("x-scheme-handler/{URL_SCHEME}");
+        let handler = format!("x-scheme-handler/{scheme}");
         let Some(app) = registry.default_for(&handler, db) else {
             return Err(WireError::from(PluginError::NoUrlHandler {
-                scheme: URL_SCHEME.to_owned(),
+                scheme: scheme.to_owned(),
             }));
         };
         let prefs = self.terminal_prefs(terminal.as_deref())?;

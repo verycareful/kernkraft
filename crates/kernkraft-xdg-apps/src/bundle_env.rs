@@ -19,9 +19,22 @@
 //! kept in order. Outside a bundle `APPDIR` is unset and this rule changes
 //! nothing.
 //!
+//! The bundle's GTK hook (`apprun-hooks/linuxdeploy-plugin-gtk.sh`, from
+//! linuxdeploy-plugin-gtk) sets `GTK_THEME` to `APPIMAGE_GTK_THEME`, or when
+//! that is unset to `Adwaita:dark` or `Adwaita:light` after the desktop's
+//! colour scheme, whatever the user had. A launcher outside the bundle may
+//! record the value from before `AppRun` runs: `KERNKRAFT_OUTER_GTK_THEME`
+//! set to that value when `GTK_THEME` was set, or
+//! `KERNKRAFT_OUTER_GTK_THEME_UNSET` set (to `1`) when it was not. Inside a
+//! bundle a started program then gets the recorded value, or no `GTK_THEME`.
+//! When both records are set, the recorded value wins. With no record, a
+//! `GTK_THEME` that is exactly one of the hook's defaults while
+//! `APPIMAGE_GTK_THEME` is unset is removed; any other value is kept, since
+//! it was asked for. Outside a bundle `GTK_THEME` is not touched.
+//!
 //! Inside a bundle or not, the variables the application set for itself
-//! (see [`crate::own_env`]) are removed, and so is their record. Nothing else
-//! is touched.
+//! (see [`crate::own_env`]) are removed, and so is their record, and so are
+//! both records of the outer `GTK_THEME`. Nothing else is touched.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -36,6 +49,20 @@ const APPDIR: &str = "APPDIR";
 /// program. `APPDIR` is also removed by the rule for entries inside the
 /// bundle; it is listed so the intent is plain.
 const RUNTIME_VARS: [&str; 4] = [APPDIR, "APPIMAGE", "ARGV0", "OWD"];
+
+/// GTK's theme override, read by GTK 3 and GTK 4.
+const GTK_THEME: &str = "GTK_THEME";
+/// The theme the bundle's GTK hook is asked to set; with it unset the hook
+/// sets one of [`HOOK_DEFAULT_THEMES`].
+const APPIMAGE_GTK_THEME: &str = "APPIMAGE_GTK_THEME";
+/// The values the bundle's GTK hook gives `GTK_THEME` when
+/// `APPIMAGE_GTK_THEME` is unset (linuxdeploy-plugin-gtk's
+/// `apprun-hooks/linuxdeploy-plugin-gtk.sh`).
+const HOOK_DEFAULT_THEMES: [&str; 2] = ["Adwaita:dark", "Adwaita:light"];
+/// The `GTK_THEME` from before the bundle, recorded by a launcher outside it.
+const OUTER_GTK_THEME: &str = "KERNKRAFT_OUTER_GTK_THEME";
+/// Set by a launcher outside the bundle when `GTK_THEME` was unset before it.
+const OUTER_GTK_THEME_UNSET: &str = "KERNKRAFT_OUTER_GTK_THEME_UNSET";
 
 /// How one variable changes: set to a value, or removed.
 type Change = (OsString, Option<OsString>);
@@ -52,19 +79,63 @@ pub(crate) fn child_env(cmd: &mut Command) {
     }
 }
 
-/// What changes in `vars` for a started program: the bundle's changes, then
-/// the removal of the application's own variables. A removal comes last, so
-/// it wins over a bundle change to the same variable.
+/// What changes in `vars` for a started program: the bundle's changes, the
+/// outer `GTK_THEME`, then the removal of the application's own variables.
+/// The changes are applied in order, so a removal of the application's own
+/// variable wins over an earlier change to it.
 fn changes(vars: &[(OsString, OsString)]) -> Vec<Change> {
     let mut out = bundle_changes(vars);
+    out.extend(gtk_theme_changes(vars));
     out.extend(own_removals(vars));
     out
+}
+
+/// The value of `name` in `vars`, if set.
+fn get<'a>(vars: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
+    vars.iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_os_str())
+}
+
+/// The bundle's root: `APPDIR` when it is set and absolute.
+fn appdir(vars: &[(OsString, OsString)]) -> Option<&Path> {
+    get(vars, APPDIR).map(Path::new).filter(|p| p.is_absolute())
+}
+
+/// What changes in `vars` to give a started program the `GTK_THEME` from
+/// before the bundle (see the module documentation), followed by the removal
+/// of both records when they are set.
+fn gtk_theme_changes(vars: &[(OsString, OsString)]) -> Vec<Change> {
+    let outer = get(vars, OUTER_GTK_THEME);
+    let outer_unset = get(vars, OUTER_GTK_THEME_UNSET).is_some();
+    let mut out = Vec::new();
+    if appdir(vars).is_some() {
+        if let Some(value) = outer {
+            out.push((OsString::from(GTK_THEME), Some(value.to_os_string())));
+        } else if outer_unset || is_hook_default(vars) {
+            out.push((OsString::from(GTK_THEME), None));
+        }
+    }
+    if outer.is_some() {
+        out.push((OsString::from(OUTER_GTK_THEME), None));
+    }
+    if outer_unset {
+        out.push((OsString::from(OUTER_GTK_THEME_UNSET), None));
+    }
+    out
+}
+
+/// Whether `GTK_THEME` holds a value the bundle's GTK hook sets by itself:
+/// one of its defaults, with no `APPIMAGE_GTK_THEME` asking for it.
+fn is_hook_default(vars: &[(OsString, OsString)]) -> bool {
+    get(vars, APPIMAGE_GTK_THEME).is_none()
+        && get(vars, GTK_THEME).is_some_and(|v| HOOK_DEFAULT_THEMES.iter().any(|d| v == *d))
 }
 
 /// The removal of every variable named in `KERNKRAFT_OWN_VARS`, and of that
 /// record; empty when it is unset.
 fn own_removals(vars: &[(OsString, OsString)]) -> Vec<Change> {
-    let Some((_, record)) = vars.iter().find(|(k, _)| k == OWN_VARS) else {
+    let Some(record) = get(vars, OWN_VARS) else {
         return Vec::new();
     };
     names(record)
@@ -76,12 +147,7 @@ fn own_removals(vars: &[(OsString, OsString)]) -> Vec<Change> {
 /// What changes in `vars` to leave the bundle named by `APPDIR`; empty when
 /// `APPDIR` is unset, empty or not absolute.
 fn bundle_changes(vars: &[(OsString, OsString)]) -> Vec<Change> {
-    let appdir = vars
-        .iter()
-        .find(|(k, _)| k == APPDIR)
-        .map(|(_, v)| Path::new(v))
-        .filter(|p| p.is_absolute());
-    let Some(appdir) = appdir else {
+    let Some(appdir) = appdir(vars) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -208,9 +274,8 @@ mod tests {
             ("APPDIR", APP),
             ("HOME", "/home/u"),
             ("LANG", "en_US.UTF-8"),
-            ("GTK_THEME", "Adwaita:dark"),
         ]));
-        for key in ["HOME", "LANG", "GTK_THEME"] {
+        for key in ["HOME", "LANG"] {
             assert_eq!(change(&all, key), None, "{key}");
         }
     }
@@ -276,6 +341,122 @@ mod tests {
             ("PATH", "/tmp/.mount_kernAbc/usr/bin:/usr/bin"),
         ]));
         let last = all.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v);
+        assert_eq!(last, Some(&None));
+    }
+
+    #[test]
+    fn a_recorded_outer_theme_is_restored_and_its_record_removed() {
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("KERNKRAFT_OUTER_GTK_THEME", "Breeze:dark"),
+        ]));
+        assert_eq!(
+            text(change(&all, "GTK_THEME").unwrap()),
+            Some("Breeze:dark")
+        );
+        assert_eq!(change(&all, "KERNKRAFT_OUTER_GTK_THEME"), Some(&None));
+    }
+
+    #[test]
+    fn a_recorded_empty_outer_theme_is_restored_empty() {
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("GTK_THEME", "Adwaita:light"),
+            ("KERNKRAFT_OUTER_GTK_THEME", ""),
+        ]));
+        assert_eq!(text(change(&all, "GTK_THEME").unwrap()), Some(""));
+    }
+
+    #[test]
+    fn a_record_of_unset_removes_the_theme_and_the_record() {
+        // Any value, even one that is not a hook default, came from inside.
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("GTK_THEME", "Custom"),
+            ("APPIMAGE_GTK_THEME", "Custom"),
+            ("KERNKRAFT_OUTER_GTK_THEME_UNSET", "1"),
+        ]));
+        assert_eq!(change(&all, "GTK_THEME"), Some(&None));
+        assert_eq!(change(&all, "KERNKRAFT_OUTER_GTK_THEME_UNSET"), Some(&None));
+    }
+
+    #[test]
+    fn a_recorded_value_wins_over_a_record_of_unset() {
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("KERNKRAFT_OUTER_GTK_THEME", "Breeze"),
+            ("KERNKRAFT_OUTER_GTK_THEME_UNSET", "1"),
+        ]));
+        let gtk: Vec<_> = all.iter().filter(|(k, _)| k == "GTK_THEME").collect();
+        assert_eq!(gtk.len(), 1);
+        assert_eq!(text(&gtk[0].1), Some("Breeze"));
+        for key in [
+            "KERNKRAFT_OUTER_GTK_THEME",
+            "KERNKRAFT_OUTER_GTK_THEME_UNSET",
+        ] {
+            assert_eq!(change(&all, key), Some(&None), "{key}");
+        }
+    }
+
+    #[test]
+    fn with_no_record_a_hook_default_theme_is_removed_in_a_bundle() {
+        for theme in ["Adwaita:dark", "Adwaita:light"] {
+            let all = changes(&vars(&[("APPDIR", APP), ("GTK_THEME", theme)]));
+            assert_eq!(change(&all, "GTK_THEME"), Some(&None), "{theme}");
+        }
+    }
+
+    #[test]
+    fn with_no_record_a_theme_asked_of_the_hook_is_kept() {
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("APPIMAGE_GTK_THEME", "Adwaita:dark"),
+        ]));
+        assert_eq!(change(&all, "GTK_THEME"), None);
+    }
+
+    #[test]
+    fn with_no_record_another_theme_is_kept() {
+        for theme in ["Breeze", "Adwaita", "Adwaita:Dark", "adwaita:dark"] {
+            let all = changes(&vars(&[("APPDIR", APP), ("GTK_THEME", theme)]));
+            assert_eq!(change(&all, "GTK_THEME"), None, "{theme}");
+        }
+    }
+
+    #[test]
+    fn outside_a_bundle_the_theme_is_untouched_and_the_records_removed() {
+        let all = changes(&vars(&[
+            ("GTK_THEME", "Adwaita:dark"),
+            ("KERNKRAFT_OUTER_GTK_THEME", "Breeze"),
+            ("KERNKRAFT_OUTER_GTK_THEME_UNSET", "1"),
+        ]));
+        assert_eq!(change(&all, "GTK_THEME"), None);
+        for key in [
+            "KERNKRAFT_OUTER_GTK_THEME",
+            "KERNKRAFT_OUTER_GTK_THEME_UNSET",
+        ] {
+            assert_eq!(change(&all, key), Some(&None), "{key}");
+        }
+        let all = changes(&vars(&[("GTK_THEME", "Adwaita:dark")]));
+        assert!(all.is_empty());
+    }
+
+    #[test]
+    fn an_own_removal_wins_over_a_restored_theme() {
+        let all = changes(&vars(&[
+            ("APPDIR", APP),
+            ("KERNKRAFT_OWN_VARS", "GTK_THEME"),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("KERNKRAFT_OUTER_GTK_THEME", "Breeze"),
+        ]));
+        let last = all
+            .iter()
+            .rev()
+            .find(|(k, _)| k == "GTK_THEME")
+            .map(|(_, v)| v);
         assert_eq!(last, Some(&None));
     }
 

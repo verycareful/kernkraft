@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.2] - 2026-12-13 00:35 (IST)
+
+A program started from an AppImage build no longer inherits the bundle's forced `GTK_THEME`. Still alpha.
+
+### Fixed
+- **A program started from an AppImage keeps the user's GTK theme** ([#29](https://github.com/verycareful/kernkraft/issues/29)). The AppImage's GTK hook (from linuxdeploy-plugin-gtk) sets `GTK_THEME` to `Adwaita:dark` or `Adwaita:light`, whatever the user had, and every GTK program started from the application inherited it. Inside a bundle (`APPDIR` set), a started program now gets the `GTK_THEME` from before the bundle when a launcher outside it recorded one: `KERNKRAFT_OUTER_GTK_THEME` holds the value, or `KERNKRAFT_OUTER_GTK_THEME_UNSET` says there was none (a recorded value wins when both are set). With no record, a `GTK_THEME` that is exactly `Adwaita:dark` or `Adwaita:light` while `APPIMAGE_GTK_THEME` is unset is removed, since only the hook sets it that way; any other value is kept. Outside a bundle `GTK_THEME` is not touched. Both record variables are removed from every started program.
+
+### Tests
+- `kernkraft-xdg-apps/src/bundle_env.rs`: a recorded value is restored, an empty one too; a record of unset removes `GTK_THEME`; a recorded value wins over a record of unset; with no record, `Adwaita:dark` and `Adwaita:light` are removed in a bundle, kept when `APPIMAGE_GTK_THEME` is set, and any other value (`Adwaita`, `adwaita:dark`) is kept; outside a bundle `GTK_THEME` is untouched and both records are removed; the removal of the application's own variable wins over a restored `GTK_THEME`.
+
+### Results
+- 2840 tests across 113 suites, all passed (273s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.1] - 2026-12-13 00:25 (IST)
 
 A program that fails as soon as it is launched is reported, with what it wrote to standard error. Still alpha.

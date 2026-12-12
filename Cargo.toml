@@ -45,7 +45,7 @@ weezl = "0.2"
 aes = "0.9"
 cbc = "0.2"
 rc4 = "0.2"
-sha2 = "0.10"
+sha2 = "0.11"
 unicode-normalization = "0.1"
 # Line break opportunities (UAX #14, Unicode 15.0 tables), Apache-2.0.
 unicode-linebreak = "0.1"

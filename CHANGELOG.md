@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.7.3] - 2026-12-12 22:39 (IST)
+
+A PDF whose free list is headed by generation 65536 keeps its cross-reference and stays editable. Still alpha.
+
+### Added
+- `kernkraft_pdf::DiagnosticKind::FreeGenerationOutOfRange`: a free cross-reference entry whose generation is past 65535. Raised once for a section, at the entry in a table and at the stream's object for a cross-reference stream.
+
+### Fixed
+- **A free cross-reference entry with a generation past 65535 no longer throws the whole table away** ([#24](https://github.com/verycareful/kernkraft/issues/24)). Some writers give object 0 generation 65536 where ISO 32000-1:2008, 7.5.4 gives 65535. kernkraft rejected the table, rebuilt the cross-reference and opened the file for reading only, though every offset in the table was right. A free entry's generation past 65535 is now read as 65535, the generation of a number never used again, in a table and in a cross-reference stream alike, and the file opens for editing. An entry in use with such a generation still cannot be trusted, and the cross-reference is rebuilt as before.
+
+### Tests
+- `kernkraft-pdf/tests/file/xref_table.rs`: a table whose head has generation 65536 or 99999, with a second free entry of 65536, keeps its table, reads both as 65535 and reports the diagnostic once, at the first entry.
+- `kernkraft-pdf/tests/file/xref_stream.rs`: the same through a cross-reference stream with third fields of 65536 and of the largest 8-byte value, reported once at the stream's object.
+- `kernkraft-pdf/tests/session/free_list.rs`: a file whose head has generation 65536 opens with its table and one diagnostic, takes an edit session, and an update that frees an object writes entry 0 with generation 65535; the reopened file reports only the original entry.
+
+### Results
+- 2802 tests across 113 suites, all passed (302s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.7.2] - 2026-12-12 21:38 (IST)
 
 A PDF that can be read but not edited in place now opens to view. Still alpha.

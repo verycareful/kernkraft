@@ -162,6 +162,39 @@ fn entries_not_laid_out_in_twenty_bytes_are_read_and_reported_once() {
     }
 }
 
+/// Writers give the head of the free list generation 65536 where 7.5.4
+/// gives 65535. A free entry's generation past 65535 is read as 65535,
+/// the generation of a number never used again, and the table is kept.
+#[test]
+fn a_free_generation_past_65535_is_read_as_65535_and_reported_once() {
+    for (head, other) in [("65536", "00000"), ("99999", "65536")] {
+        let mut b = Builder::new();
+        let catalog = b.object(1, "<</Type /Catalog>>");
+        let table = format!(
+            "xref\n0 3\n0000000000 {head} f\r\n{catalog:010} 00000 n\r\n0000000000 {other} f\r\ntrailer\n<</Size 3 /Root 1 0 R>>\n"
+        );
+        let xref = b.text(&table);
+        b.startxref(xref);
+        let (file, diagnostics) = b.open().with_diagnostics();
+        // The first entry starts after `xref` and the subsection line.
+        let first_entry = xref + table.find("0000000000").unwrap() as u64;
+        assert_eq!(
+            diagnostics,
+            [(DiagnosticKind::FreeGenerationOutOfRange, first_entry)],
+            "{head}"
+        );
+        assert!(!file.xref_rebuilt(), "{head}");
+        assert_eq!(file.entry(0), Some(HEAD.entry()), "{head}");
+        assert_eq!(file.entry(1), Some(Row::N(catalog, 0).entry()), "{head}");
+        let expected_other = if other == "65536" { 65535 } else { 0 };
+        assert_eq!(
+            file.entry(2),
+            Some(Row::F(0, expected_other).entry()),
+            "{head}"
+        );
+    }
+}
+
 #[test]
 fn white_space_at_the_startxref_offset_is_reported() {
     let mut b = Builder::new();

@@ -271,6 +271,6 @@ fn read_stream(
         Ok(_) | Err(PdfError::DecodedTooLarge { .. }) => return Err(bad()),
         Err(error) => return Err(error),
     };
-    let entries = layout.entries(&decoded.data, offset)?;
+    let entries = layout.entries(&decoded.data, offset, diagnostics)?;
     Ok((entries, stream.dictionary))
 }

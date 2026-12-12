@@ -6,6 +6,7 @@
 
 use super::*;
 use kernkraft_pdf::file::XrefEntry;
+use kernkraft_pdf::DiagnosticKind;
 
 #[test]
 fn removed_objects_are_free_and_linked_in_order() {
@@ -186,4 +187,52 @@ fn a_cross_reference_stream_without_entry_0_gets_a_head() {
     let appended = append(&mut session, bytes.len() as u64, 1);
     let reopened = opened([bytes, appended.bytes].concat());
     assert_eq!(free_list(&reopened), [(12, 1)]);
+}
+
+/// A file whose head of the free list has generation 65536, past the
+/// 65535 of 7.5.4: the entry is read as 65535, so the file keeps its
+/// table and is edited in place, and the update's own entry 0 has the
+/// generation 7.5.4 gives.
+#[test]
+fn a_head_of_generation_65536_is_edited_in_place() {
+    let mut fixture = with_spare_objects();
+    let written: &[u8] = b"0000000000 65535 f\r\n";
+    let at = fixture
+        .bytes
+        .windows(written.len())
+        .position(|w| w == written)
+        .unwrap();
+    // Same length, so no offset in the file moves.
+    fixture.bytes[at..at + written.len()].copy_from_slice(b"0000000000 65536 f\r\n");
+
+    let document = fixture.open();
+    assert!(!document.file().xref_rebuilt());
+    let kinds: Vec<_> = document.diagnostics().into_iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [DiagnosticKind::FreeGenerationOutOfRange]);
+    let mut session = EditSession::new(document).unwrap();
+
+    let base = fixture.bytes.len() as u64;
+    remove(&mut session, &[52]);
+    let update = append(&mut session, base, 1);
+    let all = [fixture.bytes.clone(), update.bytes.clone()].concat();
+    let reopened = opened(all);
+    assert!(!reopened.file().xref_rebuilt());
+    let newest = &reopened.file().sections()[0];
+    assert_eq!(
+        newest.entry(0),
+        Some(XrefEntry::Free {
+            next: 52,
+            generation: 65535
+        })
+    );
+    assert_eq!(free_list(&reopened), [(52, 1)]);
+    // The update's own table is as 7.5.4 lays it out: nothing past 65535
+    // is reported for it.
+    let reported: Vec<_> = reopened
+        .diagnostics()
+        .into_iter()
+        .filter(|d| d.kind == DiagnosticKind::FreeGenerationOutOfRange)
+        .map(|d| d.offset)
+        .collect();
+    assert_eq!(reported, [at as u64]);
 }

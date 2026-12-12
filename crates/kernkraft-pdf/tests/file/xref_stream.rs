@@ -6,6 +6,7 @@
 
 use kernkraft_pdf::file::{SectionForm, XrefEntry};
 use kernkraft_pdf::syntax::{PdfString, Value};
+use kernkraft_pdf::DiagnosticKind;
 
 use crate::{
     deflate, hex, id, integer, is_missing, keys, load, png_up, reference, value, xref_rows, Builder,
@@ -418,6 +419,53 @@ fn an_entry_whose_field_has_no_room_gives_way_to_a_rebuilt_table() {
         });
         let file = s.b.open().rebuilt(s.stream);
         assert_eq!(file.entry(2), in_use(s.string), "{bad:?}");
+    }
+}
+
+/// A free entry's generation past 65535 is read as 65535 (7.5.4), as in
+/// a table, and reported once, at the stream's object.
+#[test]
+fn a_free_generation_past_65535_is_read_as_65535_and_reported_once() {
+    let wide = [1usize, 8, 8];
+    for third in [65536, u64::MAX] {
+        let s = streamed(|c, t, x| {
+            (
+                "/Type /XRef /Size 5 /W [1 8 8] /Root 1 0 R".to_owned(),
+                xref_rows(
+                    wide,
+                    &[
+                        [0, 0, third],
+                        [1, c, 0],
+                        [1, t, 0],
+                        [1, x, 0],
+                        [0, 0, third],
+                    ],
+                ),
+            )
+        });
+        let (file, diagnostics) = s.b.open().with_diagnostics();
+        assert_eq!(
+            diagnostics,
+            [(DiagnosticKind::FreeGenerationOutOfRange, s.stream)],
+            "{third}"
+        );
+        assert!(!file.xref_rebuilt(), "{third}");
+        let head = XrefEntry::Free {
+            next: 0,
+            generation: 65535,
+        };
+        assert_eq!(file.entry(0), Some(head), "{third}");
+        assert_eq!(file.entry(1), in_use(s.catalog), "{third}");
+        assert_eq!(file.entry(2), in_use(s.string), "{third}");
+        assert_eq!(file.entry(3), in_use(s.stream), "{third}");
+        assert_eq!(
+            file.entry(4),
+            Some(XrefEntry::Free {
+                next: 0,
+                generation: 65535
+            }),
+            "{third}"
+        );
     }
 }
 

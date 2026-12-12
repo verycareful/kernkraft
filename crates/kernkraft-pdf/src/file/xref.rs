@@ -21,6 +21,9 @@ const GENERATION_DIGITS: u64 = 5;
 const DEFINED_FIELDS: usize = 3;
 /// The bytes of the widest field read: a field is read into a `u64`.
 const MAX_FIELD_BYTES: usize = size_of::<u64>();
+/// The largest generation number (7.5.4), which a free entry carries when
+/// its object number is not to be used again.
+const MAX_GENERATION: u16 = u16::MAX;
 
 const TYPE_KEY: &[u8] = b"Type";
 const XREF_TYPE: &[u8] = b"XRef";
@@ -256,6 +259,7 @@ pub(crate) fn read_table(
     let mut unkept = Diagnostics::new();
     let mut subsections = Vec::new();
     let mut layout_reported = false;
+    let mut free_generation_reported = false;
     loop {
         let token = parser.lexer().next_token(&mut unkept)?;
         let first = match token.kind {
@@ -277,9 +281,18 @@ pub(crate) fn read_table(
         let mut entries = Vec::new();
         let mut expected_start = None;
         for _ in 0..count {
-            let (entry, span, laid_out) = read_entry(parser, &mut unkept)?;
+            let TableEntry {
+                entry,
+                span,
+                laid_out,
+                generation_past_max,
+            } = read_entry(parser, &mut unkept)?;
             budget.take(1, offset)?;
             entries.push(entry);
+            if generation_past_max && !free_generation_reported {
+                diagnostics.push(DiagnosticKind::FreeGenerationOutOfRange, span.start);
+                free_generation_reported = true;
+            }
             let in_place = expected_start.is_none_or(|expected| expected == span.start);
             if !(laid_out && in_place) && !layout_reported {
                 diagnostics.push(DiagnosticKind::XrefEntryLayout, span.start);
@@ -297,12 +310,32 @@ pub(crate) fn read_table(
     }
 }
 
-/// One table entry: its value, the span from its first digit to its
-/// keyword, and whether those bytes are laid out as 7.5.4 says.
-fn read_entry(
-    parser: &mut Parser<'_>,
-    unkept: &mut Diagnostics,
-) -> Result<(XrefEntry, Span, bool), PdfError> {
+/// One cross-reference table entry as [`read_entry`] read it.
+struct TableEntry {
+    entry: XrefEntry,
+    /// From the first digit to the keyword.
+    span: Span,
+    /// Whether the bytes are laid out as 7.5.4 says.
+    laid_out: bool,
+    /// Whether the entry is free and its generation was written past
+    /// [`MAX_GENERATION`].
+    generation_past_max: bool,
+}
+
+/// The generation of a free entry. One past [`MAX_GENERATION`] is read as
+/// it: the largest generation means the number is never used again
+/// (7.5.4), and a free entry can be meant for nothing else. The flag
+/// says the value was past the largest.
+fn free_generation(value: u64) -> (u16, bool) {
+    match u16::try_from(value) {
+        Ok(generation) => (generation, false),
+        Err(_) => (MAX_GENERATION, true),
+    }
+}
+
+/// One table entry. An entry in use whose generation is past
+/// [`MAX_GENERATION`] cannot be trusted and is an error.
+fn read_entry(parser: &mut Parser<'_>, unkept: &mut Diagnostics) -> Result<TableEntry, PdfError> {
     let bad = |token: &Token| PdfError::BadXref {
         offset: token.span.start,
     };
@@ -314,18 +347,27 @@ fn read_entry(
     };
     let first = u64::try_from(first).map_err(|_| bad(&field))?;
     let generation_value = match generation.kind {
-        TokenKind::Integer(value) => u16::try_from(value).map_err(|_| bad(&generation))?,
+        TokenKind::Integer(value) => u64::try_from(value).map_err(|_| bad(&generation))?,
         _ => return Err(bad(&generation)),
     };
-    let entry = match keyword.kind {
-        TokenKind::Keyword(ref word) if word == b"n" => XrefEntry::InUse {
-            offset: first,
-            generation: generation_value,
-        },
-        TokenKind::Keyword(ref word) if word == b"f" => XrefEntry::Free {
-            next: u32::try_from(first).map_err(|_| bad(&field))?,
-            generation: generation_value,
-        },
+    let (entry, generation_past_max) = match keyword.kind {
+        TokenKind::Keyword(ref word) if word == b"n" => (
+            XrefEntry::InUse {
+                offset: first,
+                generation: u16::try_from(generation_value).map_err(|_| bad(&generation))?,
+            },
+            false,
+        ),
+        TokenKind::Keyword(ref word) if word == b"f" => {
+            let (generation, past_max) = free_generation(generation_value);
+            (
+                XrefEntry::Free {
+                    next: u32::try_from(first).map_err(|_| bad(&field))?,
+                    generation,
+                },
+                past_max,
+            )
+        }
         _ => return Err(bad(&keyword)),
     };
     let start = field.span.start;
@@ -339,7 +381,12 @@ fn read_entry(
         start,
         end: keyword.span.end,
     };
-    Ok((entry, span, laid_out))
+    Ok(TableEntry {
+        entry,
+        span,
+        laid_out,
+        generation_past_max,
+    })
 }
 
 /// How the data of a cross-reference stream is laid out, read from its
@@ -432,21 +479,30 @@ impl StreamLayout {
 
     /// The entries that `data`, the decoded stream data, holds (7.5.8.3).
     /// `data` is exactly `data_bytes` long. `offset` is where the
-    /// stream's object starts, for the error.
-    pub fn entries(&self, data: &[u8], offset: u64) -> Result<Entries, PdfError> {
+    /// stream's object starts, for the error and for a diagnostic.
+    pub fn entries(
+        &self,
+        data: &[u8],
+        offset: u64,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Entries, PdfError> {
         let bad = || PdfError::BadXref { offset };
         if data.len() != self.data_bytes {
             return Err(bad());
         }
         let mut rows = data.chunks_exact(self.entry_bytes);
         let mut subsections = Vec::new();
+        let mut free_generation_reported = false;
         for &(first, count) in &self.ranges {
-            let entries = rows
-                .by_ref()
-                .take(count)
-                .map(|row| self.entry(row))
-                .collect::<Option<Vec<XrefEntry>>>()
-                .ok_or_else(bad)?;
+            let mut entries = Vec::with_capacity(count);
+            for row in rows.by_ref().take(count) {
+                let (entry, generation_past_max) = self.entry(row).ok_or_else(bad)?;
+                if generation_past_max && !free_generation_reported {
+                    diagnostics.push(DiagnosticKind::FreeGenerationOutOfRange, offset);
+                    free_generation_reported = true;
+                }
+                entries.push(entry);
+            }
             if entries.len() != count {
                 return Err(bad());
             }
@@ -455,9 +511,10 @@ impl StreamLayout {
         Entries::new(subsections, offset)
     }
 
-    /// One entry of Table 18 from its bytes. `None` when a field holds a
+    /// One entry of Table 18 from its bytes, and whether it is free with
+    /// a generation past [`MAX_GENERATION`]. `None` when a field holds a
     /// value its meaning has no room for.
-    fn entry(&self, row: &[u8]) -> Option<XrefEntry> {
+    fn entry(&self, row: &[u8]) -> Option<(XrefEntry, bool)> {
         let [type_width, second_width, third_width] = self.widths;
         let (type_field, rest) = row.split_at_checked(type_width)?;
         let (second, rest) = rest.split_at_checked(second_width)?;
@@ -472,11 +529,12 @@ impl StreamLayout {
         };
         let second = big_endian(second);
         let third = big_endian(third);
-        Some(match entry_type {
-            0 => XrefEntry::Free {
-                next: u32::try_from(second).ok()?,
-                generation: u16::try_from(third).ok()?,
-            },
+        if entry_type == 0 {
+            let (generation, past_max) = free_generation(third);
+            let next = u32::try_from(second).ok()?;
+            return Some((XrefEntry::Free { next, generation }, past_max));
+        }
+        let entry = match entry_type {
             1 => XrefEntry::InUse {
                 offset: second,
                 generation: u16::try_from(third).ok()?,
@@ -486,7 +544,8 @@ impl StreamLayout {
                 index: u32::try_from(third).ok()?,
             },
             _ => XrefEntry::Null,
-        })
+        };
+        Some((entry, false))
     }
 }
 

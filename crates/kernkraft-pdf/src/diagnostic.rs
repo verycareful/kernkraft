@@ -122,6 +122,13 @@ pub enum DiagnosticKind {
     /// The entry is kept: writers leave `Size` too low, the catalog's own
     /// number among those past it. Raised once for a section.
     EntryPastSize,
+    /// A free cross-reference entry whose generation is past 65535, the
+    /// largest 7.5.4 allows. It is read as 65535, the generation of a free
+    /// entry whose number is never used again; an entry in use with such a
+    /// generation cannot be trusted and the cross-reference is rebuilt.
+    /// Raised once for a section, at the entry in a table and at the
+    /// stream's object for a cross-reference stream.
+    FreeGenerationOutOfRange,
     /// A stream whose `Length` is absent, is not a whole number of bytes
     /// inside the file, or is not followed by `endstream`. The data is
     /// taken to end before the first `endstream` after its start, less

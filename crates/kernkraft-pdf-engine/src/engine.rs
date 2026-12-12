@@ -4,7 +4,8 @@
 //! The sessions and the state they share.
 //!
 //! Each open document is an [`EditSession`] with a revision number and a
-//! record of which pages each of its steps changed. The record is the
+//! record of which pages each of its steps changed, or, for a document that
+//! is not edited in place, the document alone (see [`Held`]). The record is the
 //! adapter's, because `kernkraft-pdf` keeps snapshots and not what differs
 //! between them: after an edit, an undo or a redo Kotlin is told which pages
 //! to draw again.
@@ -74,9 +75,39 @@ struct KeptPage {
     text: Arc<TextPage>,
 }
 
+/// Why a document is held for reading only: the two documents
+/// [`EditSession::new`] refuses that can still be read, drawn and searched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotEditable {
+    /// Its cross-reference was rebuilt ([`PdfError::RebuiltNotEditable`]).
+    Rebuilt,
+    /// It is an earlier revision of its file
+    /// ([`PdfError::RevisionNotEditable`]).
+    Revision,
+}
+
+impl NotEditable {
+    /// The refusal an edit, undo, redo or save of such a document answers.
+    pub fn error(self) -> PdfError {
+        match self {
+            Self::Rebuilt => PdfError::RebuiltNotEditable,
+            Self::Revision => PdfError::RevisionNotEditable,
+        }
+    }
+}
+
+/// What a session holds: an edit session, or a document that is only read.
+pub enum Held {
+    Edit(EditSession),
+    Read {
+        document: Document,
+        why: NotEditable,
+    },
+}
+
 /// One open document.
 pub struct Session {
-    pub edit: EditSession,
+    pub held: Held,
     /// 0 when opened; one more for every step done, undone or redone. A
     /// text block index is good only at the revision it was read at.
     pub revision: u64,
@@ -106,9 +137,28 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(edit: EditSession) -> Self {
+    /// A session for `document`: an edit session when the document can be
+    /// edited in place, else the document for reading only. Any refusal
+    /// other than the two of [`NotEditable`] is the caller's error.
+    pub fn open(document: Document) -> Result<Self, PdfError> {
+        let held = match EditSession::new(document.clone()) {
+            Ok(edit) => Held::Edit(edit),
+            Err(PdfError::RebuiltNotEditable) => Held::Read {
+                document,
+                why: NotEditable::Rebuilt,
+            },
+            Err(PdfError::RevisionNotEditable) => Held::Read {
+                document,
+                why: NotEditable::Revision,
+            },
+            Err(error) => return Err(error),
+        };
+        Ok(Self::holding(held))
+    }
+
+    fn holding(held: Held) -> Self {
         Self {
-            edit,
+            held,
             revision: 0,
             steps: Vec::new(),
             at: 0,
@@ -143,25 +193,49 @@ impl Session {
         self.epochs[self.at]
     }
 
+    /// Why the document is not edited in place, `None` when it is.
+    pub fn not_editable(&self) -> Option<NotEditable> {
+        match &self.held {
+            Held::Edit(_) => None,
+            Held::Read { why, .. } => Some(*why),
+        }
+    }
+
+    /// The edit session, or the refusal of a document held for reading.
+    pub fn edit(&self) -> Result<&EditSession, PdfError> {
+        match &self.held {
+            Held::Edit(edit) => Ok(edit),
+            Held::Read { why, .. } => Err(why.error()),
+        }
+    }
+
+    /// The edit session, or the refusal of a document held for reading.
+    pub fn edit_mut(&mut self) -> Result<&mut EditSession, PdfError> {
+        match &mut self.held {
+            Held::Edit(edit) => Ok(edit),
+            Held::Read { why, .. } => Err(why.error()),
+        }
+    }
+
     /// Goes back one step. What it changed, `None` when there is none.
-    pub fn undid(&mut self) -> Option<Changed> {
-        if !self.edit.undo() {
-            return None;
+    pub fn undid(&mut self) -> Result<Option<Changed>, PdfError> {
+        if !self.edit_mut()?.undo() {
+            return Ok(None);
         }
         self.at -= 1;
         self.revision += 1;
-        self.steps.get(self.at).cloned()
+        Ok(self.steps.get(self.at).cloned())
     }
 
     /// Goes forward one step. What it changed, `None` when there is none.
-    pub fn redid(&mut self) -> Option<Changed> {
-        if !self.edit.redo() {
-            return None;
+    pub fn redid(&mut self) -> Result<Option<Changed>, PdfError> {
+        if !self.edit_mut()?.redo() {
+            return Ok(None);
         }
         let changed = self.steps.get(self.at).cloned();
         self.at += 1;
         self.revision += 1;
-        changed
+        Ok(changed)
     }
 
     /// What the step just taken changed.
@@ -228,19 +302,23 @@ impl Session {
     }
 
     pub fn document(&self) -> &Document {
-        self.edit.document()
+        match &self.held {
+            Held::Edit(edit) => edit.document(),
+            Held::Read { document, .. } => document,
+        }
     }
 
     /// The fields every step answers with.
     pub fn answer(&self, changed: &Changed) -> Result<Fields, PdfError> {
+        let edit = self.edit()?;
         let pages = self.document().page_count()?;
         let mut fields = Fields::new();
         fields.insert("revision".to_owned(), json!(self.revision));
         fields.insert("pages".to_owned(), json!(pages));
         fields.insert("changed_pages".to_owned(), json!(changed.pages(pages)));
-        fields.insert("can_undo".to_owned(), json!(self.edit.can_undo()));
-        fields.insert("can_redo".to_owned(), json!(self.edit.can_redo()));
-        fields.insert("modified".to_owned(), json!(self.edit.is_modified()));
+        fields.insert("can_undo".to_owned(), json!(edit.can_undo()));
+        fields.insert("can_redo".to_owned(), json!(edit.can_redo()));
+        fields.insert("modified".to_owned(), json!(edit.is_modified()));
         Ok(fields)
     }
 }
@@ -462,7 +540,7 @@ mod tests {
     fn session() -> Session {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kern-sample.pdf");
         let document = Document::open(&path, &OPTIONS, "").unwrap();
-        Session::new(EditSession::new(document).unwrap())
+        Session::open(document).unwrap()
     }
 
     /// A page of text numbered `page`, whatever it holds.

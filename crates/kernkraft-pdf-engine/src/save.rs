@@ -71,9 +71,10 @@ impl Engine {
         };
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         self.sessions.with(request.handle, |session| {
-            let appended = session
-                .edit
-                .append_since(request.base_length, &options, &running)?;
+            let appended =
+                session
+                    .edit_mut()?
+                    .append_since(request.base_length, &options, &running)?;
             if !appended.bytes.is_empty() {
                 write_bytes_atomic(&request.out, Expect::Nothing, &appended.bytes)
                     .map_err(kernkraft_pdf::PdfError::from)?;
@@ -106,20 +107,22 @@ impl Engine {
         };
         let running = self.jobs.begin(job, Some(handle))?;
         self.sessions.with(handle, |session| {
-            Ok(session.edit.save(path, expect, &options, &running)?)
+            Ok(session.edit_mut()?.save(path, expect, &options, &running)?)
         })
     }
 
     /// Tells the session the bytes of an append are written to the file.
     pub fn confirm_appended(&self, request: ConfirmRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
-            session.edit.confirm_appended(request.length)?;
-            Ok(field("modified", session.edit.is_modified()))
+            let edit = session.edit_mut()?;
+            edit.confirm_appended(request.length)?;
+            Ok(field("modified", edit.is_modified()))
         })
     }
 
     /// The document as it stands, written as a new, compacted file `out`;
-    /// the original is untouched. Gives back `out`.
+    /// the original is untouched. Gives back `out`. A document held for
+    /// reading only is compacted too: the copy is one that can be edited.
     pub fn compact(&self, request: CompactRequest) -> Result<PathBuf, WireError> {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let (document, _) = self.snapshot(request.handle)?;

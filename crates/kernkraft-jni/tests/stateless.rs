@@ -207,8 +207,9 @@ fn a_file_with_a_rebuilt_cross_reference_compacts_to_a_new_file_that_opens_for_e
     let before = fs::read(&source).unwrap();
     let out = dir.path().join("repaired.pdf");
 
-    let refused = Bridge::new().open(&json!({ "path": source }).to_string());
-    assert_eq!(failure_kind(&refused), "RebuiltNotEditable");
+    let read_only = parse(&Bridge::new().open(&json!({ "path": source }).to_string()));
+    assert_eq!(read_only["ok"], Value::Bool(true), "{read_only}");
+    assert_eq!(read_only["editable"], Value::Bool(false));
 
     let request = json!({ "path": source, "out": out });
     let answer = parse(&compact_file(&request.to_string()));
@@ -220,6 +221,7 @@ fn a_file_with_a_rebuilt_cross_reference_compacts_to_a_new_file_that_opens_for_e
     let engine = Bridge::new();
     let opened = parse(&engine.open(&json!({ "path": out }).to_string()));
     assert_eq!(opened["ok"], Value::Bool(true), "{opened}");
+    assert_eq!(opened["editable"], Value::Bool(true));
 }
 
 #[test]

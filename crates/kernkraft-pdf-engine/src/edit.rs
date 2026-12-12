@@ -191,12 +191,16 @@ impl Made {
 }
 
 impl Engine {
+    /// Takes one step. A document held for reading only answers its
+    /// refusal (`RebuiltNotEditable` or `RevisionNotEditable`) before any
+    /// work is done; so do [`Self::undo`] and [`Self::redo`].
     pub fn apply(&self, request: ApplyRequest) -> Result<Fields, WireError> {
         let fonts = self.fonts();
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         self.sessions.with(request.handle, |session| {
+            session.edit()?;
             let made = make(session, request.handle, request.op, &fonts, &running)?;
-            let pushed = session.edit.push(made.document)?;
+            let pushed = session.edit_mut()?.push(made.document)?;
             let changed = if pushed {
                 session.did(made.changed, made.keeps_text);
                 session.last_changed()
@@ -211,14 +215,14 @@ impl Engine {
 
     pub fn undo(&self, request: HandleRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
-            let changed = session.undid().unwrap_or(Changed::Pages(Vec::new()));
+            let changed = session.undid()?.unwrap_or(Changed::Pages(Vec::new()));
             Ok(session.answer(&changed)?)
         })
     }
 
     pub fn redo(&self, request: HandleRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
-            let changed = session.redid().unwrap_or(Changed::Pages(Vec::new()));
+            let changed = session.redid()?.unwrap_or(Changed::Pages(Vec::new()));
             Ok(session.answer(&changed)?)
         })
     }

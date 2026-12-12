@@ -178,11 +178,17 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.engine().job_progress(JobRequest { job }))
     }
 
-    /// Opens the PDF at `path`. The answer has `handle`, `pages`, `revision`
-    /// and the `stamp` of the file as it is now. The stamp is taken before
-    /// the file is read, so a file that changes in between is refused at
-    /// the save rather than overwritten. `origin` is the window the
-    /// document belongs to: it is closed with the window.
+    /// Opens the PDF at `path`. The answer has `handle`, `pages`, `revision`,
+    /// `editable` and the `stamp` of the file as it is now. The stamp is
+    /// taken before the file is read, so a file that changes in between is
+    /// refused at the save rather than overwritten. `origin` is the window
+    /// the document belongs to: it is closed with the window.
+    ///
+    /// A file whose cross-reference had to be rebuilt opens for reading
+    /// only: `editable` is false and `not_editable` is `RebuiltNotEditable`.
+    /// It is read, drawn and searched as any other; every edit, undo, redo
+    /// and save answers `RebuiltNotEditable`, and [`Self::pdf_compact`]
+    /// writes a copy that opens for editing.
     pub fn pdf_open(
         &self,
         source: WirePdfSource,
@@ -303,8 +309,8 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// The file `source` written as a new compacted file `out` that must not
-    /// exist; the source is untouched. For a file that `pdf_open` refuses
-    /// with `RebuiltNotEditable`, which has no session to `pdf_compact`.
+    /// exist; the source is untouched. For a file not open in a session,
+    /// such as one whose cross-reference has to be rebuilt.
     pub fn pdf_compact_file(
         &self,
         source: WirePdfSource,

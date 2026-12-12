@@ -6,7 +6,8 @@
 //!
 //! An [`Engine`] holds the open documents: each is an `EditSession` with a
 //! revision number and a record of the pages every step changed, reached by
-//! an `i64` handle. Every operation takes a typed request (the request types
+//! an `i64` handle. A document that is not edited in place is held for
+//! reading only. Every operation takes a typed request (the request types
 //! implement `serde::Deserialize`, so an adapter can read one from JSON or
 //! from its own IPC) and answers with the fields of a JSON object
 //! ([`Fields`]) or a [`WireError`] whose `kind` is the name of the error
@@ -40,7 +41,7 @@ pub mod save;
 pub mod stateless;
 pub mod wire;
 
-pub use engine::{Changed, Engine, HandleRequest, PageRequest, Session};
+pub use engine::{Changed, Engine, HandleRequest, NotEditable, PageRequest, Session};
 pub use error::{WireDetails, WireError};
 pub use fields::{field, path_field, paths_field, Fields};
 pub use jobs::{JobId, JobRequest};

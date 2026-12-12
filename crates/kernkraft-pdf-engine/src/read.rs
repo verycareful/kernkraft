@@ -5,9 +5,7 @@
 //! search matches, links and annotations.
 
 use kernkraft_pdf::text::SearchOptions;
-use kernkraft_pdf::{
-    block_style, blocks_by_distance, AnnotationKind, BlockStyle, EditSession, Editability,
-};
+use kernkraft_pdf::{block_style, blocks_by_distance, AnnotationKind, BlockStyle, Editability};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -76,19 +74,34 @@ struct StyleGroup {
 }
 
 impl Engine {
-    /// Opens the PDF at `path` for editing. The document is read where it
-    /// is: the application has already copied it into its own cache.
+    /// Opens the PDF at `path`. The document is read where it is: the
+    /// application has already copied it into its own cache.
+    ///
+    /// A document that can be read but not edited in place (its
+    /// cross-reference was rebuilt, or it is an earlier revision of its
+    /// file) opens for reading only: `editable` is false and `not_editable`
+    /// names why (`RebuiltNotEditable` or `RevisionNotEditable`). Every read
+    /// and `compact` work on it; every step, undo, redo and save answers
+    /// that same refusal.
     pub fn open(&self, source: Source) -> Result<Fields, WireError> {
         let document = source.open(&self.options)?;
         if let Some(profile) = self.cmyk_profile() {
             document.use_cmyk_profile(profile);
         }
         let pages = document.page_count()?;
-        let session = Session::new(EditSession::new(document)?);
+        let session = Session::open(document)?;
+        let not_editable = session.not_editable();
         let handle = self.sessions.insert(session);
         let mut fields = field("handle", handle);
         fields.insert("pages".to_owned(), json!(pages));
         fields.insert("revision".to_owned(), json!(0));
+        fields.insert("editable".to_owned(), json!(not_editable.is_none()));
+        if let Some(why) = not_editable {
+            fields.insert(
+                "not_editable".to_owned(),
+                Value::String(variant_name(&why.error())),
+            );
+        }
         Ok(fields)
     }
 
@@ -122,6 +135,10 @@ impl Engine {
     /// and, when not, why. The `revision` is the one a block index is good
     /// at.
     ///
+    /// On a document held for reading only, every block is not editable and
+    /// its `reason` is the document's (`RebuiltNotEditable` or
+    /// `RevisionNotEditable`).
+    ///
     /// One answer carries both the `lines` and the `blocks`, so an
     /// application that wants both asks once. The page is read once for
     /// every text epoch (a step that adds, changes or deletes an annotation
@@ -131,6 +148,9 @@ impl Engine {
     pub fn text(&self, request: TextRequest) -> Result<Fields, WireError> {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let (document, revision, page) = self.text_page(request.handle, request.page, &running)?;
+        let not_editable = self
+            .sessions
+            .with(request.handle, |session| Ok(session.not_editable()))?;
         let mut lines = Vec::new();
         let mut blocks = Vec::new();
         for (index, block) in page.blocks.iter().enumerate() {
@@ -144,12 +164,16 @@ impl Engine {
                 }));
             }
             let mut entry = json!({ "id": index, "rect": wire::rect(&block.rect) });
-            match document.text_block_editability(request.page, block, &running)? {
-                Editability::Editable => entry["editable"] = Value::Bool(true),
-                Editability::Blocked(reason) => {
-                    entry["editable"] = Value::Bool(false);
-                    entry["reason"] = Value::String(variant_name(&reason));
-                }
+            let blocked = match not_editable {
+                Some(why) => Some(variant_name(&why.error())),
+                None => match document.text_block_editability(request.page, block, &running)? {
+                    Editability::Editable => None,
+                    Editability::Blocked(reason) => Some(variant_name(&reason)),
+                },
+            };
+            entry["editable"] = Value::Bool(blocked.is_none());
+            if let Some(reason) = blocked {
+                entry["reason"] = Value::String(reason);
             }
             blocks.push(entry);
         }

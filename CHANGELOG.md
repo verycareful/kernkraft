@@ -2,6 +2,27 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.7.2] - 2026-12-12 21:38 (IST)
+
+A PDF that can be read but not edited in place now opens to view. Still alpha.
+
+### Fixed
+- **A PDF whose cross-reference had to be rebuilt opens to view** ([#25](https://github.com/verycareful/kernkraft/issues/25)). `Engine::open` refused it with `RebuiltNotEditable`, so a file kernkraft could read, render and search could not be opened at all in Kern Desktop or Kern Android. It now opens for reading only. Its pages read, draw and search as any other; every edit, undo, redo, save, `append_since` and `confirm_appended` on it answers `RebuiltNotEditable` before doing any work, and `compact` writes a copy that opens for editing. An earlier revision of a file is held the same way, with `RevisionNotEditable`.
+
+### Changed
+- The answer of `Engine::open` (`pdf_open` in `kernkraft-tauri`, `open` in `kernkraft-jni`) carries `editable`, and when it is false, `not_editable`: `RebuiltNotEditable` or `RevisionNotEditable`.
+- On a document held for reading only, every block of `Engine::text` is `editable: false`, with the document's reason as its `reason`. `page_fonts` answers as on any document.
+- `kernkraft_pdf_engine::Session` holds either an `EditSession` or a document for reading only (`Held`). `Session::new(EditSession)` is replaced by `Session::open(Document)`, which decides which; `Session::edit` and `Session::edit_mut` answer the refusal on a read-only session, and `undid` and `redid` return a `Result`. `NotEditable` names why a document is held for reading.
+- `pdf_compact_file` in `kernkraft-tauri` is documented for a file not open in a session; `pdf_compact` works on a read-only handle.
+
+### Tests
+- `kernkraft-pdf-engine/tests/read.rs`: a sound file opens editable; a file with a rebuilt cross-reference opens read-only with its reason; its page size, rendered pixels, text lines and search matches equal those of the sound file; every one of its text blocks is not editable for the document's reason; an edit, undo, redo, save, append and confirm are each refused, write no file and leave the revision at 0; its compacted copy opens editable and takes an edit; an earlier revision of a saved file is a read-only session with `RevisionNotEditable`.
+- `kernkraft-tauri/tests/pdf.rs`: a rebuilt file opens through `pdf_open` for reading, refuses an edit and a save, is left untouched, and `pdf_compact` of its handle gives an editable copy.
+- `kernkraft-jni/tests/session.rs`: `open` answers `editable: true` for a sound file, and a rebuilt file opens read-only through the bridge and refuses an edit.
+
+### Results
+- 2799 tests across 113 suites, all passed (275s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.7.1] - 2026-12-12 18:05 (IST)
 
 A fix to the header check, so files written from 2027 on can carry their own year. Still alpha; no library code changes.

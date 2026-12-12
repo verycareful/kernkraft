@@ -393,14 +393,51 @@ fn merge_extract_and_split_make_new_files_and_never_replace_one() {
 }
 
 #[test]
+fn a_file_with_a_rebuilt_cross_reference_opens_for_reading_and_compacts_from_its_session() {
+    let e = env();
+    let path = rebuilt_copy(&e);
+    let before = fs::read(&path).unwrap();
+    let opened = e.kk.pdf_open(source(&path), None).unwrap();
+    assert_eq!(opened["pages"], 2);
+    assert_eq!(opened["editable"], false);
+    assert_eq!(opened["not_editable"], "RebuiltNotEditable");
+    let handle = handle_of(&opened);
+    e.kk.pdf_page_info(handle, 1).unwrap();
+
+    let op =
+        serde_json::from_value(json!({ "op": "rotate", "pages": [1], "degrees": 90 })).unwrap();
+    assert_eq!(
+        e.kk.pdf_apply(handle, op, None).unwrap_err().kind,
+        "RebuiltNotEditable"
+    );
+    let refused =
+        e.kk.pdf_save(
+            handle,
+            w(&path),
+            WireExpect::Unchanged {
+                stamp: stamp_of(&opened),
+            },
+            DATE.to_owned(),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, "RebuiltNotEditable");
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    let out = e.dir("out").join("repaired.pdf");
+    e.kk.pdf_compact(handle, w(&out), None).unwrap();
+    let copy = e.kk.pdf_open(source(&out), None).unwrap();
+    assert_eq!(copy["editable"], true);
+    rotate(&e, handle_of(&copy), 1);
+}
+
+#[test]
 fn a_file_with_a_rebuilt_cross_reference_compacts_to_a_new_file_and_the_original_is_untouched() {
     let e = env();
     let path = rebuilt_copy(&e);
     let before = fs::read(&path).unwrap();
     let out = e.dir("out").join("repaired.pdf");
 
-    let refused = e.kk.pdf_open(source(&path), None).unwrap_err();
-    assert_eq!(refused.kind, "RebuiltNotEditable");
     let written =
         e.kk.pdf_compact_file(source(&path), w(&out), None, None)
             .unwrap();
@@ -409,6 +446,7 @@ fn a_file_with_a_rebuilt_cross_reference_compacts_to_a_new_file_and_the_original
     assert_eq!(fs::read(&path).unwrap(), before);
     let opened = e.kk.pdf_open(source(&out), None).unwrap();
     assert_eq!(opened["pages"], 2);
+    assert_eq!(opened["editable"], true);
     let again =
         e.kk.pdf_compact_file(source(&path), w(&out), None, None)
             .unwrap_err();

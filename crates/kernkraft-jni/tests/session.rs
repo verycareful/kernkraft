@@ -12,7 +12,7 @@ mod common;
 mod fixture;
 
 use common::{failure_kind, ok};
-use fixture::{open, sample};
+use fixture::{open, rebuilt_sample, sample};
 use kernkraft_jni::bridge::Bridge;
 use serde_json::{json, Value};
 
@@ -31,7 +31,32 @@ fn open_gives_a_handle_and_the_page_count() {
 
     assert_eq!(answer["pages"], 2);
     assert_eq!(answer["revision"], 0);
+    assert_eq!(answer["editable"], true);
+    assert!(answer.get("not_editable").is_none());
     assert!(answer["handle"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn a_file_with_a_rebuilt_cross_reference_opens_for_reading_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Bridge::new();
+    let source = rebuilt_sample(dir.path());
+    let answer = ok(&engine.open(&json!({ "path": source }).to_string()));
+
+    assert_eq!(answer["pages"], 2);
+    assert_eq!(answer["editable"], false);
+    assert_eq!(answer["not_editable"], "RebuiltNotEditable");
+    let handle = answer["handle"].as_i64().unwrap();
+    ok(&call(
+        &engine,
+        Bridge::page_info,
+        json!({ "handle": handle, "page": 1 }),
+    ));
+    let rotate = json!({ "handle": handle, "op": { "op": "rotate", "pages": [1], "degrees": 90 } });
+    assert_eq!(
+        failure_kind(&call(&engine, Bridge::apply, rotate)),
+        "RebuiltNotEditable"
+    );
 }
 
 #[test]

@@ -4,13 +4,32 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Launching: a stub script stands in for the application and records where
-//! it ran and what it was given.
+//! it ran and what it was given, and how it ends decides what is reported.
 
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kernkraft_xdg_apps::{launch, AppsError, DesktopEntry, Targets};
+use kernkraft_xdg_apps::{
+    launch, launch_in_terminal, open_terminal, AppsError, DesktopEntry, LaunchFailure,
+    LaunchReport, Targets, TerminalPrefs, LAUNCH_FAILURE_WINDOW, LAUNCH_STDERR_KEPT,
+};
+
+/// Longest a test waits for something the launched program does at once.
+const PROMPT: Duration = Duration::from_secs(5);
+
+/// A report that sends each failure to the receiver.
+fn reporter() -> (LaunchReport, Receiver<LaunchFailure>) {
+    let (tx, rx) = mpsc::channel();
+    let report: LaunchReport = Arc::new(move |f| {
+        let _ = tx.send(f);
+    });
+    (report, rx)
+}
 
 fn entry(exec: String) -> DesktopEntry {
     DesktopEntry {
@@ -39,10 +58,12 @@ fn launch_runs_detached_in_cwd_with_files() {
     .unwrap();
     let e = entry(format!("/bin/sh {} %F", script.display()));
     let file = work.path().join("f.txt");
+    let (report, failures) = reporter();
     launch(
         &e,
         Targets::Files(std::slice::from_ref(&file)),
         Some(work.path()),
+        &report,
     )
     .unwrap();
 
@@ -63,11 +84,171 @@ fn launch_runs_detached_in_cwd_with_files() {
         fs::canonicalize(work.path()).unwrap()
     );
     assert_eq!(lines.next().unwrap(), file.to_str().unwrap());
+    // It exited 0: nothing to report.
+    assert!(failures.recv_timeout(Duration::from_secs(1)).is_err());
 }
 
 #[test]
 fn spawn_failure_is_launch_error() {
     let e = entry("/definitely/not/a/program".to_string());
-    let err = launch(&e, Targets::Files(&[]), None).unwrap_err();
+    let (report, failures) = reporter();
+    let err = launch(&e, Targets::Files(&[]), None, &report).unwrap_err();
     assert!(matches!(err, AppsError::Launch { ref id, .. } if id == "stub.desktop"));
+    // Not started, so the error is the whole account.
+    assert!(failures.recv_timeout(Duration::from_secs(1)).is_err());
+}
+
+/// Writes `body` as an executable shell script `name` in `dir`.
+fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Launches `body` as the stub application, with `work` as its directory.
+fn run(work: &Path, body: &str) -> Receiver<LaunchFailure> {
+    let stub = script(work, "stub.sh", body);
+    let (report, failures) = reporter();
+    launch(
+        &entry(stub.display().to_string()),
+        Targets::Files(&[]),
+        Some(work),
+        &report,
+    )
+    .unwrap();
+    failures
+}
+
+/// Waits until `path` exists, which the stub writes as it goes.
+fn wait_for(path: &Path, within: Duration) {
+    let deadline = Instant::now() + within;
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} never appeared",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_program_that_fails_at_once_is_reported_with_its_stderr() {
+    let work = tempfile::tempdir().unwrap();
+    let failures = run(work.path(), "echo boom >&2; exit 3");
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    assert_eq!(f.id, "stub.desktop");
+    assert_eq!(f.status.code(), Some(3));
+    assert_eq!(f.stderr, "boom\n");
+}
+
+#[test]
+fn a_clean_exit_is_not_reported() {
+    let work = tempfile::tempdir().unwrap();
+    let failures = run(work.path(), "echo chatter >&2; : > done; exit 0");
+    wait_for(&work.path().join("done"), PROMPT);
+    assert!(failures.recv_timeout(Duration::from_secs(1)).is_err());
+}
+
+#[test]
+fn a_failure_after_the_window_is_not_reported() {
+    let work = tempfile::tempdir().unwrap();
+    let past = LAUNCH_FAILURE_WINDOW.as_secs() + 1;
+    let failures = run(
+        work.path(),
+        &format!("echo late >&2; sleep {past}; : > done; exit 1"),
+    );
+    wait_for(&work.path().join("done"), LAUNCH_FAILURE_WINDOW + PROMPT);
+    assert!(failures.recv_timeout(Duration::from_secs(1)).is_err());
+}
+
+#[test]
+fn a_flood_of_stderr_neither_blocks_nor_kills_and_the_report_keeps_its_start() {
+    let work = tempfile::tempdir().unwrap();
+    // 1 MiB, far past a pipe's capacity (pipe(7): 65536 bytes by default):
+    // the stub gets to `written` only if the pipe is read as it writes.
+    let failures = run(
+        work.path(),
+        "head -c 1048576 /dev/zero | tr '\\0' x >&2; : > written; sleep 1; exit 5",
+    );
+    wait_for(&work.path().join("written"), PROMPT);
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    // Its own exit, not SIGPIPE.
+    assert_eq!(f.status.code(), Some(5));
+    assert_eq!(f.stderr, "x".repeat(LAUNCH_STDERR_KEPT));
+}
+
+#[test]
+fn a_program_killed_by_a_signal_at_once_reports_the_signal() {
+    let work = tempfile::tempdir().unwrap();
+    let failures = run(work.path(), "echo dying >&2; kill -TERM $$");
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    assert_eq!(f.status.code(), None);
+    assert_eq!(
+        f.status.signal(),
+        Some(rustix::process::Signal::TERM.as_raw())
+    );
+    assert_eq!(f.stderr, "dying\n");
+}
+
+#[test]
+fn a_child_left_holding_stderr_does_not_delay_the_report() {
+    let work = tempfile::tempdir().unwrap();
+    // The background child keeps the pipe open well past the window; the
+    // report must come when the stub exits, not when the pipe closes.
+    let hold = LAUNCH_FAILURE_WINDOW.as_secs() * 2;
+    let failures = run(
+        work.path(),
+        &format!("sleep {hold} & echo handed >&2; exit 4"),
+    );
+    let f = failures.recv_timeout(LAUNCH_FAILURE_WINDOW).unwrap();
+    assert_eq!(f.status.code(), Some(4));
+    assert_eq!(f.stderr, "handed\n");
+}
+
+#[test]
+fn a_terminal_entry_reports_for_the_terminal_emulator() {
+    let work = tempfile::tempdir().unwrap();
+    let terminal = script(work.path(), "term.sh", "echo no display >&2; exit 2");
+    let mut e = entry("/bin/true".to_string());
+    e.terminal = true;
+    let (report, failures) = reporter();
+    let setting = terminal.to_str().unwrap();
+    launch_in_terminal(
+        &e,
+        Targets::Files(&[]),
+        Some(work.path()),
+        &TerminalPrefs {
+            setting: Some(setting),
+            base: None,
+        },
+        &report,
+    )
+    .unwrap();
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    assert_eq!(f.id, "stub.desktop");
+    assert_eq!(f.status.code(), Some(2));
+    assert_eq!(f.stderr, "no display\n");
+}
+
+#[test]
+fn a_terminal_opened_on_its_own_reports_as_terminal() {
+    let work = tempfile::tempdir().unwrap();
+    let terminal = script(work.path(), "term.sh", "echo no display >&2; exit 2");
+    let (report, failures) = reporter();
+    let setting = terminal.to_str().unwrap();
+    open_terminal(
+        &TerminalPrefs {
+            setting: Some(setting),
+            base: None,
+        },
+        work.path(),
+        &report,
+    )
+    .unwrap();
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    assert_eq!(f.id, "terminal");
+    assert_eq!(f.status.code(), Some(2));
+    assert_eq!(f.stderr, "no display\n");
 }

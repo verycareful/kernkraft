@@ -17,7 +17,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kernkraft_xdg_apps::{launch, parse_desktop_entry, set_own_default, Targets};
+use std::sync::Arc;
+
+use kernkraft_xdg_apps::{launch, parse_desktop_entry, set_own_default, LaunchReport, Targets};
+
+/// A report that keeps nothing: these tests look at what the program did.
+fn no_report() -> LaunchReport {
+    Arc::new(|_| {})
+}
 
 /// The `NAME=value` lines of the environment the stub recorded, once the
 /// record is complete.
@@ -77,7 +84,7 @@ fn an_own_variable_does_not_reach_a_started_program() {
         ),
     )
     .unwrap();
-    launch(&entry, Targets::Files(&[]), None).unwrap();
+    launch(&entry, Targets::Files(&[]), None, &no_report()).unwrap();
 
     let env = recorded(&record);
     assert_eq!(value(&env, "RECORD_END"), Some("1"), "{env:?}");

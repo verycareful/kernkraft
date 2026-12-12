@@ -2,6 +2,28 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.1] - 2026-12-13 00:25 (IST)
+
+A program that fails as soon as it is launched is reported, with what it wrote to standard error. Still alpha.
+
+### Fixed
+- **A launched program that fails at once is reported** ([#28](https://github.com/verycareful/kernkraft/issues/28)). A program started from a desktop entry, a default application or a terminal had its standard error sent to `/dev/null`, and its exit status was thrown away when it was reaped. So a bad `Exec` line, a missing library or a crash on start counted as launched, and the reason was lost. Standard error now goes to a pipe that the reap thread reads for as long as the program, or any child it leaves holding the pipe, keeps it open, so a long-running program never blocks on a full pipe or gets `SIGPIPE`. A non-zero exit, or death by a signal, within `LAUNCH_FAILURE_WINDOW` (3 s) of the start is passed to a report callback with the program's ID, its status and the first `LAUNCH_STDERR_KEPT` (8 KiB) of its standard error as lossy UTF-8. A clean exit, or any exit after the window, is not reported, since launchers such as `flatpak run` and single-instance applications hand off and exit. For a `Terminal=true` entry the report is for the terminal emulator.
+- A program that cannot be watched (no pidfd, Linux 5.3, or no thread to reap it) is killed and reaped, and the launch fails with `AppsError::Launch`.
+
+### Added
+- `kernkraft_xdg_apps::LaunchFailure`, `LaunchReport` (`Arc<dyn Fn(LaunchFailure) + Send + Sync>`), `LAUNCH_FAILURE_WINDOW` and `LAUNCH_STDERR_KEPT`.
+- `kernkraft_tauri::EVENT_LAUNCH_FAILED` (`kernkraft://launch-failed`) with `LaunchFailed` (`{id, code, signal, stderr}`, exactly one of `code` and `signal` set), emitted for a program started by `launch_app`, `open_default`, `open_url` or `open_terminal`.
+
+### Changed
+- `launch`, `launch_in_terminal`, `launch_groups`, `open_default` and `open_terminal` in `kernkraft-xdg-apps` take a `&LaunchReport` as their last argument.
+
+### Tests
+- `kernkraft-xdg-apps/tests/launch.rs`: a program that writes `boom` and exits 3 is reported with status 3 and `boom`; a clean exit is not reported; a failure after the window is not reported; a program that writes 1 MiB to standard error is not blocked or killed, and its report keeps the first 8 KiB; a program killed by `SIGTERM` at once reports the signal; a child left holding the pipe does not delay the report; a `Terminal=true` entry reports for the terminal emulator under the entry's ID; `open_terminal` reports under `terminal`. The two existing launch tests check that nothing is reported.
+- `kernkraft-tauri/tests/apps.rs`: a launched application that fails at once gives `kernkraft://launch-failed` with its ID, code and standard error.
+
+### Results
+- 2831 tests across 113 suites, all passed (272s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.0] - 2026-12-13 00:04 (IST)
 
 A folder watch says which files were renamed in the folder, so an application can follow a file another program renamed. Still alpha.

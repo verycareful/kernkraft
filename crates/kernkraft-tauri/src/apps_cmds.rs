@@ -20,15 +20,23 @@
 //! and then, when no name pattern matches, by content (`MimeDb::guess`);
 //! these commands act on files one at a time, unlike listings, which type by
 //! name only.
+//!
+//! A program started by [`Kernkraft::launch_app`], [`Kernkraft::open_default`],
+//! [`Kernkraft::open_url`] or [`Kernkraft::open_terminal`] that exits with a
+//! failure within `kernkraft_xdg_apps::LAUNCH_FAILURE_WINDOW` of its start is
+//! reported afterwards as [`EVENT_LAUNCH_FAILED`]: the command itself has
+//! already answered that it started.
 
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use kernkraft_xdg_apps::{
     launch_in_terminal, open_default, open_terminal, set_default, AppRegistry, DesktopEntry,
-    GroupOutcome, MimeDb, Targets, TerminalPrefs,
+    GroupOutcome, LaunchFailure, LaunchReport, MimeDb, Targets, TerminalPrefs,
 };
 use serde::{Deserialize, Serialize};
-use tauri::Runtime;
+use tauri::{Emitter, Runtime};
 
 use crate::error::{PluginError, WireError};
 use crate::ops::check_dest;
@@ -66,6 +74,34 @@ impl From<GroupOutcome> for WireOpened {
             app: o.app,
             paths: o.paths.iter().map(WirePath::from).collect(),
             error: o.result.err().map(WireError::from),
+        }
+    }
+}
+
+pub const EVENT_LAUNCH_FAILED: &str = "kernkraft://launch-failed";
+
+/// The payload of [`EVENT_LAUNCH_FAILED`]: a program started for application
+/// `id` (`terminal` for [`Kernkraft::open_terminal`]; for a `Terminal=true`
+/// application, the terminal emulator) exited with a failure soon after it
+/// started. Exactly one of `code`, its non-zero exit code, and `signal`, the
+/// signal that ended it, is set. `stderr` is the start of what it wrote to
+/// standard error (`kernkraft_xdg_apps::LAUNCH_STDERR_KEPT` bytes at most),
+/// as lossy UTF-8.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchFailed {
+    pub id: String,
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+    pub stderr: String,
+}
+
+impl From<LaunchFailure> for LaunchFailed {
+    fn from(f: LaunchFailure) -> LaunchFailed {
+        LaunchFailed {
+            id: f.id,
+            code: f.status.code(),
+            signal: f.status.signal(),
+            stderr: f.stderr,
         }
     }
 }
@@ -148,6 +184,16 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(AppRegistry::load(self.base()?)?)
     }
 
+    /// What a launch reports a failing program to: [`EVENT_LAUNCH_FAILED`].
+    fn launch_report(&self) -> LaunchReport {
+        let app = self.0.app.clone();
+        Arc::new(move |failure: LaunchFailure| {
+            // As for every event: emit fails only on a payload serde cannot
+            // serialise, which this one is not.
+            let _ = app.emit(EVENT_LAUNCH_FAILED, LaunchFailed::from(failure));
+        })
+    }
+
     /// The terminal choice for a launch: the user's `setting` and this
     /// plugin's XDG directories, where the terminal lists are read from.
     fn terminal_prefs<'a>(
@@ -213,7 +259,8 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// Starts application `id` with `paths`, detached (see
-    /// `kernkraft_xdg_apps::launch_in_terminal`). `terminal` is the user's
+    /// `kernkraft_xdg_apps::launch_in_terminal`); a failing exit soon after
+    /// is [`EVENT_LAUNCH_FAILED`]. `terminal` is the user's
     /// Terminal setting: for a `Terminal=true` application it is the first
     /// choice of terminal, ahead of the terminal lists and `$TERMINAL`.
     /// `UnknownApp` when no installed application has that ID.
@@ -234,6 +281,7 @@ impl<R: Runtime> Kernkraft<R> {
             Targets::Files(&paths),
             None,
             &prefs,
+            &self.launch_report(),
         )?)
     }
 
@@ -256,7 +304,7 @@ impl<R: Runtime> Kernkraft<R> {
         let db = self.mime()?;
         let registry = self.registry()?;
         let prefs = self.terminal_prefs(terminal.as_deref())?;
-        let outcomes = open_default(&registry, db, &paths, &prefs)?;
+        let outcomes = open_default(&registry, db, &paths, &prefs, &self.launch_report())?;
         Ok(outcomes.into_iter().map(WireOpened::from).collect())
     }
 
@@ -289,7 +337,13 @@ impl<R: Runtime> Kernkraft<R> {
             }));
         };
         let prefs = self.terminal_prefs(terminal.as_deref())?;
-        Ok(launch_in_terminal(app, Targets::Url(&url), None, &prefs)?)
+        Ok(launch_in_terminal(
+            app,
+            Targets::Url(&url),
+            None,
+            &prefs,
+            &self.launch_report(),
+        )?)
     }
 
     /// Makes application `id` the default for `mime`, through
@@ -305,11 +359,13 @@ impl<R: Runtime> Kernkraft<R> {
 
     /// Opens a terminal in folder `dir`; `setting` is the user's terminal
     /// preference, the first choice (see `kernkraft_xdg_apps::terminal_command`).
+    /// A failing exit soon after is [`EVENT_LAUNCH_FAILED`] with the ID
+    /// `terminal`.
     pub fn open_terminal(&self, dir: WirePath, setting: Option<String>) -> Result<(), WireError> {
         let dir = PathBuf::try_from(dir)?;
         check_dest(&dir)?;
         let prefs = self.terminal_prefs(setting.as_deref())?;
-        Ok(open_terminal(&prefs, &dir)?)
+        Ok(open_terminal(&prefs, &dir, &self.launch_report())?)
     }
 
     /// The type of `path`, looking at its content when its name says

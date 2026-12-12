@@ -23,6 +23,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use common::{env, w, Env, EVENT_WAIT};
+use kernkraft_tauri::EVENT_LAUNCH_FAILED;
 
 /// Programs the stubs stand in for. Each records into `<log>/<name>.<pid>`.
 const STUBS: &[&str] = &[
@@ -262,6 +263,40 @@ fn launch_app_runs_exec_with_files() {
         e.kk.launch_app("missing.desktop".to_owned(), vec![w(&a)], None)
             .unwrap_err();
     assert_eq!(err.kind, "UnknownApp");
+}
+
+#[test]
+fn a_launched_program_that_fails_at_once_is_an_event() {
+    stubs();
+    let e = env();
+    // Builtins only, run by absolute path: PATH holds nothing but the stubs.
+    let program = e.base.join("fails-at-once");
+    fs::write(
+        &program,
+        "#!/bin/sh\necho cannot open display >&2\nexit 3\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    desktop(
+        &e,
+        "fails.desktop",
+        &format!(
+            "[Desktop Entry]\nType=Application\nName=Fails\nExec={}\n",
+            program.display()
+        ),
+    );
+    e.kk.launch_app("fails.desktop".to_owned(), Vec::new(), None)
+        .unwrap();
+    let failed = e.wait_event(EVENT_LAUNCH_FAILED);
+    assert_eq!(
+        failed,
+        serde_json::json!({
+            "id": "fails.desktop",
+            "code": 3,
+            "signal": null,
+            "stderr": "cannot open display\n",
+        })
+    );
 }
 
 #[test]

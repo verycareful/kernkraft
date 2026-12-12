@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use crate::desktop_entry::DesktopEntry;
 use crate::error::AppsError;
-use crate::launch::launch_in_terminal;
+use crate::launch::{launch_in_terminal, LaunchReport};
 use crate::mime::MimeDb;
 use crate::mimeapps::AppRegistry;
 use crate::terminal::TerminalPrefs;
@@ -76,18 +76,20 @@ pub fn default_groups<'a>(
 }
 
 /// Starts each group's application with the group's files, as
-/// [`launch_in_terminal`] does with `terminal`. A group that fails to start does not stop the ones after it:
-/// each has its outcome, in the order of `groups`.
+/// [`launch_in_terminal`] does with `terminal` and `report`. A group that
+/// fails to start does not stop the ones after it: each has its outcome, in
+/// the order of `groups`.
 pub fn launch_groups(
     groups: &[DefaultGroup<'_>],
     terminal: &TerminalPrefs<'_>,
+    report: &LaunchReport,
 ) -> Vec<GroupOutcome> {
     groups
         .iter()
         .map(|g| GroupOutcome {
             app: g.app.id.clone(),
             paths: g.paths.clone(),
-            result: launch_in_terminal(g.app, Targets::Files(&g.paths), None, terminal),
+            result: launch_in_terminal(g.app, Targets::Files(&g.paths), None, terminal, report),
         })
         .collect()
 }
@@ -103,9 +105,11 @@ pub fn open_default(
     db: &MimeDb,
     paths: &[PathBuf],
     terminal: &TerminalPrefs<'_>,
+    report: &LaunchReport,
 ) -> Result<Vec<GroupOutcome>, AppsError> {
     Ok(launch_groups(
         &default_groups(registry, db, paths)?,
         terminal,
+        report,
     ))
 }

@@ -15,7 +15,8 @@
 //! watches report `kernkraft://dir-changed` and `dir-gone`, thumbnails
 //! `kernkraft://thumb`, theme changes `kernkraft://theme-changed`, and
 //! volume changes (a mount, an unmount, a device appearing or going away)
-//! `kernkraft://volumes-changed`.
+//! `kernkraft://volumes-changed`, and a launched program that failed soon
+//! after it started `kernkraft://launch-failed`.
 //! PDF documents are opened into sessions the plugin holds (the `pdf_*`
 //! commands; see `pdf_cmds`), which go with the window that opened them.
 //! The same operations are methods of [`Kernkraft`], reached from Rust with
@@ -42,7 +43,9 @@ mod wire;
 
 include!("command_list.rs");
 
-pub use apps_cmds::{WireApp, WireAppDefault, WireAppList, WireMime, WireOpened};
+pub use apps_cmds::{
+    LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, EVENT_LAUNCH_FAILED,
+};
 pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
 pub use ops::{

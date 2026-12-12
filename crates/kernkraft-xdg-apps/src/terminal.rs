@@ -29,7 +29,7 @@ use std::process::Command;
 use kernkraft_fs::BaseDirs;
 
 use crate::error::AppsError;
-use crate::launch::spawn_detached;
+use crate::launch::{spawn_detached, LaunchReport};
 use crate::terminal_spec::{Outcome, Selection, Terminal};
 
 /// How a terminal is chosen besides the environment: the user's setting and
@@ -158,11 +158,16 @@ fn terminal_command_of(
     cmd
 }
 
-/// Opens a terminal in `dir`, detached. The terminal's later exit is not
-/// reported.
-pub fn open_terminal(prefs: &TerminalPrefs<'_>, dir: &Path) -> Result<(), AppsError> {
+/// Opens a terminal in `dir`, detached. A terminal that exits with a
+/// failure within [`crate::LAUNCH_FAILURE_WINDOW`] is passed to `report`,
+/// with the ID `terminal` (see [`crate::LaunchFailure`]).
+pub fn open_terminal(
+    prefs: &TerminalPrefs<'_>,
+    dir: &Path,
+    report: &LaunchReport,
+) -> Result<(), AppsError> {
     let cmd = terminal_command(prefs, dir)?;
-    spawn_detached(cmd, "terminal")
+    spawn_detached(cmd, "terminal", report)
 }
 
 /// `name` as a path when it has a separator, else the first executable of

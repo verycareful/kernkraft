@@ -12,12 +12,18 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kernkraft_fs::{base_dirs_from, BaseDirs};
 use kernkraft_xdg_apps::{
-    default_groups, open_default, AppRegistry, AppsError, MimeDb, TerminalPrefs,
+    default_groups, open_default, AppRegistry, AppsError, LaunchReport, MimeDb, TerminalPrefs,
 };
+
+/// A report that keeps nothing: these tests look at what the programs did.
+fn no_report() -> LaunchReport {
+    Arc::new(|_| {})
+}
 
 struct Tree {
     dir: tempfile::TempDir,
@@ -139,6 +145,7 @@ fn a_file_without_a_default_starts_nothing_and_is_named() {
         &t.db(),
         &paths(&[&a, &nothing]),
         &TerminalPrefs::default(),
+        &no_report(),
     )
     .unwrap_err();
     match err {
@@ -169,6 +176,7 @@ fn each_application_has_its_own_outcome_and_a_failure_stops_no_other() {
         &t.db(),
         &paths(&[&pdf, &a, &p, &b]),
         &TerminalPrefs::default(),
+        &no_report(),
     )
     .unwrap();
 
@@ -200,9 +208,13 @@ fn each_application_has_its_own_outcome_and_a_failure_stops_no_other() {
 fn no_paths_give_no_outcomes() {
     let t = Tree::new();
     let registry = AppRegistry::load(&t.base()).unwrap();
-    assert!(
-        open_default(&registry, &t.db(), &[], &TerminalPrefs::default())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(open_default(
+        &registry,
+        &t.db(),
+        &[],
+        &TerminalPrefs::default(),
+        &no_report(),
+    )
+    .unwrap()
+    .is_empty());
 }

@@ -31,7 +31,7 @@ pub use error::AppsError;
 pub use exec::{expand_exec, Targets};
 pub use launch::{
     launch, launch_in_terminal, set_default, set_default_command, set_defaults,
-    set_defaults_command,
+    set_defaults_command, LaunchFailure, LaunchReport, LAUNCH_FAILURE_WINDOW, LAUNCH_STDERR_KEPT,
 };
 pub use mime::{MimeDb, SNIFF_LEN};
 pub use mimeapps::AppRegistry;

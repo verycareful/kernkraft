@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use kernkraft_fs::{BaseDirs, Trash};
 use kernkraft_tauri::{
     Config, Kernkraft, KernkraftExt, OpDoneEvent, OpId, WirePath, EVENT_DIR_CHANGED,
-    EVENT_DIR_GONE, EVENT_OP_CONFLICT, EVENT_OP_DONE, EVENT_OP_PROGRESS, EVENT_SEARCH_HIT,
-    EVENT_THEME_CHANGED, EVENT_THUMB,
+    EVENT_DIR_GONE, EVENT_LAUNCH_FAILED, EVENT_OP_CONFLICT, EVENT_OP_DONE, EVENT_OP_PROGRESS,
+    EVENT_SEARCH_HIT, EVENT_THEME_CHANGED, EVENT_THUMB,
 };
 use serde_json::Value;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
@@ -109,6 +109,7 @@ pub fn env_with_permissions(permissions: &[&str]) -> Env {
         EVENT_THUMB,
         EVENT_THEME_CHANGED,
         EVENT_SEARCH_HIT,
+        EVENT_LAUNCH_FAILED,
     ] {
         let tx = tx.clone();
         app.listen_any(name, move |e| {

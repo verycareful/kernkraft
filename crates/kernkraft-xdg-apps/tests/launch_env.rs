@@ -15,7 +15,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kernkraft_xdg_apps::{launch, parse_desktop_entry, Targets};
+use std::sync::Arc;
+
+use kernkraft_xdg_apps::{launch, parse_desktop_entry, LaunchReport, Targets};
+
+/// A report that keeps nothing: these tests look at what the program did.
+fn no_report() -> LaunchReport {
+    Arc::new(|_| {})
+}
 
 /// The `NAME=value` lines of the environment the stub recorded, once the
 /// record is complete.
@@ -76,7 +83,7 @@ fn a_started_program_does_not_inherit_the_bundle() {
         ),
     )
     .unwrap();
-    launch(&entry, Targets::Files(&[]), None).unwrap();
+    launch(&entry, Targets::Files(&[]), None, &no_report()).unwrap();
 
     let env = recorded(&record);
     assert_eq!(value(&env, "RECORD_END"), Some("1"), "{env:?}");

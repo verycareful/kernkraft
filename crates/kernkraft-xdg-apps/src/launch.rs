@@ -10,15 +10,54 @@
 //! write to the user's `mimeapps.list`).
 
 use std::ffi::OsString;
+use std::io::{ErrorKind, Read};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rustix::event::{poll, PollFd, PollFlags};
+use rustix::io::{ioctl_fionbio, Errno};
+use rustix::process::{pidfd_open, PidfdFlags};
 
 use crate::bundle_env::child_env;
 use crate::desktop_entry::DesktopEntry;
 use crate::error::AppsError;
 use crate::exec::{expand_exec, Targets};
 use crate::terminal::{terminal_command_for, TerminalPrefs};
+
+/// How long after its start a program that exits with a failure is reported
+/// through a [`LaunchReport`]. A launcher such as `flatpak run`, or a
+/// single-instance application handing its files to a running copy, exits
+/// soon after starting; an exit after this long is the program's own
+/// business and is not reported.
+pub const LAUNCH_FAILURE_WINDOW: Duration = Duration::from_secs(3);
+
+/// How much of a launched program's standard error a [`LaunchFailure`]
+/// carries: the first this many bytes. The rest is read and discarded, so
+/// the program never blocks on a full pipe.
+pub const LAUNCH_STDERR_KEPT: usize = 8 * 1024;
+
+/// A launched program that exited with a failure within
+/// [`LAUNCH_FAILURE_WINDOW`] of its start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchFailure {
+    /// The desktop file ID of the entry launched, or `terminal` for
+    /// [`crate::open_terminal`].
+    pub id: String,
+    /// A non-zero exit code or the signal that ended it.
+    pub status: ExitStatus,
+    /// The first [`LAUNCH_STDERR_KEPT`] bytes the program wrote to standard
+    /// error, as lossy UTF-8.
+    pub stderr: String,
+}
+
+/// Called with each [`LaunchFailure`], on the thread that reaps the program,
+/// some time after the launch call has returned. It should return promptly:
+/// the program's standard error is not read while it runs.
+pub type LaunchReport = Arc<dyn Fn(LaunchFailure) + Send + Sync>;
 
 /// Starts `entry` for `targets` (files, or one URL), detached from this
 /// process.
@@ -27,13 +66,15 @@ use crate::terminal::{terminal_command_for, TerminalPrefs};
 /// the entry's `Path`, else `cwd`, else this process's. With `Terminal=true`
 /// the program runs inside a terminal (see [`launch_in_terminal`]).
 ///
-/// The program is not waited for: its later exit status is not reported.
-/// Failure to start it is [`AppsError::Launch`]; when several launches are
-/// needed, the first failure stops the rest.
+/// Failure to start the program is [`AppsError::Launch`]; when several
+/// launches are needed, the first failure stops the rest. A program that
+/// starts and then exits with a failure within [`LAUNCH_FAILURE_WINDOW`] is
+/// passed to `report` (see [`LaunchFailure`]).
 pub fn launch(
     entry: &DesktopEntry,
     targets: Targets<'_>,
     cwd: Option<&Path>,
+    report: &LaunchReport,
 ) -> Result<(), AppsError> {
     let base = kernkraft_fs::base_dirs();
     launch_in_terminal(
@@ -44,16 +85,19 @@ pub fn launch(
             setting: None,
             base: base.as_ref(),
         },
+        report,
     )
 }
 
 /// As [`launch`], with `terminal` choosing the terminal for a
-/// `Terminal=true` entry (see [`crate::terminal_command`]).
+/// `Terminal=true` entry (see [`crate::terminal_command`]). For such an
+/// entry, `report` hears of the terminal emulator's exit.
 pub fn launch_in_terminal(
     entry: &DesktopEntry,
     targets: Targets<'_>,
     cwd: Option<&Path>,
     terminal: &TerminalPrefs<'_>,
+    report: &LaunchReport,
 ) -> Result<(), AppsError> {
     let launches = expand_exec(entry, targets)?;
     let dir = entry.path.as_deref().or(cwd);
@@ -79,27 +123,36 @@ pub fn launch_in_terminal(
             }
             cmd
         };
-        spawn_detached(cmd, &entry.id)?;
+        spawn_detached(cmd, &entry.id, report)?;
     }
     Ok(())
 }
 
-/// Starts `cmd` in its own session with stdin, stdout and stderr on
-/// `/dev/null`, so it outlives this process and a closing terminal. The
+/// Starts `cmd` in its own session with stdin and stdout on `/dev/null` and
+/// stderr on a pipe, so it outlives this process and a closing terminal. The
 /// program gets the environment without the bundle, when this process runs
 /// from one, and without the application's own variables (see
 /// [`crate::bundle_env`]).
 ///
-/// A thread waits for the child. Without it the exited child stays a zombie
-/// for as long as this process runs; a double fork would avoid that too but
-/// needs an intermediate process and `fork` in a multithreaded program. The
-/// thread only holds the `Child` and ends when the program does. If the
-/// thread cannot be created the launched process is killed and reaped and the launch fails.
-pub(crate) fn spawn_detached(mut cmd: Command, id: &str) -> Result<(), AppsError> {
+/// A thread watches the child (see [`Watch::run`]): it reaps it, so the
+/// exited child does not stay a zombie for as long as this process runs,
+/// reads its standard error for as long as anyone holds the pipe open, and
+/// tells `report` of a failing exit within [`LAUNCH_FAILURE_WINDOW`]. A
+/// double fork would avoid the zombie too, but needs an intermediate process
+/// and `fork` in a multithreaded program, and hides the exit status.
+///
+/// If the child cannot be watched (no pidfd, no thread), it is killed and
+/// reaped and the launch fails: a program started unwatched would leave a
+/// zombie and an unread pipe.
+pub(crate) fn spawn_detached(
+    mut cmd: Command,
+    id: &str,
+    report: &LaunchReport,
+) -> Result<(), AppsError> {
     child_env(&mut cmd);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     // SAFETY: the closure runs between fork and exec and calls only
     // `setsid`, a plain system call that neither allocates nor takes locks.
     unsafe {
@@ -109,39 +162,207 @@ pub(crate) fn spawn_detached(mut cmd: Command, id: &str) -> Result<(), AppsError
                 .map_err(std::io::Error::from)
         });
     }
-    let child = cmd.spawn().map_err(|source| AppsError::Launch {
+    let mut child = cmd.spawn().map_err(|source| AppsError::Launch {
         id: id.to_string(),
         source,
     })?;
-    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
-    let theirs = std::sync::Arc::clone(&slot);
+    let started = Instant::now();
+    let (stderr, pidfd) = match watch_handles(&mut child) {
+        Ok(handles) => handles,
+        Err(source) => return Err(abandon(child, id, "it could not be watched", source)),
+    };
+    let slot = Arc::new(Mutex::new(Some(Watch {
+        id: id.to_string(),
+        child,
+        stderr,
+        pidfd,
+        started,
+        report: Arc::clone(report),
+    })));
+    let theirs = Arc::clone(&slot);
     let waiter = std::thread::Builder::new()
         .name("kernkraft-reap".to_string())
         .spawn(move || {
-            let child = theirs.lock().ok().and_then(|mut c| c.take());
-            if let Some(mut child) = child {
-                let _ = child.wait();
+            let watch = theirs.lock().ok().and_then(|mut w| w.take());
+            if let Some(watch) = watch {
+                watch.run();
             }
         });
     if let Err(source) = waiter {
-        // Without a waiter the child would end as a zombie. The child is
-        // still in `slot`: kill and reap it here (for `Terminal=true` that is
+        // The watch is still in `slot`: without a thread the child would end
+        // as a zombie, so kill and reap it here (for `Terminal=true` that is
         // the terminal emulator process), then report it.
-        if let Some(mut child) = slot.lock().ok().and_then(|mut c| c.take()) {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        return Err(AppsError::Launch {
-            id: id.to_string(),
-            source: std::io::Error::new(
-                source.kind(),
-                format!(
-                    "no thread to reap the program could be created, so the launched process was killed and reaped: {source}"
-                ),
+        return Err(match slot.lock().ok().and_then(|mut w| w.take()) {
+            Some(watch) => abandon(
+                watch.child,
+                id,
+                "no thread to reap it could be created",
+                source,
             ),
+            None => AppsError::Launch {
+                id: id.to_string(),
+                source,
+            },
         });
     }
     Ok(())
+}
+
+/// The read end of `child`'s stderr pipe, made non-blocking, and a pidfd
+/// that becomes readable when `child` exits (pidfd_open(2), Linux 5.3).
+fn watch_handles(child: &mut Child) -> std::io::Result<(ChildStderr, OwnedFd)> {
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("the program has no standard error pipe"))?;
+    // Only this end's open file description: the program's write end stays
+    // blocking.
+    ioctl_fionbio(&stderr, true)?;
+    let pidfd = pidfd_open(rustix::process::Pid::from_child(child), PidfdFlags::empty())?;
+    Ok((stderr, pidfd))
+}
+
+/// Kills and reaps `child`, which cannot be watched, and gives the launch
+/// error saying why. The kill fails only for a child that has already
+/// exited; the wait reaps it either way.
+fn abandon(mut child: Child, id: &str, why: &str, source: std::io::Error) -> AppsError {
+    let _ = child.kill();
+    let _ = child.wait();
+    AppsError::Launch {
+        id: id.to_string(),
+        source: std::io::Error::new(
+            source.kind(),
+            format!("{why}, so the launched process was killed and reaped: {source}"),
+        ),
+    }
+}
+
+/// A launched program, watched from its reap thread.
+struct Watch {
+    id: String,
+    child: Child,
+    stderr: ChildStderr,
+    pidfd: OwnedFd,
+    started: Instant,
+    report: LaunchReport,
+}
+
+/// What reading the stderr pipe found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pipe {
+    /// Someone still holds the write end.
+    Open,
+    /// End of file: every holder of the write end has closed it.
+    Closed,
+}
+
+impl Watch {
+    /// Waits on the stderr pipe and the pidfd together until the child has
+    /// exited and the pipe is closed. A child that forks leaves the pipe open
+    /// in its own children (a launcher handing off), so both are watched to
+    /// the end: the pipe is drained the whole time, and the program never
+    /// blocks on it or gets `SIGPIPE`.
+    fn run(mut self) {
+        let mut kept = Vec::new();
+        let mut pipe = Pipe::Open;
+        let mut exited = false;
+        while pipe == Pipe::Open || !exited {
+            let polled = {
+                let mut fds = Vec::with_capacity(2);
+                if pipe == Pipe::Open {
+                    fds.push(PollFd::new(&self.stderr, PollFlags::IN));
+                }
+                if !exited {
+                    fds.push(PollFd::new(&self.pidfd, PollFlags::IN));
+                }
+                poll(&mut fds, None).map(|_| {
+                    let mut ready = fds.iter().map(|fd| !fd.revents().is_empty());
+                    let pipe_ready = pipe == Pipe::Open && ready.next().unwrap_or(false);
+                    let child_ready = !exited && ready.next().unwrap_or(false);
+                    (pipe_ready, child_ready)
+                })
+            };
+            let (pipe_ready, child_ready) = match polled {
+                Ok(ready) => ready,
+                Err(Errno::INTR) => continue,
+                // poll(2) on two descriptors fails otherwise only for a bad
+                // pointer or more descriptors than RLIMIT_NOFILE, neither of
+                // which this call can give. Should it fail all the same, the
+                // watch ends without poll rather than spin.
+                Err(_) => return self.finish_blocking(kept, pipe, exited),
+            };
+            if pipe_ready {
+                pipe = self.drain(&mut kept);
+            }
+            if child_ready {
+                exited = true;
+                let at = Instant::now();
+                // What the child wrote before it exited is in the pipe now.
+                if pipe == Pipe::Open {
+                    pipe = self.drain(&mut kept);
+                }
+                self.reap_and_report(at, &kept);
+            }
+        }
+    }
+
+    /// Reads all the pipe holds now, keeping the first
+    /// [`LAUNCH_STDERR_KEPT`] bytes in `kept`.
+    fn drain(&mut self, kept: &mut Vec<u8>) -> Pipe {
+        let mut buf = [0u8; LAUNCH_STDERR_KEPT];
+        loop {
+            match self.stderr.read(&mut buf) {
+                Ok(0) => return Pipe::Closed,
+                Ok(n) => {
+                    let room = LAUNCH_STDERR_KEPT.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buf[..n.min(room)]);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Pipe::Open,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                // read(2) on a pipe fails otherwise only for a bad buffer;
+                // the pipe can no longer be read, so the watch is done with it.
+                Err(_) => return Pipe::Closed,
+            }
+        }
+    }
+
+    /// Reaps the child, which exited at `at`, and reports it when it failed
+    /// within [`LAUNCH_FAILURE_WINDOW`] of its start. The wait fails only
+    /// when the child was reaped elsewhere (this process ignoring
+    /// `SIGCHLD`); its status is then unknown and nothing is reported.
+    fn reap_and_report(&mut self, at: Instant, kept: &[u8]) {
+        if let Ok(status) = self.child.wait() {
+            self.report_failure(status, at, kept);
+        }
+    }
+
+    fn report_failure(&self, status: ExitStatus, at: Instant, kept: &[u8]) {
+        if !status.success() && at.duration_since(self.started) <= LAUNCH_FAILURE_WINDOW {
+            (self.report)(LaunchFailure {
+                id: self.id.clone(),
+                status,
+                stderr: String::from_utf8_lossy(kept).into_owned(),
+            });
+        }
+    }
+
+    /// Ends the watch with blocking reads and a blocking wait, for when poll
+    /// cannot be used: the pipe is drained to its end, then the child is
+    /// reaped and reported by the same rule, its exit taken as the moment
+    /// the wait returns.
+    fn finish_blocking(mut self, mut kept: Vec<u8>, mut pipe: Pipe, exited: bool) {
+        if ioctl_fionbio(&self.stderr, false).is_err() {
+            pipe = Pipe::Closed;
+        }
+        while pipe == Pipe::Open {
+            pipe = self.drain(&mut kept);
+        }
+        if !exited {
+            if let Ok(status) = self.child.wait() {
+                self.report_failure(status, Instant::now(), &kept);
+            }
+        }
+    }
 }
 
 /// The command `set_default` runs: `xdg-mime default <desktop_id> <mime>`.

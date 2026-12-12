@@ -43,7 +43,7 @@ mod wire;
 include!("command_list.rs");
 
 pub use apps_cmds::{WireApp, WireAppDefault, WireAppList, WireMime, WireOpened};
-pub use error::{PluginError, WireDetails, WireError, WireItemError};
+pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
 pub use ops::{
     OpConflictEvent, OpDoneEvent, OpId, OpProgressEvent, WireDone, WireProperties, WireReport,

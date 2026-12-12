@@ -4,9 +4,9 @@
 //! The mountinfo half of the volume watcher against the real kernel (a mount
 //! in a private mount namespace). The UDisks2 half is in `udisks_bus.rs`.
 //!
-//! The mount test cannot mount in this process without root. It starts a
-//! child in new user and mount namespaces with `unshare(1)` and watches the
-//! child's `/proc/<pid>/mountinfo`, which is the same kind of descriptor
+//! A test cannot mount in this process without root. The mount test and
+//! the quiet test each start a child in new user and mount namespaces with
+//! `unshare(1)` and watch the child's `/proc/<pid>/mountinfo`, which is the same kind of descriptor
 //! `watch` polls for the process itself. The kernel then makes the
 //! descriptor ready exactly as it does for a real mount.
 //!
@@ -43,10 +43,6 @@ fn collector() -> (OnChange, mpsc::Receiver<Vec<VolumesError>>) {
         }),
         rx,
     )
-}
-
-fn own_mountinfo() -> OwnedFd {
-    OwnedFd::from(File::open("/proc/self/mountinfo").unwrap())
 }
 
 /// A child in new user and mount namespaces that mounts and unmounts a
@@ -162,12 +158,16 @@ fn mount_and_unmount_call_back() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
-/// The watcher's own process: its descriptor stays quiet when nothing is
-/// mounted, and dropping it returns promptly.
+/// A descriptor stays quiet while nothing is mounted, and dropping the
+/// watcher returns promptly. The descriptor is an idle sandbox's: its mount
+/// namespace is private, so nothing outside the test can make it ready,
+/// where the test process's own namespace changes whenever the machine
+/// mounts something.
 #[test]
 fn quiet_descriptor_and_prompt_drop() {
+    let sb = Sandbox::start();
     let (cb, rx) = collector();
-    let (watcher, _) = watch_with(own_mountinfo(), Err(absent_bus()), cb).unwrap();
+    let (watcher, _) = watch_with(sb.mountinfo(), Err(absent_bus()), cb).unwrap();
     assert!(rx.recv_timeout(DEBOUNCE * 3).is_err());
     let t = Instant::now();
     drop(watcher);

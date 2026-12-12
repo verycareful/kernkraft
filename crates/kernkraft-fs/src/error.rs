@@ -64,11 +64,14 @@ pub enum FsError {
     },
     /// An undo or redo stopped partway. `done` lists the items it reversed
     /// and `not_done` the items it did not reach, each by its path outside
-    /// the trash (see [`crate::UndoOutcome`]); `cause` says why it stopped.
+    /// the trash (see [`crate::UndoOutcome`]); `moved` pairs each item done
+    /// by a move or rename with the path it had before, as
+    /// [`crate::UndoOutcome::moved`] does; `cause` says why it stopped.
     /// `warnings` are those of the items done.
     #[error("stopped after {} of {} items: {cause}", done.len(), done.len() + not_done.len())]
     Partial {
         done: Vec<PathBuf>,
+        moved: Vec<(PathBuf, PathBuf)>,
         not_done: Vec<PathBuf>,
         cause: Box<FsError>,
         warnings: Vec<(PathBuf, FsError)>,

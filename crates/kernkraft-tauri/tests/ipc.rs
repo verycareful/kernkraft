@@ -325,8 +325,24 @@ fn ipc_undo() {
     let outcome = invoke(&v, "undo", json!({})).unwrap();
     assert_eq!(
         outcome,
-        json!({"done": [wp(&dir.join("f"))], "warnings": []})
+        json!({"done": [wp(&dir.join("f"))], "moved": [], "warnings": []})
     );
+}
+
+#[test]
+fn ipc_undo_and_redo_of_a_rename_carry_the_pairs() {
+    let (e, v) = setup();
+    let dir = e.dir("d");
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    fs::write(&a, "").unwrap();
+    invoke(&v, "rename", json!({"path": wp(&a), "newName": "b"})).unwrap();
+
+    let undone = invoke(&v, "undo", json!({})).unwrap();
+    let redone = invoke(&v, "redo", json!({})).unwrap();
+
+    assert_eq!(undone["moved"], json!([{"from": wp(&b), "to": wp(&a)}]));
+    assert_eq!(redone["moved"], json!([{"from": wp(&a), "to": wp(&b)}]));
+    assert!(b.exists());
 }
 
 #[test]
@@ -337,7 +353,7 @@ fn ipc_redo() {
     invoke(&v, "create_file", json!({"parent": wp(&dir), "name": "f"})).unwrap();
     invoke(&v, "undo", json!({})).unwrap();
     let outcome = invoke(&v, "redo", json!({})).unwrap();
-    assert_eq!(keys(&outcome), ["done", "warnings"]);
+    assert_eq!(keys(&outcome), ["done", "moved", "warnings"]);
     assert!(dir.join("f").exists());
 }
 

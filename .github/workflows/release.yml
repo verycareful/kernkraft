@@ -7,7 +7,15 @@
 # attach.
 #
 # Separate from ci.yml: it fires only when a version tag is pushed, or when it
-# is dispatched by hand to republish an existing tag.
+# is dispatched by hand to publish an existing tag.
+#
+# Only the newest version tag publishes. Several tags can arrive in one push
+# (a patch series tagged locally and pushed together), and each starts its own
+# run; the runs for older tags see a newer tag and stop. The release notes are
+# every CHANGELOG.md section newer than the previous published release, up to
+# the tag, so a series that publishes once still lists all of its changes.
+# GitHub starts no run at all when more than three tags arrive in one push; the
+# manual dispatch with the newest tag publishes that case.
 name: Release
 
 on:
@@ -28,35 +36,83 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    name: choose what to publish
+    runs-on: ubuntu-24.04
+    # One API call for the tags and one for the releases; 5 minutes is the
+    # floor.
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+      since: ${{ steps.plan.outputs.since }}
+    steps:
+      # since is the newest published release older than the tag, empty when
+      # there is none. A dispatched tag always publishes; a pushed tag
+      # publishes only when no newer version tag exists.
+      - name: Resolve the tag, whether it is the newest, and the previous release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          version='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if ! [[ "$tag" =~ $version ]]; then
+            echo "::error::$tag is not a four-part version tag"
+            exit 1
+          fi
+
+          publish=true
+          if [ "$EVENT" = push ]; then
+            newest=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags" \
+                       --paginate --jq '.[].ref' \
+                     | sed 's#^refs/tags/##' | grep -E "$version" \
+                     | sort -V | tail -n 1)
+            if [ "$newest" != "$tag" ]; then
+              publish=false
+              echo "::notice::$tag is not the newest version tag ($newest is), so it publishes nothing"
+            fi
+          fi
+
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
+                       --exclude-drafts --json tagName --jq '.[].tagName' \
+                     | grep -E "$version" || true)
+          since=$(printf '%s\n%s\n' "$releases" "$tag" | grep -v '^$' | sort -Vu \
+                  | grep -x -B1 -- "$tag" | sed -n 1p)
+          if [ "$since" = "$tag" ]; then
+            since=
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "publish=$publish"
+            echo "since=$since"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag: $tag  publish: $publish  previous release: ${since:-none}"
+
   release:
     name: publish release
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     # Every step is a few seconds of shell or one API call; 5 minutes each is
     # the floor, 10 for the job.
     timeout-minutes: 10
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      SINCE: ${{ needs.plan.outputs.since }}
     steps:
-      - name: Resolve the tag
-        timeout-minutes: 5
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          if [ -n "$INPUT_TAG" ]; then
-            echo "value=$INPUT_TAG" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v7
         timeout-minutes: 5
         with:
-          ref: ${{ steps.tag.outputs.value }}
+          ref: ${{ env.TAG }}
 
       # The tag must name the tree it points at: VERSION holds the full label.
       - name: Check the tag matches the tree
         timeout-minutes: 5
-        env:
-          TAG: ${{ steps.tag.outputs.value }}
         run: |
           TREE=$(cat VERSION)
           echo "tag:  $TAG"
@@ -66,15 +122,19 @@ jobs:
             exit 1
           fi
 
-      # Fails when the section is missing or empty, so a release page is never
-      # published with nothing on it.
+      # Every section newer than the previous release, up to this tag. Fails
+      # when the tag's own section is missing or empty, so a release page is
+      # never published with nothing on it.
       - name: Extract release notes from CHANGELOG.md
         timeout-minutes: 5
-        env:
-          TAG: ${{ steps.tag.outputs.value }}
         run: |
-          python3 -I scripts/changelog_section.py "$TAG" CHANGELOG.md \
-            > release-notes.md
+          if [ -n "$SINCE" ]; then
+            python3 -I scripts/changelog_section.py --since "$SINCE" "$TAG" CHANGELOG.md \
+              > release-notes.md
+          else
+            python3 -I scripts/changelog_section.py "$TAG" CHANGELOG.md \
+              > release-notes.md
+          fi
           echo "notes that will be published:"
           cat release-notes.md
 
@@ -83,7 +143,6 @@ jobs:
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.value }}
         run: |
           gh release create "$TAG" \
             --title "$TAG" \

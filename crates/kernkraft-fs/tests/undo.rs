@@ -104,6 +104,7 @@ fn undo_rename_restores() {
     let outcome = journal.undo(&f.trash, &NoProgress).unwrap();
 
     assert_eq!(outcome.done, std::slice::from_ref(&from));
+    assert_eq!(outcome.moved, [(to.clone(), from.clone())]);
     assert_eq!(fs::read_to_string(&from).unwrap(), "alpha");
     assert!(fs::symlink_metadata(&to).is_err());
     assert!(journal.peek_undo().is_none());
@@ -126,8 +127,16 @@ fn undo_move_restores_across_dirs() {
     let mut journal = Journal::new();
     journal.record(undoable_from_report(OpKind::Move, &report));
 
-    journal.undo(&f.trash, &NoProgress).unwrap();
+    let outcome = journal.undo(&f.trash, &NoProgress).unwrap();
 
+    // The folder is one pair: what it holds moves with it.
+    assert_eq!(
+        outcome.moved,
+        [
+            (f.dest.join("a.txt"), file.clone()),
+            (f.dest.join("d"), dir.clone())
+        ]
+    );
     assert_eq!(names(&f.src), ["a.txt", "d"]);
     assert_eq!(fs::read_to_string(&file).unwrap(), "alpha");
     assert_eq!(fs::read_to_string(dir.join("inner")).unwrap(), "inner");
@@ -172,8 +181,10 @@ fn undo_trash_restores() {
     let mut journal = Journal::new();
     journal.record(op);
 
-    journal.undo(&f.trash, &NoProgress).unwrap();
+    let outcome = journal.undo(&f.trash, &NoProgress).unwrap();
 
+    assert!(outcome.moved.is_empty(), "{:?}", outcome.moved);
+    assert_eq!(outcome.done, [a.clone(), d.clone()]);
     assert_eq!(fs::read_to_string(&a).unwrap(), "alpha");
     assert_eq!(fs::read_to_string(d.join("inner")).unwrap(), "inner");
     assert!(trashed_originals(&f.trash).is_empty());
@@ -192,8 +203,10 @@ fn undo_create_trashes() {
         });
     }
 
-    journal.undo(&f.trash, &NoProgress).unwrap();
-    journal.undo(&f.trash, &NoProgress).unwrap();
+    for _ in 0..2 {
+        let outcome = journal.undo(&f.trash, &NoProgress).unwrap();
+        assert!(outcome.moved.is_empty(), "{:?}", outcome.moved);
+    }
 
     assert!(names(&f.src).is_empty());
     assert_eq!(trashed_originals(&f.trash), [dir, file]);
@@ -247,6 +260,41 @@ fn redo_after_undo_repeats() {
     journal.undo(&f.trash, &NoProgress).unwrap();
     assert_eq!(fs::read_to_string(&to).unwrap(), "a");
     assert!(trashed_originals(&f.trash).is_empty());
+}
+
+#[test]
+fn undo_and_redo_of_a_rename_say_where_the_item_was() {
+    let f = fixture();
+    let from = f.src.join("a.txt");
+    fs::write(&from, "alpha").unwrap();
+    let to = rename(&from, "b.txt").unwrap();
+    let mut journal = Journal::new();
+    journal.record(Undoable::Renamed {
+        from: from.clone(),
+        to: to.clone(),
+        stamp: TreeStamp::of(&to).unwrap(),
+    });
+
+    let undone = journal.undo(&f.trash, &NoProgress).unwrap();
+    let redone = journal.redo(&f.trash, &NoProgress).unwrap();
+
+    assert_eq!(undone.moved, [(to.clone(), from.clone())]);
+    assert_eq!(redone.moved, [(from.clone(), to.clone())]);
+    assert_eq!(redone.done, std::slice::from_ref(&to));
+    assert_eq!(fs::read_to_string(&to).unwrap(), "alpha");
+}
+
+#[test]
+fn redo_of_a_copy_moves_nothing() {
+    let f = fixture();
+    let mut journal = Journal::new();
+    journal.record(copy_files(&f, &["a"]));
+    journal.undo(&f.trash, &NoProgress).unwrap();
+
+    let redone = journal.redo(&f.trash, &NoProgress).unwrap();
+
+    assert!(redone.moved.is_empty(), "{:?}", redone.moved);
+    assert_eq!(redone.done, [f.dest.join("a")]);
 }
 
 #[test]
@@ -523,11 +571,13 @@ fn cancelled_undo_is_partial_and_retry_finishes() {
     match err {
         UndoError::Partial {
             done,
+            moved,
             not_done,
             cause,
             ..
         } => {
             assert_eq!(done, [f.dest.join("a")]);
+            assert!(moved.is_empty(), "{moved:?}");
             assert_eq!(not_done, [f.dest.join("b"), f.dest.join("c")]);
             assert!(matches!(*cause, FsError::Cancelled), "{cause:?}");
         }
@@ -1122,11 +1172,14 @@ fn partial_undo_on_io_error() {
     match err {
         UndoError::Partial {
             done,
+            moved,
             not_done,
             cause,
             ..
         } => {
             assert_eq!(done, [one.join("a")]);
+            // The item that could not be moved back is not listed.
+            assert_eq!(moved, [(f.dest.join("a"), one.join("a"))]);
             assert_eq!(not_done, [f.dest.join("b")]);
             assert!(matches!(*cause, FsError::Io { .. }), "{cause:?}");
         }
@@ -1177,6 +1230,38 @@ fn partial_redo_splits_and_retry_finishes() {
     journal.undo(&f.trash, &NoProgress).unwrap();
     journal.undo(&f.trash, &NoProgress).unwrap();
     assert!(names(&f.dest).is_empty());
+}
+
+#[test]
+fn partial_redo_of_a_move_lists_the_items_moved() {
+    let f = fixture();
+    let sources = [f.src.join("a"), f.src.join("b")];
+    for s in &sources {
+        fs::write(s, "x").unwrap();
+    }
+    let report = move_items(&sources, &f.dest, &never, &NoProgress).unwrap();
+    let mut journal = Journal::new();
+    journal.record(undoable_from_report(OpKind::Move, &report));
+    journal.undo(&f.trash, &NoProgress).unwrap();
+    let progress = CancelAfterFirst {
+        reports: AtomicU32::new(0),
+    };
+
+    let err = journal.redo(&f.trash, &progress).unwrap_err();
+
+    match err {
+        UndoError::Partial {
+            done,
+            moved,
+            not_done,
+            ..
+        } => {
+            assert_eq!(done, [f.dest.join("a")]);
+            assert_eq!(moved, [(f.src.join("a"), f.dest.join("a"))]);
+            assert_eq!(not_done, [f.src.join("b")]);
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

@@ -2,6 +2,31 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.7.4] - 2026-12-12 23:20 (IST)
+
+An undo or redo of a move or rename says where each item was, so an application can follow it. Still alpha.
+
+### Added
+- `kernkraft_fs::UndoOutcome::moved`: each move or rename an undo or redo made, as `(before, after)` in the order they ran. A folder is one pair; trashes and restores are not listed.
+- `kernkraft_tauri::WireMove` (`{from, to}`), and `moved` in the answer of `undo` and `redo` and in `WireDetails::Partial`.
+
+### Changed
+- `FsError::Partial` carries `moved`, the moves and renames of the items done before the undo or redo stopped. A pattern or a construction of `Partial` that names every field needs the new one.
+- CI runs for a push to `main` and for a pull request, once each: no longer for a tag, whose commit `main` has already run, nor for the push of a pull request's own branch.
+- A release is published only for the newest version tag. Of several tags pushed together, the older ones publish nothing, and the newest one's notes are every CHANGELOG section since the previous published release. GitHub starts no run when more than three tags are pushed at once; dispatching the release workflow with the newest tag publishes that case.
+
+### Fixed
+- **An undo or redo of a move or rename says where each item was** ([#26](https://github.com/verycareful/kernkraft/issues/26)). `UndoOutcome` listed each item only by its path afterwards, so an application holding something by path (an open document, a selection, a pin) could not follow the item: Kern Desktop left an open document's tab on a path that no longer held the file. The same holds for an undo that stops partway, which now names the items it did move.
+- A test of the volume watcher failed when the machine running it mounted or unmounted anything during its quiet window (seen once on CI). It now watches the mount table of a sandbox with a private mount namespace, which nothing outside the test can change.
+
+### Tests
+- `kernkraft-fs/tests/undo.rs`: the undo of a rename lists `(new, old)` and its redo `(old, new)`; the undo of a move of a file and a folder lists two pairs, the folder once; the undo of a trash, of a create and the redo of a copy list nothing; an undo stopped by an error lists only the item it moved back; a redo of a move stopped by a cancel lists only the item it moved.
+- `kernkraft-tauri/tests/ipc.rs`: `undo` and `redo` of a rename answer `moved` with the pair in each direction; `wire.rs`: the pairs of a `Partial` reach the wire, a path that is not UTF-8 included.
+- `scripts/test_changelog_section.py`: the notes of a range of versions, compared by number, with `[Unreleased]` and versions with no section left out; CI now runs these tests.
+
+### Results
+- 2806 tests across 113 suites, all passed (267s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.7.3] - 2026-12-12 22:39 (IST)
 
 A PDF whose free list is headed by generation 65536 keeps its cross-reference and stays editable. Still alpha.

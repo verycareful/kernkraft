@@ -146,6 +146,7 @@ fn fs_error_kind_names() {
         (
             FsError::Partial {
                 done: vec![p("/a")],
+                moved: Vec::new(),
                 not_done: vec![p("/b")],
                 cause: Box::new(FsError::Cancelled),
                 warnings: Vec::new(),
@@ -623,6 +624,7 @@ fn partial_reaches_the_ui_item_by_item() {
     let bad = PathBuf::from(OsStr::from_bytes(b"x\xfe"));
     let wire = WireError::from(FsError::Partial {
         done: vec![p("/a"), bad.clone()],
+        moved: vec![(p("/m"), bad.clone())],
         not_done: vec![p("/b")],
         cause: Box::new(FsError::NotFound { path: p("/b") }),
         warnings: vec![(
@@ -640,6 +642,11 @@ fn partial_reaches_the_ui_item_by_item() {
         serde_json::json!({"k": "Utf8", "v": "/a"})
     );
     assert_eq!(json["details"]["done"][1]["k"], "Bytes");
+    assert_eq!(
+        json["details"]["moved"][0]["from"],
+        serde_json::json!({"k": "Utf8", "v": "/m"})
+    );
+    assert_eq!(json["details"]["moved"][0]["to"]["k"], "Bytes");
     assert_eq!(json["details"]["not_done"][0]["v"], "/b");
     assert_eq!(json["details"]["cause"]["kind"], "NotFound");
     assert_eq!(

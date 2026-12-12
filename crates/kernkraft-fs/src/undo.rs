@@ -360,6 +360,10 @@ pub struct UndoOutcome {
     /// Each item reversed, by its path outside the trash: where it was
     /// trashed from, restored to, or moved to.
     pub done: Vec<PathBuf>,
+    /// Each move or rename the undo or redo made, as `(before, after)`: the
+    /// path the item had before it and the path it has now, in the order
+    /// they ran. A folder is one pair. Trashes and restores are not listed.
+    pub moved: Vec<(PathBuf, PathBuf)>,
     /// Items reversed with something not carried over: a move back across
     /// filesystems whose destination refused some extended attributes, or
     /// a restored item whose trash info file could not be removed.
@@ -965,14 +969,24 @@ struct Run {
 impl Run {
     fn finish(self) -> Result<UndoOutcome, FsError> {
         let done = self.done.iter().map(|s| s.after().to_path_buf()).collect();
+        let moved = self
+            .done
+            .iter()
+            .filter_map(|s| match s {
+                Step::Move { at, dest, .. } => Some((at.clone(), dest.clone())),
+                Step::Trash { .. } | Step::Restore { .. } => None,
+            })
+            .collect();
         match self.failure {
             None => Ok(UndoOutcome {
                 done,
+                moved,
                 warnings: self.warnings,
             }),
             Some(cause) if self.done.is_empty() => Err(cause),
             Some(cause) => Err(FsError::Partial {
                 done,
+                moved,
                 not_done: self
                     .not_done
                     .iter()

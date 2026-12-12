@@ -24,7 +24,7 @@ use kernkraft_xdg_apps::MimeDb;
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 
-use crate::error::{PluginError, WireError, WireItemError};
+use crate::error::{wire_moves, PluginError, WireError, WireItemError, WireMove};
 use crate::state::{lock, Kernkraft};
 use crate::wire::WirePath;
 
@@ -110,11 +110,12 @@ fn epoch_ms(t: SystemTime) -> i64 {
 }
 
 /// What a successful undo or redo did: each item reversed, by its path
-/// outside the trash, and the items reversed with something not carried
-/// over.
+/// outside the trash, each move or rename it made (see [`WireMove`]), and
+/// the items reversed with something not carried over.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireUndoOutcome {
     pub done: Vec<WirePath>,
+    pub moved: Vec<WireMove>,
     pub warnings: Vec<WireItemError>,
 }
 
@@ -122,6 +123,7 @@ impl From<UndoOutcome> for WireUndoOutcome {
     fn from(o: UndoOutcome) -> WireUndoOutcome {
         WireUndoOutcome {
             done: o.done.iter().map(WirePath::from).collect(),
+            moved: wire_moves(&o.moved),
             warnings: o
                 .warnings
                 .iter()

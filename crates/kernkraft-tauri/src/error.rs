@@ -59,6 +59,24 @@ impl WireItemError {
     }
 }
 
+/// One move or rename made by an undo or redo: the path the item had before
+/// it (`from`) and the path it has now (`to`). JSON: `{"from":..,"to":..}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireMove {
+    pub from: WirePath,
+    pub to: WirePath,
+}
+
+pub(crate) fn wire_moves(moved: &[(PathBuf, PathBuf)]) -> Vec<WireMove> {
+    moved
+        .iter()
+        .map(|(from, to)| WireMove {
+            from: WirePath::from(from),
+            to: WirePath::from(to),
+        })
+        .collect()
+}
+
 /// The structured parts of an error, for the variants that have any.
 /// JSON: `{"k":"Partial","done":[...],...}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +85,7 @@ pub enum WireDetails {
     /// [`FsError::Partial`]: an undo or redo that stopped partway.
     Partial {
         done: Vec<WirePath>,
+        moved: Vec<WireMove>,
         not_done: Vec<WirePath>,
         cause: Box<WireError>,
         warnings: Vec<WireItemError>,
@@ -255,11 +274,13 @@ impl From<&FsError> for WireError {
         let details = match e {
             FsError::Partial {
                 done,
+                moved,
                 not_done,
                 cause,
                 warnings,
             } => WireDetails::Partial {
                 done: wire_paths(done),
+                moved: wire_moves(moved),
                 not_done: wire_paths(not_done),
                 cause: Box::new(WireError::from(cause.as_ref())),
                 warnings: warnings

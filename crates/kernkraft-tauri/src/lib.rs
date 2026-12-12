@@ -57,7 +57,7 @@ pub use theme_cmds::{WireTheme, EVENT_THEME_CHANGED};
 pub use thumb_cmds::{ThumbEvent, EVENT_THUMB};
 pub use trash_cmds::{WireTrashListing, WireTrashedItem};
 pub use volumes_cmds::{VolumesChanged, WireMount, WireVolumes, EVENT_VOLUMES_CHANGED};
-pub use watch::{DirEvent, DEBOUNCE_MS, EVENT_DIR_CHANGED, EVENT_DIR_GONE};
+pub use watch::{DirEvent, DEBOUNCE_MS, EVENT_DIR_CHANGED, EVENT_DIR_GONE, MAX_RENAMES};
 pub use wire::{WirePath, WirePathError};
 
 use tauri::plugin::TauriPlugin;

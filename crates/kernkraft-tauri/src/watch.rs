@@ -10,11 +10,23 @@
 //! [`EVENT_DIR_CHANGED`]; the folder itself going away gives
 //! [`EVENT_DIR_GONE`] and ends the watch.
 //!
+//! A rename inside the folder is reported as its two names, so a caller
+//! holding the file open can follow it instead of taking it for a delete
+//! and a create. inotify(7) gives a rename as an `IN_MOVED_FROM` and an
+//! `IN_MOVED_TO` with the same cookie, usually next to each other in one
+//! read, but a full read buffer can split them. A `MOVED_FROM` whose
+//! `MOVED_TO` has not come by the end of the following read is a move out
+//! of the folder; a `MOVED_TO` whose cookie was not seen is a move into
+//! it. Both are plain changes. Renames whose events were lost to an
+//! inotify queue overflow are plain changes too.
+//!
 //! The watch follows the folder's inode, not its path. Renaming or moving
 //! a folder above the watched one changes the path without touching the
 //! watched inode, so it sends nothing: the view learns of it when its next
 //! listing of the old path fails.
 
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,15 +62,32 @@ const MAX_DEFER: Duration = Duration::from_secs(1);
 /// this holds several.
 const EVENT_BUF: usize = 4096;
 
+/// Most rename pairs one [`DirEvent`] carries. A mass rename in the folder
+/// (a batch rename of a photo folder) would otherwise grow the payload
+/// without bound; past this the event sets
+/// [`renamed_overflow`](DirEvent::renamed_overflow) instead.
+pub const MAX_RENAMES: usize = 4096;
+
 /// Payload of [`EVENT_DIR_CHANGED`] and [`EVENT_DIR_GONE`]: the key the
 /// watch was started under. `error` is set only on a [`EVENT_DIR_GONE`]
 /// that ends the watch because the watch itself failed, with the folder
 /// possibly still there: the view lists it again to find out.
+///
+/// `renamed` (on [`EVENT_DIR_CHANGED`] only) holds the renames inside the
+/// folder since the previous event, as `(from, to)` in the order they
+/// happened; a name renamed twice in one burst gives two pairs, which the
+/// caller follows as a chain. It holds at most [`MAX_RENAMES`] pairs:
+/// `renamed_overflow` says more happened, and the caller then treats the
+/// burst as unknown changes. Both are left out of the JSON when empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirEvent {
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<WireError>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<(WirePath, WirePath)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renamed_overflow: bool,
 }
 
 /// Changes that alter a folder's listing: entries added, removed or renamed,
@@ -188,6 +217,90 @@ impl<R: Runtime> Kernkraft<R> {
     }
 }
 
+/// Renames seen since the last [`EVENT_DIR_CHANGED`], paired by cookie.
+struct Renames {
+    /// `MOVED_FROM` names waiting for their `MOVED_TO`, with whether a
+    /// read has ended since they came.
+    pending: HashMap<u32, (OsString, bool)>,
+    pairs: Vec<(WirePath, WirePath)>,
+    overflow: bool,
+}
+
+impl Renames {
+    fn new() -> Renames {
+        Renames {
+            pending: HashMap::new(),
+            pairs: Vec::new(),
+            overflow: false,
+        }
+    }
+
+    fn see(&mut self, dir: &Path, mask: EventMask, cookie: u32, name: Option<&OsStr>) {
+        let Some(name) = name else { return };
+        if mask.contains(EventMask::MOVED_FROM) {
+            self.pending.insert(cookie, (name.to_os_string(), false));
+        } else if mask.contains(EventMask::MOVED_TO) {
+            if let Some((from, _)) = self.pending.remove(&cookie) {
+                if self.pairs.len() < MAX_RENAMES {
+                    self.pairs.push((
+                        WirePath::from(&dir.join(from)),
+                        WirePath::from(&dir.join(name)),
+                    ));
+                } else {
+                    self.overflow = true;
+                }
+            }
+        }
+    }
+
+    /// Ends a read: a `MOVED_FROM` still unpaired from the read before
+    /// this one left the folder.
+    fn end_read(&mut self) {
+        self.pending
+            .retain(|_, (_, aged)| !std::mem::replace(aged, true));
+    }
+
+    /// Takes the pairs for an event, leaving any `MOVED_FROM` still
+    /// waiting for the next burst.
+    fn take(&mut self) -> (Vec<(WirePath, WirePath)>, bool) {
+        (
+            std::mem::take(&mut self.pairs),
+            std::mem::replace(&mut self.overflow, false),
+        )
+    }
+}
+
+/// What one read of the inotify descriptor found.
+enum Read {
+    /// Nothing was readable.
+    Nothing,
+    /// Events that change the listing.
+    Changed,
+    /// The folder went away, or the read failed.
+    Gone(Option<std::io::Error>),
+}
+
+fn read_once(inotify: &mut Inotify, buf: &mut [u8], dir: &Path, renames: &mut Renames) -> Read {
+    match inotify.read_events(buf) {
+        Ok(events) => {
+            let mut read = Read::Nothing;
+            for event in events {
+                if gone(event.mask) {
+                    return Read::Gone(None);
+                }
+                renames.see(dir, event.mask, event.cookie, event.name);
+                // Q_OVERFLOW: events were lost, so the listing may be
+                // stale; it counts as a change.
+                read = Read::Changed;
+            }
+            renames.end_read();
+            read
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Read::Nothing,
+        Err(e) => Read::Gone(Some(e)),
+    }
+}
+
 fn watch_loop<R: Runtime>(
     kk: &Kernkraft<R>,
     key: &str,
@@ -196,13 +309,14 @@ fn watch_loop<R: Runtime>(
     stop_fd: &OwnedFd,
     stop: &AtomicBool,
 ) {
-    let emit = |event: &str, error: Option<std::io::Error>| {
+    let emit = |event: &str, error: Option<std::io::Error>, renames: Option<&mut Renames>| {
         let error = error.map(|source| {
             WireError::from(PluginError::Watch {
                 path: dir.to_path_buf(),
                 source,
             })
         });
+        let (renamed, renamed_overflow) = renames.map(Renames::take).unwrap_or_default();
         // As for operation events, emit fails only for an invalid name or
         // payload, and these are fixed.
         let _ = kk.0.app.emit(
@@ -210,11 +324,13 @@ fn watch_loop<R: Runtime>(
             DirEvent {
                 key: key.to_owned(),
                 error,
+                renamed,
+                renamed_overflow,
             },
         );
     };
-    let send = |event: &str| emit(event, None);
     let mut buf = [0u8; EVENT_BUF];
+    let mut renames = Renames::new();
     // First and latest change of the burst not yet reported.
     let mut burst: Option<(Instant, Instant)> = None;
     loop {
@@ -224,8 +340,18 @@ fn watch_loop<R: Runtime>(
         let now = Instant::now();
         if let Some(d) = deadline {
             if d <= now {
+                // A rename split across two reads has its MOVED_TO in the
+                // next one: read it before the burst is reported, so the
+                // rename is not reported as a file gone.
+                if !renames.pending.is_empty() {
+                    if let Read::Gone(error) = read_once(&mut inotify, &mut buf, dir, &mut renames)
+                    {
+                        emit(EVENT_DIR_GONE, error, None);
+                        return;
+                    }
+                }
                 burst = None;
-                send(EVENT_DIR_CHANGED);
+                emit(EVENT_DIR_CHANGED, None, Some(&mut renames));
                 continue;
             }
         }
@@ -240,7 +366,7 @@ fn watch_loop<R: Runtime>(
             // poll fails only for resource exhaustion. The view can no
             // longer be kept current: the watch ends and says why.
             Err(e) => {
-                emit(EVENT_DIR_GONE, Some(e.into()));
+                emit(EVENT_DIR_GONE, Some(e.into()), None);
                 return;
             }
         }
@@ -250,28 +376,100 @@ fn watch_loop<R: Runtime>(
         if fds[0].revents().is_empty() {
             continue;
         }
-        match inotify.read_events(&mut buf) {
-            Ok(events) => {
-                let mut changed = false;
-                for event in events {
-                    if gone(event.mask) {
-                        send(EVENT_DIR_GONE);
-                        return;
-                    }
-                    // Q_OVERFLOW: events were lost, so the listing may be
-                    // stale; it counts as a change.
-                    changed = true;
-                }
-                if changed {
-                    let now = Instant::now();
-                    burst = Some(burst.map_or((now, now), |(first, _)| (first, now)));
-                }
+        match read_once(&mut inotify, &mut buf, dir, &mut renames) {
+            Read::Nothing => {}
+            Read::Changed => {
+                let now = Instant::now();
+                burst = Some(burst.map_or((now, now), |(first, _)| (first, now)));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => {
-                emit(EVENT_DIR_GONE, Some(e));
+            Read::Gone(error) => {
+                emit(EVENT_DIR_GONE, error, None);
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    const FROM: EventMask = EventMask::MOVED_FROM;
+    const TO: EventMask = EventMask::MOVED_TO;
+
+    fn names(r: &mut Renames) -> Vec<(String, String)> {
+        r.take()
+            .0
+            .into_iter()
+            .map(|(a, b)| (a.display(), b.display()))
+            .collect()
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (format!("/d/{a}"), format!("/d/{b}"))
+    }
+
+    #[test]
+    fn a_rename_split_across_two_reads_is_paired() {
+        let dir = Path::new("/d");
+        let mut r = Renames::new();
+        r.see(dir, FROM, 7, Some(OsStr::new("a")));
+        r.end_read();
+        r.see(dir, TO, 7, Some(OsStr::new("b")));
+        r.end_read();
+        assert_eq!(names(&mut r), vec![pair("a", "b")]);
+        assert!(r.pending.is_empty());
+    }
+
+    #[test]
+    fn a_moved_from_unpaired_after_the_next_read_left_the_folder() {
+        let dir = Path::new("/d");
+        let mut r = Renames::new();
+        r.see(dir, FROM, 7, Some(OsStr::new("a")));
+        r.end_read();
+        r.end_read();
+        assert!(r.pending.is_empty());
+        r.see(dir, TO, 7, Some(OsStr::new("b")));
+        assert_eq!(names(&mut r), vec![]);
+    }
+
+    #[test]
+    fn a_moved_to_with_an_unknown_cookie_is_not_a_rename() {
+        let dir = Path::new("/d");
+        let mut r = Renames::new();
+        r.see(dir, FROM, 1, Some(OsStr::new("a")));
+        r.see(dir, TO, 2, Some(OsStr::new("b")));
+        assert_eq!(names(&mut r), vec![]);
+        assert_eq!(r.pending.len(), 1);
+    }
+
+    #[test]
+    fn take_keeps_a_waiting_moved_from_for_the_next_burst() {
+        let dir = Path::new("/d");
+        let mut r = Renames::new();
+        r.see(dir, FROM, 1, Some(OsStr::new("a")));
+        r.see(dir, TO, 1, Some(OsStr::new("b")));
+        r.see(dir, FROM, 2, Some(OsStr::new("c")));
+        r.end_read();
+        assert_eq!(names(&mut r), vec![pair("a", "b")]);
+        r.see(dir, TO, 2, Some(OsStr::new("d")));
+        assert_eq!(names(&mut r), vec![pair("c", "d")]);
+    }
+
+    #[test]
+    fn pairs_past_the_cap_set_overflow_and_take_clears_it() {
+        let dir = Path::new("/d");
+        let mut r = Renames::new();
+        let count = u32::try_from(MAX_RENAMES).unwrap() + 1;
+        for cookie in 0..count {
+            r.see(dir, FROM, cookie, Some(OsStr::new("a")));
+            r.see(dir, TO, cookie, Some(OsStr::new("b")));
+        }
+        let (pairs, overflow) = r.take();
+        assert_eq!(pairs.len(), MAX_RENAMES);
+        assert!(overflow);
+        assert_eq!(r.take(), (Vec::new(), false));
     }
 }

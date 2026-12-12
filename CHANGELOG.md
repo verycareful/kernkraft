@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.0] - 2026-12-13 00:04 (IST)
+
+A folder watch says which files were renamed in the folder, so an application can follow a file another program renamed. Still alpha.
+
+### Added
+- **A folder watch reports the renames inside the folder** ([#27](https://github.com/verycareful/kernkraft/issues/27)). `kernkraft://dir-changed` carried only the watch key, so a file renamed by another program looked like a file deleted and another created: Kern Desktop showed an open document as deleted. `DirEvent::renamed` now lists each rename since the previous event as `(from, to)`, in the order they happened, paired by the inotify cookie of its two events. A name renamed twice in one burst gives both pairs. A move out of the folder or into it is a plain change, as before. Both fields are left out of the JSON when empty, so an event with no rename is unchanged.
+- `DirEvent::renamed_overflow` and `kernkraft_tauri::MAX_RENAMES` (4096): an event lists at most that many pairs and sets `renamed_overflow` when more renames happened, so a mass rename cannot grow the event without bound.
+
+### Changed
+- `DirEvent` has two new fields; a construction of it that names every field needs them.
+
+### Tests
+- `kernkraft-tauri/tests/watch.rs`: a rename in the watched folder gives one event with its pair; a move out of the folder and a move into it give events with no pair; a chain `a -> b -> c` in one burst gives both pairs in order; 4097 renames in one burst give the first 4096 pairs, in order, and `renamed_overflow`.
+- `kernkraft-tauri/src/watch.rs`: a rename whose two events fall in two reads is paired; a `MOVED_FROM` still unpaired after the next read is dropped; a `MOVED_TO` with an unknown cookie is not a rename; a `MOVED_FROM` waiting at the end of a burst is paired in the next one; the cap sets the overflow, and taking the pairs clears it.
+
+### Results
+- 2822 tests across 113 suites, all passed (270s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.8.0] - 2026-12-12 23:38 (IST)
 
 A new file can be written from bytes an application already holds, under the next free name. Still alpha.

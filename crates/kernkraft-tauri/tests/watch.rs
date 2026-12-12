@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Folder watching: `dir-changed` once per burst, `dir-gone` when the
-//! folder itself goes away.
+//! Folder watching: `dir-changed` once per burst, with the renames inside
+//! the folder; `dir-gone` when the folder itself goes away.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -12,8 +12,9 @@ use std::fs;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use common::{env, w};
-use kernkraft_tauri::{DEBOUNCE_MS, EVENT_DIR_CHANGED, EVENT_DIR_GONE};
+use common::{env, w, Env};
+use kernkraft_tauri::{DEBOUNCE_MS, EVENT_DIR_CHANGED, EVENT_DIR_GONE, MAX_RENAMES};
+use serde_json::Value;
 
 #[test]
 fn watch_dir_changed_debounced() {
@@ -139,4 +140,110 @@ fn renaming_a_parent_sends_no_event() {
         e.kk.list_dir(w(&child), false).unwrap_err().kind,
         "NotFound"
     );
+}
+
+/// Every `dir-changed` until the folder has been quiet for several debounce
+/// periods.
+fn changes_until_quiet(e: &Env) -> Vec<Value> {
+    let mut seen = Vec::new();
+    while let Ok(ev) = e
+        .events
+        .recv_timeout(Duration::from_millis(DEBOUNCE_MS * 4))
+    {
+        assert_eq!(ev.name, EVENT_DIR_CHANGED);
+        seen.push(ev.payload);
+    }
+    seen
+}
+
+/// The `renamed` pairs of `events`, in order.
+fn renamed(events: &[Value]) -> Vec<Value> {
+    events
+        .iter()
+        .filter_map(|p| p.get("renamed"))
+        .flat_map(|r| r.as_array().unwrap().clone())
+        .collect()
+}
+
+fn pair(from: &std::path::Path, to: &std::path::Path) -> Value {
+    serde_json::json!([w(from), w(to)])
+}
+
+#[test]
+fn a_rename_in_the_folder_is_reported_as_its_two_names() {
+    let e = env();
+    let dir = e.dir("watched");
+    fs::write(dir.join("a"), "x").unwrap();
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    fs::rename(dir.join("a"), dir.join("b")).unwrap();
+
+    let events = changes_until_quiet(&e);
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0],
+        serde_json::json!({"key": "k", "renamed": [pair(&dir.join("a"), &dir.join("b"))]})
+    );
+}
+
+#[test]
+fn a_move_out_of_or_into_the_folder_is_a_plain_change() {
+    let e = env();
+    let dir = e.dir("watched");
+    let elsewhere = e.dir("elsewhere");
+    fs::write(dir.join("out"), "x").unwrap();
+    fs::write(elsewhere.join("in"), "x").unwrap();
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    fs::rename(dir.join("out"), elsewhere.join("out")).unwrap();
+    fs::rename(elsewhere.join("in"), dir.join("in")).unwrap();
+
+    let events = changes_until_quiet(&e);
+    assert!(!events.is_empty());
+    for payload in events {
+        assert_eq!(payload, serde_json::json!({"key": "k"}));
+    }
+}
+
+#[test]
+fn a_rename_chain_in_one_burst_gives_every_pair_in_order() {
+    let e = env();
+    let dir = e.dir("watched");
+    fs::write(dir.join("a"), "x").unwrap();
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    fs::rename(dir.join("a"), dir.join("b")).unwrap();
+    fs::rename(dir.join("b"), dir.join("c")).unwrap();
+
+    let events = changes_until_quiet(&e);
+    assert_eq!(
+        renamed(&events),
+        vec![
+            pair(&dir.join("a"), &dir.join("b")),
+            pair(&dir.join("b"), &dir.join("c")),
+        ]
+    );
+    assert!(events.iter().all(|p| p.get("renamed_overflow").is_none()));
+}
+
+#[test]
+fn renames_past_the_cap_set_renamed_overflow() {
+    let e = env();
+    let dir = e.dir("watched");
+    let count = MAX_RENAMES + 1;
+    for i in 0..count {
+        fs::write(dir.join(format!("f{i}")), "").unwrap();
+    }
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    for i in 0..count {
+        fs::rename(dir.join(format!("f{i}")), dir.join(format!("g{i}"))).unwrap();
+    }
+
+    let events = changes_until_quiet(&e);
+    // One burst: the renames take far less than the longest a burst is
+    // held back. Each MOVED_FROM and MOVED_TO pair is found even where a
+    // read ends between them, so exactly the first MAX_RENAMES are listed.
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["renamed_overflow"], true);
+    let expected: Vec<Value> = (0..MAX_RENAMES)
+        .map(|i| pair(&dir.join(format!("f{i}")), &dir.join(format!("g{i}"))))
+        .collect();
+    assert_eq!(renamed(&events), expected);
 }

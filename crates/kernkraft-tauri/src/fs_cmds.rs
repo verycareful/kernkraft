@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernkraft_fs::{
-    create_dir, create_file, list_dir, rename, same_filesystem, undoable_from_report, user_dirs,
-    Entry, EntryKind, FsError, NoProgress, OpKind, OpReport, TreeStamp, UndoOutcome, Undoable,
+    create_dir, create_file, create_file_with, list_dir, rename, same_filesystem,
+    undoable_from_report, user_dirs, Entry, EntryKind, FsError, NoProgress, OpKind, OpReport,
+    TreeStamp, UndoOutcome, Undoable,
 };
 use kernkraft_xdg_apps::MimeDb;
 use serde::{Deserialize, Serialize};
@@ -272,27 +273,47 @@ impl<R: Runtime> Kernkraft<R> {
     /// Creates folder `parent/name`, refusing an existing name, and
     /// journals it. `Busy` while an undo, a redo or a file operation runs.
     pub fn create_dir(&self, parent: WirePath, name: String) -> Result<WirePath, WireError> {
-        self.create(parent, &name, create_dir)
+        self.create(parent, |parent| create_dir(parent, &name))
     }
 
     /// Creates the empty file `parent/name`, refusing an existing name, and
     /// journals it. `Busy` while an undo, a redo or a file operation runs.
     pub fn create_file(&self, parent: WirePath, name: String) -> Result<WirePath, WireError> {
-        self.create(parent, &name, create_file)
+        self.create(parent, |parent| create_file(parent, &name))
+    }
+
+    /// Writes `bytes` to a new file `parent/stem.ext`, or `stem (2).ext`,
+    /// `stem (3).ext` ... when that name is taken, never replacing anything
+    /// (see [`kernkraft_fs::create_file_with`]), and journals it as a
+    /// created file, which an undo moves to the Trash. `Busy` while an undo,
+    /// a redo or a file operation runs.
+    ///
+    /// A Rust call only, not an IPC command: the app's own Rust side holds
+    /// the bytes (a picture read from the clipboard), so they never cross
+    /// to the webview and back.
+    pub fn create_file_with(
+        &self,
+        parent: WirePath,
+        stem: String,
+        ext: String,
+        bytes: Vec<u8>,
+    ) -> Result<WirePath, WireError> {
+        self.create(parent, |parent| {
+            create_file_with(parent, &stem, &ext, &bytes)
+        })
     }
 
     fn create(
         &self,
         parent: WirePath,
-        name: &str,
-        make: fn(&Path, &str) -> Result<PathBuf, FsError>,
+        make: impl FnOnce(&Path) -> Result<PathBuf, FsError>,
     ) -> Result<WirePath, WireError> {
         let parent = PathBuf::try_from(parent)?;
         // Held across the create and its record, so neither an undo nor an
         // operation can start in between.
         let _admitted = self.admit_edit()?;
         let mut journal = lock(&self.0.journal);
-        let made = make(&parent, name)?;
+        let made = make(&parent)?;
         journal.record(single(OpKind::Copy, &made, &made));
         Ok(WirePath::from(&made))
     }

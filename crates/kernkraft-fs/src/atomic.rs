@@ -248,8 +248,31 @@ fn create_new(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    create_new_first_free(dir, std::iter::once(name), write).map(|(_, stamp)| stamp)
+}
+
+/// Creates a new file in `dir` holding what `write` produces, under the
+/// first of `names` that nothing has: the contents are written once to a
+/// temp file in `dir`, flushed and `fsync`ed, and the temp file is renamed
+/// to each name in turn with [`renameat_noreplace`] until one is free, so
+/// the kernel decides each clash and nothing is ever replaced. The folder
+/// is then `fsync`ed so the new name survives a crash.
+///
+/// When every name is taken the result is [`FsError::Exists`] naming the
+/// last one tried; `names` must not be empty. An error up to and including
+/// the rename that succeeds leaves the folder as it was: no new file, no
+/// temp file. After that rename the file is in place, so a failed folder
+/// `fsync` or stamp is an error with the new file written. Returns the path
+/// written and its stamp.
+pub(crate) fn create_new_first_free(
+    dir: &Path,
+    names: impl IntoIterator<Item = String>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> Result<(PathBuf, FileStamp), FsError> {
+    let mut names = names.into_iter().peekable();
+    let first = names.peek().cloned().unwrap_or_default();
     let temp = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
+        .prefix(&format!(".{first}."))
         .suffix(".kk-tmp")
         .permissions(Permissions::from_mode(NEW_FILE_MODE))
         .tempfile_in(dir)
@@ -265,21 +288,25 @@ fn create_new(
     // Dropped on a failed rename, the temp file is removed; after a rename
     // its old name is gone, and it is kept so nothing else is removed by it.
     let temp = temp.into_temp_path();
-    renameat_noreplace(&temp, path).map_err(|e| {
-        if e.kind() == ErrorKind::AlreadyExists {
-            FsError::Exists {
-                path: path.to_path_buf(),
-            }
-        } else {
-            FsError::io(path, e)
+    let mut taken = dir.join(&first);
+    let path = loop {
+        let Some(name) = names.next() else {
+            return Err(FsError::Exists { path: taken });
+        };
+        let path = dir.join(name);
+        match renameat_noreplace(&temp, &path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => taken = path,
+            Err(e) => return Err(FsError::io(&path, e)),
         }
-    })?;
-    temp.keep().map_err(|e| FsError::io(path, e.error))?;
+    };
+    temp.keep().map_err(|e| FsError::io(&path, e.error))?;
     File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|source| FsError::io(dir, source))?;
 
-    FileStamp::of(path)
+    let stamp = FileStamp::of(&path)?;
+    Ok((path, stamp))
 }
 
 /// [`write_atomic`] with the contents given as bytes.

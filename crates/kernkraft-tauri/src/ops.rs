@@ -32,9 +32,9 @@
 //! Operations may run side by side; each item's failure, a source removed
 //! by another operation included, is in that operation's report.
 //!
-//! Rename, create_dir and create_file are refused with `Busy` while a
-//! non-reader operation runs (copy, move, trash, delete, empty trash,
-//! properties), as undo and redo are, and the other way round. An operation
+//! Rename, create_dir, create_file and create_file_with are refused with
+//! `Busy` while a non-reader operation runs (copy, move, trash, delete,
+//! empty trash, properties), as undo and redo are, and the other way round. An operation
 //! is journalled when it ends, with each placed item stamped then, so a
 //! rename of an item it had placed, or a new file at a name it had used,
 //! would make its undo act on something it did not place or find the item
@@ -1295,8 +1295,9 @@ mod tests {
 
         let (answer, answered) = mpsc::channel();
         let asked = kk.clone();
-        let (renamed, created, parent) = (
+        let (renamed, created, parent, written) = (
             WirePath::from(file.as_path()),
+            WirePath::from(base.as_path()),
             WirePath::from(base.as_path()),
             WirePath::from(base.as_path()),
         );
@@ -1304,7 +1305,11 @@ mod tests {
             let rename = asked.rename(renamed, "b".to_owned()).unwrap_err().kind;
             let dir = asked.create_dir(created, "d".to_owned()).unwrap_err().kind;
             let file = asked.create_file(parent, "f".to_owned()).unwrap_err().kind;
-            let _ = answer.send((rename, dir, file));
+            let with = asked
+                .create_file_with(written, "w".to_owned(), "png".to_owned(), vec![1])
+                .unwrap_err()
+                .kind;
+            let _ = answer.send((rename, dir, file, with));
         });
         let kinds = answered.recv_timeout(Duration::from_secs(20));
         // Released before any assertion, so a failure does not leave the
@@ -1312,13 +1317,12 @@ mod tests {
         drop(journal);
         drop(undo);
 
-        assert_eq!(
-            kinds.unwrap(),
-            ("Busy".to_owned(), "Busy".to_owned(), "Busy".to_owned())
-        );
+        let busy = || "Busy".to_owned();
+        assert_eq!(kinds.unwrap(), (busy(), busy(), busy(), busy()));
         // Nothing was renamed or made.
         assert!(file.exists());
         assert!(!base.join("b").exists() && !base.join("d").exists() && !base.join("f").exists());
+        assert!(!base.join("w.png").exists());
     }
 
     fn fixture() -> (
@@ -1335,12 +1339,12 @@ mod tests {
         (app, kk, root, base)
     }
 
-    /// The kinds the three edits answer with: `Ok` or the error kind.
+    /// The kinds the four edits answer with: `Ok` or the error kind.
     fn edits(
         kk: &crate::state::Kernkraft<tauri::test::MockRuntime>,
         base: &std::path::Path,
         tag: &str,
-    ) -> [String; 3] {
+    ) -> [String; 4] {
         use crate::wire::WirePath;
         let kind = |r: Result<WirePath, crate::error::WireError>| match r {
             Ok(_) => "Ok".to_owned(),
@@ -1352,6 +1356,12 @@ mod tests {
             kind(kk.rename(WirePath::from(from.as_path()), format!("to-{tag}"))),
             kind(kk.create_dir(WirePath::from(base), format!("dir-{tag}"))),
             kind(kk.create_file(WirePath::from(base), format!("file-{tag}"))),
+            kind(kk.create_file_with(
+                WirePath::from(base),
+                format!("with-{tag}"),
+                "png".to_owned(),
+                vec![1],
+            )),
         ]
     }
 
@@ -1362,10 +1372,11 @@ mod tests {
     fn rename_and_create_are_refused_while_a_file_operation_runs() {
         let (_app, kk, _root, base) = fixture();
         let running = kk.register(None).unwrap();
-        assert_eq!(edits(&kk, &base, "busy"), ["Busy", "Busy", "Busy"]);
+        assert_eq!(edits(&kk, &base, "busy"), ["Busy", "Busy", "Busy", "Busy"]);
         assert!(base.join("from-busy").exists());
         assert!(!base.join("to-busy").exists());
         assert!(!base.join("dir-busy").exists() && !base.join("file-busy").exists());
+        assert!(!base.join("with-busy.png").exists());
         let message = kk
             .rename(
                 crate::wire::WirePath::from(base.join("from-busy").as_path()),
@@ -1376,7 +1387,7 @@ mod tests {
         assert!(message.contains("wait for it to finish"), "{message}");
 
         drop(running);
-        assert_eq!(edits(&kk, &base, "free"), ["Ok", "Ok", "Ok"]);
+        assert_eq!(edits(&kk, &base, "free"), ["Ok", "Ok", "Ok", "Ok"]);
     }
 
     /// Search and the Documents walk only read: they never block an edit.
@@ -1384,7 +1395,7 @@ mod tests {
     fn rename_and_create_are_not_refused_while_only_a_reader_runs() {
         let (_app, kk, _root, base) = fixture();
         let _reader = kk.register_as(None, true).unwrap();
-        assert_eq!(edits(&kk, &base, "reader"), ["Ok", "Ok", "Ok"]);
+        assert_eq!(edits(&kk, &base, "reader"), ["Ok", "Ok", "Ok", "Ok"]);
     }
 
     /// Runs `f` on another thread and gives its answer, or `None` when it

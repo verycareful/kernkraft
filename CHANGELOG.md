@@ -2,6 +2,21 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.8.0] - 2026-12-12 23:38 (IST)
+
+A new file can be written from bytes an application already holds, under the next free name. Still alpha.
+
+### Added
+- **Write given bytes into a new file under a free name** ([#23](https://github.com/verycareful/kernkraft/issues/23)). `kernkraft_fs::create_file_with(parent, stem, ext, bytes)` writes `stem.ext` in `parent`, or `stem (2).ext`, `stem (3).ext` ... when that name is taken, and returns the path written. Nothing is ever replaced or truncated: anything at a name, a dangling symlink or a folder included, makes it taken. The bytes are written once to a temporary file in the folder, synced, and renamed to the first free name by a rename that refuses to replace, so a partly written file never appears under any of the names and a failure leaves the folder as it was. A file manager can paste a picture copied to the clipboard this way.
+- `kernkraft_tauri::Kernkraft::create_file_with`, the same for the application's own Rust code: refused with `Busy` while a file operation, an undo or a redo runs, and recorded for undo as a created file, which an undo moves to the Trash. It is not an IPC command, so the bytes never pass through the webview.
+
+### Tests
+- `kernkraft-fs/tests/ops_basic.rs`: the bytes are written under `stem.ext`; with `stem.ext` and `stem (2).ext` present, `stem (3).ext` is written and both are left as they were; a dangling symlink and a folder count as taken; a dotted extension is numbered as `a (2).tar.gz`; a folder that cannot be written leaves nothing behind, no temporary file included; a `/`, a NUL or an empty part is refused.
+- `kernkraft-tauri/tests/ops.rs`: the call takes a free name, its undo moves the file to the Trash and its redo brings it back; the unit tests of the edits refused while an operation or an undo runs cover it.
+
+### Results
+- 2813 tests across 113 suites, all passed (270s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.7.4] - 2026-12-12 23:20 (IST)
 
 An undo or redo of a move or rename says where each item was, so an application can follow it. Still alpha.

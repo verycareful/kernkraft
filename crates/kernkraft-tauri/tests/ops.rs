@@ -471,6 +471,38 @@ fn trash_then_undo_and_redo() {
 }
 
 #[test]
+fn create_file_with_takes_a_free_name_and_undo_trashes_it() {
+    let e = env();
+    let src = e.dir("src");
+    let taken = src.join("Pasted image.png");
+    fs::write(&taken, "old").unwrap();
+    let made =
+        e.kk.create_file_with(
+            w(&src),
+            "Pasted image".into(),
+            "png".into(),
+            b"new".to_vec(),
+        )
+        .unwrap();
+    let written = src.join("Pasted image (2).png");
+    assert_eq!(path(&made), written);
+    assert_eq!(fs::read(&written).unwrap(), b"new");
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "old");
+    assert_eq!(
+        e.kk.undo_state().undo.unwrap(),
+        "Undo create of Pasted image (2).png"
+    );
+
+    let outcome = e.kk.undo().unwrap();
+    assert_eq!(outcome.done, vec![made.clone()]);
+    assert_eq!(names(&src), ["Pasted image.png"]);
+    assert_eq!(e.trashed(), std::slice::from_ref(&written));
+    e.kk.redo().unwrap();
+    assert_eq!(fs::read(&written).unwrap(), b"new");
+    assert!(e.trashed().is_empty());
+}
+
+#[test]
 fn delete_reports_and_undo_says_irreversible() {
     let e = env();
     let src = e.dir("src");

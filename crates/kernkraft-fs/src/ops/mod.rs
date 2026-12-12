@@ -15,6 +15,7 @@ pub use names::{unique_name, validate_name};
 pub use transfer::{copy, move_items, Conflict};
 pub(crate) use transfer::{copy_exact, delete_tree};
 
+use crate::atomic::create_new_first_free;
 use crate::sys::{parent_dir, renameat_noreplace};
 use crate::{FsError, Progress};
 
@@ -63,6 +64,33 @@ pub fn create_file(parent: &Path, name: &str) -> Result<PathBuf, FsError> {
         .create_new(true)
         .open(&path)
         .map_err(|e| exists_or(&path, e))?;
+    Ok(path)
+}
+
+/// Writes `bytes` to a new file in `parent` named `stem.ext`, or
+/// `stem (2).ext`, `stem (3).ext` ... if that name is taken: the number
+/// goes between the two, as a copy's does before its extension, also when
+/// `ext` holds a dot itself (`tar.gz`). Never replaces or truncates
+/// anything: anything at a name, a dangling symlink included, makes it
+/// taken. Returns the path written.
+///
+/// `stem` and `ext` must each be a valid name ([`validate_name`]). The bytes
+/// are written once, through the atomic writer, to a temp file in `parent`
+/// that is `fsync`ed and then renamed to the first free name by a rename
+/// that refuses to replace, so the kernel decides each clash and a partly
+/// written file never appears under any of the names. On any failure up to
+/// that rename, `parent` is left as it was.
+pub fn create_file_with(
+    parent: &Path,
+    stem: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, FsError> {
+    validate_name(stem)?;
+    validate_name(ext)?;
+    let numbered_names = (2..=u32::MAX).map(|n| format!("{stem} ({n}).{ext}"));
+    let names = std::iter::once(format!("{stem}.{ext}")).chain(numbered_names);
+    let (path, _) = create_new_first_free(parent, names, |w| w.write_all(bytes))?;
     Ok(path)
 }
 

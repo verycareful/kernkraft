@@ -4,13 +4,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kernkraft_fs::{
-    create_dir, create_file, delete_permanently, rename, rename_noreplace, unique_name,
-    validate_name, FsError, NoProgress, Progress,
+    create_dir, create_file, create_file_with, delete_permanently, rename, rename_noreplace,
+    unique_name, validate_name, FsError, NoProgress, Progress,
 };
 
 #[test]
@@ -92,6 +92,98 @@ fn create_rejects_invalid_name() {
     let dir = tempfile::tempdir().unwrap();
     let err = create_file(dir.path(), "../escape").unwrap_err();
     assert!(matches!(err, FsError::InvalidName { .. }), "{err:?}");
+}
+
+/// The names in `dir`, sorted, so a stray temp file shows up too.
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn create_file_with_writes_the_bytes_under_stem_dot_ext() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = create_file_with(dir.path(), "Pasted image", "png", b"\x89PNG").unwrap();
+    assert_eq!(made, dir.path().join("Pasted image.png"));
+    assert_eq!(fs::read(&made).unwrap(), b"\x89PNG");
+    assert_eq!(names_in(dir.path()), ["Pasted image.png"]);
+}
+
+#[test]
+fn create_file_with_takes_the_next_free_number_and_leaves_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.png"), "one").unwrap();
+    fs::write(dir.path().join("a (2).png"), "two").unwrap();
+    let made = create_file_with(dir.path(), "a", "png", b"three").unwrap();
+    assert_eq!(made, dir.path().join("a (3).png"));
+    assert_eq!(fs::read_to_string(&made).unwrap(), "three");
+    assert_eq!(fs::read_to_string(dir.path().join("a.png")).unwrap(), "one");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a (2).png")).unwrap(),
+        "two"
+    );
+    assert_eq!(names_in(dir.path()), ["a (2).png", "a (3).png", "a.png"]);
+}
+
+#[test]
+fn create_file_with_counts_a_dangling_symlink_and_a_folder_as_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    symlink("nowhere", dir.path().join("a.png")).unwrap();
+    fs::create_dir(dir.path().join("a (2).png")).unwrap();
+    let made = create_file_with(dir.path(), "a", "png", b"x").unwrap();
+    assert_eq!(made, dir.path().join("a (3).png"));
+    assert!(fs::symlink_metadata(dir.path().join("a.png"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert!(!dir.path().join("nowhere").exists());
+    assert!(dir.path().join("a (2).png").is_dir());
+}
+
+#[test]
+fn create_file_with_numbers_between_stem_and_a_dotted_ext() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.tar.gz"), "").unwrap();
+    let made = create_file_with(dir.path(), "a", "tar.gz", b"").unwrap();
+    assert_eq!(made, dir.path().join("a (2).tar.gz"));
+}
+
+#[test]
+fn create_file_with_in_an_unwritable_folder_fails_and_leaves_nothing() {
+    if rustix::process::geteuid().is_root() {
+        eprintln!("skipped: running as root");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    let result = create_file_with(dir.path(), "a", "png", b"x");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(result, Err(FsError::Io { .. })), "{result:?}");
+    assert!(names_in(dir.path()).is_empty());
+}
+
+#[test]
+fn create_file_with_refuses_a_slash_or_nul_in_either_part() {
+    let dir = tempfile::tempdir().unwrap();
+    for (stem, ext) in [
+        ("a/b", "png"),
+        ("a\0b", "png"),
+        ("a", "p/ng"),
+        ("a", "p\0g"),
+        ("", "png"),
+        ("a", ""),
+    ] {
+        let err = create_file_with(dir.path(), stem, ext, b"x").unwrap_err();
+        assert!(
+            matches!(err, FsError::InvalidName { .. }),
+            "{stem:?} {ext:?}: {err:?}"
+        );
+    }
+    assert!(names_in(dir.path()).is_empty());
 }
 
 #[test]

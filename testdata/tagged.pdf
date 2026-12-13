@@ -1,0 +1,105 @@
+%PDF-1.7
+%‚„œ”
+% SPDX-License-Identifier: AGPL-3.0-or-later
+% Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Lang (en-GB) /MarkInfo << /Marked true >> /StructTreeRoot 10 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R /Annots [8 0 R] /StructParents 0 /Tabs /S >>
+endobj
+4 0 obj
+<< /Length 482 >>
+stream
+/H1 << /MCID 0 >> BDC BT /F2 18 Tf 72 720 Td (A tagged page) Tj ET EMC
+/P << /MCID 5 >> BDC BT /F1 10 Tf 400 690 Td (A side note, read last.) Tj ET EMC
+/P << /MCID 1 >> BDC BT /F1 12 Tf 72 660 Td (The first paragraph of the page.) Tj ET EMC
+/P << /MCID 2 >> BDC BT /F1 12 Tf 72 620 Td (The second paragraph follows it.) Tj ET EMC
+/Figure << /MCID 3 >> BDC 0.5 g 72 500 80 80 re f 0 g 160 500 12 80 re f EMC
+/Link << /MCID 4 >> BDC BT /F1 12 Tf 72 460 Td (Back to the top) Tj ET EMC
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+7 0 obj
+<< /Title (A tagged page) /Producer (kernkraft make-tagged-fixture.py) >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Link /Rect [72 456 160 472] /Border [0 0 0] /Dest [3 0 R /Fit] /Contents (Back to the top of the page) /StructParent 1 >>
+endobj
+10 0 obj
+<< /Type /StructTreeRoot /K 11 0 R /ParentTree 20 0 R /ParentTreeNextKey 2 /IDTree 21 0 R >>
+endobj
+11 0 obj
+<< /Type /StructElem /S /Document /P 10 0 R /K [12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R] >>
+endobj
+12 0 obj
+<< /Type /StructElem /S /H1 /P 11 0 R /Pg 3 0 R /ID (heading) /K 0 >>
+endobj
+13 0 obj
+<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K 1 >>
+endobj
+14 0 obj
+<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K 2 >>
+endobj
+15 0 obj
+<< /Type /StructElem /S /Figure /P 11 0 R /Pg 3 0 R /Alt (A grey square beside a black bar) /K 3 >>
+endobj
+16 0 obj
+<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K [18 0 R] >>
+endobj
+17 0 obj
+<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K 5 >>
+endobj
+18 0 obj
+<< /Type /StructElem /S /Link /P 16 0 R /Pg 3 0 R /K [4 19 0 R] >>
+endobj
+19 0 obj
+<< /Type /OBJR /Pg 3 0 R /Obj 8 0 R >>
+endobj
+20 0 obj
+<< /Nums [0 22 0 R 1 18 0 R] >>
+endobj
+21 0 obj
+<< /Names [(heading) 12 0 R] >>
+endobj
+22 0 obj
+[12 0 R 13 0 R 14 0 R 15 0 R 18 0 R 17 0 R]
+endobj
+xref
+0 23
+0000000009 65535 f 
+0000000123 00000 n 
+0000000238 00000 n 
+0000000295 00000 n 
+0000000473 00000 n 
+0000001005 00000 n 
+0000001102 00000 n 
+0000001204 00000 n 
+0000001293 00000 n 
+0000000000 00000 f 
+0000001456 00000 n 
+0000001565 00000 n 
+0000001675 00000 n 
+0000001761 00000 n 
+0000001832 00000 n 
+0000001903 00000 n 
+0000002019 00000 n 
+0000002097 00000 n 
+0000002168 00000 n 
+0000002251 00000 n 
+0000002306 00000 n 
+0000002354 00000 n 
+0000002402 00000 n 
+trailer
+<< /Size 23 /Root 1 0 R /Info 7 0 R /ID [<6B65726E6B726166742074616767656421> <6B65726E6B726166742074616767656421>] >>
+startxref
+2462
+%%EOF

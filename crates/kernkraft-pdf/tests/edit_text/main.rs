@@ -84,12 +84,12 @@ pub fn text_of(fixture: &Fixture) -> TextPage {
 }
 
 /// The PDF files of `testdata/`, each with the password that opens it: the
-/// sample and the encryption fixtures (their user passwords are written in
-/// the crypt tests).
+/// sample, the tagged page and the encryption fixtures (their user
+/// passwords are written in the crypt tests).
 pub fn testdata_documents() -> Vec<(std::path::PathBuf, kernkraft_pdf::doc::Document)> {
     const PASSWORDS: [&str; 3] = ["", "user", "p\u{e4}ssw\u{f6}rd\u{20ac}"];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-    let mut paths = vec![root.join("kern-sample.pdf")];
+    let mut paths = vec![root.join("kern-sample.pdf"), root.join("tagged.pdf")];
     let mut encrypted: Vec<_> = std::fs::read_dir(root.join("encrypted"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

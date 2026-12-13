@@ -408,6 +408,62 @@ fn an_element_keeps_the_content_that_stays() {
     assert_eq!(after.resolve(&parents).unwrap().array().unwrap().len(), 1);
 }
 
+/// A filtered tree's root has no `Limits` and the nodes below it say what
+/// is left in them (ISO 32000-1, Table 37).
+#[test]
+fn a_filtered_parent_tree_has_limits_below_its_root_only() {
+    let extra = [
+        (
+            30,
+            "<< /Type /StructTreeRoot /K 31 0 R /ParentTree 35 0 R >>",
+        ),
+        (
+            31,
+            "<< /Type /StructElem /S /Document /P 30 0 R /K [32 0 R 33 0 R] >>",
+        ),
+        (
+            32,
+            "<< /Type /StructElem /S /P /P 31 0 R /Pg 10 0 R /K 0 >>",
+        ),
+        (
+            33,
+            "<< /Type /StructElem /S /P /P 31 0 R /Pg 12 0 R /K 0 >>",
+        ),
+        (35, "<< /Kids [36 0 R] >>"),
+        (36, "<< /Limits [0 1] /Nums [0 [32 0 R] 1 [33 0 R]] >>"),
+    ];
+    let fixture = flat_with(
+        &[(100.0, 100.0), (100.0, 100.0)],
+        "/StructTreeRoot 30 0 R",
+        "",
+        "",
+        &extra,
+    );
+    let mut text = fixture.bytes;
+    for (page, key) in [("/Contents 11 0 R", 0), ("/Contents 13 0 R", 1)] {
+        let at = text
+            .windows(page.len())
+            .position(|w| w == page.as_bytes())
+            .unwrap();
+        text.splice(at..at, format!("/StructParents {key} ").bytes());
+    }
+    let document = Document::from_bytes(text, &OPTIONS, "")
+        .and_then(|d| d.rebuilt())
+        .unwrap();
+    let after = remove(&document, &[2]).unwrap();
+
+    let root = after.required(id(35)).unwrap();
+    assert!(root.dictionary().unwrap().get(b"Limits").is_none());
+    let leaf = after.required(id(36)).unwrap();
+    assert_eq!(
+        leaf.dictionary().unwrap().get(b"Limits").unwrap().value(),
+        &Value::Array(vec![
+            Object::new(Value::Integer(0)),
+            Object::new(Value::Integer(0)),
+        ])
+    );
+}
+
 /// An element whose whole content is on removed pages goes with its
 /// parent when nothing else is left in it.
 #[test]

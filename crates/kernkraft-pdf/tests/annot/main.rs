@@ -25,6 +25,7 @@ mod edit;
 mod list;
 mod render;
 mod session;
+mod tagged;
 
 use kernkraft_pdf::doc::{Date, Document};
 use kernkraft_pdf::syntax::{Dictionary, ObjectId, Value};

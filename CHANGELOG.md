@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.10] - 2026-12-13 19:08 (IST)
+
+Removing an annotation or pages no longer writes `Limits` on the root of a tree. Still alpha.
+
+### Added
+- `testdata/tagged.pdf`, a tagged page of our own: a heading, paragraphs, a figure with `Alt`, a link annotation that the structure tree names by an `OBJR`, and a side note that only the tags put last. `scripts/make-tagged-fixture.py` writes it, and the file names its licence in its comment lines.
+
+### Fixed
+- **Removing an annotation, or pages, wrote `Limits` on the root of a number or name tree** ([#38](https://github.com/verycareful/kernkraft/issues/38)). ISO 32000-1 (Table 37) gives `Limits` to the nodes below the root only. A root held in an object of its own, as most files have it, was given one whenever the tree was filtered: the structure tree's `ParentTree` and `IDTree`, and the named destinations. So removing any annotation from a tagged file wrote its parent tree again, even when the tree did not name that annotation. A root now gets no `Limits`, and a tree that loses nothing stays as the file has it.
+
+### Tests
+- `kernkraft-pdf/tests/annot/tagged.rs`: on `testdata/tagged.pdf` the blocks are read in the order of the tags; adding, changing and removing an annotation of each kind, and changing the tagged link, leave every object of the structure tree as the bytes the file had, and leave the text, block places and reading order a new `TextExtractor` reads; removing the tagged link takes its `OBJR` out of its element and its key out of the parent tree, and writes no other object of the tree.
+- `kernkraft-pdf/tests/pages/remove.rs`: after a page is removed, a parent tree with a child node has `Limits` on the child and none on its root.
+- `kernkraft-pdf/tests/edit_text/main.rs`: the checks that run on every PDF of `testdata/` include the tagged page.
+
+### Results
+- 2892 tests across 114 suites, all passed (292s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.9] - 2026-12-13 13:41 (IST)
 
 Reading a page's text and fonts runs the page once, not once a block. Still alpha.

@@ -6,8 +6,8 @@
 //!
 //! A tree is filtered in place, keeping its shape: the pairs a test
 //! refuses leave their leaf, a node left with nothing leaves its parent,
-//! and the `Limits` of the nodes that stay are made to say what is in
-//! them. A tree is built from sorted pairs as a balanced tree of nodes of
+//! and the `Limits` of the nodes that stay below the root are made to say
+//! what is in them; a root has none. A tree is built from sorted pairs as a balanced tree of nodes of
 //! at most [`NODE_WIDTH`] entries.
 
 use std::collections::HashSet;
@@ -44,9 +44,6 @@ pub(crate) fn filter(
 ) -> Result<bool, PdfError> {
     let mut seen = HashSet::new();
     let limits = filter_node(rewriter, root, leaf_key, keep, 0, &mut seen)?;
-    if let Some(root) = root.value_mut().as_dictionary_mut() {
-        root.remove(LIMITS_KEY);
-    }
     Ok(limits.is_none())
 }
 
@@ -125,10 +122,17 @@ fn filter_node(
         }
         match (low, high) {
             (Some(low), Some(high)) => {
-                dict.insert(
-                    Name::new(LIMITS_KEY),
-                    direct(Value::Array(vec![low.clone(), high.clone()])),
-                );
+                // Table 37: `Limits` is for the nodes below the root. The
+                // root may be an object of its own, so this is decided
+                // here, where the node is in hand, by its depth.
+                if depth == 0 {
+                    dict.remove(LIMITS_KEY);
+                } else {
+                    dict.insert(
+                        Name::new(LIMITS_KEY),
+                        direct(Value::Array(vec![low.clone(), high.clone()])),
+                    );
+                }
                 Ok(Some((low, high)))
             }
             _ => Ok(None),

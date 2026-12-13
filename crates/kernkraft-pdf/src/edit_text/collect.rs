@@ -49,8 +49,6 @@ pub(super) struct ShowOp {
     pub state: GraphicsState,
     /// How many clipping paths were in force, counted through `q` and `Q`.
     pub clips: usize,
-    /// Whether the operation is in marked content that has an `MCID`.
-    pub tagged: bool,
     /// The `ET` that ends the text object the operation is in. `None` when
     /// the stream ends, or another text object begins, first.
     pub text_end: Option<TextEnd>,
@@ -76,6 +74,8 @@ pub(super) struct ShowCollector {
     clips: usize,
     saved_clips: Vec<usize>,
     pub(super) ops: HashMap<OpKey, ShowOp>,
+    /// How often the page invoked each form, through any chain.
+    pub(super) invocations: HashMap<ObjectId, u32>,
 }
 
 impl ShowCollector {
@@ -88,6 +88,7 @@ impl ShowCollector {
             clips: 0,
             saved_clips: Vec::new(),
             ops: HashMap::new(),
+            invocations: HashMap::new(),
         }
     }
 }
@@ -95,6 +96,7 @@ impl ShowCollector {
 impl Device for ShowCollector {
     fn begin_form(&mut self, ctx: &Context<'_>, form: &FormInfo) {
         self.invoked += 1;
+        *self.invocations.entry(form.id).or_insert(0) += 1;
         self.forms.push((
             self.invoked,
             FormUse {
@@ -156,7 +158,6 @@ impl Device for ShowCollector {
                 chain: self.forms.iter().map(|(_, used)| *used).collect(),
                 state: ctx.state.clone(),
                 clips: self.clips,
-                tagged: ctx.marked.iter().any(|marked| marked.mcid().is_some()),
                 text_end: None,
             },
         );

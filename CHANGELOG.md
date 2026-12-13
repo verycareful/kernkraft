@@ -2,6 +2,20 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.6] - 2026-12-13 12:40 (IST)
+
+Tagged text in a form XObject can be edited. Still alpha.
+
+### Fixed
+- **Text in a form under marked content with an `MCID` can be edited** ([#34](https://github.com/verycareful/kernkraft/issues/34)). Such a block was refused with `EditBlocker::TaggedFormContent`, because an edit writes the text into a copy of the form and the structure tree names the form's content by the form object (ISO 32000-1, 14.7.4.2, `Stm`). An edit or deletion now points every marked-content reference of the edited page to a copied form at its copy: an indirect `MCR` is written again, and a direct one is rewritten in the object that holds it. References on other pages keep the form, which those pages still invoke, and the copy keeps `StructParents`, so the edited text stays in its structure element and its place in the reading order. `TaggedFormContent` now means only the cases where the references cannot be told apart: the page invokes the form more than once, a reference to it names no page, or the structure tree root is written directly in the catalogue.
+
+### Tests
+- `kernkraft-pdf/tests/edit_text/tagged.rs`: one tagged form drawn on two pages. Editing it on page 1 points the indirect reference of page 1 at the copy and leaves the direct reference of page 2 on the form; editing on page 2 rewrites the element holding the direct reference and keeps its other entries; a deletion retargets too. The copy keeps `StructParents`, and a new `TextExtractor` reads the edited text in the order the tree gives, which differs from the page's order. A form drawn twice on the edited page, and a reference naming no page, are refused; a form drawn twice on another page is not.
+- `kernkraft-pdf/tests/edit_text/edit.rs`: tagged text in a form that no structure tree names is editable.
+
+### Results
+- 2857 tests across 114 suites, all passed (282s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.5] - 2026-12-13 12:25 (IST)
 
 The Tauri plugin answers with the fonts of a PDF page. Still alpha.

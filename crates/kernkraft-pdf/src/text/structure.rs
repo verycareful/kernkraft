@@ -14,6 +14,10 @@
 //! layout; the order of such blocks follows the tree. An inline-level
 //! element (14.8.4.4: a span, a link, a quotation) does not start a block
 //! of its own: its text belongs to the element it sits in.
+//!
+//! [`form_references`] lists the references that name a sequence in a form
+//! XObject by the form object (`Stm`), for an edit that writes the form's
+//! text into a copy of it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,14 +26,14 @@ use crate::diagnostic::{DiagnosticKind, Diagnostics};
 use crate::doc::Document;
 use crate::error::{Limit, PdfError};
 use crate::syntax::limits::MAX_NESTING_DEPTH;
-use crate::syntax::{Name, Object, ObjectId, Value};
+use crate::syntax::{Dictionary, Name, Object, ObjectId, Value};
 
 const STRUCT_TREE_ROOT_KEY: &[u8] = b"StructTreeRoot";
 const ROLE_MAP_KEY: &[u8] = b"RoleMap";
-const K_KEY: &[u8] = b"K";
+pub(crate) const K_KEY: &[u8] = b"K";
 const S_KEY: &[u8] = b"S";
 const PG_KEY: &[u8] = b"Pg";
-const STM_KEY: &[u8] = b"Stm";
+pub(crate) const STM_KEY: &[u8] = b"Stm";
 const MCID_KEY: &[u8] = b"MCID";
 const TYPE_KEY: &[u8] = b"Type";
 
@@ -129,7 +133,7 @@ struct Roles {
 }
 
 impl Roles {
-    fn read(doc: &Document, root: &crate::syntax::Dictionary) -> Result<Self, PdfError> {
+    fn read(doc: &Document, root: &Dictionary) -> Result<Self, PdfError> {
         let mut map = HashMap::new();
         let role_map = doc.get(root, ROLE_MAP_KEY)?;
         if let Some(role_map) = role_map.dictionary() {
@@ -213,21 +217,12 @@ impl Walk<'_> {
                         self.invalid_once(K_KEY, id);
                         continue;
                     }
-                    // `Pg` is read as written: the reference is the page.
-                    let page = match dictionary.get(PG_KEY).map(Object::value) {
-                        Some(Value::Reference(page)) => Some(*page),
-                        _ => node.page,
-                    };
-                    let kind = name_bytes(self.doc, dictionary.get(TYPE_KEY))?;
-                    let own_type = name_bytes(self.doc, dictionary.get(S_KEY))?;
-                    let is_reference = kind.as_deref() == Some(b"MCR".as_slice())
-                        || (own_type.is_none()
-                            && kind.as_deref() != Some(b"OBJR".as_slice())
-                            && dictionary.get(MCID_KEY).is_some());
-                    if kind.as_deref() == Some(b"OBJR".as_slice()) {
+                    let page = page_of(dictionary, node.page);
+                    let kind = kid_kind(self.doc, dictionary)?;
+                    if kind == Kid::Object {
                         continue;
                     }
-                    if is_reference {
+                    if kind == Kid::MarkedContent {
                         let mcid = match self.doc.get(dictionary, MCID_KEY)?.value() {
                             Value::Integer(mcid) => Some(*mcid),
                             _ => None,
@@ -242,6 +237,7 @@ impl Walk<'_> {
                         }
                         continue;
                     }
+                    let own_type = name_bytes(self.doc, dictionary.get(S_KEY))?;
                     let block = match &own_type {
                         Some(name) if self.roles.is_inline(name) => node.block,
                         _ => {
@@ -309,6 +305,151 @@ impl Walk<'_> {
         );
         self.diagnostics.set_object(None);
     }
+}
+
+/// What a dictionary in a `K` entry is (14.7.2, Tables 323 to 325).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kid {
+    /// A structure element.
+    Element,
+    /// A marked-content reference (`MCR`). One written without `Type` is
+    /// told by its `MCID` and its lack of a structure type.
+    MarkedContent,
+    /// An object reference (`OBJR`).
+    Object,
+}
+
+/// What `dictionary`, found in a `K` entry, is.
+pub(crate) fn kid_kind(doc: &Document, dictionary: &Dictionary) -> Result<Kid, PdfError> {
+    let kind = name_bytes(doc, dictionary.get(TYPE_KEY))?;
+    if kind.as_deref() == Some(b"OBJR".as_slice()) {
+        return Ok(Kid::Object);
+    }
+    let own_type = name_bytes(doc, dictionary.get(S_KEY))?;
+    if kind.as_deref() == Some(b"MCR".as_slice())
+        || (own_type.is_none() && dictionary.get(MCID_KEY).is_some())
+    {
+        return Ok(Kid::MarkedContent);
+    }
+    Ok(Kid::Element)
+}
+
+/// The page the content below `dictionary` is of: its own `Pg`, else
+/// `inherited`, the page of the element above it. `Pg` is read as
+/// written: the reference is the page.
+pub(crate) fn page_of(dictionary: &Dictionary, inherited: Option<ObjectId>) -> Option<ObjectId> {
+    match dictionary.get(PG_KEY).map(Object::value) {
+        Some(Value::Reference(page)) => Some(*page),
+        _ => inherited,
+    }
+}
+
+/// A marked-content reference that names a sequence in the content of a
+/// form XObject (Table 324, `Stm`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FormReference {
+    /// The form, as `Stm` names it.
+    pub form: ObjectId,
+    /// The page the sequence is on: the reference's `Pg`, else that of the
+    /// nearest element above it that has one. `None` when none has.
+    pub page: Option<ObjectId>,
+    /// The nearest indirect object the reference is written in: the
+    /// reference itself when it is one. `None` when there is none, which
+    /// is a structure tree root written directly in the catalogue.
+    pub holder: Option<ObjectId>,
+    /// The page in force where the walk reached `holder`, before any `Pg`
+    /// of `holder` itself.
+    pub holder_page: Option<ObjectId>,
+}
+
+/// A part of the tree still to be walked for [`form_references`].
+struct Pending {
+    object: Object,
+    page: Option<ObjectId>,
+    holder: Option<ObjectId>,
+    holder_page: Option<ObjectId>,
+    depth: usize,
+}
+
+/// Every marked-content reference of the structure tree of `doc` that
+/// names a form XObject, in document order. An object reached a second
+/// time is not walked again, as [`StructureIndex::read`] does.
+pub(crate) fn form_references(doc: &Document) -> Result<Vec<FormReference>, PdfError> {
+    let catalog = doc.catalog()?;
+    let Some(catalog) = catalog.dictionary() else {
+        return Ok(Vec::new());
+    };
+    let root = doc.get(catalog, STRUCT_TREE_ROOT_KEY)?;
+    let Some(kids) = root.dictionary().and_then(|root| root.get(K_KEY)) else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    let mut seen: HashSet<ObjectId> = root.id().into_iter().collect();
+    let mut stack = vec![Pending {
+        object: kids.clone(),
+        page: None,
+        holder: root.id(),
+        holder_page: None,
+        depth: 1,
+    }];
+    while let Some(item) = stack.pop() {
+        if item.depth > MAX_NESTING_DEPTH {
+            return Err(PdfError::LimitExceeded {
+                offset: doc.offset_of(item.holder),
+                limit: Limit::NestingDepth,
+            });
+        }
+        let resolved = doc.resolve(&item.object)?;
+        let (holder, holder_page) = match resolved.id() {
+            Some(id) if !seen.insert(id) => continue,
+            Some(id) => (Some(id), item.page),
+            None => (item.holder, item.holder_page),
+        };
+        match resolved.value() {
+            Value::Array(items) => {
+                for kid in items.iter().rev() {
+                    stack.push(Pending {
+                        object: kid.clone(),
+                        page: item.page,
+                        holder,
+                        holder_page,
+                        depth: item.depth + 1,
+                    });
+                }
+            }
+            Value::Dictionary(dictionary) => {
+                let page = page_of(dictionary, item.page);
+                match kid_kind(doc, dictionary)? {
+                    Kid::Object => {}
+                    Kid::MarkedContent => {
+                        if let Some(Value::Reference(form)) =
+                            dictionary.get(STM_KEY).map(Object::value)
+                        {
+                            found.push(FormReference {
+                                form: *form,
+                                page,
+                                holder,
+                                holder_page,
+                            });
+                        }
+                    }
+                    Kid::Element => {
+                        if let Some(kids) = dictionary.get(K_KEY) {
+                            stack.push(Pending {
+                                object: kids.clone(),
+                                page,
+                                holder,
+                                holder_page,
+                                depth: item.depth + 1,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
 }
 
 /// The bytes of the name `object` is, or the name it refers to.

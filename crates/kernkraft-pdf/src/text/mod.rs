@@ -30,7 +30,7 @@ mod bidi;
 pub(crate) mod collect;
 mod layout;
 mod search;
-mod structure;
+pub(crate) mod structure;
 mod wrap;
 
 use kernkraft_fs::Progress;

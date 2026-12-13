@@ -22,6 +22,7 @@ mod form;
 mod remove;
 mod rotated;
 mod session;
+mod tagged;
 
 use kernkraft_fs::NoProgress;
 use kernkraft_pdf::text::TextPage;

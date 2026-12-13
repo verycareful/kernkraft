@@ -489,7 +489,7 @@ fn a_clip_between_the_text_objects_blocks_the_edit() {
 }
 
 #[test]
-fn tagged_text_in_a_form_blocks_the_edit() {
+fn tagged_text_in_a_form_the_tree_does_not_name_is_editable() {
     let fixture = build(
         "/Fm1 Do",
         "",
@@ -508,7 +508,7 @@ fn tagged_text_in_a_form_blocks_the_edit() {
     let block = page_of(&doc).blocks.remove(0);
     assert_eq!(
         doc.text_block_editability(1, &block, &NoProgress).unwrap(),
-        Editability::Blocked(EditBlocker::TaggedFormContent)
+        Editability::Editable
     );
 }
 

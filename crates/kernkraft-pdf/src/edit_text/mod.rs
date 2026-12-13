@@ -38,6 +38,7 @@ mod face;
 mod insert;
 mod mirrored_table;
 mod splice;
+mod tagged;
 mod typeset;
 
 pub use add::{add_text, block_style, blocks_by_distance, BlockStyle, Follow, NewText, TextAdded};
@@ -64,6 +65,7 @@ use crate::pages::rewrite::{direct, reference_object, Rewriter};
 use crate::source::MemorySource;
 use crate::syntax::{Dictionary, Name, ObjectId, Value};
 use crate::text::collect::lies_off_page;
+use crate::text::structure::FormReference;
 use crate::text::{GlyphSource, TextBlock};
 use crate::PdfError;
 
@@ -108,10 +110,12 @@ pub enum EditBlocker {
     /// the `ET` that closes its last text object, so new text put after
     /// the `ET` would not look like the block did.
     StateChangedBeforeEnd,
-    /// The block is in a form XObject and in marked content with an `MCID`.
-    /// The structure tree names the form's content by the form object and
-    /// the `MCID` (14.7.4.2, `Stm`), and an edited copy of the form is a new
-    /// object the tree does not name.
+    /// The block is in a form XObject whose content the structure tree
+    /// names on this page by the form object and an `MCID` (14.7.4.2,
+    /// `Stm`), and the references cannot be pointed at the edited copy of
+    /// the form alone: the page invokes the form more than once, so its
+    /// references cannot be told apart by invocation; or a reference names
+    /// no page, or is written directly in the catalogue.
     TaggedFormContent,
 }
 
@@ -133,6 +137,9 @@ struct Inspected {
     /// layer leaves them out, so no block holds them; they are the rest of
     /// the line the block is, and an edit takes them with it.
     off_page: HashMap<OpKey, HashSet<(u32, u32)>>,
+    /// The marked-content references of the page to the forms the block's
+    /// text is in, which an edit points at the copies of the forms.
+    references: Vec<FormReference>,
 }
 
 /// The key of the operation that showed a glyph.
@@ -187,7 +194,9 @@ fn inspect(
         &mut collector,
         progress,
     )?;
-    let ops = collector.ops;
+    let ShowCollector {
+        ops, invocations, ..
+    } = collector;
 
     let mut seen: Vec<&ShowOp> = Vec::new();
     for key in &wanted {
@@ -210,10 +219,11 @@ fn inspect(
         if op.render_mode.clips() {
             return Ok(Err(EditBlocker::ClippingRenderMode));
         }
-        if op.tagged && !op.chain.is_empty() {
-            return Ok(Err(EditBlocker::TaggedFormContent));
-        }
     }
+    let references = match tagged::references_on(doc, page.id, &seen[0].chain, &invocations)? {
+        Ok(references) => references,
+        Err(reason) => return Ok(Err(reason)),
+    };
     // Every operation the edit changes, in the page's content: the
     // showing operations, and the `Do` that invokes the outermost form.
     if stream == StreamId::Page(page.id) || !seen[0].chain.is_empty() {
@@ -248,6 +258,7 @@ fn inspect(
         sources,
         ops,
         off_page,
+        references,
     }))
 }
 
@@ -471,22 +482,25 @@ fn effective_resources(
 /// page's own content is written into the page's `Contents`. Text in a
 /// form is written into a copy of the form, and each `Do` on the way from
 /// the page to it is made to invoke the copy: the form itself, which other
-/// pages or other invocations may share, is not changed.
+/// pages or other invocations may share, is not changed. The references
+/// of the structure tree to those forms are pointed at the copies.
 fn commit(
     rewriter: &mut Rewriter<'_>,
     document: &Document,
     page: &Page,
-    chain: &[FormUse],
+    inspected: &Inspected,
     content: &ContentStream,
     splices: &[Splice],
     resources: Option<Dictionary>,
 ) -> Result<(), PdfError> {
+    let chain = inspected.chain();
     let Some(innermost) = chain.last() else {
         return write_page_splices(rewriter, page.id, content, splices, resources);
     };
     let inside: Vec<&Splice> = splices.iter().collect();
     let data = spliced(content, 0, content.data.len(), &inside);
     let mut child = write_stream(rewriter, innermost.id, data, resources)?;
+    let mut copies = HashMap::from([(innermost.id, child)]);
     for depth in (0..chain.len()).rev() {
         let used = chain[depth];
         let parent = if depth == 0 {
@@ -520,9 +534,10 @@ fn commit(
         } else {
             let data = spliced(&parent_content, 0, parent_content.data.len(), &[&splice]);
             child = write_stream(rewriter, chain[depth - 1].id, data, Some(resources))?;
+            copies.insert(chain[depth - 1].id, child);
         }
     }
-    Ok(())
+    tagged::retarget(rewriter, page.id, &inspected.references, &copies)
 }
 
 /// Takes the text of `block` out of page `page` (counted from 1) and gives
@@ -552,7 +567,7 @@ pub fn delete_text_block(
         &mut rewriter,
         document,
         &page,
-        inspected.chain(),
+        &inspected,
         &content,
         &splices,
         None,
@@ -1236,7 +1251,7 @@ pub fn edit_text(
         &mut rewriter,
         document,
         &page,
-        &chain,
+        &inspected,
         &content,
         &splices,
         new_resources,

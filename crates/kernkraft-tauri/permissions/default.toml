@@ -30,6 +30,7 @@ permissions = [
     "allow-pdf-close",
     "allow-pdf-page-info",
     "allow-pdf-text",
+    "allow-pdf-page-fonts",
     "allow-pdf-search",
     "allow-pdf-links",
     "allow-pdf-annotations",

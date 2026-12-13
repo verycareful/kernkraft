@@ -30,6 +30,7 @@ Allows every kernkraft command
 - `allow-pdf-close`
 - `allow-pdf-page-info`
 - `allow-pdf-text`
+- `allow-pdf-page-fonts`
 - `allow-pdf-search`
 - `allow-pdf-links`
 - `allow-pdf-annotations`
@@ -750,6 +751,32 @@ Enables the pdf_open command without any pre-configured scope.
 <td>
 
 Denies the pdf_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-pdf-page-fonts`
+
+</td>
+<td>
+
+Enables the pdf_page_fonts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-pdf-page-fonts`
+
+</td>
+<td>
+
+Denies the pdf_page_fonts command without any pre-configured scope.
 
 </td>
 </tr>

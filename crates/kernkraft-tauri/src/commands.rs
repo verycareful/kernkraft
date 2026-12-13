@@ -480,6 +480,18 @@ pub(crate) async fn pdf_text<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn pdf_page_fonts<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    page: u32,
+    near: Option<(f64, f64)>,
+    job: Option<u64>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.pdf_page_fonts(handle, page, near, job)).await
+}
+
+#[tauri::command]
 pub(crate) async fn pdf_search<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,

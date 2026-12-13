@@ -330,6 +330,83 @@ fn the_frame_of_a_render_carries_the_text_it_left_out() {
     );
 }
 
+/// The fonts of page 1 of the sample, as the frontend asks for them.
+fn page_fonts(e: &Env, handle: i64, near: Option<[f64; 2]>) -> Value {
+    let view = e.webview("pdf");
+    let mut args = json!({ "handle": handle, "page": 1, "job": 7 });
+    if let Some(near) = near {
+        args["near"] = json!(near);
+    }
+    invoke(&view, "pdf_page_fonts", args).unwrap()
+}
+
+/// The characters of each entry, which must not grow down the list.
+fn assert_most_used_first(fonts: &[Value]) {
+    let chars: Vec<u64> = fonts.iter().map(|f| f["chars"].as_u64().unwrap()).collect();
+    assert!(chars.windows(2).all(|pair| pair[0] >= pair[1]), "{chars:?}");
+}
+
+#[test]
+fn the_fonts_of_a_page_are_listed_most_used_first_with_the_nearest_marked() {
+    // Page 1 of testdata/kern-sample.pdf opens with its heading in `/F1`
+    // (Helvetica-Bold, not embedded) at 24 points, before any colour is set,
+    // so in the initial black (ISO 32000-1 8.4.1, Table 52). Its baseline is
+    // at 785.08 of a 841.89 point page, 6.7 percent from the top, and it is
+    // centred, starting at x 110.27: (0.5, 0.06) is inside its letters.
+    let e = env();
+    let path = work_copy(&e);
+    let handle = handle_of(&e.kk.pdf_open(source(&path), None).unwrap());
+
+    let answer = page_fonts(&e, handle, Some([0.5, 0.06]));
+
+    assert_eq!(answer["revision"], 0);
+    let fonts = answer["fonts"].as_array().unwrap();
+    let heading = fonts
+        .iter()
+        .find(|font| font["font"] == "Helvetica-Bold" && font["size"] == 24.0)
+        .unwrap_or_else(|| panic!("no heading font in {fonts:?}"));
+    assert_eq!(heading["embedded"], false);
+    assert_eq!(heading["colour"], json!([0.0, 0.0, 0.0]));
+    assert_eq!(heading["nearest"], true);
+    assert_eq!(answer["nearest"], heading["blocks"][0]);
+    assert_eq!(fonts.iter().filter(|f| f["nearest"] == true).count(), 1);
+    // The body text is Helvetica (`/F2`) at 11 points.
+    assert!(
+        fonts
+            .iter()
+            .any(|font| font["font"] == "Helvetica" && font["size"] == 11.0),
+        "{fonts:?}"
+    );
+    assert_most_used_first(fonts);
+}
+
+#[test]
+fn the_fonts_of_a_page_asked_without_a_point_mark_no_block() {
+    let e = env();
+    let path = work_copy(&e);
+    let handle = handle_of(&e.kk.pdf_open(source(&path), None).unwrap());
+
+    let answer = page_fonts(&e, handle, None);
+
+    let fonts = answer["fonts"].as_array().unwrap();
+    assert!(!fonts.is_empty());
+    assert!(fonts.iter().all(|f| f["nearest"] == false), "{fonts:?}");
+    assert_eq!(answer["nearest"], Value::Null);
+    assert_most_used_first(fonts);
+}
+
+#[test]
+fn the_fonts_of_a_page_of_an_unknown_handle_are_refused_as_any_pdf_command_is() {
+    let e = env();
+    let view = e.webview("pdf");
+
+    let fonts = invoke(&view, "pdf_page_fonts", json!({ "handle": 99, "page": 1 })).unwrap_err();
+    let links = invoke(&view, "pdf_links", json!({ "handle": 99, "page": 1 })).unwrap_err();
+
+    assert_eq!(fonts["kind"], "UnknownHandle");
+    assert_eq!(fonts["kind"], links["kind"]);
+}
+
 #[test]
 fn the_picture_of_a_page_that_does_not_exist_is_refused() {
     let e = env();

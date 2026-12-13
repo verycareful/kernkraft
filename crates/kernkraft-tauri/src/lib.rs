@@ -106,6 +106,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::pdf_close,
             commands::pdf_page_info,
             commands::pdf_text,
+            commands::pdf_page_fonts,
             commands::pdf_search,
             commands::pdf_links,
             commands::pdf_annotations,

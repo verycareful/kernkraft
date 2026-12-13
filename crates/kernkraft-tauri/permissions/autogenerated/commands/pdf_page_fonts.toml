@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pdf-page-fonts"
+description = "Enables the pdf_page_fonts command without any pre-configured scope."
+commands.allow = ["pdf_page_fonts"]
+
+[[permission]]
+identifier = "deny-pdf-page-fonts"
+description = "Denies the pdf_page_fonts command without any pre-configured scope."
+commands.deny = ["pdf_page_fonts"]

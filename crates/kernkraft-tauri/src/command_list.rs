@@ -35,6 +35,7 @@ pub const COMMANDS: &[&str] = &[
     "pdf_close",
     "pdf_page_info",
     "pdf_text",
+    "pdf_page_fonts",
     "pdf_search",
     "pdf_links",
     "pdf_annotations",

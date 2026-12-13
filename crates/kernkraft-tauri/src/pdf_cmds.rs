@@ -11,10 +11,11 @@
 //! fields are described on the engine's operations, and geometry is
 //! fractions of the displayed page (see `kernkraft_pdf_engine::wire`).
 //!
-//! A command that can take long (`pdf_text`, `pdf_search`, `pdf_apply`,
-//! `pdf_save`, `pdf_compact`, `pdf_compact_file`, `pdf_render`, `pdf_merge`,
-//! `pdf_extract`, `pdf_split`, `pdf_set_system_fonts`) takes an optional `job`, a number the
-//! webview chooses and never uses twice. [`Kernkraft::pdf_cancel_job`] stops
+//! A command that can take long (`pdf_text`, `pdf_page_fonts`,
+//! `pdf_search`, `pdf_apply`, `pdf_save`, `pdf_compact`, `pdf_compact_file`,
+//! `pdf_render`, `pdf_merge`, `pdf_extract`, `pdf_split`,
+//! `pdf_set_system_fonts`) takes an optional `job`, a number the webview
+//! chooses and never uses twice. [`Kernkraft::pdf_cancel_job`] stops
 //! the command with that number (it fails with `Cancelled` and leaves
 //! nothing behind) and [`Kernkraft::pdf_job_progress`] says how far it has
 //! come. Closing a document stops the jobs working on it; closing a window
@@ -43,7 +44,7 @@ use kernkraft_pdf_engine::edit::{ApplyRequest, Op};
 use kernkraft_pdf_engine::fonts::FontsRequest;
 use kernkraft_pdf_engine::jobs::{JobId, JobRequest};
 use kernkraft_pdf_engine::open::Source;
-use kernkraft_pdf_engine::read::{SearchRequest, TextRequest};
+use kernkraft_pdf_engine::read::{PageFontsRequest, SearchRequest, TextRequest};
 use kernkraft_pdf_engine::render::RenderRequest;
 use kernkraft_pdf_engine::stateless::{
     self, CompactFileRequest, ExtractRequest, MergeRequest, SplitRequest,
@@ -226,6 +227,26 @@ impl<R: Runtime> Kernkraft<R> {
         job: Option<JobId>,
     ) -> Result<Fields, WireError> {
         Ok(self.engine().text(TextRequest { handle, page, job })?)
+    }
+
+    /// The fonts of a page's text, each with the size and colour its blocks
+    /// are set in and the blocks that use it, most used first: the choices
+    /// for the text an `addText` edit puts on the page. With `near`, a point
+    /// of the displayed page, the entry of the block new text added there
+    /// would follow is marked `nearest`.
+    pub fn pdf_page_fonts(
+        &self,
+        handle: i64,
+        page: u32,
+        near: Option<(f64, f64)>,
+        job: Option<JobId>,
+    ) -> Result<Fields, WireError> {
+        Ok(self.engine().page_fonts(PageFontsRequest {
+            handle,
+            page,
+            near,
+            job,
+        })?)
     }
 
     /// The matches of `query` on one page.

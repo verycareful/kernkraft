@@ -2,6 +2,20 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.5] - 2026-12-13 12:25 (IST)
+
+The Tauri plugin answers with the fonts of a PDF page. Still alpha.
+
+### Fixed
+- **`kernkraft-tauri` has a `pdf_page_fonts` command** ([#33](https://github.com/verycareful/kernkraft/issues/33)). The plugin took the `addText` edit through `pdf_apply` but had no command for the read that goes with it, so only the JNI adapter could offer a font for added text. `pdf_page_fonts(handle, page, near?, job?)` answers with the engine's `page_fonts`: the fonts of the page's text, each with its size, colour, blocks and character count, most used first, and with `near` (a point of the displayed page) the entry of the block new text added there would follow marked `nearest`. It takes a `job` like the other long PDF commands, and `allow-pdf-page-fonts` is in the default permission set.
+
+### Tests
+- `kernkraft-tauri/tests/pdf.rs`: on `testdata/kern-sample.pdf`, the heading's font (Helvetica-Bold, 24 points, black, not embedded) is listed and marked `nearest` for a point inside it, with the body's Helvetica at 11 points listed too, most used first; without a point no entry is marked and `nearest` is null; an unknown handle is refused as `pdf_links` refuses it.
+- `kernkraft-tauri/tests/acl.rs`: the default permission set allows `pdf_page_fonts`.
+
+### Results
+- 2849 tests across 114 suites, all passed (276s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.4] - 2026-12-13 01:15 (IST)
 
 An append with no edit since the last one writes nothing. Still alpha.

@@ -60,3 +60,14 @@ fn a_command_outside_the_granted_permissions_is_refused() {
         "{refused}"
     );
 }
+
+#[test]
+fn the_default_permission_allows_the_fonts_of_a_pdf_page() {
+    let e = env();
+    let v = e.webview("main");
+
+    // Allowed: it reaches the plugin, which does not know the handle.
+    let answer = invoke(&v, "pdf_page_fonts", json!({ "handle": 1, "page": 1 })).unwrap_err();
+
+    assert_eq!(answer["kind"], "UnknownHandle");
+}

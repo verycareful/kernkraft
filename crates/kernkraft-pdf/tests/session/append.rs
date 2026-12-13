@@ -150,3 +150,47 @@ fn the_file_as_opened_stays_a_point_after_an_append() {
     let again = append(&mut session, base, 1);
     assert_eq!(first, again);
 }
+
+#[test]
+fn nothing_to_append_after_an_append_is_no_bytes() {
+    let fixture = one_page();
+    let base = fixture.bytes.len() as u64;
+    let mut session = session(&fixture);
+    set_content(&mut session, "one");
+    let first = append(&mut session, base, 1);
+    session.confirm_appended(first.length).unwrap();
+    let again = append(&mut session, first.length, 2);
+    assert!(again.bytes.is_empty());
+    assert_eq!(again.length, first.length);
+}
+
+#[test]
+fn an_undo_back_to_the_appended_document_is_no_bytes() {
+    let fixture = one_page();
+    let base = fixture.bytes.len() as u64;
+    let mut session = session(&fixture);
+    set_content(&mut session, "one");
+    let first = append(&mut session, base, 1);
+    session.confirm_appended(first.length).unwrap();
+    set_content(&mut session, "two");
+    assert!(session.undo());
+    let again = append(&mut session, first.length, 2);
+    assert!(again.bytes.is_empty());
+    assert_eq!(again.length, first.length);
+}
+
+#[test]
+fn an_undo_past_the_appended_document_restores_the_one_before() {
+    let fixture = one_page();
+    let base = fixture.bytes.len() as u64;
+    let mut session = session(&fixture);
+    set_content(&mut session, "one");
+    let first = append(&mut session, base, 1);
+    session.confirm_appended(first.length).unwrap();
+    assert!(session.undo());
+    let second = append(&mut session, first.length, 2);
+    assert!(!second.bytes.is_empty());
+    assert_eq!(second.length, first.length + second.bytes.len() as u64);
+    let reopened = opened([fixture.bytes.clone(), first.bytes, second.bytes].concat());
+    assert!(stream_text(&reopened, 11).contains("Page 1"));
+}

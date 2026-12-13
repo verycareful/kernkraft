@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.4] - 2026-12-13 01:15 (IST)
+
+An append with no edit since the last one writes nothing. Still alpha.
+
+### Fixed
+- **`EditSession::append_since` writes nothing when nothing changed since the last append** ([#32](https://github.com/verycareful/kernkraft/issues/32)). Called with a length an earlier append returned, and with no edit since, it returned an update whose only change was a new `ModDate`, so every such call added another update to the file. The documentation says nothing is written when there is nothing to append, and that held only from the file as opened. Each append is now compared with the document it was made from, which carries no `ModDate` of its own, and the same document gives empty bytes and the same length. An undo back to the appended document gives the same; an undo past it still appends the update that restores the earlier document.
+
+### Tests
+- `kernkraft-pdf/tests/session/append.rs`: with no edit after an append, the next `append_since` from its length returns no bytes and the same length; the same after an edit and its undo; an undo past the appended document returns an update that restores the file's own content.
+
+### Results
+- 2845 tests across 114 suites, all passed (275s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.3] - 2026-12-13 01:03 (IST)
 
 `open_url` opens `http`, `mailto` and `tel` links as well as `https`, with the same cleaned environment. Still alpha.

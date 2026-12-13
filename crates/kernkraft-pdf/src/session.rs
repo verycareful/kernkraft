@@ -248,21 +248,29 @@ impl EditSession {
         options: &SaveOptions,
         progress: &dyn Progress,
     ) -> Result<Appended, PdfError> {
+        let nothing = Appended {
+            bytes: Vec::new(),
+            length,
+        };
         let from = if length == self.base.length() {
             &self.base
         } else {
-            &self
+            let point = self
                 .points
                 .get(&length)
-                .ok_or(PdfError::UnknownAppendPoint { length })?
-                .tail
+                .ok_or(PdfError::UnknownAppendPoint { length })?;
+            // The point's tail holds the document with the `ModDate` its
+            // append wrote, which the session's own document does not
+            // carry, so the tail alone would always differ. The document
+            // the append was made from is the one to compare.
+            if point.document.same_edits(self.document()) {
+                return Ok(nothing);
+            }
+            &point.tail
         };
         let document = self.document().clone();
         let Some(update) = update_from(from, &document, options, progress)? else {
-            return Ok(Appended {
-                bytes: Vec::new(),
-                length,
-            });
+            return Ok(nothing);
         };
         let length = update.tail.length();
         self.points.insert(

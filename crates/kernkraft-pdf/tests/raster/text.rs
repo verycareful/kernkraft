@@ -545,21 +545,26 @@ fn a_bold_font_with_no_program_is_drawn_at_the_named_instance_of_a_variable_face
             )
             .into_bytes(),
         )];
-        let doc = page_with("BT /F1 20 Tf 2 2 Td (A) Tj ET", &objects);
+        let doc = page_with("BT /F1 10 Tf 2 2 Td (A) Tj ET", &objects);
         let options = RenderOptions {
             fonts: Some(&list),
             ..Default::default()
         };
         render_with(&doc, &options).unwrap()
     };
-    // Regular: the default face, 10 points wide as `truetype` gives.
+    // Each glyph is scaled to the standard font's width of `A` over the
+    // face's advance of 600, and is 700 units (7 points at size 10) high:
+    // y 2 to 9, rows 11 to 18.
+    // Regular: the default face's 500 units, by 667 / 600 for Helvetica,
+    // are 5.56 points: x 2 to 7.56.
     let regular = draw("Helvetica");
-    assert_box(&regular, 2, 4, 12, 18, BLACK);
-    assert_eq!(px(&regular, 14, 10), WHITE);
-    // Bold: the Bold instance, 300 units (6 points) wider.
+    assert_box(&regular, 2, 11, 7, 18, BLACK);
+    assert_eq!(px(&regular, 8, 14), WHITE);
+    // Bold: the Bold instance's 800 units, by 722 / 600 for Helvetica-Bold,
+    // are 9.63 points: x 2 to 11.63.
     let bold = draw("Helvetica-Bold");
-    assert_box(&bold, 2, 4, 18, 18, BLACK);
-    assert_eq!(px(&bold, 19, 10), WHITE);
+    assert_box(&bold, 2, 11, 11, 18, BLACK);
+    assert_eq!(px(&bold, 12, 14), WHITE);
 }
 
 fn unembedded_helvetica_page() -> Document {

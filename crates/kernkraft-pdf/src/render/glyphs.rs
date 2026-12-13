@@ -9,8 +9,9 @@
 //!
 //! A font with an embedded program draws with it. One without, or whose
 //! program cannot be read, draws with a face from the list the application
-//! gave, matched on the name and flags in its descriptor; with no list, or
-//! no face that fits, its text is not drawn and a diagnostic says so.
+//! gave, matched on the name and flags in its descriptor, and fitted to the
+//! font's widths, weight and slant (see [`fit`](super::fit)); with no list,
+//! or no face that fits, its text is not drawn and a diagnostic says so.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use crate::content::{PlacedGlyph, TextRun};
 use crate::diagnostic::{DiagnosticKind, Diagnostics};
 use crate::doc::Document;
 use crate::font::{text_for_name, BaseEncoding, Font, FontKind, ProgramKind};
+use crate::render::fit::Fit;
 use crate::render::shape;
 use crate::syntax::Name;
 
@@ -40,7 +42,7 @@ const SYMBOL_OFFSETS: [u32; 4] = [0, 0xF000, 0xF100, 0xF200];
 /// The weight and width the matcher is asked for: Regular and Bold
 /// (OpenType `usWeightClass`), and the normal width.
 const REGULAR: u16 = 400;
-const BOLD: u16 = 700;
+pub(crate) const BOLD: u16 = 700;
 const NORMAL_WIDTH: u8 = 5;
 /// A subset font's name starts with six capital letters and a plus (9.6.4).
 const SUBSET_PREFIX_LETTERS: usize = 6;
@@ -87,11 +89,13 @@ enum Origin {
     /// The font's own embedded program.
     Embedded(Vec<u8>),
     /// A face of the application's list: a font of it, opened at the named
-    /// instance of a variable font when the face is one.
+    /// instance of a variable font when the face is one, and how its glyphs
+    /// are fitted to the font.
     Substitute {
         data: Vec<u8>,
         index: u32,
         variations: Variations,
+        fit: Fit,
     },
     /// Nothing to draw with.
     Unavailable,
@@ -203,7 +207,13 @@ impl<'d> Glyphs<'d> {
         let origin = match embedded {
             Some(data) => Origin::Embedded(data),
             None => match self.substitute(font) {
-                Some((data, index, variations, family)) => {
+                Some(Substitute {
+                    data,
+                    index,
+                    variations,
+                    fit,
+                    family,
+                }) => {
                     diagnostics.push(
                         DiagnosticKind::FontSubstituted {
                             name: name.clone(),
@@ -215,6 +225,7 @@ impl<'d> Glyphs<'d> {
                         data,
                         index,
                         variations,
+                        fit,
                     }
                 }
                 None => {
@@ -231,9 +242,8 @@ impl<'d> Glyphs<'d> {
         }
     }
 
-    /// The bytes, collection index, variations and first family name of the
-    /// list's face for `font`.
-    fn substitute(&self, font: &Font) -> Option<(Vec<u8>, u32, Variations, String)> {
+    /// The list's face for `font`.
+    fn substitute(&self, font: &Font) -> Option<Substitute> {
         let list = self.list?;
         let wanted = wanted_style(font);
         let query = Query {
@@ -249,13 +259,31 @@ impl<'d> Glyphs<'d> {
             .as_ref()
             .map(kernkraft_font::Instance::variations)
             .unwrap_or_default();
-        Program::parse(&data, face.index)
+        let program = Program::parse(&data, face.index)
             .ok()?
             .with_variations(&variations)
             .ok()?;
+        let fit = Fit::new(font, face, &program);
         let family = face.families.first().cloned().unwrap_or_default();
-        Some((data, face.index, variations, family))
+        Some(Substitute {
+            data,
+            index: face.index,
+            variations,
+            fit,
+            family,
+        })
     }
+}
+
+/// A face of the list chosen for a font.
+struct Substitute {
+    data: Vec<u8>,
+    /// The font's number in a collection.
+    index: u32,
+    variations: Variations,
+    fit: Fit,
+    /// The face's first family name.
+    family: String,
 }
 
 /// What a font has for a character.
@@ -274,13 +302,14 @@ enum Drawn {
 }
 
 fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
-    let (data, index, substituted, variations) = match &entry.origin {
-        Origin::Embedded(data) => (data, 0, false, None),
+    let (data, index, fit, variations) = match &entry.origin {
+        Origin::Embedded(data) => (data, 0, None, None),
         Origin::Substitute {
             data,
             index,
             variations,
-        } => (data, *index, true, Some(variations)),
+            fit,
+        } => (data, *index, Some(fit), Some(variations)),
         Origin::Unavailable => return Drawn::Blank,
     };
     let Ok(program) = Program::parse(data, index) else {
@@ -289,7 +318,7 @@ fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
     let Ok(program) = program.with_variations(variations.unwrap_or(&Variations::new())) else {
         return Drawn::Missing;
     };
-    let found = if substituted {
+    let found = if fit.is_some() {
         by_unicode(&program, glyph)
     } else {
         embedded_glyph(&entry.font, &program, glyph, entry.cid_to_gid.as_deref())
@@ -297,9 +326,17 @@ fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
     let Some(id) = found else {
         return Drawn::Missing;
     };
-    let Ok(outline) = program.outline(id) else {
+    let Ok(mut outline) = program.outline(id) else {
         return Drawn::Missing;
     };
+    if let Some(fit) = fit {
+        outline = fit.apply(
+            &outline,
+            &program,
+            program.advance(id),
+            stated_width(&entry.font, glyph),
+        );
+    }
     if outline.is_empty() {
         return Drawn::Blank;
     }
@@ -311,6 +348,19 @@ fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
         Some(path) => Drawn::Path(path),
         None => Drawn::Missing,
     }
+}
+
+/// The width the PDF states for `glyph`, in thousandths of an em: a simple
+/// font's `Widths` or the metrics of the standard font it is, and a
+/// horizontal composite font's `W` or `DW` (9.7.4.3). `None` for a code a
+/// simple font leaves to `MissingWidth`, and for a vertical font, whose
+/// glyphs are not placed by it.
+fn stated_width(font: &Font, glyph: &PlacedGlyph) -> Option<f64> {
+    let stated = match font.kind() {
+        FontKind::Type0 => !font.is_vertical(),
+        _ => u8::try_from(glyph.code).is_ok_and(|code| font.has_width(code)),
+    };
+    stated.then_some(glyph.width)
 }
 
 /// The glyph of an embedded program for `glyph`.

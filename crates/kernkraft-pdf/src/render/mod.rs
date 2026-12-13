@@ -40,6 +40,7 @@ mod blend;
 mod canvas;
 mod colour;
 mod device;
+mod fit;
 pub(crate) mod glyphs;
 mod shading;
 mod shape;

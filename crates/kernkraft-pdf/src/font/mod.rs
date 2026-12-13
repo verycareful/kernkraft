@@ -30,7 +30,7 @@ mod cmap_parse;
 mod composite;
 mod data;
 mod descriptor;
-mod embed;
+pub(crate) mod embed;
 mod encoding;
 mod glyphlist;
 mod range_map;
@@ -206,6 +206,15 @@ impl Font {
         match &self.body {
             Body::Simple(simple) => simple.has_width(code),
             Body::Composite(_) => false,
+        }
+    }
+
+    /// The metrics of the standard font a simple font is, or is named like
+    /// (9.6.2.2). `None` for a composite font.
+    pub(crate) fn standard(&self) -> Option<&'static data::standard14::StandardMetrics> {
+        match &self.body {
+            Body::Simple(simple) => simple.standard(),
+            Body::Composite(_) => None,
         }
     }
 

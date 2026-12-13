@@ -13,6 +13,7 @@ mod pdf_fixture;
 
 mod annotations;
 mod embed;
+mod fit;
 mod geometry;
 mod images;
 mod paths;

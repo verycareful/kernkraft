@@ -71,6 +71,11 @@ impl Simple {
                 .is_some()
     }
 
+    /// The standard font the font is, or is named like.
+    pub(crate) fn standard(&self) -> Option<&'static StandardMetrics> {
+        self.standard
+    }
+
     /// The text the glyph name of `code` stands for.
     pub(crate) fn text(&self, code: u32) -> Option<&str> {
         self.texts.get(usize::try_from(code).ok()?)?.as_deref()

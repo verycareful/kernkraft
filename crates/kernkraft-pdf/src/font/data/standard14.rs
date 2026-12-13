@@ -5,13 +5,19 @@
 //!
 //! Generated from the sources named here; do not edit by hand.
 //! Source: Adobe's AFM files for the 14 fonts (Copyright 1985-1991 Adobe
-//! Systems Incorporated). Widths are in thousandths of an em, by glyph
-//! name, sorted bytewise for binary search.
+//! Systems Incorporated), and for `StdVW` Adobe's Core14 AFM files
+//! (Copyright 1985-1997 Adobe Systems Incorporated). Widths and stems
+//! are in thousandths of an em; widths are by glyph name, sorted
+//! bytewise for binary search.
 
 /// One standard font's metrics.
 pub(crate) struct StandardMetrics {
     pub name: &'static str,
     pub widths: &'static [(&'static str, u16)],
+    /// `ItalicAngle`: degrees counterclockwise from the vertical.
+    pub italic_angle: f64,
+    /// `StdVW`: the width of the dominant vertical stems.
+    pub std_vw: u16,
 }
 
 #[rustfmt::skip]
@@ -889,57 +895,85 @@ pub(crate) static STANDARD_14: [StandardMetrics; 14] = [
     StandardMetrics {
         name: "Courier",
         widths: &WIDTHS_0,
+        italic_angle: 0.0,
+        std_vw: 51,
     },
     StandardMetrics {
         name: "Courier-Bold",
         widths: &WIDTHS_1,
+        italic_angle: 0.0,
+        std_vw: 106,
     },
     StandardMetrics {
         name: "Courier-BoldOblique",
         widths: &WIDTHS_2,
+        italic_angle: -12.0,
+        std_vw: 106,
     },
     StandardMetrics {
         name: "Courier-Oblique",
         widths: &WIDTHS_3,
+        italic_angle: -12.0,
+        std_vw: 51,
     },
     StandardMetrics {
         name: "Helvetica",
         widths: &WIDTHS_4,
+        italic_angle: 0.0,
+        std_vw: 88,
     },
     StandardMetrics {
         name: "Helvetica-Bold",
         widths: &WIDTHS_5,
+        italic_angle: 0.0,
+        std_vw: 140,
     },
     StandardMetrics {
         name: "Helvetica-BoldOblique",
         widths: &WIDTHS_6,
+        italic_angle: -12.0,
+        std_vw: 140,
     },
     StandardMetrics {
         name: "Helvetica-Oblique",
         widths: &WIDTHS_7,
+        italic_angle: -12.0,
+        std_vw: 88,
     },
     StandardMetrics {
         name: "Symbol",
         widths: &WIDTHS_8,
+        italic_angle: 0.0,
+        std_vw: 85,
     },
     StandardMetrics {
         name: "Times-Bold",
         widths: &WIDTHS_9,
+        italic_angle: 0.0,
+        std_vw: 139,
     },
     StandardMetrics {
         name: "Times-BoldItalic",
         widths: &WIDTHS_10,
+        italic_angle: -15.0,
+        std_vw: 121,
     },
     StandardMetrics {
         name: "Times-Italic",
         widths: &WIDTHS_11,
+        italic_angle: -15.5,
+        std_vw: 76,
     },
     StandardMetrics {
         name: "Times-Roman",
         widths: &WIDTHS_12,
+        italic_angle: 0.0,
+        std_vw: 84,
     },
     StandardMetrics {
         name: "ZapfDingbats",
         widths: &WIDTHS_13,
+        italic_angle: 0.0,
+        std_vw: 90,
     },
 ];

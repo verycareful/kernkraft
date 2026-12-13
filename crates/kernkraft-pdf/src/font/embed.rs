@@ -502,7 +502,7 @@ fn subset_tag(subset: &[u8]) -> String {
 /// The thickness of the vertical stem of the first of [`STEM_GLYPHS`] the
 /// font has, in design units: the distance between the two edges the glyph's
 /// outline has at half its height. `None` when no glyph gives exactly two.
-fn stem_width(program: &Program<'_>) -> Option<f64> {
+pub(crate) fn stem_width(program: &Program<'_>) -> Option<f64> {
     STEM_GLYPHS.iter().find_map(|&c| {
         let outline = program.outline(glyph_of(program, c)?).ok()?;
         let [_, bottom, _, top] = outline.control_box()?;

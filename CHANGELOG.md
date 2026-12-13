@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.7] - 2026-12-13 13:02 (IST)
+
+A font that is not embedded is drawn at the PDF's widths, weight and slant. Still alpha.
+
+### Fixed
+- **A substituted font is fitted to the widths, weight and slant of the font it stands in for** ([#35](https://github.com/verycareful/kernkraft/issues/35)). A font with no program was drawn with the list's face as it was: its own advances, so a wider or narrower face overlapped or left gaps between glyphs placed at the PDF's widths, and upright and light when the list had no bold or italic face of the family. Each glyph of the face is now scaled horizontally to the width the PDF states for it (`Widths`, the standard 14 metrics, or a horizontal CIDFont's `W` and `DW`; a code left to `MissingWidth` keeps the face's width). A face lighter than a bold font is emboldened until its vertical stems are as wide as the font's `StemV` (ISO 32000-1, Table 122), or the standard font's `StdVW` when the font has no descriptor, after that scaling; the face's own stem is measured on its `l`, `I` or `|`, and nothing is added when it is already as wide. An upright face for an italic font is slanted by its `ItalicAngle`, from the descriptor or the standard metrics. The outline itself is changed, so filling, stroking and clipping text use the same shape. Strokes are emboldened by the same amount in every direction; no stem is added when neither `StemV` nor `StdVW` is known or the face has no glyph to measure, and no slant when the angle is 0.
+
+### Changed
+- The standard 14 metrics carry each font's `ItalicAngle` and `StdVW`, from Adobe's AFM files and Adobe's 1997 Core 14 AFM files.
+
+### Tests
+- `kernkraft-pdf/src/render/fit.rs`: emboldening grows a square by half the amount on each side whichever way its contour runs, shrinks the counter of a ring, moves a contour's start once when a line closes it, keeps a point past the miter limit to half the amount, and leaves the outline alone for nothing to add.
+- `kernkraft-pdf/tests/raster/fit.rs`: a regular face for a bold font with `StemV` 300 against its stem of 100 draws a stem a point wider on each side, and none when `StemV` is no wider; an upright face for an `ItalicAngle` of -45 leans 6 points over 6 rows; `Helvetica-BoldOblique` with no descriptor draws heavier and slanted where `Helvetica` from the same face does neither; `Widths` twice the face's advance draw each `A` twice as wide with white between them; a font with no `Widths` keeps the face's width.
+- `kernkraft-pdf/tests/raster/text.rs`: the bold instance of a variable face is chosen and drawn at the standard widths of `Helvetica` and `Helvetica-Bold`.
+
+### Results
+- 2868 tests across 114 suites, all passed (283s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.6] - 2026-12-13 12:40 (IST)
 
 Tagged text in a form XObject can be edited. Still alpha.

@@ -22,8 +22,8 @@ use crate::diagnostic::Diagnostics;
 use crate::display::PageView;
 use crate::doc::{Document, StreamEncoding};
 use crate::edit_text::{
-    compose, effective_resources, glyph_at, inspect, key_of, EditBlocker, FontSubstitution, Frame,
-    Model, Place, TextEdit, TextStyle,
+    compose, effective_resources, glyph_at, key_of, EditBlocker, FontSubstitution, Frame, Model,
+    PagePass, Place, TextEdit, TextStyle,
 };
 use crate::pages::rewrite::{direct, reference_object, Rewriter};
 use crate::syntax::{Dictionary, Name, ObjectId, Value};
@@ -145,7 +145,18 @@ fn template_of(
     block: &TextBlock,
     progress: &dyn Progress,
 ) -> Result<Result<Template, EditBlocker>, PdfError> {
-    let inspected = match inspect(document, page, block, progress)? {
+    template_in(
+        &PagePass::new(document, page, std::slice::from_ref(block), progress)?,
+        0,
+    )
+}
+
+/// The template block `index` of `pass` gives, or why it gives none.
+fn template_in(
+    pass: &PagePass<'_>,
+    index: usize,
+) -> Result<Result<Template, EditBlocker>, PdfError> {
+    let inspected = match pass.inspect(index)? {
         Ok(inspected) => inspected,
         Err(reason) => return Ok(Err(reason)),
     };
@@ -204,8 +215,10 @@ fn nearest(
     at: (f64, f64),
     progress: &dyn Progress,
 ) -> Result<Option<(usize, Template)>, PdfError> {
-    for index in blocks_by_distance(document, page, text, at)? {
-        if let Ok(template) = template_of(document, page, &text.blocks[index], progress)? {
+    let order = blocks_by_distance(document, page, text, at)?;
+    let pass = PagePass::new(document, page, &text.blocks, progress)?;
+    for index in order {
+        if let Ok(template) = template_in(&pass, index)? {
             if followable(&template) {
                 return Ok(Some((index, template)));
             }
@@ -237,7 +250,35 @@ pub fn block_style(
     block: &TextBlock,
     progress: &dyn Progress,
 ) -> Result<Option<BlockStyle>, PdfError> {
-    let Ok(template) = template_of(document, page, block, progress)? else {
+    style_in(
+        document,
+        &PagePass::new(document, page, std::slice::from_ref(block), progress)?,
+        0,
+    )
+}
+
+/// [`block_style`] for every one of `blocks`, all of them blocks of the text
+/// of page number `page`, in their order. The page's content is run once
+/// for all of them.
+pub fn block_styles(
+    document: &Document,
+    page: u32,
+    blocks: &[TextBlock],
+    progress: &dyn Progress,
+) -> Result<Vec<Option<BlockStyle>>, PdfError> {
+    let pass = PagePass::new(document, page, blocks, progress)?;
+    (0..blocks.len())
+        .map(|index| style_in(document, &pass, index))
+        .collect()
+}
+
+/// The style block `index` of `pass` gives new text, if any.
+fn style_in(
+    document: &Document,
+    pass: &PagePass<'_>,
+    index: usize,
+) -> Result<Option<BlockStyle>, PdfError> {
+    let Ok(template) = template_in(pass, index)? else {
         return Ok(None);
     };
     if !followable(&template) {

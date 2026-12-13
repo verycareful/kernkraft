@@ -5,7 +5,7 @@
 //! search matches, links and annotations.
 
 use kernkraft_pdf::text::SearchOptions;
-use kernkraft_pdf::{block_style, blocks_by_distance, AnnotationKind, BlockStyle, Editability};
+use kernkraft_pdf::{block_styles, blocks_by_distance, AnnotationKind, BlockStyle, Editability};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -143,14 +143,18 @@ impl Engine {
     /// application that wants both asks once. The page is read once for
     /// every text epoch (a step that adds, changes or deletes an annotation
     /// leaves the epoch as it was), so asking again after such a step costs
-    /// no new read of the page; each block's editability is worked out on
-    /// every call.
+    /// no new read of the page; the blocks' editability is worked out on
+    /// every call, from one run of the page's content.
     pub fn text(&self, request: TextRequest) -> Result<Fields, WireError> {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let (document, revision, page) = self.text_page(request.handle, request.page, &running)?;
         let not_editable = self
             .sessions
             .with(request.handle, |session| Ok(session.not_editable()))?;
+        let editability = match not_editable {
+            Some(_) => Vec::new(),
+            None => document.text_blocks_editability(request.page, &page.blocks, &running)?,
+        };
         let mut lines = Vec::new();
         let mut blocks = Vec::new();
         for (index, block) in page.blocks.iter().enumerate() {
@@ -166,7 +170,7 @@ impl Engine {
             let mut entry = json!({ "id": index, "rect": wire::rect(&block.rect) });
             let blocked = match not_editable {
                 Some(why) => Some(variant_name(&why.error())),
-                None => match document.text_block_editability(request.page, block, &running)? {
+                None => match editability[index] {
                     Editability::Editable => None,
                     Editability::Blocked(reason) => Some(variant_name(&reason)),
                 },
@@ -194,10 +198,9 @@ impl Engine {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let (document, revision, page) = self.text_page(request.handle, request.page, &running)?;
         let mut groups: Vec<StyleGroup> = Vec::new();
-        let mut styles: Vec<Option<BlockStyle>> = Vec::with_capacity(page.blocks.len());
-        for (index, block) in page.blocks.iter().enumerate() {
-            let style = block_style(&document, request.page, block, &running)?;
-            if let Some(style) = &style {
+        let styles = block_styles(&document, request.page, &page.blocks, &running)?;
+        for (index, (block, style)) in page.blocks.iter().zip(&styles).enumerate() {
+            if let Some(style) = style {
                 let chars: usize = block.lines.iter().map(|line| line.chars.len()).sum();
                 match groups
                     .iter_mut()
@@ -214,7 +217,6 @@ impl Engine {
                     }),
                 }
             }
-            styles.push(style);
         }
         groups.sort_by(|a, b| b.chars.cmp(&a.chars).then(a.blocks[0].cmp(&b.blocks[0])));
         let nearest = match request.near {

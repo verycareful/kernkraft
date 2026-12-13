@@ -160,3 +160,81 @@ fn a_block_of_only_synthetic_spaces_has_no_glyphs() {
         Editability::Blocked(EditBlocker::NoGlyphs)
     );
 }
+
+/// The block of `page` whose text is `text`.
+fn block_with(page: &kernkraft_pdf::text::TextPage, text: &str) -> usize {
+    page.blocks
+        .iter()
+        .position(|block| block.lines.iter().any(|line| line.text() == text))
+        .unwrap_or_else(|| panic!("a block reads {text}"))
+}
+
+#[test]
+fn the_blocks_of_a_page_are_answered_each_for_itself() {
+    // Three text objects far apart, so three blocks: plain text, text in a
+    // clipping render mode (9.3.6, mode 7) and text of size 0.
+    let fixture = one_page(
+        "BT /F1 10 Tf 100 700 Td (Plain) Tj ET \
+         BT /F1 10 Tf 7 Tr 100 400 Td (Clip) Tj ET \
+         BT /F1 0 Tf 100 100 Td (None) Tj ET",
+    );
+    let doc = fixture.open();
+    let page = doc.text_page(1, &NoProgress).unwrap();
+    let answers = doc
+        .text_blocks_editability(1, &page.blocks, &NoProgress)
+        .unwrap();
+    assert_eq!(answers.len(), page.blocks.len());
+    assert_eq!(answers[block_with(&page, "Plain")], Editability::Editable);
+    assert_eq!(
+        answers[block_with(&page, "Clip")],
+        Editability::Blocked(EditBlocker::ClippingRenderMode)
+    );
+    assert_eq!(
+        answers[block_with(&page, "None")],
+        Editability::Blocked(EditBlocker::NoSize)
+    );
+}
+
+#[test]
+fn no_blocks_have_no_answers() {
+    let doc = one_page(HELLO).open();
+    assert_eq!(
+        doc.text_blocks_editability(1, &[], &NoProgress).unwrap(),
+        Vec::new()
+    );
+}
+
+#[test]
+fn blocks_of_another_snapshot_are_not_on_the_page() {
+    let page = text_of(&one_page(HELLO));
+    let doc = one_page("BT /F1 10 Tf ET").open();
+    assert_eq!(
+        doc.text_blocks_editability(1, &page.blocks, &NoProgress)
+            .unwrap(),
+        vec![Editability::Blocked(EditBlocker::NotOnPage)]
+    );
+}
+
+#[test]
+fn one_run_of_a_page_answers_as_one_block_at_a_time_on_the_testdata() {
+    let mut blocks_seen = 0;
+    for (path, doc) in testdata_documents() {
+        for number in 1..=doc.page_count().unwrap() {
+            let page = doc.text_page(number, &NoProgress).unwrap();
+            let all = doc
+                .text_blocks_editability(number, &page.blocks, &NoProgress)
+                .unwrap();
+            let alone: Vec<Editability> = page
+                .blocks
+                .iter()
+                .map(|block| {
+                    doc.text_block_editability(number, block, &NoProgress)
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(all, alone, "{} page {number}", path.display());
+            blocks_seen += alone.len();
+        }
+    }
+    assert!(blocks_seen > 0, "the testdata has text");
+}

@@ -17,7 +17,8 @@ use kernkraft_pdf::colour::Rgb;
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::syntax::{ObjectId, Value};
 use kernkraft_pdf::{
-    add_text, block_style, blocks_by_distance, BlockStyle, Follow, NewText, PdfError, TextStyle,
+    add_text, block_style, block_styles, blocks_by_distance, BlockStyle, Follow, NewText, PdfError,
+    TextStyle,
 };
 
 fn text_of_document(doc: &Document) -> TextPage {
@@ -348,4 +349,73 @@ fn invisible_text_gives_no_style() {
         block_style(&doc, 1, &page.blocks[0], &NoProgress).unwrap(),
         None
     );
+}
+
+#[test]
+fn the_blocks_of_a_page_give_their_styles_each_for_itself() {
+    let fixture = build(
+        "BT /F1 10 Tf 100 700 Td (Hello) Tj ET BT /F2 20 Tf 100 300 Td (World) Tj ET \
+         BT /F1 10 Tf 3 Tr 100 100 Td (OCR) Tj ET",
+        "/F2 61 0 R",
+        "",
+        None,
+        &[(61, HELVETICA)],
+    );
+    let doc = fixture.open();
+    let page = text_of_document(&doc);
+    let styles = block_styles(&doc, 1, &page.blocks, &NoProgress).unwrap();
+    let style_of = |text: &str| {
+        let index = page
+            .blocks
+            .iter()
+            .position(|block| block.lines.iter().any(|line| line.text() == text))
+            .unwrap();
+        styles[index].clone()
+    };
+    let black = Some(Rgb {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+    });
+    assert_eq!(styles.len(), page.blocks.len());
+    assert_eq!(
+        style_of("Hello"),
+        Some(BlockStyle {
+            font: "Courier".to_owned(),
+            embedded: false,
+            size: 10.0,
+            colour: black,
+        })
+    );
+    assert_eq!(
+        style_of("World"),
+        Some(BlockStyle {
+            font: "Helvetica".to_owned(),
+            embedded: false,
+            size: 20.0,
+            colour: black,
+        })
+    );
+    // Render mode 3 is invisible (9.3.6): new text does not follow it.
+    assert_eq!(style_of("OCR"), None);
+}
+
+#[test]
+fn one_run_of_a_page_gives_the_styles_one_block_at_a_time_does_on_the_testdata() {
+    for (path, doc) in testdata_documents() {
+        for number in 1..=doc.page_count().unwrap() {
+            let page = doc.text_page(number, &NoProgress).unwrap();
+            let alone: Vec<Option<BlockStyle>> = page
+                .blocks
+                .iter()
+                .map(|block| block_style(&doc, number, block, &NoProgress).unwrap())
+                .collect();
+            assert_eq!(
+                block_styles(&doc, number, &page.blocks, &NoProgress).unwrap(),
+                alone,
+                "{} page {number}",
+                path.display()
+            );
+        }
+    }
 }

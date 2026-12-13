@@ -2,6 +2,23 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.9] - 2026-12-13 13:41 (IST)
+
+Reading a page's text and fonts runs the page once, not once a block. Still alpha.
+
+### Added
+- `Document::text_blocks_editability` answers `text_block_editability` for every block of a page, and `block_styles` answers `block_style`, each from one run of the page's content.
+
+### Fixed
+- **`text`, `pageFonts` and `addText` interpret the page once, not once for each block** ([#37](https://github.com/verycareful/kernkraft/issues/37)). Whether a block can be edited, and the style it gives new text, were each found by running the page's whole content stream to collect that block's showing operations, so a page of N blocks was interpreted N times. The page is now run once for all the blocks asked about, keeping every showing operation they need, and each block is checked against that run with the same rules as before. `text` and `pageFonts` ask once for the whole page, and `addText` runs the page once to find the nearest block it can follow. On ISO 32000-1's own PDF (756 pages, 27172 blocks, release build), `text` on a page whose text is already read falls from 30.0 ms to 3.0 ms a page on average (worst 171 ms to 17 ms), and `pageFonts` from 30.7 ms to 4.2 ms.
+
+### Tests
+- `kernkraft-pdf/tests/edit_text/editability.rs`: one page with plain text, text in a clipping render mode and text of size 0 answers each block for itself; no blocks give no answers; blocks of another snapshot are not on the page; on every page of every PDF in `testdata/`, one run gives each block the answer it gets alone.
+- `kernkraft-pdf/tests/edit_text/add.rs`: Courier at 10, Helvetica at 20 and invisible text each give their own style, or none; on every page of every PDF in `testdata/`, one run gives each block the style it gets alone.
+
+### Results
+- 2886 tests across 114 suites, all passed (278s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.8] - 2026-12-13 13:25 (IST)
 
 Fills thinner than a quarter pixel are drawn. Still alpha.

@@ -25,11 +25,12 @@
 //!
 //! [`Document::text_block_editability`] says whether a block of a
 //! [`TextPage`](crate::text::TextPage) can be edited, and when it cannot,
-//! why ([`EditBlocker`]). [`delete_text_block`] takes a block's text out
-//! and [`edit_text`] puts new text in its place: set in the block's font
-//! when that font can show it, else in a face of the font list handed in;
-//! in the block's width, or the width and left edge asked for, after the
-//! `ET` of its last text object.
+//! why ([`EditBlocker`]); [`Document::text_blocks_editability`] answers for
+//! many blocks of a page from one run of its content. [`delete_text_block`]
+//! takes a block's text out and [`edit_text`] puts new text in its place:
+//! set in the block's font when that font can show it, else in a face of
+//! the font list handed in; in the block's width, or the width and left
+//! edge asked for, after the `ET` of its last text object.
 
 mod add;
 mod arrange;
@@ -41,8 +42,11 @@ mod splice;
 mod tagged;
 mod typeset;
 
-pub use add::{add_text, block_style, blocks_by_distance, BlockStyle, Follow, NewText, TextAdded};
+pub use add::{
+    add_text, block_style, block_styles, blocks_by_distance, BlockStyle, Follow, NewText, TextAdded,
+};
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use kernkraft_fs::Progress;
@@ -155,6 +159,191 @@ impl Inspected {
     }
 }
 
+/// The glyphs of `block`, in the order the text layer gives them, or why
+/// the block cannot be edited, as far as the block alone tells.
+fn glyphs_of(block: &TextBlock) -> Result<Vec<GlyphSource>, EditBlocker> {
+    if block
+        .lines
+        .iter()
+        .any(|line| line.chars.iter().any(|ch| ch.sizeless))
+    {
+        return Err(EditBlocker::NoSize);
+    }
+    let sources: Vec<GlyphSource> = block
+        .lines
+        .iter()
+        .flat_map(|line| line.visual_chars())
+        .filter_map(|ch| ch.source)
+        .collect();
+    let Some(first) = sources.first() else {
+        return Err(EditBlocker::NoGlyphs);
+    };
+    if sources.iter().any(|source| {
+        source.span.stream != first.span.stream || source.invocation != first.invocation
+    }) {
+        return Err(EditBlocker::SplitAcrossStreams);
+    }
+    Ok(sources)
+}
+
+/// What one run of a page's content found of the showing operations of a
+/// set of its blocks.
+struct PageRun {
+    page: Page,
+    ops: HashMap<OpKey, ShowOp>,
+    invocations: HashMap<ObjectId, u32>,
+    view: PageView,
+    /// The page's own content, read the first time a block needs it.
+    content: OnceCell<ContentStream>,
+}
+
+/// The blocks of a page, with what one run of the page's content found of
+/// the operations that showed them: each block is checked against that
+/// run ([`PagePass::inspect`]), so a page of many blocks is run once.
+struct PagePass<'a> {
+    doc: &'a Document,
+    blocks: &'a [TextBlock],
+    /// `None` when no block has a glyph to look for, so the page was not run.
+    run: Option<PageRun>,
+}
+
+impl<'a> PagePass<'a> {
+    /// Runs page number `page_number` of `doc` once, keeping the showing
+    /// operations of every one of `blocks`.
+    fn new(
+        doc: &'a Document,
+        page_number: u32,
+        blocks: &'a [TextBlock],
+        progress: &dyn Progress,
+    ) -> Result<Self, PdfError> {
+        let wanted: HashSet<OpKey> = blocks
+            .iter()
+            .filter_map(|block| glyphs_of(block).ok())
+            .flatten()
+            .map(|source| key_of(&source))
+            .collect();
+        if wanted.is_empty() {
+            return Ok(Self {
+                doc,
+                blocks,
+                run: None,
+            });
+        }
+        let page = doc.page(page_number)?;
+        let mut collector = ShowCollector::new(wanted);
+        Interpreter::new(doc, InterpretOptions::default())?.run_page(
+            &page,
+            &mut collector,
+            progress,
+        )?;
+        let ShowCollector {
+            ops, invocations, ..
+        } = collector;
+        let view = PageView::of(&page, &mut Diagnostics::new());
+        Ok(Self {
+            doc,
+            blocks,
+            run: Some(PageRun {
+                page,
+                ops,
+                invocations,
+                view,
+                content: OnceCell::new(),
+            }),
+        })
+    }
+
+    /// Finds the operations that showed block `index` and checks that they
+    /// can be edited.
+    fn inspect(&self, index: usize) -> Result<Result<Inspected, EditBlocker>, PdfError> {
+        let sources = match glyphs_of(&self.blocks[index]) {
+            Ok(sources) => sources,
+            Err(blocker) => return Ok(Err(blocker)),
+        };
+        let Some(run) = &self.run else {
+            return Err(PdfError::Invalid(
+                "a block with glyphs was not looked for on its page".to_owned(),
+            ));
+        };
+        let stream = sources[0].span.stream;
+        let wanted: HashSet<OpKey> = sources.iter().map(key_of).collect();
+        let mut ops: HashMap<OpKey, ShowOp> = HashMap::with_capacity(wanted.len());
+        for key in &wanted {
+            match run.ops.get(key) {
+                Some(op) => {
+                    ops.insert(*key, op.clone());
+                }
+                None => return Ok(Err(EditBlocker::NotOnPage)),
+            }
+        }
+        // The spans must still name the bytes they were read from.
+        for source in &sources {
+            if ops[&key_of(source)].span != source.span {
+                return Ok(Err(EditBlocker::NotOnPage));
+            }
+        }
+        for op in ops.values() {
+            if op.kind == FontKind::Type3 {
+                return Ok(Err(EditBlocker::Type3Font));
+            }
+            if op.render_mode.clips() {
+                return Ok(Err(EditBlocker::ClippingRenderMode));
+            }
+        }
+        let chain = &ops[&key_of(&sources[0])].chain;
+        let references =
+            match tagged::references_on(self.doc, run.page.id, chain, &run.invocations)? {
+                Ok(references) => references,
+                Err(reason) => return Ok(Err(reason)),
+            };
+        // Every operation the edit changes, in the page's content: the
+        // showing operations, and the `Do` that invokes the outermost form.
+        let own = StreamId::Page(run.page.id);
+        if stream == own || !chain.is_empty() {
+            let content = self.page_content(run)?;
+            let spans = ops
+                .values()
+                .filter(|op| op.span.stream == own)
+                .map(|op| op.span)
+                .chain(
+                    chain
+                        .first()
+                        .map(|used| used.invoked_by)
+                        .filter(|span| span.stream == own),
+                );
+            for span in spans {
+                let start = span.range.start as usize;
+                let last = (span.range.end as usize).saturating_sub(1);
+                if content.locate(start).map(|(object, _)| object)
+                    != content.locate(last).map(|(object, _)| object)
+                {
+                    return Ok(Err(EditBlocker::StraddlesStreams));
+                }
+            }
+        }
+        let off_page = ops
+            .iter()
+            .map(|(key, op)| (*key, glyphs_off_page(&run.view, op)))
+            .collect();
+        Ok(Ok(Inspected {
+            sources,
+            ops,
+            off_page,
+            references,
+        }))
+    }
+
+    fn page_content<'r>(&self, run: &'r PageRun) -> Result<&'r ContentStream, PdfError> {
+        if let Some(content) = run.content.get() {
+            return Ok(content);
+        }
+        let content = self
+            .doc
+            .content_stream(StreamId::Page(run.page.id), DEFAULT_MAX_CONTENT_BYTES)?;
+        Ok(run.content.get_or_init(|| content))
+    }
+}
+
 /// Finds the operations that showed `block` and checks that they can be
 /// edited.
 fn inspect(
@@ -163,103 +352,7 @@ fn inspect(
     block: &TextBlock,
     progress: &dyn Progress,
 ) -> Result<Result<Inspected, EditBlocker>, PdfError> {
-    if block
-        .lines
-        .iter()
-        .any(|line| line.chars.iter().any(|ch| ch.sizeless))
-    {
-        return Ok(Err(EditBlocker::NoSize));
-    }
-    let page = doc.page(page_number)?;
-    let sources: Vec<GlyphSource> = block
-        .lines
-        .iter()
-        .flat_map(|line| line.visual_chars())
-        .filter_map(|ch| ch.source)
-        .collect();
-    if sources.is_empty() {
-        return Ok(Err(EditBlocker::NoGlyphs));
-    }
-    let wanted: HashSet<OpKey> = sources.iter().map(key_of).collect();
-    let stream = sources[0].span.stream;
-    if sources
-        .iter()
-        .any(|source| source.span.stream != stream || source.invocation != sources[0].invocation)
-    {
-        return Ok(Err(EditBlocker::SplitAcrossStreams));
-    }
-    let mut collector = ShowCollector::new(wanted.clone());
-    Interpreter::new(doc, InterpretOptions::default())?.run_page(
-        &page,
-        &mut collector,
-        progress,
-    )?;
-    let ShowCollector {
-        ops, invocations, ..
-    } = collector;
-
-    let mut seen: Vec<&ShowOp> = Vec::new();
-    for key in &wanted {
-        match ops.get(key) {
-            Some(op) => seen.push(op),
-            None => return Ok(Err(EditBlocker::NotOnPage)),
-        }
-    }
-    // The spans must still name the bytes they were read from.
-    for source in &sources {
-        let op = &ops[&key_of(source)];
-        if op.span != source.span {
-            return Ok(Err(EditBlocker::NotOnPage));
-        }
-    }
-    for op in &seen {
-        if op.kind == FontKind::Type3 {
-            return Ok(Err(EditBlocker::Type3Font));
-        }
-        if op.render_mode.clips() {
-            return Ok(Err(EditBlocker::ClippingRenderMode));
-        }
-    }
-    let references = match tagged::references_on(doc, page.id, &seen[0].chain, &invocations)? {
-        Ok(references) => references,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    // Every operation the edit changes, in the page's content: the
-    // showing operations, and the `Do` that invokes the outermost form.
-    if stream == StreamId::Page(page.id) || !seen[0].chain.is_empty() {
-        let content = doc.content_stream(StreamId::Page(page.id), DEFAULT_MAX_CONTENT_BYTES)?;
-        let spans = seen
-            .iter()
-            .filter(|op| op.span.stream == StreamId::Page(page.id))
-            .map(|op| op.span)
-            .chain(
-                seen[0]
-                    .chain
-                    .first()
-                    .map(|used| used.invoked_by)
-                    .filter(|span| span.stream == StreamId::Page(page.id)),
-            );
-        for span in spans {
-            let start = span.range.start as usize;
-            let last = (span.range.end as usize).saturating_sub(1);
-            if content.locate(start).map(|(object, _)| object)
-                != content.locate(last).map(|(object, _)| object)
-            {
-                return Ok(Err(EditBlocker::StraddlesStreams));
-            }
-        }
-    }
-    let view = PageView::of(&page, &mut Diagnostics::new());
-    let off_page = ops
-        .iter()
-        .map(|(key, op)| (*key, glyphs_off_page(&view, op)))
-        .collect();
-    Ok(Ok(Inspected {
-        sources,
-        ops,
-        off_page,
-        references,
-    }))
+    PagePass::new(doc, page_number, std::slice::from_ref(block), progress)?.inspect(0)
 }
 
 /// The glyphs of `show` that lie wholly off the page, as `(operand,
@@ -293,13 +386,33 @@ impl Document {
         block: &TextBlock,
         progress: &dyn Progress,
     ) -> Result<Editability, PdfError> {
-        Ok(match inspect(self, page, block, progress)? {
-            Ok(inspected) => match insertion(&inspected) {
-                Ok(_) => Editability::Editable,
-                Err(blocker) => Editability::Blocked(blocker),
-            },
+        Ok(editability(&inspect(self, page, block, progress)?))
+    }
+
+    /// [`Document::text_block_editability`] for every one of `blocks`, all
+    /// of them blocks of the text of page number `page`, in their order.
+    /// The page's content is run once for all of them.
+    pub fn text_blocks_editability(
+        &self,
+        page: u32,
+        blocks: &[TextBlock],
+        progress: &dyn Progress,
+    ) -> Result<Vec<Editability>, PdfError> {
+        let pass = PagePass::new(self, page, blocks, progress)?;
+        (0..blocks.len())
+            .map(|index| Ok(editability(&pass.inspect(index)?)))
+            .collect()
+    }
+}
+
+/// Whether a block inspected as `inspected` can be edited.
+fn editability(inspected: &Result<Inspected, EditBlocker>) -> Editability {
+    match inspected {
+        Ok(inspected) => match insertion(inspected) {
+            Ok(_) => Editability::Editable,
             Err(blocker) => Editability::Blocked(blocker),
-        })
+        },
+        Err(blocker) => Editability::Blocked(*blocker),
     }
 }
 

@@ -39,11 +39,11 @@
 use std::sync::Arc;
 
 use tiny_skia::{
-    BlendMode, FillRule as SkiaFillRule, FilterQuality, LineCap as SkiaCap, LineJoin as SkiaJoin,
-    Mask, Paint, Path, Pattern, Pixmap, PixmapPaint, PixmapRef, Rect, SpreadMode, Stroke,
-    StrokeDash, Transform,
+    BlendMode, FilterQuality, LineCap as SkiaCap, LineJoin as SkiaJoin, Mask, Paint, Path, Pattern,
+    Pixmap, PixmapPaint, PixmapRef, Rect, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
+use super::coverage;
 use crate::content::{FillRule, LineCap, LineJoin};
 
 /// A rectangle of whole pixels: the page's device pixels, or a layer's.
@@ -273,13 +273,6 @@ pub(super) struct Canvas {
     saved: Vec<Masks>,
 }
 
-fn rule(rule: FillRule) -> SkiaFillRule {
-    match rule {
-        FillRule::NonZeroWinding => SkiaFillRule::Winding,
-        FillRule::EvenOdd => SkiaFillRule::EvenOdd,
-    }
-}
-
 /// The product of two coverage masks of one size.
 fn product(a: &Mask, b: &Mask) -> Mask {
     let mut mask = Mask::clone(a);
@@ -310,6 +303,28 @@ fn crop_pixmap(source: &Pixmap, x: i32, y: i32, width: u32, height: u32) -> Opti
         out.data_mut()[to..to + count].copy_from_slice(&source.data()[from..from + count]);
     }
     Some(out)
+}
+
+/// Puts `patch` on `target` with its top-left pixel at `(x, y)`; the part
+/// past `target`'s edge is dropped.
+fn paste(target: &mut Pixmap, patch: &Pixmap, x: i32, y: i32) {
+    let (target_width, target_height) = (i64::from(target.width()), i64::from(target.height()));
+    let width = i64::from(patch.width());
+    for row in 0..i64::from(patch.height()) {
+        let to_row = i64::from(y) + row;
+        if to_row < 0 || to_row >= target_height {
+            continue;
+        }
+        let first = i64::from(x).max(0);
+        let last = (i64::from(x) + width).min(target_width);
+        if last <= first {
+            continue;
+        }
+        let count = ((last - first) * 4) as usize;
+        let from = ((row * width + (first - i64::from(x))) * 4) as usize;
+        let to = ((to_row * target_width + first) * 4) as usize;
+        target.data_mut()[to..to + count].copy_from_slice(&patch.data()[from..from + count]);
+    }
 }
 
 /// As [`crop_pixmap`], for a mask: what is past the edge is 0.
@@ -539,24 +554,23 @@ impl Canvas {
     }
 
     /// Cuts the clip down to the inside of `path` (given in user space,
-    /// moved to pixels by `transform`).
-    pub fn clip_path(&mut self, path: &Path, fill: FillRule, transform: Transform) {
-        let (x, y) = self.top().origin;
+    /// moved to pixels by `transform`), its curves cut to `tolerance`
+    /// pixels.
+    pub fn clip_path(&mut self, path: &Path, fill: FillRule, transform: Transform, tolerance: f32) {
+        let layer = self.top();
+        let (x, y) = layer.origin;
+        let (width, height) = (layer.pixmap.width(), layer.pixmap.height());
         let transform = transform.post_translate(-(x as f32), -(y as f32));
+        let inside = match coverage::fill(path, transform, fill, width, height, tolerance) {
+            Some(coverage) => coverage.into_mask(width, height),
+            None => Mask::new(width, height),
+        };
+        let Some(inside) = inside else {
+            return;
+        };
         let mask = match &self.masks.clip {
-            None => {
-                let layer = self.top();
-                let Some(mut mask) = Mask::new(layer.pixmap.width(), layer.pixmap.height()) else {
-                    return;
-                };
-                mask.fill_path(path, rule(fill), true, transform);
-                mask
-            }
-            Some(current) => {
-                let mut mask = Mask::clone(current);
-                mask.intersect_path(path, rule(fill), true, transform);
-                mask
-            }
+            None => inside,
+            Some(current) => product(current, &inside),
         };
         self.masks.clip = Some(Arc::new(mask));
         self.refresh();
@@ -673,16 +687,49 @@ impl Canvas {
         }
     }
 
-    pub fn fill_path(&mut self, path: &Path, fill: FillRule, transform: Transform, brush: &Brush) {
+    /// Fills the inside of `path` (moved to pixels by `transform`, its
+    /// curves cut to `tolerance` pixels) with `brush`. The brush is painted
+    /// over the pixels the path reaches through a mask of the area each
+    /// covers (8.5.3.3), times the clip and the soft mask: a mask scales
+    /// the source before it is composed, as shape does in 11.3.
+    pub fn fill_path(
+        &mut self,
+        path: &Path,
+        fill: FillRule,
+        transform: Transform,
+        tolerance: f32,
+        brush: &Brush,
+    ) {
         let area = Area::of_bounds(path.bounds(), transform, 0.0);
         self.mark(
             area,
             brush.shape_alpha(),
-            &mut |pixmap, origin, pass, mask, knockout| {
+            &mut |pixmap, origin, pass, cut, knockout| {
                 let ts = transform.post_translate(-(origin.0 as f32), -(origin.1 as f32));
-                if let Some(paint) = paint_of(brush, ts, origin, pass, knockout) {
-                    pixmap.fill_path(path, &paint, rule(fill), ts, mask);
-                }
+                let Some(coverage) =
+                    coverage::fill(path, ts, fill, pixmap.width(), pixmap.height(), tolerance)
+                else {
+                    return;
+                };
+                let at = coverage.area;
+                let mask = match cut {
+                    Some(cut) => match crop_mask(cut, at.x, at.y, at.width, at.height) {
+                        Some(cut) => product(&coverage.mask, &cut),
+                        None => return,
+                    },
+                    None => coverage.mask,
+                };
+                let page = (origin.0 + at.x, origin.1 + at.y);
+                let (Some(mut paint), Some(mut patch), Some(rect)) = (
+                    paint_of(brush, Transform::identity(), page, pass, knockout),
+                    crop_pixmap(pixmap, at.x, at.y, at.width, at.height),
+                    Rect::from_xywh(0.0, 0.0, at.width as f32, at.height as f32),
+                ) else {
+                    return;
+                };
+                paint.anti_alias = false;
+                patch.fill_rect(rect, &paint, Transform::identity(), Some(&mask));
+                paste(pixmap, &patch, at.x, at.y);
             },
         );
     }

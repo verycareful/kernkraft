@@ -21,6 +21,7 @@ use crate::PdfError;
 
 use crate::render::blend::blend_mode;
 use crate::render::canvas::{Area, Brush, GroupParams, Placement};
+use crate::render::coverage;
 
 use super::{Ink, Marked, Painter, Ready};
 
@@ -131,6 +132,7 @@ impl Painter<'_, '_> {
             square,
             crate::content::FillRule::NonZeroWinding,
             placement,
+            coverage::tolerance(state.flatness),
             &brush,
         );
         let opaque_stencil: Vec<u8> = stencil

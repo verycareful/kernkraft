@@ -250,3 +250,53 @@ fn the_thinnest_line_follows_the_scale_of_the_page() {
     // User y 10 to 10.5 is row 19 of 40.
     assert_box(&raster, 0, 19, 40, 20, BLACK);
 }
+
+/// The ink of row `y` from column `x0` to `x1`: how far below white the red
+/// channel is, summed.
+fn ink(raster: &Raster, x0: u32, x1: u32, y: u32) -> i32 {
+    (x0..x1).map(|x| 255 - i32::from(px(raster, x, y)[0])).sum()
+}
+
+/// As [`ink`], down column `x` from row `y0` to `y1`.
+fn ink_down(raster: &Raster, x: u32, y0: u32, y1: u32) -> i32 {
+    (y0..y1).map(|y| 255 - i32::from(px(raster, x, y)[0])).sum()
+}
+
+#[test]
+fn a_fill_a_fifth_of_a_pixel_thick_gets_its_ink_at_every_offset() {
+    // 0.2 pixel of black is 0.2 * 255 = 51 of ink across it. Each of the
+    // two pixels it can cross rounds once for its coverage and once when
+    // composed on white: at most 2 off.
+    for step in 0..20 {
+        let at = 4.0 + f64::from(step) / 20.0;
+        let upright = draw(&format!("0 0 0 rg {at} 2 0.2 16 re f"));
+        let got = ink(&upright, 2, 8, 10);
+        assert!((got - 51).abs() <= 2, "upright: {got} at x = {at}");
+        // A bar across the page, as the bar of an `e`: user y 4 to 5 is
+        // row 15.
+        let across = draw(&format!("0 0 0 rg 2 {at} 16 0.2 re f"));
+        let got = ink_down(&across, 10, 12, 18);
+        assert!((got - 51).abs() <= 2, "across: {got} at y = {at}");
+    }
+}
+
+#[test]
+fn a_clip_a_fifth_of_a_pixel_wide_lets_its_share_through() {
+    let raster = draw("4.3 2 0.2 16 re W n 0 0 0 rg 0 0 20 20 re f");
+    let got = ink(&raster, 2, 8, 10);
+    assert!((got - 51).abs() <= 2, "{got}");
+}
+
+#[test]
+fn a_square_half_a_pixel_off_covers_a_quarter_of_four_pixels() {
+    // User 4.5 to 5.5 both ways: columns 4 and 5, rows 14 and 15. A
+    // quarter of black on white is 255 - 64 = 191, give or take the
+    // rounding of the composition.
+    let raster = draw("0 0 0 rg 4.5 4.5 1 1 re f");
+    for (x, y) in [(4, 14), (5, 14), (4, 15), (5, 15)] {
+        let red = i32::from(px(&raster, x, y)[0]);
+        assert!((red - 191).abs() <= 1, "{red} at ({x}, {y})");
+    }
+    assert_eq!(px(&raster, 3, 14), WHITE);
+    assert_eq!(px(&raster, 6, 15), WHITE);
+}

@@ -2,6 +2,20 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.8] - 2026-12-13 13:25 (IST)
+
+Fills thinner than a quarter pixel are drawn. Still alpha.
+
+### Fixed
+- **A fill thinner than a quarter pixel gets its ink** ([#36](https://github.com/verycareful/kernkraft/issues/36)). Fills were anti-aliased by `tiny-skia`, which samples four rows a pixel, so a shape thinner than a quarter pixel could lie between two rows and get no ink: the bar of an `e` in 9 pt text drawn at one pixel a point, or a thin filled rule, vanished at some positions. Every fill, clip and shading bounding box now takes its coverage from an exact area rasteriser: the path is flattened in device space, each line adds the signed area it covers to the pixels of each row it crosses, and a running sum along the row gives the nonzero or even-odd coverage (ISO 32000-1, 8.5.3.3). A pixel's coverage is the area of the shape inside it, however thin the shape; where edges of several contours meet inside one pixel, the area-weighted winding number stands for it. The brush is painted through that coverage, times the clip and the soft mask, as shape scales the source in 11.3. Curves are cut to the state's flatness tolerance (10.6.2, the `i` operator and `FL`), never coarser than 1/8 device pixel, and a flatness of 0 is that default (Table 57). Strokes are unchanged.
+
+### Tests
+- `kernkraft-pdf/src/render/coverage.rs`: a rectangle 0.2 pixel wide at 20 offsets across a pixel, both ways round, always gets ink and its area within rounding; a unit square on whole pixels covers one pixel and no other, half a pixel off a quarter of four; the centre of a self-overlapping star is inside for nonzero and a hole for even-odd; an open subpath is closed; a shape past the left edge covers what is inside; a circle covers its area within the tolerance; a shape outside the target covers nothing; the tolerance is the flatness, at most the device's.
+- `kernkraft-pdf/tests/raster/paths.rs`: a fill 0.2 pixel thick, upright and across, gets 51 of 255 of ink at each of 20 offsets; a clip 0.2 pixel wide lets its share through; a square half a pixel off draws a quarter grey on four pixels.
+
+### Results
+- 2880 tests across 114 suites, all passed (286s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.7] - 2026-12-13 13:02 (IST)
 
 A font that is not embedded is drawn at the PDF's widths, weight and slant. Still alpha.

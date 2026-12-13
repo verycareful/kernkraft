@@ -21,10 +21,11 @@ use kernkraft_fs::Progress;
 use tiny_skia::{Mask, Pixmap};
 
 use crate::colour::{ColourSpace, Rgb};
-use crate::content::{Matrix, DEFAULT_MAX_CONTENT_BYTES};
+use crate::content::{FillRule, Matrix, DEFAULT_MAX_CONTENT_BYTES};
 use crate::diagnostic::{DiagnosticKind, Diagnostics, PaintFault};
 use crate::doc::{Content, Document};
 use crate::render::canvas::Area;
+use crate::render::coverage;
 use crate::render::shape;
 use crate::syntax::{Dictionary, Object, ObjectId, Value};
 use crate::PdfError;
@@ -486,11 +487,21 @@ fn clip_to(pixmap: &mut Pixmap, area: Area, to_device: &Matrix, bbox: [f64; 4]) 
         pixmap.fill(tiny_skia::Color::TRANSPARENT);
         return;
     };
-    let Some(mut mask) = Mask::new(area.width, area.height) else {
-        return;
+    // The box has no curves, so the tolerance does not change its edges.
+    let inside = match coverage::fill(
+        &path,
+        ts,
+        FillRule::NonZeroWinding,
+        area.width,
+        area.height,
+        coverage::DEVICE_FLATNESS,
+    ) {
+        Some(coverage) => coverage.into_mask(area.width, area.height),
+        None => Mask::new(area.width, area.height),
     };
-    mask.fill_path(&path, tiny_skia::FillRule::Winding, true, ts);
-    pixmap.apply_mask(&mask);
+    if let Some(mask) = inside {
+        pixmap.apply_mask(&mask);
+    }
 }
 
 /// The object a shading is, for a pattern that names it: used to key the

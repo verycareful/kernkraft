@@ -42,6 +42,7 @@ use crate::image::{DecodedImage, ImageOptions};
 use crate::render::blend::blend_mode;
 use crate::render::canvas::{Area, Brush, Canvas, Colour, Source, StrokeStyle};
 use crate::render::colour::{Colours, Resolved};
+use crate::render::coverage;
 use crate::render::glyphs::Glyphs;
 use crate::render::shading::Shading;
 use crate::render::shape;
@@ -297,7 +298,8 @@ impl<'d, 'p> Painter<'d, 'p> {
         };
         if let Some(ready) = self.ink(state, Ink::Fill, Some(mark)) {
             let brush = ready.brush(blend_mode(&state.blend_mode), state.alpha_is_shape);
-            self.canvas.fill_path(path, rule, ts, &brush);
+            self.canvas
+                .fill_path(path, rule, ts, coverage::tolerance(state.flatness), &brush);
         }
     }
 
@@ -449,7 +451,10 @@ impl Device for Painter<'_, '_> {
 
     fn clip(&mut self, ctx: &Context<'_>, path: &Path, rule: FillRule) {
         match (shape::path(path), shape::transform(&ctx.state.ctm)) {
-            (Some(shape), Some(ts)) => self.canvas.clip_path(&shape, rule, ts),
+            (Some(shape), Some(ts)) => {
+                let tolerance = coverage::tolerance(ctx.state.flatness);
+                self.canvas.clip_path(&shape, rule, ts, tolerance)
+            }
             _ => self.canvas.clip_everything(),
         }
     }
@@ -458,15 +463,17 @@ impl Device for Painter<'_, '_> {
         self.run.text_clip = None;
     }
 
-    fn end_text(&mut self, _ctx: &Context<'_>) {
+    fn end_text(&mut self, ctx: &Context<'_>) {
         let Some(builder) = self.run.text_clip.take() else {
             return;
         };
         match builder.finish() {
-            Some(path) => {
-                self.canvas
-                    .clip_path(&path, FillRule::NonZeroWinding, Transform::identity())
-            }
+            Some(path) => self.canvas.clip_path(
+                &path,
+                FillRule::NonZeroWinding,
+                Transform::identity(),
+                coverage::tolerance(ctx.state.flatness),
+            ),
             None => self.canvas.clip_everything(),
         }
     }

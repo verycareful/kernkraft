@@ -3,21 +3,29 @@
 
 //! Watching an open folder (inotify(7)) so its view stays current.
 //!
-//! Each watch has its own inotify instance and thread. The thread sleeps in
-//! `poll(2)` on the inotify descriptor and a stop eventfd, the same pattern
-//! as kernkraft-theme's watcher: dropping a [`DirWatch`] writes the eventfd
-//! and joins the thread. Changes inside the folder are debounced into one
-//! [`EVENT_DIR_CHANGED`]; the folder itself going away gives
-//! [`EVENT_DIR_GONE`] and ends the watch.
+//! Every watch shares one inotify instance and one thread: instances are
+//! limited per user (`max_user_instances`, inotify(7)), and that limit is
+//! shared with every other program the user runs. The instance and the
+//! thread start with the first watch and end with the last one. The thread
+//! sleeps in `poll(2)` on the inotify descriptor and an eventfd, until the
+//! earliest moment a burst of changes is due. Changes inside a folder are
+//! debounced, for each key on its own, into one [`EVENT_DIR_CHANGED`]; the
+//! folder itself going away gives [`EVENT_DIR_GONE`] and ends its watches.
+//!
+//! inotify(7) gives one watch descriptor for one inode, so keys on the same
+//! folder share a descriptor, whatever path each reached it by. The
+//! descriptor is removed when its last key goes. The event queue is shared
+//! too: when it overflows, the lost events may have been any folder's, and
+//! every key gets an [`EVENT_DIR_CHANGED`].
 //!
 //! A rename inside the folder is reported as its two names, so a caller
 //! holding the file open can follow it instead of taking it for a delete
 //! and a create. inotify(7) gives a rename as an `IN_MOVED_FROM` and an
 //! `IN_MOVED_TO` with the same cookie, usually next to each other in one
 //! read, but a full read buffer can split them. A `MOVED_FROM` whose
-//! `MOVED_TO` has not come by the end of the following read is a move out
-//! of the folder; a `MOVED_TO` whose cookie was not seen is a move into
-//! it. Both are plain changes. Renames whose events were lost to an
+//! `MOVED_TO` has not come by the end of the following read with events of
+//! that folder is a move out of it; a `MOVED_TO` whose cookie was not seen is a move into
+//! the folder. Both are plain changes. Renames whose events were lost to an
 //! inotify queue overflow are plain changes too.
 //!
 //! The watch follows the folder's inode, not its path. Renaming or moving
@@ -25,20 +33,20 @@
 //! watched inode, so it sends nothing: the view learns of it when its next
 //! listing of the old path fails.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-use inotify::{EventMask, Inotify, WatchMask};
+use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask};
 use rustix::event::{eventfd, poll, EventfdFlags, PollFd, PollFlags, Timespec};
+use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::error::{PluginError, WireError};
 use crate::state::{lock, Kernkraft};
@@ -61,6 +69,10 @@ const MAX_DEFER: Duration = Duration::from_secs(1);
 /// `sizeof(struct inotify_event) + NAME_MAX + 1` holds at least one event;
 /// this holds several.
 const EVENT_BUF: usize = 4096;
+
+/// The longest event inotify(7) gives: `sizeof(struct inotify_event)` (four
+/// 32-bit fields) with a name of `NAME_MAX` (255) bytes and its NUL.
+const EVENT_MAX: usize = 4 * size_of::<u32>() + 255 + 1;
 
 /// Most rename pairs one [`DirEvent`] carries. A mass rename in the folder
 /// (a batch rename of a photo folder) would otherwise grow the payload
@@ -116,22 +128,352 @@ fn gone(mask: EventMask) -> bool {
     )
 }
 
-/// A running folder watch. Dropping it stops the thread and waits for it.
-pub(crate) struct DirWatch {
+/// One folder watched under one key.
+struct DirWatch {
     /// Label of the window that asked for it, if any.
-    pub origin: Option<String>,
-    stop: Arc<AtomicBool>,
-    stop_fd: Arc<OwnedFd>,
+    origin: Option<String>,
+    /// The path the key was given; its renames are reported under it.
+    dir: PathBuf,
+    /// `None` once the folder went away: the key stays registered until it
+    /// is unwatched.
+    wd: Option<WatchDescriptor>,
+    renames: Renames,
+    /// First and latest change of the burst not yet reported.
+    burst: Option<(Instant, Instant)>,
+}
+
+impl DirWatch {
+    fn changed(&mut self, now: Instant) {
+        self.burst = Some(self.burst.map_or((now, now), |(first, _)| (first, now)));
+    }
+
+    /// When the burst is reported.
+    fn deadline(&self) -> Option<Instant> {
+        self.burst
+            .map(|(first, last)| (last + Duration::from_millis(DEBOUNCE_MS)).min(first + MAX_DEFER))
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.deadline().is_some_and(|d| d <= now)
+    }
+}
+
+/// The inotify instance and every key watching through it.
+struct State {
+    inotify: Inotify,
+    keys: HashMap<String, DirWatch>,
+    /// The keys of each live descriptor; never an empty list. An event of a
+    /// descriptor that is not here was queued before its last key went.
+    by_wd: HashMap<WatchDescriptor, Vec<String>>,
+    /// Events the thread has yet to emit, in order.
+    out: VecDeque<(&'static str, DirEvent)>,
+    /// The key whose event is being emitted, and the emitting thread.
+    emitting: Option<(String, ThreadId)>,
+    /// The instance can no longer be read. Every watch has ended, and the
+    /// thread returns.
+    failed: bool,
+    /// The last watch is gone: the thread returns.
+    stop: bool,
+}
+
+impl State {
+    fn new(inotify: Inotify) -> State {
+        State {
+            inotify,
+            keys: HashMap::new(),
+            by_wd: HashMap::new(),
+            out: VecDeque::new(),
+            emitting: None,
+            failed: false,
+            stop: false,
+        }
+    }
+
+    /// Watches `dir` under `key`, replacing any watch under that key. On an
+    /// error the watch that was there stays.
+    fn add(&mut self, key: &str, dir: &Path, origin: Option<String>) -> std::io::Result<()> {
+        let wd = loop {
+            let wd = self.inotify.watches().add(dir, watch_mask())?;
+            if !self.by_wd.contains_key(&wd) {
+                break wd;
+            }
+            // Another key watches this folder. What is already queued
+            // happened before this key came and is not its change: a move
+            // of the folder to the very path now asked for would end the
+            // new watch. If it ends the descriptor, the folder is added
+            // again and gets a new one.
+            self.read_queued();
+            if self.failed {
+                return Err(std::io::Error::other("reading the folder changes failed"));
+            }
+            if self.by_wd.contains_key(&wd) {
+                break wd;
+            }
+        };
+        // Nothing of the watch this one replaces is reported any more.
+        self.out.retain(|(_, event)| event.key != key);
+        let new = DirWatch {
+            origin,
+            dir: dir.to_path_buf(),
+            wd: Some(wd.clone()),
+            renames: Renames::new(),
+            burst: None,
+        };
+        let old = self.keys.insert(key.to_owned(), new).and_then(|old| old.wd);
+        if old.as_ref() != Some(&wd) {
+            self.by_wd.entry(wd).or_default().push(key.to_owned());
+            if let Some(old) = old {
+                self.release(&old, key);
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes `key` off descriptor `wd`, and the descriptor off the instance
+    /// when that was its last key.
+    fn release(&mut self, wd: &WatchDescriptor, key: &str) {
+        let Some(keys) = self.by_wd.get_mut(wd) else {
+            return;
+        };
+        keys.retain(|k| k != key);
+        if keys.is_empty() {
+            self.by_wd.remove(wd);
+            self.rm_watch(wd);
+        }
+    }
+
+    fn rm_watch(&self, wd: &WatchDescriptor) {
+        // Fails only with EINVAL, when the kernel has removed the watch
+        // itself (the folder was deleted or unmounted).
+        let _ = self.inotify.watches().remove(wd.clone());
+    }
+
+    /// Removes every key `which` picks, with the events not yet emitted for
+    /// it, and gives the keys removed.
+    fn remove(&mut self, which: impl Fn(&str, &DirWatch) -> bool) -> Vec<String> {
+        let picked: Vec<String> = self
+            .keys
+            .iter()
+            .filter(|(key, watch)| which(key, watch))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &picked {
+            if let Some(wd) = self.keys.remove(key).and_then(|watch| watch.wd) {
+                self.release(&wd, key);
+            }
+        }
+        self.out.retain(|(_, event)| !picked.contains(&event.key));
+        picked
+    }
+
+    /// Ends every key of `wd`: its folder went away, or the instance failed
+    /// with `error`.
+    fn end(&mut self, wd: &WatchDescriptor, error: Option<&std::io::Error>) {
+        let Some(keys) = self.by_wd.remove(wd) else {
+            return;
+        };
+        self.rm_watch(wd);
+        for key in keys {
+            let Some(watch) = self.keys.get_mut(&key) else {
+                continue;
+            };
+            watch.wd = None;
+            watch.burst = None;
+            watch.renames = Renames::new();
+            let error = error.map(|e| {
+                WireError::from(PluginError::Watch {
+                    path: watch.dir.clone(),
+                    source: copy_of(e),
+                })
+            });
+            self.out.push_back((
+                EVENT_DIR_GONE,
+                DirEvent {
+                    key,
+                    error,
+                    renamed: Vec::new(),
+                    renamed_overflow: false,
+                },
+            ));
+        }
+    }
+
+    /// The views can no longer be kept current: every watch ends and says
+    /// why. The next watch starts a new instance.
+    fn fail(&mut self, error: &std::io::Error) {
+        self.failed = true;
+        let live: Vec<WatchDescriptor> = self.by_wd.keys().cloned().collect();
+        for wd in &live {
+            self.end(wd, Some(error));
+        }
+    }
+
+    /// Reads once, if anything is readable, and hands each event to the keys
+    /// of its folder.
+    fn read_once(&mut self) {
+        let mut buf = [0u8; EVENT_BUF];
+        let events = match self.inotify.read_events(&mut buf) {
+            Ok(events) => events,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(e) => return self.fail(&e),
+        };
+        let now = Instant::now();
+        // The folders this read has events of.
+        let mut seen: Vec<WatchDescriptor> = Vec::new();
+        for event in events {
+            if event.mask.contains(EventMask::Q_OVERFLOW) {
+                // Events of any folder may be lost, so every listing may be
+                // stale. The event names no descriptor.
+                for watch in self.keys.values_mut().filter(|w| w.wd.is_some()) {
+                    watch.changed(now);
+                }
+                continue;
+            }
+            if gone(event.mask) {
+                self.end(&event.wd, None);
+                continue;
+            }
+            let Some(keys) = self.by_wd.get(&event.wd) else {
+                continue;
+            };
+            for key in keys {
+                if let Some(watch) = self.keys.get_mut(key) {
+                    watch
+                        .renames
+                        .see(&watch.dir, event.mask, event.cookie, event.name);
+                    watch.changed(now);
+                }
+            }
+            if !seen.contains(&event.wd) {
+                seen.push(event.wd);
+            }
+        }
+        for key in seen.iter().filter_map(|wd| self.by_wd.get(wd)).flatten() {
+            if let Some(watch) = self.keys.get_mut(key) {
+                watch.renames.end_read();
+            }
+        }
+    }
+
+    /// Reads everything queued by now, and not what keeps coming meanwhile.
+    fn read_queued(&mut self) {
+        let queued = match rustix::io::ioctl_fionread(&self.inotify) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.fail(&e.into()),
+        };
+        // A read stops where the next event does not fit, so each one but
+        // the last takes more than this many bytes.
+        let least = (EVENT_BUF - EVENT_MAX) as u64;
+        for _ in 0..queued.div_ceil(least) {
+            self.read_once();
+            if self.failed {
+                return;
+            }
+        }
+    }
+
+    /// Queues an [`EVENT_DIR_CHANGED`] for every key whose burst is due.
+    fn report_due(&mut self, now: Instant) {
+        let split = |w: &DirWatch| w.due(now) && !w.renames.pending.is_empty();
+        if self.keys.values().any(split) {
+            // A rename split across two reads has its MOVED_TO still
+            // queued: read it before the burst is reported, so the rename
+            // is not reported as a file gone.
+            self.read_queued();
+        }
+        for (key, watch) in self.keys.iter_mut().filter(|(_, w)| w.due(now)) {
+            watch.burst = None;
+            let (renamed, renamed_overflow) = watch.renames.take();
+            self.out.push_back((
+                EVENT_DIR_CHANGED,
+                DirEvent {
+                    key: key.clone(),
+                    error: None,
+                    renamed,
+                    renamed_overflow,
+                },
+            ));
+        }
+    }
+}
+
+/// `e` again: one failure ends several watches, and an `io::Error` cannot
+/// be cloned.
+fn copy_of(e: &std::io::Error) -> std::io::Error {
+    match e.raw_os_error() {
+        Some(code) => std::io::Error::from_raw_os_error(code),
+        None => std::io::Error::new(e.kind(), e.to_string()),
+    }
+}
+
+/// What the thread and the callers share.
+struct Shared {
+    state: Mutex<State>,
+    /// Notified each time an event has been emitted.
+    emitted: Condvar,
+    /// Wakes the thread out of `poll`.
+    wake: OwnedFd,
+}
+
+impl Shared {
+    fn wake(&self) {
+        // An eventfd takes an 8-byte counter increment. The write fails
+        // only if the counter would overflow, and the thread is then
+        // already being woken.
+        let _ = rustix::io::write(&self.wake, &1u64.to_ne_bytes());
+    }
+
+    /// Waits until no event of `keys` is being emitted, so that nothing of
+    /// a watch arrives after the call that ended it. A listener that ends a
+    /// watch runs on the emitting thread and does not wait for itself.
+    fn wait_emitted(&self, keys: &[String]) {
+        let me = thread::current().id();
+        let mut state = lock(&self.state);
+        while state
+            .emitting
+            .as_ref()
+            .is_some_and(|(key, by)| *by != me && keys.contains(key))
+        {
+            state = self
+                .emitted
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// The running thread of every folder watch. Dropping it stops the thread
+/// and waits for it.
+pub(crate) struct Watcher {
+    shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl Drop for DirWatch {
+impl Watcher {
+    fn start<R: Runtime>(app: AppHandle<R>) -> std::io::Result<Watcher> {
+        let inotify = Inotify::init()?;
+        // The same instance, to wait on without holding the state.
+        let readable = inotify.as_fd().try_clone_to_owned()?;
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::new(inotify)),
+            emitted: Condvar::new(),
+            wake: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?,
+        });
+        let theirs = shared.clone();
+        let thread = thread::Builder::new()
+            .name("kernkraft-watch".to_owned())
+            .spawn(move || watch_loop(&app, &theirs, &readable))?;
+        Ok(Watcher {
+            shared,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Watcher {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // Waking the thread: an eventfd takes an 8-byte counter increment.
-        // The write fails only if the counter would overflow, which a
-        // handful of stops cannot reach.
-        let _ = rustix::io::write(&*self.stop_fd, &1u64.to_ne_bytes());
+        lock(&self.shared.state).stop = true;
+        self.shared.wake();
         if let Some(t) = self.thread.take() {
             if t.thread().id() != thread::current().id() {
                 // The thread only sleeps in poll or emits an event; it
@@ -163,57 +505,90 @@ impl<R: Runtime> Kernkraft<R> {
                 }
             })
         })?;
-        let watch = self.start_watch(key.clone(), &dir, origin)?;
-        let old = lock(&self.0.watches).insert(key, watch);
-        // Dropped outside the lock: the drop waits for its thread.
-        drop(old);
-        Ok(())
+        let err = |source: std::io::Error| {
+            WireError::from(PluginError::Watch {
+                path: dir.clone(),
+                source,
+            })
+        };
+        // Adding the watch looks the folder up and checks that it may be
+        // read, with the state of every watch held. Opening it first does
+        // the same with nothing held, so a mount that hangs stalls this
+        // call and not the other folders.
+        rustix::fs::open(
+            &dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| err(e.into()))?;
+
+        loop {
+            let mut slot = lock(&self.0.watches);
+            if let Some(watcher) = &*slot {
+                let shared = watcher.shared.clone();
+                let mut state = lock(&shared.state);
+                if !state.failed {
+                    let added = state.add(&key, &dir, origin);
+                    let unused = state.keys.is_empty();
+                    drop(state);
+                    // Reading what was queued may have made events due.
+                    shared.wake();
+                    let ended = if unused { slot.take() } else { None };
+                    drop(slot);
+                    drop(ended);
+                    shared.wait_emitted(&[key]);
+                    return added.map_err(err);
+                }
+            }
+            // The first watch, or the first since the instance failed. The
+            // keys that failure ended stay registered.
+            let new = Watcher::start(self.0.app.clone()).map_err(err)?;
+            if let Some(failed) = &*slot {
+                lock(&new.shared.state).keys = std::mem::take(&mut lock(&failed.shared.state).keys);
+            }
+            let failed = slot.replace(new);
+            drop(slot);
+            // Dropped outside the lock: the drop waits for the thread,
+            // which may be in a listener that asks for a watch.
+            drop(failed);
+        }
     }
 
     /// Ends the watch under `key`. A watch whose folder went away stays
     /// registered until this is called.
     pub fn unwatch_dir(&self, key: &str) -> Result<(), WireError> {
-        let old = lock(&self.0.watches).remove(key);
-        match old {
-            Some(watch) => {
-                drop(watch);
-                Ok(())
-            }
-            None => Err(WireError::from(PluginError::UnknownWatch(key.to_owned()))),
+        if self.end_watches(|k, _| k == key) {
+            Ok(())
+        } else {
+            Err(WireError::from(PluginError::UnknownWatch(key.to_owned())))
         }
     }
 
-    fn start_watch(
-        &self,
-        key: String,
-        dir: &Path,
-        origin: Option<String>,
-    ) -> Result<DirWatch, WireError> {
-        let err = |source: std::io::Error| {
-            WireError::from(PluginError::Watch {
-                path: dir.to_path_buf(),
-                source,
-            })
+    /// Ends the watches window `label` asked for, or all of them for `None`.
+    pub(crate) fn watches_shutdown(&self, label: Option<&str>) {
+        self.end_watches(|_, origin| label.is_none() || origin == label);
+    }
+
+    /// Ends every watch `which` picks by its key and origin, and says
+    /// whether there was one. The thread ends with the last watch.
+    fn end_watches(&self, which: impl Fn(&str, Option<&str>) -> bool) -> bool {
+        let mut slot = lock(&self.0.watches);
+        let Some(watcher) = &*slot else {
+            return false;
         };
-        let inotify = Inotify::init().map_err(err)?;
-        inotify.watches().add(dir, watch_mask()).map_err(err)?;
-        let stop_fd =
-            Arc::new(eventfd(0, EventfdFlags::CLOEXEC).map_err(|e| err(std::io::Error::from(e)))?);
-        let stop = Arc::new(AtomicBool::new(false));
-        let kk = self.clone();
-        let (tstop, tfd, tdir) = (stop.clone(), stop_fd.clone(), dir.to_path_buf());
-        let thread = thread::Builder::new()
-            // A fixed name: the key comes from the webview and could hold
-            // a NUL, which a thread name cannot.
-            .name("kernkraft-watch".to_owned())
-            .spawn(move || watch_loop(&kk, &key, &tdir, inotify, &tfd, &tstop))
-            .map_err(err)?;
-        Ok(DirWatch {
-            origin,
-            stop,
-            stop_fd,
-            thread: Some(thread),
-        })
+        let shared = watcher.shared.clone();
+        let (ended, unused) = {
+            let mut state = lock(&shared.state);
+            let ended = state.remove(|key, watch| which(key, watch.origin.as_deref()));
+            (ended, state.keys.is_empty())
+        };
+        let last = if unused { slot.take() } else { None };
+        // Waited for outside the lock: the thread may be in a listener that
+        // asks for a watch.
+        drop(slot);
+        drop(last);
+        shared.wait_emitted(&ended);
+        !ended.is_empty()
     }
 }
 
@@ -270,122 +645,56 @@ impl Renames {
     }
 }
 
-/// What one read of the inotify descriptor found.
-enum Read {
-    /// Nothing was readable.
-    Nothing,
-    /// Events that change the listing.
-    Changed,
-    /// The folder went away, or the read failed.
-    Gone(Option<std::io::Error>),
-}
-
-fn read_once(inotify: &mut Inotify, buf: &mut [u8], dir: &Path, renames: &mut Renames) -> Read {
-    match inotify.read_events(buf) {
-        Ok(events) => {
-            let mut read = Read::Nothing;
-            for event in events {
-                if gone(event.mask) {
-                    return Read::Gone(None);
-                }
-                renames.see(dir, event.mask, event.cookie, event.name);
-                // Q_OVERFLOW: events were lost, so the listing may be
-                // stale; it counts as a change.
-                read = Read::Changed;
-            }
-            renames.end_read();
-            read
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Read::Nothing,
-        Err(e) => Read::Gone(Some(e)),
-    }
-}
-
-fn watch_loop<R: Runtime>(
-    kk: &Kernkraft<R>,
-    key: &str,
-    dir: &Path,
-    mut inotify: Inotify,
-    stop_fd: &OwnedFd,
-    stop: &AtomicBool,
-) {
-    let emit = |event: &str, error: Option<std::io::Error>, renames: Option<&mut Renames>| {
-        let error = error.map(|source| {
-            WireError::from(PluginError::Watch {
-                path: dir.to_path_buf(),
-                source,
-            })
-        });
-        let (renamed, renamed_overflow) = renames.map(Renames::take).unwrap_or_default();
+/// Emits every event waiting, without holding the state meanwhile.
+fn emit_waiting<'a, R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &'a Shared,
+    mut state: MutexGuard<'a, State>,
+) -> MutexGuard<'a, State> {
+    while let Some((name, event)) = state.out.pop_front() {
+        state.emitting = Some((event.key.clone(), thread::current().id()));
+        drop(state);
         // As for operation events, emit fails only for an invalid name or
         // payload, and these are fixed.
-        let _ = kk.0.app.emit(
-            event,
-            DirEvent {
-                key: key.to_owned(),
-                error,
-                renamed,
-                renamed_overflow,
-            },
-        );
-    };
-    let mut buf = [0u8; EVENT_BUF];
-    let mut renames = Renames::new();
-    // First and latest change of the burst not yet reported.
-    let mut burst: Option<(Instant, Instant)> = None;
+        let _ = app.emit(name, event);
+        state = lock(&shared.state);
+        state.emitting = None;
+        shared.emitted.notify_all();
+    }
+    state
+}
+
+fn watch_loop<R: Runtime>(app: &AppHandle<R>, shared: &Shared, readable: &OwnedFd) {
     loop {
-        let deadline = burst.map(|(first, last)| {
-            (last + Duration::from_millis(DEBOUNCE_MS)).min(first + MAX_DEFER)
-        });
-        let now = Instant::now();
-        if let Some(d) = deadline {
-            if d <= now {
-                // A rename split across two reads has its MOVED_TO in the
-                // next one: read it before the burst is reported, so the
-                // rename is not reported as a file gone.
-                if !renames.pending.is_empty() {
-                    if let Read::Gone(error) = read_once(&mut inotify, &mut buf, dir, &mut renames)
-                    {
-                        emit(EVENT_DIR_GONE, error, None);
-                        return;
-                    }
-                }
-                burst = None;
-                emit(EVENT_DIR_CHANGED, None, Some(&mut renames));
-                continue;
+        let timeout = {
+            let mut state = lock(&shared.state);
+            state.report_due(Instant::now());
+            let state = emit_waiting(app, shared, state);
+            if state.stop || state.failed {
+                return;
             }
-        }
-        let timeout = deadline.and_then(|d| Timespec::try_from(d - now).ok());
+            let next = state.keys.values().filter_map(DirWatch::deadline).min();
+            next.and_then(|d| Timespec::try_from(d.saturating_duration_since(Instant::now())).ok())
+        };
         let mut fds = [
-            PollFd::new(&inotify, PollFlags::IN),
-            PollFd::new(stop_fd, PollFlags::IN),
+            PollFd::new(readable, PollFlags::IN),
+            PollFd::new(&shared.wake, PollFlags::IN),
         ];
         match poll(&mut fds, timeout.as_ref()) {
             Ok(_) => {}
             Err(Errno::INTR) => continue,
-            // poll fails only for resource exhaustion. The view can no
-            // longer be kept current: the watch ends and says why.
+            // poll fails only for resource exhaustion.
             Err(e) => {
-                emit(EVENT_DIR_GONE, Some(e.into()), None);
-                return;
+                lock(&shared.state).fail(&e.into());
+                continue;
             }
         }
-        if stop.load(Ordering::SeqCst) || !fds[1].revents().is_empty() {
-            return;
+        if !fds[1].revents().is_empty() {
+            // Resets the counter; it is readable, so this does not fail.
+            let _ = rustix::io::read(&shared.wake, &mut [0u8; 8]);
         }
-        if fds[0].revents().is_empty() {
-            continue;
-        }
-        match read_once(&mut inotify, &mut buf, dir, &mut renames) {
-            Read::Nothing => {}
-            Read::Changed => {
-                let now = Instant::now();
-                burst = Some(burst.map_or((now, now), |(first, _)| (first, now)));
-            }
-            Read::Gone(error) => {
-                emit(EVENT_DIR_GONE, error, None);
-                return;
-            }
+        if !fds[0].revents().is_empty() {
+            lock(&shared.state).read_once();
         }
     }
 }
@@ -395,6 +704,87 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// A state with no thread, watching `dir` under each of `keys`.
+    fn state(watches: &[(&str, &Path)]) -> State {
+        let mut state = State::new(Inotify::init().unwrap());
+        for (key, dir) in watches {
+            state.add(key, dir, None).unwrap();
+        }
+        state
+    }
+
+    fn out(state: &mut State) -> Vec<(&'static str, String)> {
+        let mut out: Vec<_> = state.out.drain(..).map(|(n, e)| (n, e.key)).collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_lost_event_is_a_change_for_every_key() {
+        let root = tempfile::tempdir().unwrap();
+        let (busy, quiet) = (root.path().join("busy"), root.path().join("quiet"));
+        std::fs::create_dir(&busy).unwrap();
+        std::fs::create_dir(&quiet).unwrap();
+        // inotify(7): the most events one instance queues.
+        let limit: usize = std::fs::read_to_string("/proc/sys/fs/inotify/max_queued_events")
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut state = state(&[("busy", &busy), ("quiet", &quiet)]);
+        // Two names in turn: an event equal to the one before it is merged
+        // into it. Each create and each delete is one event at least.
+        let names = [busy.join("a"), busy.join("b")];
+        for i in 0..=limit {
+            std::fs::create_dir(&names[i % 2]).unwrap();
+            std::fs::remove_dir(&names[i % 2]).unwrap();
+        }
+        state.read_queued();
+        state.report_due(Instant::now() + MAX_DEFER);
+        assert_eq!(
+            out(&mut state),
+            [
+                (EVENT_DIR_CHANGED, "busy".to_owned()),
+                (EVENT_DIR_CHANGED, "quiet".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_instance_ends_every_key_with_the_error() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = state(&[("a", root.path()), ("b", root.path())]);
+        std::fs::write(root.path().join("new"), "").unwrap();
+        state.read_queued();
+        state.fail(&std::io::Error::from(Errno::NOMEM));
+        state.report_due(Instant::now() + MAX_DEFER);
+        assert!(state.failed);
+        assert!(state.out.iter().all(|(_, e)| e.error.is_some()));
+        assert_eq!(
+            out(&mut state),
+            [
+                (EVENT_DIR_GONE, "a".to_owned()),
+                (EVENT_DIR_GONE, "b".to_owned())
+            ]
+        );
+        assert_eq!(state.remove(|_, _| true).len(), 2);
+    }
+
+    #[test]
+    fn a_descriptor_goes_with_its_last_key() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = state(&[("a", root.path()), ("b", root.path())]);
+        assert_eq!(state.by_wd.len(), 1);
+        let wd = state.by_wd.keys().next().unwrap().clone();
+        state.remove(|key, _| key == "a");
+        assert_eq!(state.by_wd[&wd], ["b"]);
+        state.remove(|key, _| key == "b");
+        assert!(state.by_wd.is_empty());
+        // inotify_rm_watch(2): EINVAL for a descriptor not on the instance.
+        let again = state.inotify.watches().remove(wd).unwrap_err();
+        assert_eq!(again.raw_os_error(), Some(Errno::INVAL.raw_os_error()));
+    }
 
     const FROM: EventMask = EventMask::MOVED_FROM;
     const TO: EventMask = EventMask::MOVED_TO;
@@ -471,5 +861,95 @@ mod tests {
         assert_eq!(pairs.len(), MAX_RENAMES);
         assert!(overflow);
         assert_eq!(r.take(), (Vec::new(), false));
+    }
+
+    /// A mock app's plugin state and the folder events it emits.
+    fn app() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        Kernkraft<tauri::test::MockRuntime>,
+        std::sync::mpsc::Receiver<(&'static str, DirEvent)>,
+    ) {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let kk = Kernkraft::new(app.handle().clone(), crate::state::Config::default());
+        let (tx, events) = std::sync::mpsc::channel();
+        for name in [EVENT_DIR_CHANGED, EVENT_DIR_GONE] {
+            let tx = tx.clone();
+            app.listen_any(name, move |e| {
+                let _ = tx.send((name, serde_json::from_str(e.payload()).unwrap()));
+            });
+        }
+        (app, kk, events)
+    }
+
+    /// Longest a test waits for an event: only a guard against a hang.
+    const EVENT_WAIT: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn closing_one_window_leaves_the_folder_watched_for_the_other() {
+        let root = tempfile::tempdir().unwrap();
+        let (_app, kk, events) = app();
+        for window in ["one", "two"] {
+            kk.watch_dir(
+                window.to_owned(),
+                WirePath::from(root.path()),
+                Some(window.to_owned()),
+            )
+            .unwrap();
+        }
+        kk.shutdown(Some("one"));
+        std::fs::write(root.path().join("new"), "").unwrap();
+        assert_eq!(events.recv_timeout(EVENT_WAIT).unwrap().1.key, "two");
+        assert!(events
+            .recv_timeout(Duration::from_millis(DEBOUNCE_MS * 4))
+            .is_err());
+
+        // The instance and the thread go with the last watch.
+        kk.shutdown(Some("two"));
+        assert!(lock(&kk.0.watches).is_none());
+    }
+
+    #[test]
+    fn a_watch_after_a_failure_starts_a_new_instance() {
+        let root = tempfile::tempdir().unwrap();
+        let (_app, kk, events) = app();
+        let dir = WirePath::from(root.path());
+        kk.watch_dir("ended".into(), dir.clone(), None).unwrap();
+        {
+            let slot = lock(&kk.0.watches);
+            let shared = &slot.as_ref().unwrap().shared;
+            lock(&shared.state).fail(&std::io::Error::from(Errno::NOMEM));
+            shared.wake();
+        }
+        let (name, event) = events.recv_timeout(EVENT_WAIT).unwrap();
+        assert_eq!((name, event.key.as_str()), (EVENT_DIR_GONE, "ended"));
+        assert_eq!(event.error.unwrap().kind, "Watch");
+
+        kk.watch_dir("new".into(), dir, None).unwrap();
+        std::fs::write(root.path().join("new"), "").unwrap();
+        let (name, event) = events.recv_timeout(EVENT_WAIT).unwrap();
+        assert_eq!((name, event.key.as_str()), (EVENT_DIR_CHANGED, "new"));
+        // The key the failure ended is registered until it is unwatched.
+        kk.unwatch_dir("ended").unwrap();
+        kk.unwatch_dir("new").unwrap();
+    }
+
+    #[test]
+    fn a_listener_may_end_the_watch_it_is_told_of() {
+        use tauri::Listener;
+
+        let root = tempfile::tempdir().unwrap();
+        let (app, kk, _events) = app();
+        let (tx, ended) = std::sync::mpsc::channel();
+        let theirs = kk.clone();
+        app.listen_any(EVENT_DIR_CHANGED, move |_| {
+            let _ = tx.send(theirs.unwatch_dir("k").is_ok());
+        });
+        kk.watch_dir("k".into(), WirePath::from(root.path()), None)
+            .unwrap();
+        std::fs::write(root.path().join("new"), "").unwrap();
+        assert!(ended.recv_timeout(EVENT_WAIT).unwrap());
+        assert_eq!(kk.unwatch_dir("k").unwrap_err().kind, "UnknownWatch");
     }
 }

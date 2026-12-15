@@ -8,7 +8,9 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -246,4 +248,133 @@ fn renames_past_the_cap_set_renamed_overflow() {
         .map(|i| pair(&dir.join(format!("f{i}")), &dir.join(format!("g{i}"))))
         .collect();
     assert_eq!(renamed(&events), expected);
+}
+
+/// The keys `events` are for, sorted.
+fn keys(events: &[Value]) -> Vec<&str> {
+    let mut keys: Vec<&str> = events.iter().map(|p| p["key"].as_str().unwrap()).collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn more_folders_than_the_inotify_instance_limit_are_watched() {
+    // inotify(7): the most inotify instances one user may have.
+    let limit: usize = fs::read_to_string("/proc/sys/fs/inotify/max_user_instances")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let e = env();
+    let dirs: Vec<_> = (0..=limit).map(|i| e.dir(&format!("d{i}"))).collect();
+    for (i, dir) in dirs.iter().enumerate() {
+        e.kk.watch_dir(i.to_string(), w(dir), None).unwrap();
+    }
+    for dir in &dirs {
+        fs::write(dir.join("new"), "").unwrap();
+    }
+    let mut waiting: BTreeSet<String> = (0..dirs.len()).map(|i| i.to_string()).collect();
+    while !waiting.is_empty() {
+        let event = e.next_event();
+        assert_eq!(event.name, EVENT_DIR_CHANGED);
+        waiting.remove(event.payload["key"].as_str().unwrap());
+    }
+}
+
+#[test]
+fn two_keys_on_one_folder_each_get_its_changes() {
+    let e = env();
+    let dir = e.dir("watched");
+    e.kk.watch_dir("a".into(), w(&dir), None).unwrap();
+    e.kk.watch_dir("b".into(), w(&dir), None).unwrap();
+    fs::write(dir.join("one"), "").unwrap();
+    assert_eq!(keys(&changes_until_quiet(&e)), ["a", "b"]);
+
+    e.kk.unwatch_dir("a").unwrap();
+    fs::write(dir.join("two"), "").unwrap();
+    assert_eq!(keys(&changes_until_quiet(&e)), ["b"]);
+}
+
+#[test]
+fn watching_a_folder_again_under_its_key_keeps_one_watch() {
+    let e = env();
+    let dir = e.dir("watched");
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    fs::write(dir.join("one"), "").unwrap();
+    assert_eq!(keys(&changes_until_quiet(&e)), ["k"]);
+}
+
+#[test]
+fn deleting_a_folder_two_keys_watch_is_reported_to_both() {
+    let e = env();
+    let dir = e.dir("watched");
+    let other = e.dir("other");
+    for key in ["a", "b"] {
+        e.kk.watch_dir(key.into(), w(&dir), None).unwrap();
+    }
+    e.kk.watch_dir("c".into(), w(&other), None).unwrap();
+    fs::remove_dir(&dir).unwrap();
+    let mut gone = BTreeSet::new();
+    while gone.len() < 2 {
+        let event = e.next_event();
+        assert_eq!(event.name, EVENT_DIR_GONE);
+        gone.insert(event.payload["key"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(gone, BTreeSet::from(["a".to_owned(), "b".to_owned()]));
+
+    // The other folder is still watched.
+    fs::write(other.join("new"), "").unwrap();
+    assert_eq!(keys(&changes_until_quiet(&e)), ["c"]);
+}
+
+#[test]
+fn a_moved_folder_watched_at_its_new_path_is_not_reported_gone() {
+    // The move is queued on the folder's inode, which the second key
+    // watches too: it was before that key, so it is only the first key's.
+    let e = env();
+    let old = e.dir("old");
+    let new = e.base.join("new");
+    e.kk.watch_dir("a".into(), w(&old), None).unwrap();
+    fs::rename(&old, &new).unwrap();
+    e.kk.watch_dir("b".into(), w(&new), None).unwrap();
+    let event = e.next_event();
+    assert_eq!(event.name, EVENT_DIR_GONE);
+    assert_eq!(event.payload, serde_json::json!({"key": "a"}));
+
+    fs::write(new.join("file"), "").unwrap();
+    assert_eq!(keys(&changes_until_quiet(&e)), ["b"]);
+}
+
+#[test]
+fn a_rename_before_a_key_joined_the_folder_is_not_its_change() {
+    let e = env();
+    let dir = e.dir("watched");
+    fs::write(dir.join("a"), "").unwrap();
+    e.kk.watch_dir("first".into(), w(&dir), None).unwrap();
+    fs::rename(dir.join("a"), dir.join("b")).unwrap();
+    e.kk.watch_dir("second".into(), w(&dir), None).unwrap();
+    assert_eq!(keys(&changes_until_quiet(&e)), ["first"]);
+}
+
+#[test]
+fn each_key_gets_renames_under_the_path_it_watches() {
+    let e = env();
+    let dir = e.dir("watched");
+    let link = e.base.join("link");
+    symlink(&dir, &link).unwrap();
+    fs::write(dir.join("a"), "").unwrap();
+    e.kk.watch_dir("dir".into(), w(&dir), None).unwrap();
+    e.kk.watch_dir("link".into(), w(&link), None).unwrap();
+    fs::rename(dir.join("a"), dir.join("b")).unwrap();
+
+    let events = changes_until_quiet(&e);
+    assert_eq!(keys(&events), ["dir", "link"]);
+    for event in events {
+        let base = if event["key"] == "dir" { &dir } else { &link };
+        assert_eq!(
+            event["renamed"],
+            serde_json::json!([pair(&base.join("a"), &base.join("b"))])
+        );
+    }
 }

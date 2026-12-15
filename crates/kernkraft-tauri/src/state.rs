@@ -6,7 +6,6 @@
 //! thumbnail queue, the theme, the volume watcher and the open PDF documents,
 //! shared by every command.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -21,7 +20,7 @@ use crate::pdf_cmds::PdfState;
 use crate::theme_cmds::ThemeState;
 use crate::thumb_cmds::Thumbs;
 use crate::volumes_cmds::VolumesState;
-use crate::watch::DirWatch;
+use crate::watch::Watcher;
 
 /// Where the plugin finds the trash, the MIME database and the XDG
 /// directories. `None` takes the user's own: the base directories from the
@@ -68,7 +67,8 @@ pub(crate) struct Inner<R: Runtime> {
     pub registry: Mutex<Registry>,
     /// Notified each time a background worker finishes.
     pub idle: Condvar,
-    pub watches: Mutex<HashMap<String, DirWatch>>,
+    /// `None` while no folder is watched.
+    pub watches: Mutex<Option<Watcher>>,
     pub thumbs: Thumbs,
     pub theme: Mutex<ThemeState>,
     pub volumes: Mutex<VolumesState>,
@@ -99,7 +99,7 @@ impl<R: Runtime> Kernkraft<R> {
             journal: SharedJournal::new(),
             registry: Mutex::new(Registry::default()),
             idle: Condvar::new(),
-            watches: Mutex::new(HashMap::new()),
+            watches: Mutex::new(None),
             thumbs: Thumbs::default(),
             theme: Mutex::new(ThemeState::default()),
             volumes: Mutex::new(VolumesState::default()),
@@ -135,17 +135,7 @@ impl<R: Runtime> Kernkraft<R> {
             self.theme_shutdown();
             self.volumes_shutdown();
         }
-        let dropped: Vec<DirWatch> = {
-            let mut watches = lock(&self.0.watches);
-            let keys: Vec<String> = watches
-                .iter()
-                .filter(|(_, w)| label.is_none() || w.origin.as_deref() == label)
-                .map(|(k, _)| k.clone())
-                .collect();
-            keys.iter().filter_map(|k| watches.remove(k)).collect()
-        };
-        // Dropped outside the lock: each drop waits for its thread.
-        drop(dropped);
+        self.watches_shutdown(label);
     }
 }
 

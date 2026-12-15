@@ -2,6 +2,20 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.12] - 2026-12-15 16:05 (IST)
+
+All folder watches share one inotify instance, so the number of open folders is no longer bound by the per-user instance limit. Still alpha.
+
+### Fixed
+- **Every folder watch opened its own inotify instance** ([#40](https://github.com/verycareful/kernkraft/issues/40)). inotify instances are limited per user (`/proc/sys/fs/inotify/max_user_instances`, 128 by default), and every other program the user runs counts against the same limit. With many folder tabs or windows open, `watch_dir` failed with `Too many open files` and the view of that folder did not update. One instance and one thread now serve every watch; they start with the first watch and end with the last. Two keys on one folder share its inotify watch, and each still gets its own events, debounced on its own, with renames under the path it was given. A key that joins a folder already watched is not told of what happened there before it came. When the kernel's event queue overflows, every key gets a `dir-changed`, since the lost events may have been any folder's.
+
+### Tests
+- `kernkraft-tauri/tests/watch.rs`: one folder more than the instance limit is watched, and each gets its change; two keys on one folder both get its changes, and one goes on after the other is unwatched; a key watching the same folder again gets one event; a deleted folder is gone for both of its keys while another folder stays watched; a folder moved and then watched at its new path is gone only for the old key; a rename from before a key joined is not its change; a folder watched through a symbolic link reports renames under the link.
+- `kernkraft-tauri/src/watch.rs`: a queue overflow is a change for every key; a failed instance ends every key with the error, and the next watch starts a new one; the inotify watch goes with its last key; closing one of two windows on a folder leaves the other's watch; a listener may end the watch it is told of.
+
+### Results
+- 2908 tests across 114 suites, all passed (278s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.11] - 2026-12-15 15:44 (IST)
 
 The labels of undo and redo are answered at once while a file operation holds the journal. Still alpha.

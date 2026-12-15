@@ -453,6 +453,60 @@ fn move_and_rename_chain_undo() {
 }
 
 #[test]
+fn undo_state_follows_every_change_of_the_journal() {
+    let e = env();
+    let src = e.dir("src");
+    let dest = e.dir("dest");
+    let a = src.join("a");
+    fs::write(&a, "a").unwrap();
+    let labels = |undo: Option<&str>, redo: Option<&str>| {
+        let state = e.kk.undo_state();
+        assert_eq!((state.undo.as_deref(), state.redo.as_deref()), (undo, redo));
+    };
+    let run = |kind: &str, source: &PathBuf, dest: Option<WirePath>| {
+        let op = e.kk.start_op(kind, vec![w(source)], dest, None).unwrap();
+        let (_, done) = e.wait_done(op);
+        assert_eq!(done.report.unwrap().done.len(), 1, "{kind}");
+    };
+    labels(None, None);
+
+    run("copy", &a, Some(w(&dest)));
+    labels(Some("Undo copy of a"), None);
+    run("move", &dest.join("a"), Some(w(&e.dir("other"))));
+    labels(Some("Undo move of a"), None);
+    run("trash", &a, None);
+    labels(Some("Undo trash of a"), None);
+
+    e.kk.undo().unwrap();
+    labels(Some("Undo move of a"), Some("Redo trash of a"));
+    e.kk.undo().unwrap();
+    labels(Some("Undo copy of a"), Some("Redo move of a"));
+    e.kk.redo().unwrap();
+    labels(Some("Undo move of a"), Some("Redo trash of a"));
+
+    // A new operation clears what could be redone.
+    let made = e.kk.create_file(w(&src), "new".into()).unwrap();
+    labels(Some("Undo create of new"), None);
+
+    // An undo refused for a changed item keeps its entry; one refused as
+    // irreversible takes it off, and the labels follow both.
+    fs::write(path(&made), "edited").unwrap();
+    assert_eq!(e.kk.undo().unwrap_err().kind, "Changed");
+    labels(Some("Undo create of new"), None);
+    run("delete", &path(&made), None);
+    labels(Some("Undo delete of new"), None);
+    assert_eq!(e.kk.undo().unwrap_err().kind, "Irreversible");
+    labels(Some("Undo create of new"), None);
+
+    // A failed create records nothing.
+    assert!(e
+        .kk
+        .create_dir(w(&src.join("missing")), "d".into())
+        .is_err());
+    labels(Some("Undo create of new"), None);
+}
+
+#[test]
 fn trash_then_undo_and_redo() {
     let e = env();
     let src = e.dir("src");

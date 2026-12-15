@@ -2,6 +2,20 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.11] - 2026-12-15 15:44 (IST)
+
+The labels of undo and redo are answered at once while a file operation holds the journal. Still alpha.
+
+### Fixed
+- **`undo_state` waited for a running undo or a stuck rename** ([#39](https://github.com/verycareful/kernkraft/issues/39)). It read the labels of the next undo and redo under the lock of the undo journal, which an undo or redo holds for its whole run (minutes, when a large tree moves back across filesystems) and a rename or create holds while its system call is stuck on a hung mount. An Edit menu that asks for its labels stalled with it. The labels are now kept beside the journal under a lock of their own, held only to read or replace them, and every change of the journal publishes the new ones before the journal is released, also when an undo fails and takes its entry off. While an undo, a redo, a rename or a create runs, `undo_state` answers with the labels from before it started.
+
+### Tests
+- `kernkraft-tauri/src/ops.rs`: with an undo held in the middle of its run, `undo_state` answers with the labels from before it, and with the new ones once it has ended; with the journal held as a stuck create holds it, `undo_state` still answers.
+- `kernkraft-tauri/tests/ops.rs`: the labels after a copy, a move, a trash, undos, a redo, a create that clears the redo, an undo refused for a changed item, a delete, an undo refused as irreversible, and a create that fails.
+
+### Results
+- 2895 tests across 114 suites, all passed (274s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.10] - 2026-12-13 19:08 (IST)
 
 Removing an annotation or pages no longer writes `Limits` on the root of a tree. Still alpha.

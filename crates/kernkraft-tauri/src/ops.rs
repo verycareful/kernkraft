@@ -765,7 +765,7 @@ impl<R: Runtime> Kernkraft<R> {
             }
             let one = std::slice::from_ref(src);
             if mode == Mode::Move {
-                prior.merge(lock(&self.0.journal).prior_stamps(one));
+                prior.merge(self.0.journal.lock().prior_stamps(one));
             }
             let offset = Offset {
                 inner: progress,
@@ -812,7 +812,7 @@ impl<R: Runtime> Kernkraft<R> {
         // never carried out is not there, and one carried out before the
         // item failed or was cancelled is.
         let entry = undoable_from_report(kind, &report);
-        lock(&self.0.journal).record_after(entry, prior);
+        self.0.journal.lock().record_after(entry, prior);
         WireReport::new(&report, &not_reached)
     }
 
@@ -843,7 +843,7 @@ impl<R: Runtime> Kernkraft<R> {
                     keys.push(real);
                 }
             }
-            prior.merge(lock(&self.0.journal).prior_stamps(&keys));
+            prior.merge(self.0.journal.lock().prior_stamps(&keys));
             match trash.put(src) {
                 Ok(item) => report.done.push((item.original.clone(), Some(held(&item)))),
                 Err(e) => report.failed.push((src.clone(), e)),
@@ -852,7 +852,7 @@ impl<R: Runtime> Kernkraft<R> {
         progress.report(total, total, "");
         progress.finish();
         let entry = undoable_from_report(OpKind::Trash, &report);
-        lock(&self.0.journal).record_after(entry, prior);
+        self.0.journal.lock().record_after(entry, prior);
         WireReport::new(&report, &not_reached)
     }
 
@@ -895,7 +895,7 @@ impl<R: Runtime> Kernkraft<R> {
         if report.done.is_empty() {
             return;
         }
-        lock(&self.0.journal).record(Undoable::Irreversible {
+        self.0.journal.lock().record(Undoable::Irreversible {
             what: what(),
             reason: IrreversibleReason::PermanentDelete,
         });
@@ -1278,7 +1278,7 @@ mod tests {
 
         use tauri::test::mock_app;
 
-        use crate::state::{lock, Config, Kernkraft};
+        use crate::state::{Config, Kernkraft};
         use crate::wire::WirePath;
 
         let app = mock_app();
@@ -1291,7 +1291,7 @@ mod tests {
         // What an undo in progress looks like from outside: the flag set and
         // the journal held.
         let undo = kk.begin_undo().unwrap();
-        let journal = lock(&kk.0.journal);
+        let journal = kk.0.journal.lock();
 
         let (answer, answered) = mpsc::channel();
         let asked = kk.clone();
@@ -1491,6 +1491,85 @@ mod tests {
         assert!(waited < std::time::Duration::from_secs(15), "{waited:?}");
     }
 
+    /// A progress that stops the run at its first report: it says so, then
+    /// waits until it is released.
+    struct Held {
+        reached: std::sync::mpsc::SyncSender<()>,
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl kernkraft_fs::Progress for Held {
+        fn report(&self, _done: u64, _total: u64, _stage: &str) {
+            let _ = self.reached.send(());
+            let _ = lock(&self.release).recv();
+        }
+
+        fn is_cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    /// The labels of undo and redo are answered while an undo runs, as they
+    /// were when it started, and are the new ones once it has ended.
+    #[test]
+    fn undo_state_does_not_wait_for_a_running_undo() {
+        use crate::wire::WirePath;
+        let (_app, kk, _root, base) = fixture();
+        let a = base.join("a");
+        fs::write(&a, "").unwrap();
+        let b = kk
+            .rename(WirePath::from(a.as_path()), "b".to_owned())
+            .unwrap();
+        kk.rename(b, "c".to_owned()).unwrap();
+
+        let (reached, at_report) = std::sync::mpsc::sync_channel(1);
+        let (release, released) = std::sync::mpsc::channel();
+        let progress = Held {
+            reached,
+            release: std::sync::Mutex::new(released),
+        };
+        // `Kernkraft::undo` with a progress that can be held.
+        let undoing = kk.clone();
+        let worker = std::thread::spawn(move || {
+            let _busy = undoing.begin_undo().unwrap();
+            let trash = undoing.trash().unwrap();
+            undoing.0.journal.lock().undo(trash, &progress).is_ok()
+        });
+        let started = at_report.recv_timeout(std::time::Duration::from_secs(20));
+        let asked = kk.clone();
+        let during = within_patience(move || asked.undo_state());
+        // Released before any assertion, so a failure does not leave the
+        // undo waiting for good.
+        drop(release);
+        let undone = worker.join().unwrap();
+
+        started.expect("the undo never reported");
+        let during = during.expect("undo_state waited for the undo");
+        assert_eq!(during.undo.as_deref(), Some("Undo rename of b"));
+        assert_eq!(during.redo, None);
+        assert!(undone);
+        let after = kk.undo_state();
+        assert_eq!(after.undo.as_deref(), Some("Undo rename of a"));
+        assert_eq!(after.redo.as_deref(), Some("Redo rename of b"));
+    }
+
+    /// A rename or create stuck in its system call holds the journal; the
+    /// labels are still answered.
+    #[test]
+    fn undo_state_does_not_wait_for_a_stuck_create() {
+        use crate::wire::WirePath;
+        let (_app, kk, _root, base) = fixture();
+        kk.create_dir(WirePath::from(base.as_path()), "d".to_owned())
+            .unwrap();
+        let journal = kk.0.journal.lock();
+        let asked = kk.clone();
+        let during = within_patience(move || asked.undo_state());
+        drop(journal);
+        let during = during.expect("undo_state waited for the journal");
+        assert_eq!(during.undo.as_deref(), Some("Undo create of d"));
+        assert_eq!(during.redo, None);
+    }
+
     /// Waits up to twenty seconds for the registry's edit count to be `n`.
     fn edits_reach(kk: &crate::state::Kernkraft<tauri::test::MockRuntime>, n: usize) -> bool {
         let start = std::time::Instant::now();
@@ -1542,7 +1621,7 @@ mod tests {
             ),
         ];
         for (name, edit, succeeds) in cases {
-            let journal = lock(&kk.0.journal);
+            let journal = kk.0.journal.lock();
             let editor = kk.clone();
             let worker = std::thread::spawn(move || edit(&editor));
             let admitted = edits_reach(&kk, 1);

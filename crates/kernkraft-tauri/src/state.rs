@@ -10,11 +10,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use kernkraft_fs::{base_dirs, BaseDirs, Journal, Trash};
+use kernkraft_fs::{base_dirs, BaseDirs, Trash};
 use kernkraft_xdg_apps::MimeDb;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::{PluginError, WireError};
+use crate::journal::SharedJournal;
 use crate::ops::Registry;
 use crate::pdf_cmds::PdfState;
 use crate::theme_cmds::ThemeState;
@@ -63,7 +64,7 @@ pub(crate) struct Inner<R: Runtime> {
     /// every listing, never replaced by a guess.
     pub mime: Result<MimeDb, WireError>,
     pub trash: Result<Trash, WireError>,
-    pub journal: Mutex<Journal>,
+    pub journal: SharedJournal,
     pub registry: Mutex<Registry>,
     /// Notified each time a background worker finishes.
     pub idle: Condvar,
@@ -95,7 +96,7 @@ impl<R: Runtime> Kernkraft<R> {
             base,
             mime,
             trash,
-            journal: Mutex::new(Journal::new()),
+            journal: SharedJournal::new(),
             registry: Mutex::new(Registry::default()),
             idle: Condvar::new(),
             watches: Mutex::new(HashMap::new()),

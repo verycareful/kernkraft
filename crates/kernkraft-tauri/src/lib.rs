@@ -29,6 +29,7 @@ mod apps_cmds;
 mod commands;
 mod error;
 mod fs_cmds;
+mod journal;
 mod ops;
 mod pdf_cmds;
 mod search_cmds;

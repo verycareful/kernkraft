@@ -18,15 +18,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernkraft_fs::{
     create_dir, create_file, create_file_with, list_dir, rename, same_filesystem,
-    undoable_from_report, user_dirs, Entry, EntryKind, FsError, NoProgress, OpKind, OpReport,
-    TreeStamp, UndoOutcome, Undoable,
+    undoable_from_report, user_dirs, Entry, EntryKind, FsError, Journal, NoProgress, OpKind,
+    OpReport, TreeStamp, UndoOutcome, Undoable,
 };
 use kernkraft_xdg_apps::MimeDb;
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 
 use crate::error::{wire_moves, PluginError, WireError, WireItemError, WireMove};
-use crate::state::{lock, Kernkraft};
+use crate::state::Kernkraft;
 use crate::wire::WirePath;
 
 /// Type of a file whose name matches no glob (Shared MIME-info Database
@@ -140,6 +140,15 @@ impl From<UndoOutcome> for WireUndoOutcome {
 pub struct WireUndoState {
     pub undo: Option<String>,
     pub redo: Option<String>,
+}
+
+impl WireUndoState {
+    pub(crate) fn of(journal: &Journal) -> WireUndoState {
+        WireUndoState {
+            undo: journal.peek_undo().map(|op| format!("Undo {}", label(op))),
+            redo: journal.peek_redo().map(|op| format!("Redo {}", label(op))),
+        }
+    }
 }
 
 /// One of the user's folders (xdg-user-dirs): `name` is `"desktop"`,
@@ -312,7 +321,7 @@ impl<R: Runtime> Kernkraft<R> {
         // Held across the create and its record, so neither an undo nor an
         // operation can start in between.
         let _admitted = self.admit_edit()?;
-        let mut journal = lock(&self.0.journal);
+        let mut journal = self.0.journal.lock();
         let made = make(&parent)?;
         journal.record(single(OpKind::Copy, &made, &made));
         Ok(WirePath::from(&made))
@@ -325,7 +334,7 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn rename(&self, path: WirePath, new_name: String) -> Result<WirePath, WireError> {
         let path = PathBuf::try_from(path)?;
         let _admitted = self.admit_edit()?;
-        let mut journal = lock(&self.0.journal);
+        let mut journal = self.0.journal.lock();
         let prior = journal.prior_stamps(std::slice::from_ref(&path));
         let to = rename(&path, &new_name)?;
         if to != path {
@@ -338,7 +347,7 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn undo(&self) -> Result<WireUndoOutcome, WireError> {
         let trash = self.trash()?;
         let _busy = self.begin_undo()?;
-        let outcome = lock(&self.0.journal).undo(trash, &NoProgress)?;
+        let outcome = self.0.journal.lock().undo(trash, &NoProgress)?;
         Ok(outcome.into())
     }
 
@@ -347,7 +356,7 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn redo(&self) -> Result<WireUndoOutcome, WireError> {
         let trash = self.trash()?;
         let _busy = self.begin_undo()?;
-        let outcome = lock(&self.0.journal).redo(trash, &NoProgress)?;
+        let outcome = self.0.journal.lock().redo(trash, &NoProgress)?;
         Ok(outcome.into())
     }
 
@@ -420,12 +429,10 @@ impl<R: Runtime> Kernkraft<R> {
             .collect()
     }
 
-    /// What undo and redo would do now.
+    /// What undo and redo would do now. Answers at once: while an undo, a
+    /// redo, a rename or a create runs, with the labels from before it
+    /// started, which change when it ends.
     pub fn undo_state(&self) -> WireUndoState {
-        let journal = lock(&self.0.journal);
-        WireUndoState {
-            undo: journal.peek_undo().map(|op| format!("Undo {}", label(op))),
-            redo: journal.peek_redo().map(|op| format!("Redo {}", label(op))),
-        }
+        self.0.journal.labels()
     }
 }

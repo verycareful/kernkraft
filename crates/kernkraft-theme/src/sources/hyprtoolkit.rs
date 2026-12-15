@@ -25,6 +25,14 @@ pub struct HyprToolkit {
     pub font_family_monospace: Option<String>,
     pub rounding_small: Option<u32>,
     pub rounding_large: Option<u32>,
+    pub h1_size: Option<u32>,
+    pub h2_size: Option<u32>,
+    pub h3_size: Option<u32>,
+    pub font_size: Option<u32>,
+    pub small_font_size: Option<u32>,
+    /// The icon theme's name. An empty value in the file is `None`:
+    /// hyprtoolkit then takes the first theme it finds.
+    pub icon_theme: Option<String>,
     /// Each unknown key and each known key with an unusable value, as
     /// `key = value` text, in file order.
     pub ignored: Vec<String>,
@@ -123,6 +131,7 @@ pub fn parse_hyprtoolkit(contents: &str) -> HyprToolkit {
         let value = substituted.as_str();
         let bad = |out: &mut HyprToolkit| out.ignored.push(format!("{key} = {value}"));
         let colour = |v: &str| Rgba::parse(v);
+        let size = |v: &str| v.parse::<u32>().ok();
         match key {
             "background" => set(
                 &mut out.background,
@@ -169,6 +178,24 @@ pub fn parse_hyprtoolkit(contents: &str) -> HyprToolkit {
                 Ok(n) => out.rounding_large = Some(n),
                 Err(_) => bad(&mut out),
             },
+            "h1_size" => set(&mut out.h1_size, size(value), &mut out.ignored, key, value),
+            "h2_size" => set(&mut out.h2_size, size(value), &mut out.ignored, key, value),
+            "h3_size" => set(&mut out.h3_size, size(value), &mut out.ignored, key, value),
+            "font_size" => set(
+                &mut out.font_size,
+                size(value),
+                &mut out.ignored,
+                key,
+                value,
+            ),
+            "small_font_size" => set(
+                &mut out.small_font_size,
+                size(value),
+                &mut out.ignored,
+                key,
+                value,
+            ),
+            "icon_theme" => out.icon_theme = (!value.is_empty()).then(|| value.to_string()),
             k if UNMAPPED_KEYS.contains(&k) => {}
             _ => bad(&mut out),
         }
@@ -176,15 +203,15 @@ pub fn parse_hyprtoolkit(contents: &str) -> HyprToolkit {
     out
 }
 
-fn set(
-    slot: &mut Option<Rgba>,
-    parsed: Option<Rgba>,
+fn set<T>(
+    slot: &mut Option<T>,
+    parsed: Option<T>,
     ignored: &mut Vec<String>,
     key: &str,
     value: &str,
 ) {
     match parsed {
-        Some(c) => *slot = Some(c),
+        Some(v) => *slot = Some(v),
         None => ignored.push(format!("{key} = {value}")),
     }
 }

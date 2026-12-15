@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.14] - 2026-12-15 16:45 (IST)
+
+The theme reader knows every key hyprtoolkit 0.8.0 reads from `hyprtoolkit.conf`. Still alpha.
+
+### Fixed
+- **hyprtoolkit's font sizes and icon theme were listed as ignored keys** ([#42](https://github.com/verycareful/kernkraft/issues/42)). `h1_size`, `h2_size`, `h3_size`, `font_size`, `small_font_size` and `icon_theme` are valid keys, and a file that set them had those lines in `HyprToolkit::ignored` as if they were mistakes. `HyprToolkit` now has a field for each. A size that is not a non-negative integer is still listed as ignored; an empty `icon_theme` is unset, as in hyprtoolkit, where it means the first theme found. No design token is taken from the new fields.
+
+### Tests
+- `kernkraft-theme/tests/parse.rs`: a file with all six keys gives each its value and lists nothing as ignored; for each size, `-1`, `big`, `11.5` and an empty value are listed as ignored; an empty `icon_theme` is unset and not ignored, also after a line that set it.
+
+### Results
+- 2913 tests across 116 suites, all passed (280s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.13] - 2026-12-15 16:28 (IST)
 
 Saves that would lose a file's owner or attributes, copies to vfat, and `same_filesystem` on overlayfs and FUSE are tested ([#41](https://github.com/verycareful/kernkraft/issues/41)). No library code changes. Still alpha.

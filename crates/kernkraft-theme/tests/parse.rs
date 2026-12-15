@@ -5,7 +5,7 @@
 
 use kernkraft_theme::{
     contrast_ratio, fc_default, fc_resolves, parse_gtk, parse_hyprtoolkit, read_gtk,
-    read_hyprtoolkit, Rgba, WCAG_AA_BODY,
+    read_hyprtoolkit, HyprToolkit, Rgba, WCAG_AA_BODY,
 };
 
 /// A real `hyprtoolkit.conf` as written on a Hyprland desktop.
@@ -193,8 +193,8 @@ fn colour_forms() {
     }
 }
 
-/// A `hyprtoolkit.conf` written with Hyprland's `0xAARRGGBB` notation, plus
-/// the keys hyprtoolkit defines beyond the ones Kern maps.
+/// A `hyprtoolkit.conf` written with Hyprland's `0xAARRGGBB` notation, with
+/// keys Kern has no token for.
 const ARGB_HYPRTOOLKIT: &str = "\
 # Colours in 0xAARRGGBB, the notation Hyprland's own files use.
 background = 0xFF102030
@@ -223,6 +223,59 @@ fn parses_argb_hyprtoolkit() {
     assert_eq!(h.accent_secondary, c(0xf0, 0x70, 0x90));
     assert_eq!(h.font_family.as_deref(), Some("Example Sans"));
     assert_eq!(h.font_family_monospace.as_deref(), Some("Example Mono"));
+    assert_eq!(h.font_size, Some(11));
+    assert_eq!(h.icon_theme.as_deref(), Some("example-icons"));
+    assert!(h.ignored.is_empty(), "{:?}", h.ignored);
+}
+
+/// Each size has a value of its own, so a key read into another's field shows.
+#[test]
+fn font_sizes_and_icon_theme() {
+    let h = parse_hyprtoolkit(
+        "h1_size = 24\n\
+         h2_size = 20\n\
+         h3_size = 16\n\
+         font_size = 12\n\
+         small_font_size = 9\n\
+         icon_theme = Papirus Dark\n",
+    );
+    assert_eq!(h.h1_size, Some(24));
+    assert_eq!(h.h2_size, Some(20));
+    assert_eq!(h.h3_size, Some(16));
+    assert_eq!(h.font_size, Some(12));
+    assert_eq!(h.small_font_size, Some(9));
+    assert_eq!(h.icon_theme.as_deref(), Some("Papirus Dark"));
+    assert!(h.ignored.is_empty(), "{:?}", h.ignored);
+}
+
+#[test]
+fn bad_font_sizes_ignored_and_listed() {
+    for key in [
+        "h1_size",
+        "h2_size",
+        "h3_size",
+        "font_size",
+        "small_font_size",
+    ] {
+        for value in ["-1", "big", "11.5", ""] {
+            let h = parse_hyprtoolkit(&format!("{key} = {value}\n"));
+            let want = HyprToolkit {
+                ignored: vec![format!("{key} = {value}")],
+                ..HyprToolkit::default()
+            };
+            assert_eq!(h, want);
+        }
+    }
+}
+
+/// An empty `icon_theme` is hyprtoolkit's own default: the first theme found.
+#[test]
+fn empty_icon_theme_is_unset() {
+    assert_eq!(parse_hyprtoolkit("icon_theme =\n"), HyprToolkit::default());
+    assert_eq!(
+        parse_hyprtoolkit("icon_theme = Papirus\nicon_theme =\n"),
+        HyprToolkit::default()
+    );
 }
 
 /// Hyprland's legacy notation puts alpha first: `0xAARRGGBB`.

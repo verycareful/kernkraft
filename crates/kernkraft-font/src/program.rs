@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use read_fonts::ps::cff::{CffFontRef, Subfont};
-use read_fonts::ps::string::Sid;
+use read_fonts::ps::Sid;
 use read_fonts::types::Tag;
 use read_fonts::{FileRef, ReadError, TableProvider};
 use skrifa::instance::{Location, Size};
@@ -380,7 +380,7 @@ impl<'a> Program<'a> {
         if !cff.is_cid() {
             return None;
         }
-        let g = cff.charset()?.glyph_id(Sid::new(cid)).ok()?;
+        let g = cff.charset()?.glyph_id(Sid::new(cid))?;
         GlyphId::from_skrifa(g)
     }
 
@@ -612,9 +612,7 @@ impl BareCff<'_> {
 fn sfnt_reason(e: &ReadError) -> FontError {
     FontError::Sfnt(match e {
         ReadError::OutOfBounds => "a table runs past the end of the file",
-        ReadError::TableIsMissing(_) | ReadError::MetricIsMissing(_) => {
-            "a required table is missing"
-        }
+        ReadError::TableIsMissing(_) => "a required table is missing",
         ReadError::InvalidFormat(_) => "a table has a format this crate does not read",
         ReadError::NullOffset => "a table offset is missing",
         _ => "a table is damaged",
@@ -631,9 +629,7 @@ fn draw_reason(e: &DrawError) -> &'static str {
         DrawError::HintingFailed(_) => "hinting failed",
         DrawError::InvalidAnchorPoint(..) => "a composite glyph has a bad anchor point",
         DrawError::PostScript(_) => "a damaged charstring",
-        DrawError::ToPath(_) => "the glyph cannot be turned into a path",
-        DrawError::Read(_) => "the glyph data is damaged",
-        #[allow(unreachable_patterns)]
+        DrawError::Malformed => "the glyph data is damaged",
         _ => "the glyph cannot be drawn",
     }
 }
@@ -655,7 +651,7 @@ fn cff_glyph_name(cff: &CffFontRef<'_>, glyph: GlyphId) -> Option<String> {
     if cff.is_cid() {
         return None;
     }
-    let sid = cff.charset()?.string_id(glyph.to_skrifa()).ok()?;
+    let sid = cff.charset()?.string_id(glyph.to_skrifa())?;
     std::str::from_utf8(cff.string(sid)?)
         .ok()
         .map(str::to_owned)

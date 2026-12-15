@@ -160,7 +160,7 @@ impl Trash {
         create_private_dir_all(&files)?;
         create_private_dir_all(&info)?;
 
-        let deleted = jiff::Zoned::now()
+        let deleted = jiff::ZonedDateTime::now()
             .strftime(DELETION_DATE_FORMAT)
             .to_string();
         let contents = format!(

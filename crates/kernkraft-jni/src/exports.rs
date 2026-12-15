@@ -6,9 +6,9 @@
 //! returns its answer as a Java string. The work, and every panic net, is
 //! in the functions they call: these are shells.
 
+use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JByteBuffer, JClass, JString};
-use jni::sys::jstring;
-use jni::JNIEnv;
+use jni::{Env, EnvUnowned};
 
 use kernkraft_pdf_engine::WireError;
 
@@ -17,13 +17,15 @@ use crate::guard::respond;
 use crate::stateless;
 
 /// Reads `request` and gives the answer of `operation` to it. A request
-/// string the JVM cannot give is answered as `BadRequest`; an answer the JVM
-/// cannot take leaves a pending exception for Kotlin and returns null.
-fn answer(
-    env: &mut JNIEnv<'_>,
+/// string the JVM cannot give is answered as `BadRequest`. An answer the JVM
+/// cannot take is an `Err`, which [`export!`] turns into null with an
+/// exception for Kotlin: the one the JVM already raised, or else a
+/// `RuntimeException`.
+fn answer<'local>(
+    env: &mut Env<'local>,
     request: &JString<'_>,
     operation: impl FnOnce(&str) -> String,
-) -> jstring {
+) -> jni::errors::Result<JString<'local>> {
     let reply = match read(env, request) {
         Ok(text) => operation(&text),
         Err(error) => respond(|| Err(error)),
@@ -31,17 +33,14 @@ fn answer(
     give(env, &reply)
 }
 
-fn read(env: &mut JNIEnv<'_>, request: &JString<'_>) -> Result<String, WireError> {
-    env.get_string(request).map(String::from).map_err(|error| {
+fn read(env: &Env<'_>, request: &JString<'_>) -> Result<String, WireError> {
+    request.try_to_string(env).map_err(|error| {
         WireError::bad_request(format!("the request string could not be read: {error}"))
     })
 }
 
-fn give(env: &mut JNIEnv<'_>, reply: &str) -> jstring {
-    match env.new_string(reply) {
-        Ok(string) => string.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+fn give<'local>(env: &mut Env<'local>, reply: &str) -> jni::errors::Result<JString<'local>> {
+    JString::from_str(env, reply)
 }
 
 /// Defines the export `$symbol`, which answers `$operation` applied to the
@@ -50,11 +49,12 @@ macro_rules! export {
     ($symbol:ident, $operation:expr) => {
         #[no_mangle]
         pub extern "system" fn $symbol<'local>(
-            mut env: JNIEnv<'local>,
+            mut env: EnvUnowned<'local>,
             _class: JClass<'local>,
             request: JString<'local>,
-        ) -> jstring {
-            answer(&mut env, &request, $operation)
+        ) -> JString<'local> {
+            env.with_env(|env| answer(env, &request, $operation))
+                .resolve::<ThrowRuntimeExAndDefault>()
         }
     };
 }
@@ -144,32 +144,35 @@ export!(Java_dev_kern_pdfbridge_KernkraftPdf_nativeRenderSize, |r| {
 /// returns.
 #[no_mangle]
 pub extern "system" fn Java_dev_kern_pdfbridge_KernkraftPdf_nativeRender<'local>(
-    mut env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     request: JString<'local>,
     buffer: JByteBuffer<'local>,
-) -> jstring {
-    let reply = match read(&mut env, &request) {
-        Err(error) => respond(|| Err(error)),
-        Ok(text) => match direct(&mut env, &buffer) {
+) -> JString<'local> {
+    env.with_env(|env| {
+        let reply = match read(env, &request) {
             Err(error) => respond(|| Err(error)),
-            Ok((address, capacity)) => {
-                // SAFETY: the JVM guarantees that `capacity` bytes from
-                // `address` belong to `buffer` while the buffer object is
-                // alive, and `buffer` is a local reference that is alive
-                // until this function returns. The application does not
-                // touch the buffer during the call (documented on this
-                // export), so nothing else reads or writes these bytes.
-                let pixels = unsafe { std::slice::from_raw_parts_mut(address, capacity) };
-                bridge().render(&text, pixels)
-            }
-        },
-    };
-    give(&mut env, &reply)
+            Ok(text) => match direct(env, &buffer) {
+                Err(error) => respond(|| Err(error)),
+                Ok((address, capacity)) => {
+                    // SAFETY: the JVM guarantees that `capacity` bytes from
+                    // `address` belong to `buffer` while the buffer object is
+                    // alive, and `buffer` is a local reference that is alive
+                    // until this function returns. The application does not
+                    // touch the buffer during the call (documented on this
+                    // export), so nothing else reads or writes these bytes.
+                    let pixels = unsafe { std::slice::from_raw_parts_mut(address, capacity) };
+                    bridge().render(&text, pixels)
+                }
+            },
+        };
+        give(env, &reply)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// The address and capacity of a direct buffer.
-fn direct(env: &mut JNIEnv<'_>, buffer: &JByteBuffer<'_>) -> Result<(*mut u8, usize), WireError> {
+fn direct(env: &Env<'_>, buffer: &JByteBuffer<'_>) -> Result<(*mut u8, usize), WireError> {
     let not_direct = |error: jni::errors::Error| {
         WireError::bad_request(format!("the buffer is not a direct ByteBuffer: {error}"))
     };

@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.15] - 2026-12-15 17:52 (IST)
+
+The open major dependency bumps are taken, each tried alone against the full gate. Still alpha.
+
+### Changed
+- **Major dependency bumps** ([#43](https://github.com/verycareful/kernkraft/issues/43)). aes 0.9.4 and flate2 1.1.11; base64 0.23; sha2 0.11 together with md-5 0.11 (they share `digest` 0.11); getrandom 0.4; moxcms 0.9; resvg 0.50; jiff 1; skrifa 0.50 with read-fonts 0.47; jni 0.22. zbus stays on 5, because zbus 6 always depends on socket2, which `deny.toml` bans.
+- **Code ported to the new APIs.** `kernkraft-font` reads the CFF charset lookups that now return `Option` and the renamed error variants of skrifa 0.50 and read-fonts 0.47. `kernkraft-fs` uses jiff's `ZonedDateTime` (the trash `DeletionDate`). `kernkraft-jni` uses jni 0.22's `Env` and `EnvUnowned`; every export keeps its symbol name and arguments, so callers need no change.
+- **Rendering is unchanged by the colour and font bumps.** The first page of 43 test PDFs draws byte for byte the same with moxcms 0.9 and with skrifa 0.50 as before, and three PDFs with ICC colour spaces draw the same with moxcms 0.9. With resvg 0.50, 199 of 200 sampled SVG icons thumbnail identically; one icon with Gaussian-blur shadows differs in 151 of its 4096 pixels, all in the shadows.
+
+### Fixed
+- **A JNI export could fail without telling Kotlin.** A reply string the JVM could not allocate returned null with nothing thrown. It now throws a `RuntimeException` unless the JVM already has an exception pending. A panic outside the engine's own panic net now throws a `RuntimeException` too, where it would have unwound into the JVM.
+
+### Tests
+- `kernkraft-fs`: `put_writes_the_local_time_it_ran_at` parses the `DeletionDate` that `Trash::put` writes with `%Y-%m-%dT%H:%M:%S` and checks it lies between the local time read before the call and the local time read after it. The existing test checked only its length and the `T`.
+
+### Results
+- 2914 tests across 116 suites, all passed (267s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.9.14] - 2026-12-15 16:45 (IST)
 
 The theme reader knows every key hyprtoolkit 0.8.0 reads from `hyprtoolkit.conf`. Still alpha.

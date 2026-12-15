@@ -67,6 +67,30 @@ fn put_moves_file_and_writes_info() {
     assert_eq!(&date[10..11], "T");
 }
 
+// The Trash specification writes DeletionDate in local time, to the second.
+#[test]
+fn put_writes_the_local_time_it_ran_at() {
+    let f = fixture();
+    let file = f.src.join("when.txt");
+    fs::write(&file, "x").unwrap();
+
+    let before = jiff::ZonedDateTime::now().datetime();
+    let item = f.trash.put(&file).unwrap();
+    let after = jiff::ZonedDateTime::now().datetime();
+
+    let written = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", &item.deleted).unwrap();
+    // Whole seconds are written, so the value can sit up to a second before
+    // the instant `put` ran, and never after the clock read that follows it.
+    assert!(
+        written.duration_since(before).as_secs_f64() > -1.0,
+        "{written} is more than a second before {before}"
+    );
+    assert!(
+        after.duration_since(written).as_secs_f64() >= 0.0,
+        "{written} is after {after}"
+    );
+}
+
 #[test]
 fn trash_dirs_are_private() {
     let f = fixture();

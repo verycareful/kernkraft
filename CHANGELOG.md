@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.16] - 2026-12-15 18:26 (IST)
+
+A subscript set under the underline of its base reads as part of the base's line. Still alpha.
+
+### Fixed
+- **A subscript under underlined text was read as a line of its own** ([#46](https://github.com/verycareful/kernkraft/issues/46)). The text layer parts a smaller cluster from a larger one when a thin rule lies between them, which is how a numerator is kept apart from what is below its bar. An underline drawn under a word has the same shape, so `H` underlined with a `2` below the underline came out as the lines `H` and `2`. A rule that runs under the whole of the larger cluster, beyond the smaller one, and lies below it, is now read as its underline and parts nothing, so the text reads `H2`. A rule above the larger cluster still parts the two, so a numerator over a denominator that the bar spans is still its own line. An underline that stops short of the base's start or end is not recognised as one.
+
+### Tests
+- `kernkraft-pdf/tests/text/layout.rs`: a subscript under a rule that runs under the whole word and the subscript stays one line (`Hello2`); a rule that starts inside the word parts the subscript; a bar over a denominator, spanning all of it, still parts the numerator above it.
+
+### Results
+- 2917 tests across 116 suites, all passed (272s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.15] - 2026-12-15 17:52 (IST)
 
 The open major dependency bumps are taken, each tried alone against the full gate. Still alpha.

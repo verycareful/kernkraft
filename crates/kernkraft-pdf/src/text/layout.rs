@@ -260,8 +260,12 @@ fn lines(glyphs: &[RawGlyph], rules: &[RawRule]) -> Vec<Line> {
         .iter()
         .map(|&direction| bars(rules, direction))
         .collect();
-    // Whether a bar lies between two clusters and reaches the first: the
-    // fraction bar between a numerator and what is below it.
+    // Whether a bar lies between two clusters and parts them: the fraction
+    // bar between a numerator and what is below it. A bar must reach the
+    // script. Below the larger cluster, a bar that also runs under all of it
+    // beyond the script is that cluster's underline, which a subscript is set
+    // under, and parts nothing; above it, any bar is a fraction bar, since a
+    // numerator is set over its denominator.
     let parted = |script: &[usize], other: &[usize]| {
         let (&a, &b) = (&script[script.len() / 2], &other[other.len() / 2]);
         let (low, high) = (perp[a].min(perp[b]), perp[a].max(perp[b]));
@@ -276,13 +280,22 @@ fn lines(glyphs: &[RawGlyph], rules: &[RawRule]) -> Vec<Line> {
                 })
         };
         let (from, to) = along(script);
+        let (other_from, other_to) = along(other);
+        let below = perp[a] < perp[b];
         let size = glyphs[a].size.min(glyphs[b].size);
         let group = &bars[group_of[a]];
         let first = group.partition_point(|bar| bar.perp <= low);
         group[first..]
             .iter()
             .take_while(|bar| bar.perp < high)
-            .any(|bar| bar.thickness <= BAR_THICKNESS * size && bar.from < to && bar.to > from)
+            .any(|bar| {
+                let reaches =
+                    bar.thickness <= BAR_THICKNESS * size && bar.from < to && bar.to > from;
+                let underlines = below
+                    && (other_from >= from || bar.from <= other_from)
+                    && (other_to <= to || bar.to >= other_to);
+                reaches && !underlines
+            })
     };
     let mut lines = Vec::new();
     for cluster in attach_scripts(clusters, glyphs, &group_of, &perp, &key, &parted) {
@@ -298,7 +311,8 @@ fn lines(glyphs: &[RawGlyph], rules: &[RawRule]) -> Vec<Line> {
 /// larger size from its own (the nearest such, the lowest first on a tie).
 /// A superscript or a subscript is smaller than its base and is a few glyphs
 /// beside many, and is not parted from it by a bar: a numerator, set apart
-/// from what is below it by the bar of its fraction, is a line of its own; a line is neither smaller nor shorter than the large glyph
+/// from what is below it by the bar of its fraction, is a line of its own, and
+/// a subscript under the underline of its base is a script of it; a line is neither smaller nor shorter than the large glyph
 /// (the delimiter of a displayed formula) set between it and the next line,
 /// so the lines stay apart and the glyph is a line of its own or the script
 /// of neither. A script of a script goes to the cluster at the end of the

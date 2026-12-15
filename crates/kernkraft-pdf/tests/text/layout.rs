@@ -721,3 +721,39 @@ fn a_bar_beside_a_script_that_lies_between_nothing_leaves_scripts_alone() {
     );
     assert_eq!(line_texts(&page), ["N2x"]);
 }
+
+/// `Hello` at 10 points in Courier (100 to 130) with a 7 point `2` set 4
+/// points below its baseline, at 130 to 134.2: a subscript. The 4 points are
+/// past the half of the script's size (3.5) that chains glyphs into one
+/// cluster, and within the half of the base's size (5) that attaches a script.
+const SUBSCRIPTED: &str = "BT /F1 10 Tf 100 700 Td (Hello) Tj /F1 7 Tf -4 Ts (2) Tj ET";
+
+#[test]
+fn a_subscript_under_the_underline_of_its_base_stays_a_script() {
+    // The rule runs from 99 to 136 at 698.5, between the two baselines, under
+    // the whole word and the subscript.
+    let page = page(&format!("{SUBSCRIPTED} 0.4 w 99 698.5 m 136 698.5 l S"));
+    assert_eq!(line_texts(&page), ["Hello2"]);
+}
+
+#[test]
+fn an_underline_that_stops_short_of_the_base_parts_the_script() {
+    // The rule starts at 110, 10 points into the word, and does not run under
+    // all of it: it is not an underline of the base.
+    let page = page(&format!("{SUBSCRIPTED} 0.4 w 110 698.5 m 136 698.5 l S"));
+    assert_eq!(line_texts(&page), ["2", "Hello"]);
+}
+
+#[test]
+fn a_bar_over_a_denominator_still_parts_the_numerator_above_it() {
+    // A 7 point `1` 3.9 above the baseline of a 10 point `2x`, and a bar
+    // between them that runs from 99 to 113, over the whole of the 100 to
+    // 112 the denominator takes.
+    let page = page(
+        "BT /F1 7 Tf 101.4 703.9 Td (1) Tj ET BT /F1 10 Tf 100 700 Td (2x) Tj ET \
+         0.4 w 99 702.5 m 113 702.5 l S",
+    );
+    let lines = line_texts(&page);
+    assert!(lines.contains(&"1".to_string()), "{lines:?}");
+    assert!(lines.contains(&"2x".to_string()), "{lines:?}");
+}

@@ -38,18 +38,22 @@
 //! # Where an answer can be wrong
 //!
 //! The mount and subvolume rules are those of the VFS and btrfs. A
-//! filesystem that adds rules of its own, overlayfs and the FUSE filesystems
-//! among them, can refuse a rename between two places called the same, or
-//! allow one between two called different. Each wrong answer has a price:
+//! filesystem can have rules of its own, and each wrong answer has a price:
 //!
 //! - Called the same, refused with EXDEV: [`crate::move_items`] falls back to
 //!   copying the item and deleting the source. The result is right and only
-//!   slower.
+//!   slower. overlayfs does this to a folder that is in a lower layer, unless
+//!   it is mounted with `redirect_dir=on` ("Renaming directories" in the
+//!   kernel's Documentation/filesystems/overlayfs.rst); its files, and folders
+//!   made since it was mounted, are renamed. The server of a FUSE filesystem
+//!   can do it to any item.
 //! - Called different, though rename(2) would have done it: the caller copies
 //!   where the user meant a move, so the item ends up in both places and the
 //!   source stays. Moving the root of a btrfs subvolume into a folder of
 //!   another subvolume is such a case: btrfs renames it, and this says
-//!   different.
+//!   different. Within one overlayfs or FUSE mount it does not happen: every
+//!   folder there has the device number of the mount. An overlayfs file can
+//!   have another one, and a file is never what is compared.
 //!
 //! Neither loses data.
 

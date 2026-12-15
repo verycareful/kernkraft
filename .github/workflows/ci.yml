@@ -58,14 +58,15 @@ jobs:
         timeout-minutes: 10
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-      # Two tests need a mount namespace of their own to mount in: the volume
+      # Some tests need a mount namespace of their own to mount in: the volume
       # watcher's (a tmpfs, mounted and unmounted) and kernkraft-fs's
-      # same_filesystem test (a bind mount). The runner's AppArmor policy
+      # same_filesystem tests (bind mounts, overlayfs and FUSE). The runner's
+      # AppArmor policy
       # refuses unprivileged user namespaces, so with this variable each runs
       # `sudo -n unshare --mount --propagation private` for one shell. sudo is
       # used only to create that private mount namespace and to mount in it.
       # The watcher test keeps cargo, the test and the watcher the runner user;
-      # the same_filesystem test mounts as root and then drops back to the
+      # the same_filesystem tests mount as root and then drop back to the
       # runner user with setpriv before any test code runs. The btrfs
       # subvolume test of same_filesystem is ignored here: this runner is not
       # on btrfs.
@@ -115,6 +116,35 @@ jobs:
             --target aarch64-linux-android
             --target armv7-linux-androideabi
             --target x86_64-linux-android
+
+  # The tests of kernkraft-fs that need root to set up: a file of another user,
+  # a capability attribute, a vfat image on a loop device. Cargo runs as the
+  # runner user and only the test binary runs under sudo; each test drops back
+  # to the runner user for the code it checks. Only kernkraft-fs is built. The
+  # limit of the step that installs a package is the one of the other jobs,
+  # sized for a slow package mirror.
+  root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+
+      - name: mkfs.vfat
+        timeout-minutes: 40
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dosfstools
+
+      - uses: dtolnay/rust-toolchain@stable
+        timeout-minutes: 5
+
+      - name: Tests that need root
+        timeout-minutes: 10
+        run: >-
+          cargo test -p kernkraft-fs --test privileged
+          --config "target.'cfg(unix)'.runner = 'sudo -n'"
+          -- --ignored root_
 
   # kernkraft-pdf and kernkraft-jni against other readers. Every script reads
   # only testdata/, which holds the files we may redistribute: the PDFs that

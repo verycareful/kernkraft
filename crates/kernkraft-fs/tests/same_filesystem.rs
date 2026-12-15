@@ -19,18 +19,13 @@
 //! btrfs_subvolume_files_and_roots`. Run anywhere else it fails, saying why;
 //! it never skips quietly.
 //!
-//! The bind mount needs a mount namespace of its own. This process cannot
-//! make one (unshare(2) with `CLONE_NEWUSER` refuses a process with more than
-//! one thread, and the test harness has several), so the test starts this
-//! same test binary under `unshare(1)`, which makes the bind mount and then
-//! runs the test again as the child (the environment variables below tell
-//! it so). Where unprivileged user namespaces are not allowed (the CI
-//! runner's AppArmor policy), `KERN_TEST_SUDO_MOUNTNS=1` makes the namespace
-//! with `sudo -n unshare --mount --propagation private` and drops back to the
-//! invoking user with `setpriv(1)` before the test runs. A refused `unshare`
-//! or `sudo` fails the test; nothing falls back to the other form.
+//! The bind mount needs a mount namespace of its own, which
+//! [`common::run_in_namespace`] makes: the test runs again in it as a child,
+//! and the environment variables below tell it so.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
 
 use std::ffi::OsStr;
 use std::fs;
@@ -40,10 +35,9 @@ use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::Enter;
 use kernkraft_fs::{move_items, same_filesystem, Conflict, FsError, NoProgress};
 
-/// Set (to `1`) on CI to make the mount namespace with `sudo`.
-const SUDO_ENV: &str = "KERN_TEST_SUDO_MOUNTNS";
 /// Set in the child that runs inside the mount namespace: the folder the
 /// sources are in, the folder on the same mount, the bind mount of another
 /// folder, and a tmpfs mount, which is another filesystem.
@@ -292,65 +286,24 @@ fn run_in_namespace() {
     let nest = folder(&t.dir, "nest");
     folder(&nest, "m");
     file(&nest, "s");
-    let exe = std::env::current_exe().unwrap();
-    let meta = fs::metadata(&t.dir).unwrap();
-    let sudo = std::env::var(SUDO_ENV).as_deref() == Ok("1");
 
-    // Makes the file mount, the two bind mounts and the tmpfs mount, then
-    // becomes the command that follows them.
-    let script = r#"mount --bind "$1/f" "$1/clash" || exit 5; mount --bind "$1" "$2" || exit 3; mount -t tmpfs tmpfs "$3" || exit 4; mount --bind "$1" "$4/m" || exit 6; shift 4; exec "$@""#;
-    let mut cmd = if sudo {
-        let mut c = Command::new("sudo");
-        c.args(["-n", "unshare", "--mount", "--propagation", "private"]);
-        c
-    } else {
-        let mut c = Command::new("unshare");
-        c.args(["--user", "--map-root-user", "--mount"]);
-        c
-    };
-    cmd.args(["sh", "-c", script, "sh"])
-        .arg(&other)
-        .arg(&bound)
-        .arg(&tmpfs)
-        .arg(&nest);
-    if sudo {
-        // The shell is root only to make the mount; the test runs as the
-        // invoking user again.
-        cmd.args([
-            "setpriv".to_owned(),
-            format!("--reuid={}", meta.uid()),
-            format!("--regid={}", meta.gid()),
-            "--clear-groups".to_owned(),
-        ]);
-    }
-    cmd.arg("env");
-    for (var, dir) in CHILD_ENV.iter().zip([&src, &same, &bound, &tmpfs]) {
-        let mut assignment = std::ffi::OsString::from(format!("{var}="));
-        assignment.push(dir);
-        cmd.arg(assignment);
-    }
-    cmd.arg(&exe).args([
-        "--exact",
+    // The file mount, the two bind mounts and the tmpfs mount.
+    let script = r#"
+mount --bind "$1/f" "$1/clash"
+mount --bind "$1" "$2"
+mount -t tmpfs tmpfs "$3"
+mount --bind "$1" "$4/m""#;
+    common::run_in_namespace(
+        Enter::unprivileged(),
         "a_bind_mount_is_another_filesystem",
-        "--nocapture",
-    ]);
-
-    let out = cmd
-        .output()
-        .expect("unshare(1) from util-linux (and sudo with KERN_TEST_SUDO_MOUNTNS=1) is needed");
-    assert!(
-        out.status.success(),
-        "the test in the mount namespace failed ({})\nstdout:\n{}\nstderr:\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    // The child ran the test body, not nothing: `--exact` with a name that
-    // matches no test would also succeed.
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("1 passed"),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
+        script,
+        &[&other, &bound, &tmpfs, &nest].map(|p| p.as_os_str()),
+        &[
+            (CHILD_ENV[0], &src),
+            (CHILD_ENV[1], &same),
+            (CHILD_ENV[2], &bound),
+            (CHILD_ENV[3], &tmpfs),
+        ],
     );
 }
 

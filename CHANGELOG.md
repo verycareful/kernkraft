@@ -2,6 +2,21 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.13] - 2026-12-15 16:28 (IST)
+
+Saves that would lose a file's owner or attributes, copies to vfat, and `same_filesystem` on overlayfs and FUSE are tested ([#41](https://github.com/verycareful/kernkraft/issues/41)). No library code changes. Still alpha.
+
+### Changed
+- `same_filesystem`'s documentation says what overlayfs and FUSE do. On both, folders of one mount are called the same and a rename between them can still be refused with `EXDEV`: overlayfs refuses a folder that is in a lower layer unless it is mounted with `redirect_dir=on`, and a FUSE server may refuse any item. `move_items` then copies the item and deletes the source. The opposite wrong answer, "different" for a rename that would work, does not happen within one overlayfs or FUSE mount.
+- CI has a job for the `kernkraft-fs` tests that need root. Only the test binary runs under `sudo`, and each test drops back to the plain user for the code it checks.
+
+### Tests
+- `kernkraft-fs/tests/privileged.rs` (ignored by default, they need root): a save over a file of another user, or over the user's own file in a group the user is not in, fails with `OwnershipNotKept`; a save that would lose `security.capability` fails with `XattrsNotKept`; each leaves the file and its folder as they were. A copy of a file and a folder with extended attributes to a vfat image finishes, with one `XattrsNotKept` warning for each, naming its attributes.
+- `kernkraft-fs/tests/same_filesystem_layered.rs`: on overlayfs a file of the lower layer and a new folder are renamed, and a folder of the lower layer is refused with `EXDEV` and moved by `move_items` as a copy; on a FUSE filesystem served by the test, one file is renamed and one is refused by the server. `same_filesystem` says "same" for all of them.
+
+### Results
+- 2910 tests across 116 suites, all passed (279s, CachyOS x86-64, rustc 1.99.1).
+
 ## [0.2.9.12] - 2026-12-15 16:05 (IST)
 
 All folder watches share one inotify instance, so the number of open folders is no longer bound by the per-user instance limit. Still alpha.

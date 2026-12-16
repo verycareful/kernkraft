@@ -353,3 +353,28 @@ fn a_short_line_in_a_right_to_left_block_is_a_break() {
     assert_eq!(page.blocks.len(), 1);
     assert_eq!(page.blocks[0].wrapped_lines(), vec![false, false, false]);
 }
+
+#[test]
+fn a_double_spaced_right_to_left_paragraph_is_one_block() {
+    // The first two lines are at the left edge, so each ran on, 2 em apart.
+    let page = drawn_lines(&[
+        ((100.0, 700.0), FOUR_WORDS),
+        ((100.0, 680.0), FOUR_WORDS),
+        ((190.0, 660.0), SHALOM_ALONE),
+    ]);
+    assert_eq!(page.blocks.len(), 1);
+    assert_eq!(page.blocks[0].wrapped_lines(), vec![true, true, false]);
+}
+
+#[test]
+fn a_short_right_to_left_line_ends_a_double_spaced_block() {
+    // The second line stops 90 points short of the left edge, room for the
+    // 30 that shalom and a space take.
+    let page = drawn_lines(&[
+        ((100.0, 700.0), FOUR_WORDS),
+        ((190.0, 680.0), OLAM_ALONE),
+        ((190.0, 660.0), SHALOM_ALONE),
+    ]);
+    let sizes: Vec<usize> = page.blocks.iter().map(|block| block.lines.len()).collect();
+    assert_eq!(sizes, [2, 1]);
+}

@@ -217,6 +217,189 @@ fn a_gap_of_more_than_a_paragraph_break_starts_a_block() {
     assert_eq!(page.text(), "Hello\n\nWorld");
 }
 
+/// `count` lines of 10 point Courier from (100, 700), `pitch` points apart,
+/// each the text `Line n`.
+fn spaced(count: usize, pitch: f64) -> String {
+    let mut content = String::from("BT /F1 10 Tf 100 700 Td");
+    for n in 0..count {
+        if n > 0 {
+            content.push_str(&format!(" 0 -{pitch} Td"));
+        }
+        content.push_str(&format!(" (Line {n}) Tj"));
+    }
+    content.push_str(" ET");
+    content
+}
+
+/// The number of lines in each block of the page, in reading order.
+fn block_sizes(page: &TextPage) -> Vec<usize> {
+    page.blocks.iter().map(|block| block.lines.len()).collect()
+}
+
+#[test]
+fn lines_at_one_and_a_half_times_the_leading_are_one_block() {
+    // 15 points is 1.5 em, inside the 1.7 em a pair of lines is allowed.
+    assert_eq!(block_sizes(&page(&spaced(3, 15.0))), [3]);
+}
+
+#[test]
+fn lines_set_double_spaced_are_one_block() {
+    // 20 points is 2 em: more than a pair is allowed on its own, but both
+    // gaps are the same, which is a pitch the lines keep.
+    assert_eq!(block_sizes(&page(&spaced(3, 20.0))), [3]);
+    assert_eq!(block_sizes(&page(&spaced(6, 24.0))), [6]);
+}
+
+#[test]
+fn two_lines_alone_are_not_a_block_beyond_the_leading() {
+    // With no third line to show a pitch, 2 em is a paragraph break.
+    assert_eq!(block_sizes(&page(&spaced(2, 20.0))), [1, 1]);
+}
+
+#[test]
+fn gaps_that_differ_by_more_than_a_tenth_of_an_em_are_no_pitch() {
+    // 20 and 23 points: three tenths of an em apart, and each beyond 1.7 em.
+    let content =
+        "BT /F1 10 Tf 100 700 Td (Line 0) Tj 0 -20 Td (Line 1) Tj 0 -23 Td (Line 2) Tj ET";
+    assert_eq!(block_sizes(&page(content)), [1, 1, 1]);
+}
+
+#[test]
+fn gaps_within_a_tenth_of_an_em_are_one_pitch() {
+    // 20 and 20.9 points: nine hundredths of an em apart.
+    let content =
+        "BT /F1 10 Tf 100 700 Td (Line 0) Tj 0 -20 Td (Line 1) Tj 0 -20.9 Td (Line 2) Tj ET";
+    assert_eq!(block_sizes(&page(content)), [3]);
+}
+
+#[test]
+fn extra_room_between_double_spaced_paragraphs_keeps_them_apart() {
+    // Three lines 24 points apart, 36 points to the next three: the extra
+    // 12 points are over an em more than the pitch.
+    let content = "BT /F1 10 Tf 100 700 Td (A 0) Tj 0 -24 Td (A 1) Tj 0 -24 Td (A 2) Tj \
+                   0 -36 Td (B 0) Tj 0 -24 Td (B 1) Tj 0 -24 Td (B 2) Tj ET";
+    let page = page(content);
+    assert_eq!(block_sizes(&page), [3, 3]);
+    assert_eq!(page.text(), "A 0\nA 1\nA 2\n\nB 0\nB 1\nB 2");
+}
+
+#[test]
+fn extra_room_between_paragraphs_set_at_the_leading_keeps_them_apart() {
+    // A pitch of 8 points is 0.8 em; the 14 points to the next paragraph is
+    // 1.4 em, inside the 1.7 em of a pair but over half an em more than the
+    // pitch of the lines either side.
+    let content = "BT /F1 10 Tf 100 700 Td (A 0) Tj 0 -8 Td (A 1) Tj 0 -8 Td (A 2) Tj \
+                   0 -14 Td (B 0) Tj 0 -8 Td (B 1) Tj 0 -8 Td (B 2) Tj ET";
+    assert_eq!(block_sizes(&page(content)), [3, 3]);
+}
+
+#[test]
+fn a_gap_under_half_an_em_over_the_pitch_is_not_a_break() {
+    // 12 points of leading and 16 to the next line: 0.4 em over the pitch,
+    // not clearly more, and inside the 1.7 em of a pair.
+    let content = "BT /F1 10 Tf 100 700 Td (A 0) Tj 0 -12 Td (A 1) Tj 0 -16 Td (B 0) Tj ET";
+    assert_eq!(block_sizes(&page(content)), [3]);
+}
+
+#[test]
+fn single_line_items_at_an_even_pitch_are_read_as_one_block() {
+    // A list: the layout cannot tell it from a paragraph, so it is what the
+    // even pitch of its lines gives.
+    assert_eq!(block_sizes(&page(&spaced(4, 30.0))), [4]);
+}
+
+#[test]
+fn double_spaced_lines_that_do_not_overlap_are_no_block() {
+    // The even pitch joins lines that lie one over the other, not ones that
+    // are side by side.
+    let content = "BT /F1 10 Tf 100 700 Td (Line 0) Tj ET BT /F1 10 Tf 300 680 Td (Line 1) Tj ET \
+                   BT /F1 10 Tf 100 660 Td (Line 2) Tj ET";
+    assert_eq!(block_sizes(&page(content)), [1, 1, 1]);
+}
+
+#[test]
+fn each_paragraph_of_the_sample_is_one_block_of_wrapped_lines() {
+    // The sample sets 10.5 point text 19.9 points apart, 1.9 em. Each of
+    // these paragraphs is three lines: two that the column wrapped and the
+    // last.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kern-sample.pdf");
+    let document = kernkraft_pdf::doc::Document::open(&path, &OPTIONS, "").unwrap();
+    let blocks: Vec<_> = (1..=document.page_count().unwrap())
+        .flat_map(|number| document.text_page(number, &NoProgress).unwrap().blocks)
+        .collect();
+    for start in [
+        "Kern is a privacy-first",
+        "The core design principle",
+        "Kern uses a single-Activity",
+        "The PDF engine is sourced",
+        "Kern is licensed under",
+    ] {
+        let block = blocks
+            .iter()
+            .find(|block| {
+                let first: String = block.lines[0]
+                    .chars
+                    .iter()
+                    .map(|ch| ch.text.as_str())
+                    .collect();
+                first.starts_with(start)
+            })
+            .unwrap_or_else(|| panic!("a block starts {start:?}"));
+        assert_eq!(block.lines.len(), 3, "{start}");
+        assert_eq!(block.wrapped_lines(), [true, true, false], "{start}");
+    }
+}
+
+/// The lines from (100, 700), 20 points (2 em) apart.
+fn double_spaced(lines: &[&str]) -> TextPage {
+    let mut content = String::from("BT /F1 10 Tf 100 700 Td");
+    for (n, line) in lines.iter().enumerate() {
+        if n > 0 {
+            content.push_str(" 0 -20 Td");
+        }
+        content.push_str(&format!(" ({line}) Tj"));
+    }
+    content.push_str(" ET");
+    page(&content)
+}
+
+#[test]
+fn evenly_spaced_lines_that_did_not_run_on_stay_apart() {
+    // Contents entries: each of the first three leaves 120 points or more
+    // of the widest line's 162, room for the next one's first word.
+    let page = double_spaced(&[
+        "1 Intro",
+        "2 News",
+        "3 Usage",
+        "4 Ghostscript Release Dates",
+    ]);
+    assert_eq!(block_sizes(&page), [1, 1, 1, 1]);
+}
+
+#[test]
+fn a_short_last_line_ends_a_double_spaced_paragraph_without_extra_room() {
+    // The widest line is 24 characters. "iota." leaves 114 points, room for
+    // "kappa"; every other line before a paragraph's last leaves less than
+    // the word after it takes.
+    let page = double_spaced(&[
+        "alpha beta gamma delta",
+        "epsilon zeta eta theta",
+        "iota.",
+        "kappa lambda mu nu xi",
+        "omicron pi rho sigma tau",
+        "end.",
+    ]);
+    assert_eq!(block_sizes(&page), [3, 3]);
+}
+
+#[test]
+fn double_spaced_list_items_are_blocks_of_their_own() {
+    // All of one width, but each next line opens with a list marker.
+    let page = double_spaced(&["- one", "- two", "- six"]);
+    assert_eq!(block_sizes(&page), [1, 1, 1]);
+}
+
 #[test]
 fn a_heading_is_not_part_of_the_paragraph_below_it() {
     // 22 points is 1.1 em of the 20 point heading, which would stack, but
@@ -256,10 +439,11 @@ fn a_title_over_two_columns_comes_first() {
 
 #[test]
 fn blocks_one_below_another_are_read_top_down() {
-    // Three blocks 40 points apart, one under the next.
+    // Three blocks, one under the next, 50 and 80 points apart: two gaps
+    // that are no one pitch.
     let content = "BT /F1 10 Tf 1 0 0 1 50 700 Tm (A) Tj ET \
                    BT /F1 10 Tf 1 0 0 1 50 650 Tm (B) Tj ET \
-                   BT /F1 10 Tf 1 0 0 1 50 600 Tm (C) Tj ET";
+                   BT /F1 10 Tf 1 0 0 1 50 570 Tm (C) Tj ET";
     assert_eq!(page(content).text(), "A\n\nB\n\nC");
 }
 

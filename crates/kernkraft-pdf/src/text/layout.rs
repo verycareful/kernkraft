@@ -9,15 +9,17 @@
 //! holds at any font size and page scale.
 //!
 //! A line is glyphs that share a baseline and a direction, in order along
-//! it. A block is lines stacked one below the next with no more room
-//! between than a paragraph's leading. Blocks are read in the order of the
+//! it. A block is lines stacked one below the next, no further apart than
+//! a paragraph's leading, or evenly spaced at a wider one where the text ran
+//! on from line to line, and not set off by room clearly more than their
+//! neighbours keep. Blocks are read in the order of the
 //! structure tree when the page is tagged (see [`super::structure`]), and
 //! by recursive cuts at the widest gap otherwise.
 
 use crate::display::{PageView, Rect};
 use crate::text::bidi;
 use crate::text::collect::{RawGlyph, RawRule, RawSizeless};
-use crate::text::{TextBlock, TextChar, TextLine};
+use crate::text::{wrap, TextBlock, TextChar, TextLine};
 
 /// The sine of the angle two glyphs' directions may differ by and still
 /// be of one line: 2 degrees, the slant of a scanned page's text lines.
@@ -56,9 +58,19 @@ const SAME_POSITION: f64 = 0.1;
 const BAR_THICKNESS: f64 = 0.25;
 
 /// The most room, in ems of the larger line, between the baselines of
-/// two lines of one block: the leading of body text is 1.2 ems and a
-/// paragraph break is one em more or less.
+/// two lines of one block on the room alone: the leading of body text is 1.2
+/// ems and a paragraph break is one em more or less.
 const MAX_LEADING: f64 = 1.7;
+
+/// How much two gaps between baselines may differ, in ems of the larger
+/// line, and be one pitch: lines set evenly, whatever the room between
+/// them, repeat the gap to within the rounding of their positions.
+const PITCH_TOLERANCE: f64 = SAME_POSITION;
+
+/// How much more than the pitch of the lines beside it, in ems of the
+/// larger line, a gap must be to end a block. At the usual leading of 1.2
+/// ems this puts the end where [`MAX_LEADING`] does.
+const PITCH_EXCESS: f64 = BASELINE_TOLERANCE;
 
 /// The least room between baselines for two lines to be one above the
 /// other and not side by side on one baseline, in ems.
@@ -183,7 +195,7 @@ fn bars(rules: &[RawRule], direction: (f64, f64)) -> Vec<Bar> {
 /// Lays `glyphs` out.
 pub(super) fn lay_out(glyphs: &[RawGlyph], rules: &[RawRule], view: &PageView) -> Laid {
     let lines = lines(glyphs, rules);
-    let blocks = blocks(&lines);
+    let blocks = blocks(&lines, |line| build_line(glyphs, &lines[line], view));
     let order = reading_order(&lines, &blocks);
     let tagged = blocks
         .iter()
@@ -486,8 +498,10 @@ fn finish_line(
 
 /// The blocks: lines of one group and block-level element, each the
 /// nearest line below the one above it, which it also has as its nearest
-/// above. Each block lists its lines from the top down.
-fn blocks(lines: &[Line]) -> Vec<Vec<usize>> {
+/// above, where the room between them is that of one paragraph (see
+/// [`of_one_paragraph`]). Each block lists its lines from the top down.
+/// `text_of` gives a line's characters, for judging whether it ran on.
+fn blocks(lines: &[Line], text_of: impl Fn(usize) -> TextLine) -> Vec<Vec<usize>> {
     let mut sorted: Vec<usize> = (0..lines.len()).collect();
     sorted.sort_by(|&a, &b| {
         lines[a]
@@ -500,50 +514,73 @@ fn blocks(lines: &[Line]) -> Vec<Vec<usize>> {
     let same_set = |a: usize, b: usize| {
         lines[a].group == lines[b].group && lines[a].block_key == lines[b].block_key
     };
-    let stacks = |above: usize, below: usize| {
+    // The room from the baseline of `above` down to that of `below`, when
+    // the two could be lines of one block whatever that room is.
+    let room = |above: usize, below: usize| {
         let (a, b) = (&lines[above], &lines[below]);
         let size = a.size.max(b.size);
         let room = a.perp - b.perp;
         let overlap = a.end.min(b.end) - a.start.max(b.start);
-        let ratio = a.size.max(b.size) / a.size.min(b.size).max(f64::MIN_POSITIVE);
-        room >= MIN_LEADING * size
-            && room <= MAX_LEADING * size
-            && overlap > 0.0
-            && ratio <= MAX_SIZE_RATIO
+        let ratio = size / a.size.min(b.size).max(f64::MIN_POSITIVE);
+        (room >= MIN_LEADING * size && overlap > 0.0 && ratio <= MAX_SIZE_RATIO).then_some(room)
     };
-    // The lines are in order from the top of the group down, so the room
-    // between two grows with the distance in the list. Stacking needs
-    // sizes within `MAX_SIZE_RATIO`, which bounds how much room a line
-    // can have to another that stacks with it.
-    let reach = MAX_LEADING * MAX_SIZE_RATIO;
+    // The lines are in order from the top of the group down, so the first
+    // that could follow a line is the nearest one.
     let mut below_of = vec![None; sorted.len()];
     let mut above_of = vec![None; sorted.len()];
     for i in 0..sorted.len() {
-        for j in i + 1..sorted.len() {
-            let (a, b) = (sorted[i], sorted[j]);
-            if !same_set(a, b) || lines[a].perp - lines[b].perp > reach * lines[a].size {
-                break;
-            }
-            if stacks(a, b) {
-                below_of[i] = Some(j);
-                break;
-            }
-        }
+        below_of[i] = (i + 1..sorted.len())
+            .take_while(|&j| same_set(sorted[i], sorted[j]))
+            .find(|&j| room(sorted[i], sorted[j]).is_some());
     }
     for j in 0..sorted.len() {
-        for i in (0..j).rev() {
-            let (a, b) = (sorted[i], sorted[j]);
-            if !same_set(a, b) || lines[a].perp - lines[b].perp > reach * lines[b].size {
-                break;
-            }
-            if stacks(a, b) {
-                above_of[j] = Some(i);
-                break;
-            }
+        above_of[j] = (0..j)
+            .rev()
+            .take_while(|&i| same_set(sorted[i], sorted[j]))
+            .find(|&i| room(sorted[i], sorted[j]).is_some());
+    }
+    // The line above that and `i` chose each other.
+    let linked_above = |i: usize| above_of[i].filter(|&h| below_of[h] == Some(i));
+    // The room under each line that and the line below chose each other.
+    let gap_below: Vec<Option<f64>> = (0..sorted.len())
+        .map(|i| {
+            let j = below_of[i].filter(|&j| above_of[j] == Some(i))?;
+            room(sorted[i], sorted[j])
+        })
+        .collect();
+    let size = |i: usize, j: usize| lines[sorted[i]].size.max(lines[sorted[j]].size);
+    // Whether each line ran on into the one it is linked to, judged over the
+    // chain of links it is in. Only a chain with a gap past `MAX_LEADING`
+    // asks.
+    let mut ran_on = vec![false; sorted.len()];
+    for head in (0..sorted.len()).filter(|&i| linked_above(i).is_none()) {
+        let mut chain = vec![head];
+        let mut wide = false;
+        let mut at = head;
+        while let (Some(next), Some(gap)) = (below_of[at], gap_below[at]) {
+            wide |= gap > MAX_LEADING * size(at, next);
+            chain.push(next);
+            at = next;
+        }
+        if !wide {
+            continue;
+        }
+        let mut text: Vec<TextLine> = chain.iter().map(|&i| text_of(sorted[i])).collect();
+        bidi::in_logical_order(&mut text);
+        for (&i, ran) in chain.iter().zip(wrap::ran_on(&text)) {
+            ran_on[i] = ran;
         }
     }
-    // Chains of lines joined by a mutual choice; the first line of each
-    // starts a block.
+    let joined: Vec<bool> = (0..sorted.len())
+        .map(|i| {
+            let (Some(j), Some(gap)) = (below_of[i], gap_below[i]) else {
+                return false;
+            };
+            let above = linked_above(i).and_then(|h| gap_below[h]);
+            of_one_paragraph(gap, size(i, j), [above, gap_below[j]], ran_on[i])
+        })
+        .collect();
+    // Chains of joined lines; the first line of each starts a block.
     let mut blocks: Vec<Vec<usize>> = Vec::new();
     let mut taken = vec![false; sorted.len()];
     for i in 0..sorted.len() {
@@ -554,7 +591,7 @@ fn blocks(lines: &[Line]) -> Vec<Vec<usize>> {
         taken[i] = true;
         let mut at = i;
         while let Some(next) = below_of[at] {
-            if above_of[next] != Some(at) || taken[next] {
+            if !joined[at] || taken[next] {
                 break;
             }
             taken[next] = true;
@@ -564,6 +601,27 @@ fn blocks(lines: &[Line]) -> Vec<Vec<usize>> {
         blocks.push(block);
     }
     blocks
+}
+
+/// Whether `gap`, the room between the baselines of two lines of `size`, is
+/// that within a paragraph. `beside` holds the gaps to the line above the
+/// two and to the line below them, where there is one. A gap clearly more
+/// than either of them sets paragraphs apart. Otherwise a gap up to
+/// [`MAX_LEADING`] is a paragraph's. A wider one is when a neighbour repeats
+/// it, which makes it the pitch the lines are set at, and the upper line
+/// `ran_on` into the lower (see [`wrap::ran_on`]): single lines set apart
+/// by one paragraph spacing repeat their gap too. A line that does not run
+/// across the displayed page is not judged to run on.
+fn of_one_paragraph(gap: f64, size: f64, beside: [Option<f64>; 2], ran_on: bool) -> bool {
+    let mut beside = beside.into_iter().flatten();
+    if beside
+        .clone()
+        .any(|other| gap - other > PITCH_EXCESS * size)
+    {
+        return false;
+    }
+    gap <= MAX_LEADING * size
+        || ran_on && beside.any(|other| (gap - other).abs() <= PITCH_TOLERANCE * size)
 }
 
 /// The bounds of a block.

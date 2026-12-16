@@ -26,40 +26,55 @@ enum Flow {
 /// Which lines of `block` ended by a wrap; see [`TextBlock::wrapped_lines`].
 pub(super) fn wrapped_lines(block: &TextBlock) -> Vec<bool> {
     let lines = &block.lines;
-    let none = vec![false; lines.len()];
-    let Some(flow) = lines.first().and_then(flow_of) else {
-        return none;
-    };
-    if lines.iter().any(|line| flow_of(line) != Some(flow)) {
-        return none;
-    }
-    let edge = match flow {
-        Flow::LeftToRight => lines
-            .iter()
-            .map(|line| line.rect.right)
-            .fold(f64::NEG_INFINITY, f64::max),
-        Flow::RightToLeft => lines
-            .iter()
-            .map(|line| line.rect.left)
-            .fold(f64::INFINITY, f64::min),
-    };
-    let mut wrapped = none;
-    for (index, pair) in lines.windows(2).enumerate() {
-        let (line, next) = (&pair[0], &pair[1]);
-        let word = first_word(next);
-        if word.is_empty() || is_list_marker(&text_of(&word)) {
-            return vec![false; lines.len()];
-        }
-        let slack = match flow {
-            Flow::LeftToRight => edge - line.rect.right,
-            Flow::RightToLeft => line.rect.left - edge,
-        };
-        if slack >= extent_of(&word) + space_width(next, line) {
-            return vec![false; lines.len()];
-        }
-        wrapped[index] = true;
+    let flow = lines.first().and_then(flow_of);
+    let mut wrapped = ran_on(lines);
+    let before_the_last = lines.len().saturating_sub(1);
+    if lines.iter().any(|line| flow_of(line) != flow)
+        || !wrapped.iter().take(before_the_last).all(|&ran| ran)
+    {
+        wrapped.fill(false);
     }
     wrapped
+}
+
+/// For each of `lines`, from the top down, whether it ran on into the next.
+/// Each pair is judged on its own, against the end edge of the lines that
+/// run the way the upper one does. The last line runs into nothing.
+pub(super) fn ran_on(lines: &[TextLine]) -> Vec<bool> {
+    let flows: Vec<Option<Flow>> = lines.iter().map(flow_of).collect();
+    let running = |way: Flow| {
+        lines
+            .iter()
+            .zip(&flows)
+            .filter(move |(_, &flow)| flow == Some(way))
+            .map(|(line, _)| line.rect)
+    };
+    let right = running(Flow::LeftToRight)
+        .map(|rect| rect.right)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let left = running(Flow::RightToLeft)
+        .map(|rect| rect.left)
+        .fold(f64::INFINITY, f64::min);
+    let mut ran = vec![false; lines.len()];
+    for (index, pair) in lines.windows(2).enumerate() {
+        let (line, next) = (&pair[0], &pair[1]);
+        let Some(flow) = flows[index] else {
+            continue;
+        };
+        if flows[index + 1].is_some_and(|other| other != flow) {
+            continue;
+        }
+        let word = first_word(next);
+        if word.is_empty() || is_list_marker(&text_of(&word)) {
+            continue;
+        }
+        let slack = match flow {
+            Flow::LeftToRight => right - line.rect.right,
+            Flow::RightToLeft => line.rect.left - left,
+        };
+        ran[index] = slack < extent_of(&word) + space_width(next, line);
+    }
+    ran
 }
 
 /// The way `line` runs, or `None` when it does not run along the page's

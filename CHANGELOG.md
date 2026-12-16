@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.10.2] - 2026-12-16 11:05 (IST)
+
+The lines of a double-spaced paragraph are one block, so an editor can open the paragraph and reflow it. Still alpha.
+
+### Fixed
+- **Each line of a double-spaced paragraph was a block of its own** ([#50](https://github.com/verycareful/kernkraft/issues/50)). Two lines were one block only when their baselines were at most 1.7 em apart, and `testdata/kern-sample.pdf` sets 10.5 pt text 19.9 pt apart (1.9 em): every line was a block and `TextBlock::wrapped_lines` was false everywhere. Lines further apart than 1.7 em are now one block when a neighbouring gap repeats theirs (within 0.1 em) and the upper line ran on into the lower one, that is, the next line's first word would not have fitted after it. Each paragraph of the sample is one block with its wrapped lines marked.
+
+### Changed
+- **A gap clearly larger than the spacing beside it ends a block.** A gap over 0.5 em more than the gap above or below it now separates two blocks even within 1.7 em. Section headings set this way are no longer part of the paragraph under them, and some stacked mathematics is read as more, smaller blocks.
+- **Evenly spaced lines past 1.7 em that ran on are one block, whatever they are.** Single lines of about equal width, such as a column of page numbers on a contents page, can read as one block.
+
+### Tests
+- `kernkraft-pdf/tests/text/layout.rs`: single, 1.5 and double spacing; two lines alone beyond 1.7 em; gaps within and beyond the 0.1 em of one pitch; paragraphs set apart by extra room, at double spacing and at tight spacing; a gap under 0.5 em over the pitch; a short last line ending a double-spaced paragraph; evenly spaced contents entries and list items that stay apart; lines of one width at an even pitch, which read as one block; lines that do not overlap; each paragraph of `kern-sample.pdf`. The test of the reading order of three blocks now sets them at uneven gaps.
+- `kernkraft-pdf/tests/text/bidi.rs`: a double-spaced right-to-left paragraph is one block; a short right-to-left line ends it.
+
+### Results
+- 2953 tests across 116 suites, all passed (270s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.10.1] - 2026-12-16 10:26 (IST)
 
 A font a render or an edit reports is named by its own name as well as by the page's key for it. Still alpha.

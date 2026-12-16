@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 use kernkraft_fs::{FsError, PrivateCache};
@@ -126,4 +128,42 @@ fn stage_copy_of_directory_fails_and_leaves_nothing() {
     fs::create_dir(&dir).unwrap();
     assert!(cache.stage_copy(&dir).is_err());
     assert_eq!(fs::read_dir(cache.dir()).unwrap().count(), 0);
+}
+
+#[test]
+fn longest_names_are_staged_and_keep_their_extension() {
+    // Each is 255 bytes, `NAME_MAX` (include/uapi/linux/limits.h).
+    let names = [
+        OsString::from(format!("{}.pdf", "a".repeat(251))),
+        OsString::from(format!("{}aa.pdf", "\u{4e2d}".repeat(83))),
+        OsString::from_vec([vec![0xff; 251], b".pdf".to_vec()].concat()),
+    ];
+    for name in names {
+        assert_eq!(name.len(), 255, "{name:?}");
+        let home = tempfile::tempdir().unwrap();
+        let src = home.path().join(&name);
+        fs::write(&src, "bytes").unwrap();
+        let cache = PrivateCache::open(home.path(), "kern").unwrap();
+        let copy = cache.stage_copy(&src).unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "bytes");
+        assert_eq!(copy.extension(), Some(OsStr::new("pdf")), "{copy:?}");
+        assert_eq!(fs::read_dir(cache.dir()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn an_extension_too_long_to_keep_is_cut_with_the_name() {
+    // The extension and the dot are 253 of the 255 bytes: with the hyphen and
+    // the six random characters they do not fit, so the name is cut as a
+    // whole.
+    let name = format!("a.{}", "x".repeat(253));
+    let home = tempfile::tempdir().unwrap();
+    let src = home.path().join(&name);
+    fs::write(&src, "bytes").unwrap();
+    let cache = PrivateCache::open(home.path(), "kern").unwrap();
+    let copy = cache.stage_copy(&src).unwrap();
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "bytes");
+    let staged = copy.file_name().unwrap().as_bytes();
+    assert!(staged.starts_with(b"a.xxx"), "{copy:?}");
+    assert_eq!(staged.len(), 255, "{copy:?}");
 }

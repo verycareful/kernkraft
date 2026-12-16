@@ -2,6 +2,23 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.8] - 2026-12-16 23:54 (IST)
+
+A file whose name is 241 to 255 bytes long can be saved, created and copied ([#59](https://github.com/verycareful/kernkraft/issues/59)). Trashing such a name, and keeping both files when it clashes, still fail ([#64](https://github.com/verycareful/kernkraft/issues/64)). Still alpha.
+
+### Changed
+- `PrivateCache::stage_copy` keeps the bytes of a name that is not UTF-8, where it wrote U+FFFD for each one it could not read. An extension too long to keep beside the random part is cut with the rest of the name.
+
+### Fixed
+- **A file with a long name could not be saved, created or copied** ([#59](https://github.com/verycareful/kernkraft/issues/59)): a temp file is named after its target with more text around it, which passed the 255 bytes a file name may have, so the call failed with 'File name too long'. This started at 241 bytes, or 81 characters of Chinese, Japanese or Korean. The name inside a temp name is now cut at a character boundary to fit, for saves, new files, copies, links put over an entry and staged copies.
+- A temp file that cannot be created is reported under the path of its target, not of the folder or the temp name. A staged copy still names the cache folder.
+
+### Tests
+- `kernkraft-fs`: 255-byte names of one-byte characters, of three-byte characters and of bytes that are not UTF-8, saved new and over, copied new and over, replaced by a link and staged; `create_file_with` at 255 bytes; an extension too long to keep; the path named when a folder cannot be written; the cut itself.
+
+### Results
+- 3040 tests across 116 suites, all passed (274s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.7] - 2026-12-16 23:38 (IST)
 
 What a byte-order mark at the start of `hyprtoolkit.conf` does is documented and tested ([#58](https://github.com/verycareful/kernkraft/issues/58)). No behaviour changes. Still alpha.

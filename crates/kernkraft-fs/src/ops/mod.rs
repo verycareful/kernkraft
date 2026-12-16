@@ -7,6 +7,7 @@
 mod names;
 mod transfer;
 
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -89,7 +90,9 @@ pub fn create_file_with(
     validate_name(stem)?;
     validate_name(ext)?;
     let numbered_names = (2..=u32::MAX).map(|n| format!("{stem} ({n}).{ext}"));
-    let names = std::iter::once(format!("{stem}.{ext}")).chain(numbered_names);
+    let names = std::iter::once(format!("{stem}.{ext}"))
+        .chain(numbered_names)
+        .map(OsString::from);
     let (path, _) = create_new_first_free(parent, names, |w| w.write_all(bytes))?;
     Ok(path)
 }

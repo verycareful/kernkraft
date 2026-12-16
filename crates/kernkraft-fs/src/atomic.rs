@@ -11,6 +11,7 @@
 //! over the target. The directory is then `fsync`ed so the rename
 //! itself survives a crash.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Permissions};
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -19,7 +20,9 @@ use std::time::SystemTime;
 
 use rustix::fs::{fchown, Gid, Uid};
 use rustix::io::Errno;
+use tempfile::NamedTempFile;
 
+use crate::naming::fitting;
 use crate::sys::{parent_dir, renameat_noreplace};
 use crate::xattr::copy_all;
 use crate::FsError;
@@ -35,6 +38,12 @@ const NEW_FILE_MODE: u32 = 0o666;
 /// Mode of the temp file while it is written over an existing file: owner
 /// only, so a file that was private is never briefly readable by others.
 const TEMP_MODE: u32 = 0o600;
+
+/// Suffix of a temp file that is renamed over, or to, its target.
+pub(crate) const TEMP_SUFFIX: &str = ".kk-tmp";
+
+/// How many random characters a temp name carries.
+pub(crate) const TEMP_RANDOM_LEN: usize = 6;
 
 /// Permission bits `chmod(2)` sets: rwx for all three classes plus setuid,
 /// setgid and sticky.
@@ -160,21 +169,13 @@ pub fn write_atomic(
     }
 
     let dir = parent_dir(&target);
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let create_mode = if existing.is_some() {
         TEMP_MODE
     } else {
         NEW_FILE_MODE
     };
-    let temp = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .suffix(".kk-tmp")
-        .permissions(Permissions::from_mode(create_mode))
-        .tempfile_in(dir)
-        .map_err(|source| FsError::io(dir, source))?;
+    let name = target.file_name().unwrap_or_default();
+    let temp = temp_file(dir, name, create_mode).map_err(|source| FsError::io(&target, source))?;
     let temp_path = temp.path().to_path_buf();
     let fail = |source| FsError::io(&temp_path, source);
 
@@ -244,10 +245,7 @@ fn create_new(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<FileStamp, FsError> {
     let dir = parent_dir(path);
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = path.file_name().unwrap_or_default().to_os_string();
     create_new_first_free(dir, std::iter::once(name), write).map(|(_, stamp)| stamp)
 }
 
@@ -266,17 +264,13 @@ fn create_new(
 /// written and its stamp.
 pub(crate) fn create_new_first_free(
     dir: &Path,
-    names: impl IntoIterator<Item = String>,
+    names: impl IntoIterator<Item = OsString>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<(PathBuf, FileStamp), FsError> {
     let mut names = names.into_iter().peekable();
     let first = names.peek().cloned().unwrap_or_default();
-    let temp = tempfile::Builder::new()
-        .prefix(&format!(".{first}."))
-        .suffix(".kk-tmp")
-        .permissions(Permissions::from_mode(NEW_FILE_MODE))
-        .tempfile_in(dir)
-        .map_err(|source| FsError::io(dir, source))?;
+    let temp = temp_file(dir, &first, NEW_FILE_MODE)
+        .map_err(|source| FsError::io(&dir.join(&first), source))?;
     let temp_path = temp.path().to_path_buf();
     let fail = |source| FsError::io(&temp_path, source);
 
@@ -307,6 +301,23 @@ pub(crate) fn create_new_first_free(
 
     let stamp = FileStamp::of(&path)?;
     Ok((path, stamp))
+}
+
+/// A temp file in `dir` for what is to be named `name`:
+/// `.<name>.<random>.kk-tmp`, with `name` cut as far as `NAME_MAX` needs
+/// ([`fitting`]), mode `mode` less the umask.
+pub(crate) fn temp_file(dir: &Path, name: &OsStr, mode: u32) -> io::Result<NamedTempFile> {
+    // The two dots, the random characters and the suffix.
+    let fixed = 2 + TEMP_RANDOM_LEN + TEMP_SUFFIX.len();
+    let mut prefix = OsString::from(".");
+    prefix.push(fitting(name, fixed));
+    prefix.push(".");
+    tempfile::Builder::new()
+        .prefix(&prefix)
+        .rand_bytes(TEMP_RANDOM_LEN)
+        .suffix(TEMP_SUFFIX)
+        .permissions(Permissions::from_mode(mode))
+        .tempfile_in(dir)
 }
 
 /// [`write_atomic`] with the contents given as bytes.

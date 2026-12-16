@@ -22,6 +22,7 @@
 //!   [`OpReport::warnings`], never dropped unsaid. A symlink's own
 //!   attributes are not copied.
 
+use std::ffi::OsString;
 use std::fs::{self, File, FileTimes, Metadata, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
@@ -31,6 +32,8 @@ use rustix::io::Errno;
 
 use super::names::unique_name_for;
 use super::OpReport;
+use crate::atomic::{temp_file, TEMP_SUFFIX};
+use crate::naming::fitting;
 use crate::same_fs::is_mount_point;
 use crate::sys::{parent_dir, renameat_noreplace};
 use crate::xattr::copy_all;
@@ -308,22 +311,14 @@ impl<'a> Transfer<'a> {
 
     fn copy_file(&mut self, src: &Path, meta: &Metadata, target: &Path, replace: bool) -> Placed {
         let dir = parent_dir(target);
-        let name = target
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = target.file_name().unwrap_or_default();
         let mut input = match File::open(src) {
             Ok(f) => f,
             Err(e) => return self.fail(src, FsError::not_found_or_io(src, e)),
         };
-        let temp = tempfile::Builder::new()
-            .prefix(&format!(".{name}."))
-            .suffix(".kk-tmp")
-            .permissions(Permissions::from_mode(TEMP_MODE))
-            .tempfile_in(dir);
-        let mut temp = match temp {
+        let mut temp = match temp_file(dir, name, TEMP_MODE) {
             Ok(t) => t,
-            Err(e) => return self.fail(src, FsError::io(dir, e)),
+            Err(e) => return self.fail(src, FsError::io(target, e)),
         };
 
         let mut buf = vec![0u8; CHUNK];
@@ -565,13 +560,15 @@ fn copy_symlink(src: &Path, target: &Path, replace: bool) -> Result<(), FsError>
         });
     }
     let dir = parent_dir(target);
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = target.file_name().unwrap_or_default();
     let pid = std::process::id();
     for i in 0u32.. {
-        let temp = dir.join(format!(".{name}.{pid}.{i}.kk-tmp"));
+        let tail = format!(".{pid}.{i}{TEMP_SUFFIX}");
+        let mut temp_name = OsString::from(".");
+        // The leading dot and the tail.
+        temp_name.push(fitting(name, 1 + tail.len()));
+        temp_name.push(tail);
+        let temp = dir.join(temp_name);
         match symlink(&link, &temp) {
             Ok(()) => {
                 return fs::rename(&temp, target).map_err(|e| match fs::remove_file(&temp) {
@@ -580,7 +577,7 @@ fn copy_symlink(src: &Path, target: &Path, replace: bool) -> Result<(), FsError>
                 })
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(FsError::io(&temp, e)),
+            Err(e) => return Err(FsError::io(target, e)),
         }
     }
     Err(FsError::Exists {

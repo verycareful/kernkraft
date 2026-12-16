@@ -162,7 +162,11 @@ fn create_file_with_in_an_unwritable_folder_fails_and_leaves_nothing() {
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
     let result = create_file_with(dir.path(), "a", "png", b"x");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(matches!(result, Err(FsError::Io { .. })), "{result:?}");
+    let target = dir.path().join("a.png");
+    assert!(
+        matches!(&result, Err(FsError::Io { path, .. }) if *path == target),
+        "{result:?}"
+    );
     assert!(names_in(dir.path()).is_empty());
 }
 
@@ -411,4 +415,17 @@ fn rename_noreplace_of_a_folder_into_its_own_descendant_fails_and_leaves_nothing
     assert_eq!(fs::read_to_string(top.join("below/inside")).unwrap(), "i");
     assert!(!top.join("below/top").exists());
     assert_eq!(fs::read_dir(top.join("below")).unwrap().count(), 1);
+}
+
+#[test]
+fn create_file_with_takes_a_255_byte_name() {
+    // 251 bytes of stem, the dot and three of extension: 255, `NAME_MAX`
+    // (include/uapi/linux/limits.h). 83 three-byte characters are 249.
+    for stem in ["a".repeat(251), "\u{4e2d}".repeat(83)] {
+        let dir = tempfile::tempdir().unwrap();
+        let made = create_file_with(dir.path(), &stem, "png", b"x").unwrap();
+        assert_eq!(made, dir.path().join(format!("{stem}.png")));
+        assert_eq!(fs::read(&made).unwrap(), b"x");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }

@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::ffi::OsString;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -21,6 +23,17 @@ fn names(dir: &Path) -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+/// 255-byte names, the most one file name holds (include/uapi/linux/limits.h,
+/// `NAME_MAX`): one byte a character, three bytes a character (85 of them),
+/// and bytes that are not UTF-8.
+fn longest_names() -> [OsString; 3] {
+    [
+        OsString::from("a".repeat(255)),
+        OsString::from("\u{4e2d}".repeat(85)),
+        OsString::from_vec(vec![0xff; 255]),
+    ]
 }
 
 fn always(c: Conflict) -> impl Fn(&Path, &Path) -> Conflict {
@@ -776,4 +789,86 @@ fn report_lists_a_replace_whose_source_was_not_removed() {
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.replaced, [far.path().join("f")]);
     assert_eq!(fs::read_to_string(far.path().join("f")).unwrap(), "new");
+}
+
+fn entry_names(dir: &Path) -> Vec<OsString> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect()
+}
+
+#[test]
+fn longest_names_are_copied_new_and_over() {
+    for name in longest_names() {
+        let s = setup();
+        let src = s.src.join(&name);
+        fs::write(&src, "bytes").unwrap();
+        for _ in 0..2 {
+            let report = copy(
+                std::slice::from_ref(&src),
+                &s.dest,
+                &always(Conflict::Replace),
+                &NoProgress,
+            )
+            .unwrap();
+            assert!(report.failed.is_empty(), "{:?}", report.failed);
+            assert_eq!(fs::read_to_string(s.dest.join(&name)).unwrap(), "bytes");
+            assert_eq!(entry_names(&s.dest), std::slice::from_ref(&name));
+        }
+    }
+}
+
+#[test]
+fn a_symlink_replaces_an_entry_with_the_longest_name() {
+    for name in longest_names() {
+        let s = setup();
+        let src = s.src.join(&name);
+        symlink("points-here", &src).unwrap();
+        fs::write(s.dest.join(&name), "old").unwrap();
+        let report = copy(
+            std::slice::from_ref(&src),
+            &s.dest,
+            &always(Conflict::Replace),
+            &NoProgress,
+        )
+        .unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        let link = fs::read_link(s.dest.join(&name)).unwrap();
+        assert_eq!(link, Path::new("points-here"));
+        assert_eq!(entry_names(&s.dest), std::slice::from_ref(&name));
+    }
+}
+
+#[test]
+fn a_copy_into_an_unwritable_folder_names_the_target() {
+    if rustix::process::geteuid().is_root() {
+        eprintln!("skipped: running as root");
+        return;
+    }
+    let s = setup();
+    fs::write(s.src.join("file"), "f").unwrap();
+    fs::write(s.src.join("real"), "r").unwrap();
+    symlink("real", s.src.join("link")).unwrap();
+    fs::write(s.dest.join("link"), "old").unwrap();
+    fs::set_permissions(&s.dest, fs::Permissions::from_mode(0o555)).unwrap();
+    let report = copy(
+        &[s.src.join("file"), s.src.join("link")],
+        &s.dest,
+        &always(Conflict::Replace),
+        &NoProgress,
+    )
+    .unwrap();
+    fs::set_permissions(&s.dest, fs::Permissions::from_mode(0o755)).unwrap();
+    let named: Vec<PathBuf> = report
+        .failed
+        .iter()
+        .map(|(_, e)| match e {
+            FsError::Io { path, .. } => path.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let dest = s.dest.canonicalize().unwrap();
+    assert_eq!(named, [dest.join("file"), dest.join("link")]);
+    assert_eq!(names(&s.dest), ["link"]);
 }

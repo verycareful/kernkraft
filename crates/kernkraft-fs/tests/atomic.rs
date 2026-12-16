@@ -3,8 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 
@@ -20,6 +22,17 @@ fn entries(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// 255-byte names, the most one file name holds (include/uapi/linux/limits.h,
+/// `NAME_MAX`): one byte a character, three bytes a character (85 of them),
+/// and bytes that are not UTF-8.
+fn longest_names() -> [OsString; 3] {
+    [
+        OsString::from("a".repeat(255)),
+        OsString::from("\u{4e2d}".repeat(85)),
+        OsString::from_vec(vec![0xff; 255]),
+    ]
 }
 
 fn process_umask() -> u32 {
@@ -262,7 +275,10 @@ fn read_only_directory_fails_and_leaves_target() {
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
     let result = write_bytes_atomic(&path, Expect::Anything, b"new");
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(matches!(result, Err(FsError::Io { .. })), "{result:?}");
+    assert!(
+        matches!(&result, Err(FsError::Io { path: named, .. }) if *named == path),
+        "{result:?}"
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), "old");
     assert_eq!(entries(dir.path()), ["f"]);
 }
@@ -497,4 +513,39 @@ fn new_loses_a_race_without_replacing_the_winner() {
     assert!(matches!(err, FsError::Exists { .. }), "{err:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), "winner");
     assert_eq!(entries(dir.path()), ["race.txt"]);
+}
+
+#[test]
+fn longest_names_are_saved_new_and_over() {
+    for name in longest_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&name);
+        for (expect, bytes) in [(Expect::Nothing, "new"), (Expect::Anything, "over")] {
+            write_bytes_atomic(&path, expect, bytes.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), bytes, "{name:?}");
+            let left: Vec<OsString> = fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(left, std::slice::from_ref(&name));
+        }
+    }
+}
+
+#[test]
+fn new_file_in_an_unwritable_folder_names_the_file() {
+    if rustix::process::geteuid().is_root() {
+        eprintln!("skipped: running as root");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    let result = write_bytes_atomic(&path, Expect::Nothing, b"x");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        matches!(&result, Err(FsError::Io { path: named, .. }) if *named == path),
+        "{result:?}"
+    );
+    assert!(entries(dir.path()).is_empty());
 }

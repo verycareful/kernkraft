@@ -9,11 +9,14 @@
 //! staging directory another user could read or redirect would leak the
 //! documents copied into it. It is emptied when opened and on request.
 
+use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, Permissions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::atomic::TEMP_RANDOM_LEN;
+use crate::naming::{fitting, NAME_MAX};
 use crate::ops::validate_name;
 use crate::sys::uid;
 use crate::FsError;
@@ -63,17 +66,25 @@ impl PrivateCache {
     /// Copies `src` into the staging directory under a fresh name that
     /// keeps its extension, mode `0600`. Returns the copy's path.
     pub fn stage_copy(&self, src: &Path) -> Result<PathBuf, FsError> {
-        let stem = src
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let suffix = src
-            .extension()
-            .map(|e| format!(".{}", e.to_string_lossy()))
-            .unwrap_or_default();
+        let mut stem = src.file_stem().unwrap_or_default();
+        let mut suffix = OsString::new();
+        if let Some(extension) = src.extension() {
+            suffix.push(".");
+            suffix.push(extension);
+        }
+        // The hyphen and the random characters. An extension too long to
+        // fit beside them is cut as part of the name.
+        let added = 1 + TEMP_RANDOM_LEN;
+        if added + suffix.len() > NAME_MAX {
+            stem = src.file_name().unwrap_or_default();
+            suffix.clear();
+        }
+        let mut prefix = fitting(stem, added + suffix.len()).to_os_string();
+        prefix.push("-");
         let mut input = File::open(src).map_err(|e| FsError::not_found_or_io(src, e))?;
         let mut temp = tempfile::Builder::new()
-            .prefix(&format!("{stem}-"))
+            .prefix(&prefix)
+            .rand_bytes(TEMP_RANDOM_LEN)
             .suffix(&suffix)
             .permissions(Permissions::from_mode(PRIVATE_FILE_MODE))
             .tempfile_in(&self.dir)

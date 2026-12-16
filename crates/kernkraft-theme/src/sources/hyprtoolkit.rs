@@ -99,6 +99,9 @@ fn substitute(value: &str, vars: &HashMap<String, String>) -> Option<String> {
 
 /// Parses the contents of a `hyprtoolkit.conf`. Unknown keys, lines without
 /// `=` and bad values are skipped and recorded in [`HyprToolkit::ignored`].
+///
+/// A byte-order mark is not removed, as hyprlang does not remove it: it stays
+/// part of the first line, so a key on that line is ignored and listed.
 pub fn parse_hyprtoolkit(contents: &str) -> HyprToolkit {
     let mut out = HyprToolkit::default();
     let mut vars: HashMap<String, String> = HashMap::new();

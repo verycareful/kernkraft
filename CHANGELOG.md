@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.7] - 2026-12-16 23:38 (IST)
+
+What a byte-order mark at the start of `hyprtoolkit.conf` does is documented and tested ([#58](https://github.com/verycareful/kernkraft/issues/58)). No behaviour changes. Still alpha.
+
+### Changed
+- `parse_hyprtoolkit`'s documentation says a byte-order mark is not removed, as hyprlang does not remove it: it stays part of the first line, so a key on that line is ignored and listed, and the hypr* programs do not read it either.
+
+### Tests
+- `kernkraft-theme`: a file starting with U+FEFF reads its second key, leaves the first one unset and lists the first line in `ignored`.
+
+### Results
+- 3027 tests across 116 suites, all passed (281s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.6] - 2026-12-16 23:26 (IST)
 
 New Chinese, Japanese and Korean text is set in the glyph forms of its language. Still alpha.

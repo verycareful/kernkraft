@@ -278,6 +278,19 @@ fn empty_icon_theme_is_unset() {
     );
 }
 
+/// hyprlang keeps a byte-order mark as part of the first key, so the hypr*
+/// programs do not read that line either.
+#[test]
+fn byte_order_mark_stays_in_the_first_key() {
+    let h = parse_hyprtoolkit("\u{feff}background = rgb(112233)\ntext = rgb(445566)\n");
+    let want = HyprToolkit {
+        text: c(0x44, 0x55, 0x66),
+        ignored: vec!["\u{feff}background = rgb(112233)".to_string()],
+        ..HyprToolkit::default()
+    };
+    assert_eq!(h, want);
+}
+
 /// Hyprland's legacy notation puts alpha first: `0xAARRGGBB`.
 #[test]
 fn argb_colour_has_alpha_first() {

@@ -13,21 +13,28 @@
 //! takes the name `org.freedesktop.UDisks2` on the bus and emits the signals
 //! UDisks2 documents, in turn for each scenario.
 //!
-//! `dbus-daemon` must be installed; a missing binary fails the test.
+//! The watcher's mount half is given the mount table of an idle `Sandbox`
+//! (see `common/mod.rs`), so every callback comes from the bus: a mount on the
+//! machine neither makes one in a quiet window nor stands in for an expected
+//! one. The sandbox starts before the variable is set.
+//!
+//! `dbus-daemon` must be installed, and the sandbox needs what `common/mod.rs`
+//! says; a missing binary or a refused namespace fails the test.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::os::fd::OwnedFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
+use common::Sandbox;
 use kernkraft_volumes::{watch_with, OnChange, VolumeWatcher, VolumesError, DEBOUNCE};
 use zbus::blocking::Connection;
 use zbus::zvariant::{ObjectPath, Value};
+
+mod common;
 
 const SERVICE: &str = "org.freedesktop.UDisks2";
 const ROOT: &str = "/org/freedesktop/UDisks2";
@@ -137,6 +144,7 @@ fn collector() -> (OnChange, mpsc::Receiver<Vec<VolumesError>>) {
 
 fn start_watch(
     daemon: &Daemon,
+    sandbox: &Sandbox,
 ) -> (
     VolumeWatcher,
     Vec<VolumesError>,
@@ -146,8 +154,7 @@ fn start_watch(
     let (cb, rx) = collector();
     let conn = daemon.connect();
     let handle = conn.as_ref().unwrap().clone();
-    let fd = OwnedFd::from(File::open("/proc/self/mountinfo").unwrap());
-    let (w, problems) = watch_with(fd, conn, cb).unwrap();
+    let (w, problems) = watch_with(sandbox.mountinfo(), conn, cb).unwrap();
     (w, problems, rx, handle)
 }
 
@@ -196,18 +203,19 @@ fn private_bus() {
     // the restore comes after the scenarios, which own every connection (and
     // so every thread of this test that could read the environment) and have
     // dropped them.
+    let sandbox = Sandbox::start();
     let daemon = Daemon::start();
     let _env = EnvGuard::set(&daemon.address);
-    udisks_signals_call_back(&daemon);
-    udisks_arrival_departure_and_return(&daemon);
+    udisks_signals_call_back(&daemon, &sandbox);
+    udisks_arrival_departure_and_return(&daemon, &sandbox);
 }
 
 /// UDisks2 present from the start: its Block and Filesystem signals call
 /// back, its other signals and anyone else's do not.
-fn udisks_signals_call_back(daemon: &Daemon) {
+fn udisks_signals_call_back(daemon: &Daemon, sandbox: &Sandbox) {
     let udisks = daemon.connect().unwrap();
     udisks.request_name(SERVICE).unwrap();
-    let (watcher, problems, rx, handle) = start_watch(daemon);
+    let (watcher, problems, rx, handle) = start_watch(daemon, sandbox);
     assert!(problems.is_empty(), "{problems:?}");
 
     added(&udisks, None, SDB1, BLOCK);
@@ -253,8 +261,8 @@ fn udisks_signals_call_back(daemon: &Daemon) {
 
 /// UDisks2 absent at the start is reported once; arriving later, leaving and
 /// coming back are followed.
-fn udisks_arrival_departure_and_return(daemon: &Daemon) {
-    let (watcher, problems, rx, _handle) = start_watch(daemon);
+fn udisks_arrival_departure_and_return(daemon: &Daemon, sandbox: &Sandbox) {
+    let (watcher, problems, rx, _handle) = start_watch(daemon, sandbox);
     assert!(
         matches!(problems[..], [VolumesError::UdisksAbsent]),
         "{problems:?}"

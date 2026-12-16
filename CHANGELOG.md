@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.9] - 2026-12-17 00:07 (IST)
+
+The volume watcher's UDisks2 test no longer fails when the machine mounts or unmounts something while it runs ([#60](https://github.com/verycareful/kernkraft/issues/60)). The library does not change. Still alpha.
+
+### Fixed
+- **A mount during the `private_bus` test of `kernkraft-volumes` failed it** ([#60](https://github.com/verycareful/kernkraft/issues/60)): the test gave the watcher its own process's mount table, so a mount or unmount anywhere on the machine made a callback where the test expects silence, and could stand in for one it expects from the bus.
+
+### Tests
+- `kernkraft-volumes`: `private_bus` watches the mount table of an idle private mount namespace, so every callback it sees comes from the bus. It now needs `unshare(1)`, as the mount tests do. The namespace helper is shared by both test files.
+
+### Results
+- 3040 tests across 116 suites, all passed (275s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.8] - 2026-12-16 23:54 (IST)
 
 A file whose name is 241 to 255 bytes long can be saved, created and copied ([#59](https://github.com/verycareful/kernkraft/issues/59)). Trashing such a name, and keeping both files when it clashes, still fail ([#64](https://github.com/verycareful/kernkraft/issues/64)). Still alpha.

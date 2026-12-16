@@ -2,6 +2,17 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.5] - 2026-12-16 22:58 (IST)
+
+`NOTICE` has its entry for Adobe's CMap resources and holds each licence text once. No code changes. Still alpha.
+
+### Fixed
+- **`NOTICE` had no entry for Adobe's CMap resources** ([#61](https://github.com/verycareful/kernkraft/issues/61)): section 5, for `crates/kernkraft-pdf/src/font/data/cmaps.rs` (BSD-3-Clause), was missing from 0.2.0.0 on, so nothing said which file Appendix C covers. It names the file, the two Adobe repositories its data comes from, the holder and the licence.
+- **`NOTICE` held a second copy of the Apache License 2.0** inside section 4, and a stray `Appendix C.` line before section 6. Both are removed; the licence stays as Appendix B.
+
+### Results
+- 3007 tests across 116 suites, all passed (278s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.4] - 2026-12-16 22:42 (IST)
 
 `Symbol` and `ZapfDingbats` text that a file does not embed is drawn on Android, and `ZapfDingbats` is read as characters everywhere. Still alpha.

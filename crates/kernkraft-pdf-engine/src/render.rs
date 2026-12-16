@@ -149,11 +149,11 @@ impl Engine {
 }
 
 fn left_out_value(left_out: &LeftOut) -> Value {
-    let (kind, font) = match left_out {
-        LeftOut::FontUnavailable { font } => ("font_unavailable", font),
-        LeftOut::GlyphMissing { font } => ("glyph_missing", font),
-    };
-    json!({ "kind": kind, "font": String::from_utf8_lossy(font.as_bytes()) })
+    let mut value = json!({ "kind": left_out.code() });
+    if let Some(font) = left_out.font() {
+        value["font"] = json!(String::from_utf8_lossy(font.as_bytes()));
+    }
+    value
 }
 
 fn size_fields(width: u32, height: u32, bytes: u64) -> Fields {

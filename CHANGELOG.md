@@ -2,6 +2,22 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.10.0] - 2026-12-16 10:09 (IST)
+
+A new kind of left-out content no longer breaks a caller without a compile error. Still alpha.
+
+### Added
+- **`LeftOut::code` and `LeftOut::font`** ([#48](https://github.com/verycareful/kernkraft/issues/48)). `code()` gives the kind's wire name (`font_unavailable`, `glyph_missing`) and `font()` the font it belongs to, or `None` for a kind that has none. Both are exhaustive matches inside `kernkraft-pdf`, so a new kind of left-out content does not compile until its code is written. `kernkraft-pdf-engine` calls them in place of its own `match`. The `left_out` answer of `render` is unchanged.
+
+### Changed
+- **`LeftOut` is `#[non_exhaustive]`.** A `match` on it outside `kernkraft-pdf` needs a wildcard arm, so a later kind of left-out content (a shading, a pattern, a soft mask or an image a render leaves out) is not a breaking change for callers.
+
+### Tests
+- `kernkraft-pdf` (`render::tests`): each kind's `code()` and `font()`. The existing raster and engine render tests pass unchanged with the same wire names.
+
+### Results
+- 2929 tests across 116 suites, all passed (272s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.9.17] - 2026-12-16 09:50 (IST)
 
 A family named for new text is honoured or the edit is refused. Still alpha.

@@ -106,7 +106,12 @@ impl Default for RenderOptions<'_> {
 
 /// Text a render did not draw. `font` is the name the page's resources give
 /// the font (`F1`), as in the document's diagnostics.
+///
+/// More kinds of left-out content may be added, so a `match` on it outside
+/// this crate needs a wildcard arm; `code` and `font` answer for every kind
+/// and are what a caller that only reports a kind should use.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LeftOut {
     /// The font has no program of its own and the application's list holds
     /// no face for it: none of its text is drawn.
@@ -117,6 +122,23 @@ pub enum LeftOut {
 }
 
 impl LeftOut {
+    /// The name of this kind of left-out content on the wire:
+    /// `font_unavailable` or `glyph_missing`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::FontUnavailable { .. } => "font_unavailable",
+            Self::GlyphMissing { .. } => "glyph_missing",
+        }
+    }
+
+    /// The font the content belongs to, by the name the page's resources give
+    /// it, or `None` for a kind of content that has no font.
+    pub fn font(&self) -> Option<&Name> {
+        match self {
+            Self::FontUnavailable { font } | Self::GlyphMissing { font } => Some(font),
+        }
+    }
+
     /// The part of one render's diagnostics that is text left out, in the
     /// order it was raised.
     fn of(diagnostics: &Diagnostics) -> Vec<Self> {
@@ -282,4 +304,27 @@ pub fn render_page(
         rgba: painter.canvas.into_rgba(),
         left_out,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_with_no_face_has_its_own_code_and_font() {
+        let left_out = LeftOut::FontUnavailable {
+            font: Name::new("F1"),
+        };
+        assert_eq!(left_out.code(), "font_unavailable");
+        assert_eq!(left_out.font(), Some(&Name::new("F1")));
+    }
+
+    #[test]
+    fn a_missing_glyph_has_its_own_code_and_font() {
+        let left_out = LeftOut::GlyphMissing {
+            font: Name::new("F2"),
+        };
+        assert_eq!(left_out.code(), "glyph_missing");
+        assert_eq!(left_out.font(), Some(&Name::new("F2")));
+    }
 }

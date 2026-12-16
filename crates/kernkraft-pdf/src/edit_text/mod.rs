@@ -37,6 +37,7 @@ mod arrange;
 mod collect;
 mod face;
 mod insert;
+mod kept;
 mod mirrored_table;
 mod setting;
 mod shaping;
@@ -66,6 +67,7 @@ use crate::display::{PageView, Rect};
 use crate::doc::{Document, Page, StreamEncoding};
 use crate::edit_text::collect::{FormUse, OpKey, ShowCollector, ShowOp, TextEnd};
 use crate::edit_text::face::{Embedded, Face};
+use crate::edit_text::kept::{Code, Original};
 use crate::font::FontKind;
 use crate::pages::rewrite::{direct, reference_object, Rewriter};
 use crate::source::MemorySource;
@@ -1064,6 +1066,36 @@ fn frame_of(inspected: &Inspected, block: &TextBlock) -> Result<Frame, PdfError>
     })
 }
 
+/// The characters of `block` line by line in the order they are read, each
+/// with the code that showed it where that is a code of the font the new
+/// text follows. The block's glyphs are all of one content stream and
+/// invocation, so a font name is one font.
+fn originals(inspected: &Inspected, block: &TextBlock) -> Result<Vec<Original>, PdfError> {
+    let followed = &inspected.ops[&key_of(&inspected.sources[0])].run.font_name;
+    let mut originals = Vec::new();
+    for ch in block.lines.iter().flat_map(|line| &line.chars) {
+        let mut code = None;
+        if let Some(source) = ch.source {
+            let op = &inspected.ops[&key_of(&source)];
+            if op.run.font_name == *followed {
+                let glyph = glyph_at(op, source.operand, source.offset)?;
+                let mut drawn = glyph.unicode.as_deref().unwrap_or_default().chars();
+                if let (Ok(byte), Some(drawn), None) =
+                    (u8::try_from(glyph.code), drawn.next(), drawn.next())
+                {
+                    code = Some(Code { code: byte, drawn });
+                }
+            }
+        }
+        // A glyph read as several characters is none of their codes.
+        if ch.text.chars().nth(1).is_some() {
+            code = None;
+        }
+        originals.extend(ch.text.chars().map(|typed| Original { typed, code }));
+    }
+    Ok(originals)
+}
+
 /// The face the new text is set in, and a note of it for the diagnostics.
 /// `op` is the showing operation whose font and style the text follows;
 /// with none (new text on a page that has no text) the face is the list's
@@ -1071,6 +1103,7 @@ fn frame_of(inspected: &Inspected, block: &TextBlock) -> Result<Frame, PdfError>
 fn choose_face(
     document: &Document,
     op: Option<&ShowOp>,
+    originals: &[Original],
     edit: &TextEdit<'_>,
     diagnostics: &mut Diagnostics,
 ) -> Result<Face, PdfError> {
@@ -1081,7 +1114,7 @@ fn choose_face(
     // The page's font shows one glyph for each character.
     let reusable = !shaping::needs_shaping(&shown);
     if let (None, Some(op), true) = (&edit.style.family, op, reusable) {
-        if let Some(reused) = face::reuse(document, op, &shown, diagnostics)? {
+        if let Some(reused) = face::reuse(document, op, &shown, originals, diagnostics)? {
             return Ok(Face::Reused(reused));
         }
     }
@@ -1161,6 +1194,8 @@ struct Composed {
 /// the lines go.
 struct Model<'a> {
     op: Option<&'a ShowOp>,
+    /// The characters the new text replaces; empty for new text.
+    originals: &'a [Original],
     state: &'a GraphicsState,
     size: f64,
     frame: Frame,
@@ -1183,6 +1218,7 @@ fn compose(
     let Place { resources, cm } = *place;
     let Model {
         op,
+        originals,
         state,
         size,
         frame,
@@ -1196,7 +1232,7 @@ fn compose(
     }
     let mut diagnostics = Diagnostics::new();
     diagnostics.set_object(Some(page.id));
-    let mut face = choose_face(document, op, edit, &mut diagnostics)?;
+    let mut face = choose_face(document, op, originals, edit, &mut diagnostics)?;
     let first = match top {
         // The text stands upright on the displayed page (text space's y
         // points up, the displayed page's down), its baseline the face's
@@ -1285,7 +1321,10 @@ fn substitutions_in(diagnostics: &Diagnostics) -> Vec<FontSubstitution> {
 /// embedded program only if it has marks for each); otherwise in a face of
 /// `edit.fonts`, embedded as a subset, which is reported as a
 /// [`FontSubstituted`](crate::DiagnosticKind::FontSubstituted) diagnostic
-/// unless the style named the family. It starts where the block's first
+/// unless the style named the family. In the block's font a character the
+/// block keeps is shown by the code that showed it, as a font may give one
+/// character by several glyphs, and a new one by the code the block already
+/// shows it with, where it does. It starts where the block's first
 /// glyph did, is broken to the width of the block's widest line, and goes
 /// after the `ET` of the block's last text object, in a `q ... Q` of its
 /// own with the block's spacing, scaling, rise, render mode and colours.
@@ -1355,8 +1394,10 @@ pub fn edit_text(
     let resources = effective_resources(document, &page, &chain, chain.len())?;
     let first = &inspected.ops[&key_of(&inspected.sources[0])];
     let view = PageView::of(&page, &mut Diagnostics::new());
+    let originals = originals(&inspected, block)?;
     let model = Model {
         op: Some(first),
+        originals: &originals,
         state: &first.state,
         size: edit.style.size.unwrap_or(first.run.font_size),
         frame: frame_of(&inspected, block)?.placed(&view, &block.rect, edit.left, edit.width)?,

@@ -19,6 +19,7 @@ mod edit;
 mod editability;
 mod face;
 mod form;
+mod kept;
 mod layout_tables;
 mod remove;
 mod rotated;

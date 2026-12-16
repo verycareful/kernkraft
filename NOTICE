@@ -57,15 +57,20 @@ scripts/make-tex-glyph-table.py.
 
 What the licence asks of a Derived Work distributed under another licence:
 
-  The table holds part of the source and was changed from it. Only the
+  The tables hold part of the source and were changed from it. Only the
   names that the Adobe Glyph List lacks, or gives only private use
-  characters for, are kept. A name that is a letter and a number (`a1`,
-  `d47`) is left out, since another font may give it another glyph, and so
-  is a name the source gives only private use characters. The variation
-  selectors U+FE00 to U+FE0F that end some values are removed, so that
-  `parenleftbig` is `(`. The data is a Rust table.
+  characters for, are kept. A name that is a letter and a number is left
+  out, since another font may give it another glyph, except two sets, each
+  a table of its own that is read only for its fonts: `d0` to `d127`, the
+  arrow tips of XY-pic, and `a1` to `a61`, the symbols of LaTeX's `lasy`
+  fonts. The source gives the tips under `xyatip` and `xybtip`; they are
+  read for the Computer Modern, Euler and Lucida tip fonts too, which
+  number them alike. A name the source gives only
+  private use characters is left out too. The variation selectors U+FE00
+  to U+FE0F that end some values are removed, so that `parenleftbig` is
+  `(`. The data is Rust tables.
 
-  The authors of the source give no support for this table. A complete, unmodified copy of the source is
+  The authors of the source give no support for these tables. A complete, unmodified copy of the source is
   distributed with TeX Live's `pdfx` package and with CTAN.
 
 4. Adobe Glyph List

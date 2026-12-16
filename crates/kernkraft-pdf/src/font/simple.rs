@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use super::descriptor::{FontDescriptor, ProgramKind};
 use super::encoding::{BaseEncoding, Encoding, CODES};
-use super::glyphlist::text_for_name;
+use super::glyphlist::text_for_glyph;
 use super::standard::standard_metrics;
 use super::util::{entry_array, entry_dictionary, number};
 use super::widths::SimpleWidths;
@@ -115,7 +115,7 @@ impl Simple {
         }
         let texts = encoding
             .names()
-            .map(|name| name.and_then(text_for_name))
+            .map(|name| name.and_then(|name| text_for_glyph(base_font, name)))
             .collect();
         let scale = match &type3 {
             Some(type3) => type3.font_matrix[0] * WIDTH_UNIT,

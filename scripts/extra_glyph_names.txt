@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+#
+# Glyph names that neither the Adobe Glyph List nor the TeX table has, one a
+# line: name;code point;the Unicode name of that character. The table is this
+# project's own; the table generator checks each Unicode name.
+circlecopyrt;25CB;WHITE CIRCLE
+triangleleftsld;25C0;BLACK LEFT-POINTING TRIANGLE
+trianglerightsld;25B6;BLACK RIGHT-POINTING TRIANGLE
+exclamation-triangle;26A0;WARNING SIGN
+info-circle;2139;INFORMATION SOURCE
+pause-circle;23F8;DOUBLE VERTICAL BAR

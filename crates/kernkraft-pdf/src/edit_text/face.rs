@@ -19,6 +19,7 @@
 //! the one exception: only its faces are looked at, and when none can show
 //! the text it is refused.
 
+use super::kept::{self, Original};
 use std::collections::HashMap;
 
 use kernkraft_font::{FaceInfo, FontList, Query};
@@ -47,6 +48,13 @@ pub(super) struct Reused {
     /// The name the page's `Font` resources give it.
     pub name: Name,
     codes: HashMap<char, (u8, f64)>,
+    /// The block's characters, when it shows one of them by several codes.
+    originals: Vec<Original>,
+    /// The widths of the codes the block shows.
+    widths: HashMap<u8, f64>,
+    /// By byte offset in the text being set, what shows a character the
+    /// block keeps: the character drawn, its code and width.
+    kept: HashMap<usize, (char, u8, f64)>,
     /// `Ascent` of Table 122, in thousandths of an em.
     ascent: f64,
     /// `Ascent`, `Descent` and `Leading` of Table 122, in thousandths of
@@ -67,28 +75,50 @@ pub(super) enum Face {
 }
 
 impl Reused {
-    /// The width of `c` in thousandths of a text space unit.
-    pub(super) fn width(&self, c: char) -> Result<f64, PdfError> {
-        self.codes
-            .get(&c)
-            .map(|(_, width)| *width)
+    /// Gives each character of `text` that the block keeps the code that
+    /// showed it.
+    pub(super) fn keep_codes(&mut self, text: &str) {
+        if self.originals.is_empty() {
+            return;
+        }
+        let old: Vec<char> = self.originals.iter().map(|o| o.typed).collect();
+        let (offsets, new): (Vec<usize>, Vec<char>) = text.char_indices().unzip();
+        for (at, from) in offsets.into_iter().zip(kept::matches(&old, &new)) {
+            let Some(code) = from.and_then(|from| self.originals[from].code) else {
+                continue;
+            };
+            if let Some(&width) = self.widths.get(&code.code) {
+                self.kept.insert(at, (code.drawn, code.code, width));
+            }
+        }
+    }
+
+    /// The code and width that show `c`, drawn for the character at byte
+    /// `at` of the text being set.
+    fn glyph(&self, at: usize, c: char) -> Result<(u8, f64), PdfError> {
+        self.kept
+            .get(&at)
+            .filter(|(drawn, ..)| *drawn == c)
+            .map(|&(_, code, width)| (code, width))
+            .or_else(|| self.codes.get(&c).copied())
             .ok_or(PdfError::NoGlyphForCharacter { character: c })
+    }
+
+    /// The width of `c` in thousandths of a text space unit.
+    pub(super) fn width(&self, at: usize, c: char) -> Result<f64, PdfError> {
+        self.glyph(at, c).map(|(_, width)| width)
     }
 
     /// Whether word spacing moves the glyph of `c` (9.3.3: the single-byte
     /// code 32 only).
-    pub(super) fn takes_word_spacing(&self, c: char) -> bool {
-        self.codes.get(&c).is_some_and(|(code, _)| *code == 32)
+    pub(super) fn takes_word_spacing(&self, at: usize, c: char) -> bool {
+        self.glyph(at, c).is_ok_and(|(code, _)| code == 32)
     }
 
-    pub(super) fn encode(&self, text: &str) -> Result<Vec<u8>, PdfError> {
-        text.chars()
-            .map(|c| {
-                self.codes
-                    .get(&c)
-                    .map(|(code, _)| *code)
-                    .ok_or(PdfError::NoGlyphForCharacter { character: c })
-            })
+    /// The codes of `text`, which starts at byte `at` of the text being set.
+    pub(super) fn encode(&self, at: usize, text: &str) -> Result<Vec<u8>, PdfError> {
+        text.char_indices()
+            .map(|(offset, c)| self.glyph(at + offset, c).map(|(code, _)| code))
             .collect()
     }
 }
@@ -117,6 +147,7 @@ pub(super) fn reuse(
     doc: &Document,
     show: &ShowOp,
     text: &str,
+    originals: &[Original],
     diagnostics: &mut Diagnostics,
 ) -> Result<Option<Reused>, PdfError> {
     let font = &show.run.font;
@@ -146,6 +177,37 @@ pub(super) fn reuse(
             codes.entry(c).or_insert((code, ch.width));
         }
     }
+    // A character the block shows is set with the block's code for it: the
+    // font's first where the block has that one, else the block's first.
+    let mut shown: HashMap<char, Vec<u8>> = HashMap::new();
+    let mut widths = HashMap::new();
+    for code in originals.iter().filter_map(|original| original.code) {
+        if !font.has_width(code.code) {
+            continue;
+        }
+        let bytes = [code.code];
+        let Some(ch) = font.chars(&bytes).next() else {
+            continue;
+        };
+        widths.insert(code.code, ch.width);
+        let used = shown.entry(code.drawn).or_default();
+        if !used.contains(&code.code) {
+            used.push(code.code);
+        }
+    }
+    for (&c, used) in &shown {
+        let first = codes.get(&c).is_some_and(|(code, _)| used.contains(code));
+        if !first {
+            if let Some(&width) = widths.get(&used[0]) {
+                codes.insert(c, (used[0], width));
+            }
+        }
+    }
+    let originals = if shown.values().any(|used| used.len() > 1) {
+        originals.to_vec()
+    } else {
+        Vec::new()
+    };
     let mut glyphs = Glyphs::new(doc, None);
     for c in text.chars() {
         let Some(&(code, _)) = codes.get(&c) else {
@@ -176,6 +238,9 @@ pub(super) fn reuse(
     Ok(Some(Reused {
         name: show.run.font_name.clone(),
         codes,
+        originals,
+        widths,
+        kept: HashMap::new(),
         ascent,
         line: ascent - descent + leading,
     }))

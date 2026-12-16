@@ -2,6 +2,28 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.2] - 2026-12-16 21:40 (IST)
+
+Symbols that were read as U+FFFD are read as characters, and an edit keeps the glyph each character was shown with. Still alpha.
+
+### Added
+- **More glyph names are read as text** ([#53](https://github.com/verycareful/kernkraft/issues/53)): XY-pic's arrow tips (`d0` to `d127`, in its eight tip fonts) as arrows, the symbols of LaTeX's `lasy` fonts, `circlecopyrt`, `triangleleftsld` and `trianglerightsld`, and FontAwesome's `exclamation-triangle`, `info-circle` and `pause-circle`. Search and copy give these characters where they gave U+FFFD. The arrow of a tip is the nearest of eight directions.
+
+### Fixed
+- **An edit could change which glyph showed a character it had not touched.** Where a font gives one character by several codes, such as the sizes of a TeX bracket, text set in that font took the first of them: a `\Big` parenthesis came back as the `\big` one. A character the block keeps is now shown by the code that showed it, a new one by the code the block already shows it with, and lines are broken by those widths.
+
+### Changed
+- `NOTICE`: the entry for the `pdfx` glyph names covers the `lasy` and arrow tip tables.
+
+### Tests
+- `kernkraft-pdf/tests/font/simple.rs`: the text of each new name; numbered names have no text under another font.
+- `kernkraft-pdf/tests/edit_text/kept.rs`: kept and new characters in a font with several codes for one, a block that shows two of them, arrow tips, and line breaks by the kept widths.
+- `kernkraft-pdf/src/edit_text/kept.rs`: the characters kept are a longest common subsequence.
+- `kernkraft-pdf/src/font/glyphlist.rs`: the new tables are sorted and the extra names are in no other list.
+
+### Results
+- 2996 tests across 116 suites, all passed (304s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.1] - 2026-12-16 20:27 (IST)
 
 A right-to-left character whose mirror image is only approximate is set, and the edit says so. Still alpha.

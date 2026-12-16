@@ -10,15 +10,20 @@
 //! Selinger, 2018 Ross Moore, distributed under the LaTeX Project Public
 //! License, version 1.2 or later. This table holds part of that file and
 //! was changed from it: only the names that the Adobe Glyph List lacks, or
-//! gives only private use characters for, are kept, and a name that is a
-//! letter and a number (`a1`, `d47`) is left out, since another font may
-//! give it another glyph, and so is a name the source gives only private
-//! use characters; the variation selectors U+FE00 to U+FE0F that end
-//! some values are removed, so that `parenleftbig` is `(`; the data is a
-//! Rust table. The authors of the source give no support for this table. A
-//! complete, unmodified copy of the source is distributed with TeX Live's
-//! `pdfx` package and with CTAN.
-//! Sorted by name, bytewise, for binary search.
+//! gives only private use characters for, are kept. A name that is a
+//! letter and a number is left out, since another font may give it another
+//! glyph, except two sets, each a table of its own that is read only for
+//! its fonts: `d0` to `d127`, the arrow tips of XY-pic, and `a1` to `a61`,
+//! the symbols of LaTeX's `lasy` fonts. The source gives the tips under
+//! `xyatip` and `xybtip`; they are read for the Computer Modern, Euler and
+//! Lucida tip fonts too, which number them alike. A
+//! name the source gives only private use characters is left out too. The
+//! variation selectors U+FE00 to U+FE0F that end some values are removed,
+//! so that `parenleftbig` is `(`; the data is Rust tables. The authors of
+//! the source give no support for these tables. A complete, unmodified copy
+//! of the source is distributed with TeX Live's `pdfx` package and with
+//! CTAN.
+//! Each table is sorted by name, bytewise, for binary search.
 
 #[rustfmt::skip]
 pub(crate) static TEX_GLYPH_LIST: [(&str, &str); 132] = [
@@ -66,4 +71,61 @@ pub(crate) static TEX_GLYPH_LIST: [(&str, &str); 132] = [
     ("tildewidest", "\u{02DC}"), ("uniondisplay", "\u{22C3}"), ("unionmultidisplay", "\u{2A04}"),
     ("unionmultitext", "\u{2A04}"), ("unionsqdisplay", "\u{2A06}"), ("unionsqtext", "\u{2A06}"),
     ("uniontext", "\u{22C3}"), ("vextenddouble", "\u{20E6}"), ("vextendsingle", "\u{20D3}"),
+];
+
+#[rustfmt::skip]
+pub(crate) static LASY_LIST: [(&str, &str); 16] = [
+    ("a1", "\u{25C1}"), ("a2", "\u{22B4}"), ("a3", "\u{25B7}"),
+    ("a4", "\u{22B5}"), ("a40", "\u{02C2}"), ("a41", "\u{02C3}"),
+    ("a42", "\u{2303}"), ("a43", "\u{2304}"), ("a48", "\u{2127}"),
+    ("a49", "\u{22C8}"), ("a50", "\u{25A1}"), ("a51", "\u{25C7}"),
+    ("a58", "\u{2053}"), ("a59", "\u{219D}"), ("a60", "\u{228F}"),
+    ("a61", "\u{2290}"),
+];
+
+#[rustfmt::skip]
+pub(crate) static XY_TIP_LIST: [(&str, &str); 128] = [
+    ("d0", "\u{2199}"), ("d1", "\u{2199}"), ("d10", "\u{2193}"),
+    ("d100", "\u{2196}"), ("d101", "\u{2196}"), ("d102", "\u{2196}"),
+    ("d103", "\u{2190}"), ("d104", "\u{2190}"), ("d105", "\u{2190}"),
+    ("d106", "\u{2190}"), ("d107", "\u{2190}"), ("d108", "\u{2190}"),
+    ("d109", "\u{2190}"), ("d11", "\u{2193}"), ("d110", "\u{2190}"),
+    ("d111", "\u{2190}"), ("d112", "\u{2190}"), ("d113", "\u{2190}"),
+    ("d114", "\u{2190}"), ("d115", "\u{2190}"), ("d116", "\u{2190}"),
+    ("d117", "\u{2190}"), ("d118", "\u{2190}"), ("d119", "\u{2190}"),
+    ("d12", "\u{2193}"), ("d120", "\u{2199}"), ("d121", "\u{2199}"),
+    ("d122", "\u{2199}"), ("d123", "\u{2199}"), ("d124", "\u{2199}"),
+    ("d125", "\u{2199}"), ("d126", "\u{2199}"), ("d127", "\u{2199}"),
+    ("d13", "\u{2193}"), ("d14", "\u{2193}"), ("d15", "\u{2193}"),
+    ("d16", "\u{2193}"), ("d17", "\u{2193}"), ("d18", "\u{2193}"),
+    ("d19", "\u{2193}"), ("d2", "\u{2199}"), ("d20", "\u{2193}"),
+    ("d21", "\u{2193}"), ("d22", "\u{2193}"), ("d23", "\u{2193}"),
+    ("d24", "\u{2198}"), ("d25", "\u{2198}"), ("d26", "\u{2198}"),
+    ("d27", "\u{2198}"), ("d28", "\u{2198}"), ("d29", "\u{2198}"),
+    ("d3", "\u{2199}"), ("d30", "\u{2198}"), ("d31", "\u{2198}"),
+    ("d32", "\u{2198}"), ("d33", "\u{2198}"), ("d34", "\u{2198}"),
+    ("d35", "\u{2198}"), ("d36", "\u{2198}"), ("d37", "\u{2198}"),
+    ("d38", "\u{2198}"), ("d39", "\u{2192}"), ("d4", "\u{2199}"),
+    ("d40", "\u{2192}"), ("d41", "\u{2192}"), ("d42", "\u{2192}"),
+    ("d43", "\u{2192}"), ("d44", "\u{2192}"), ("d45", "\u{2192}"),
+    ("d46", "\u{2192}"), ("d47", "\u{2192}"), ("d48", "\u{2192}"),
+    ("d49", "\u{2192}"), ("d5", "\u{2199}"), ("d50", "\u{2192}"),
+    ("d51", "\u{2192}"), ("d52", "\u{2192}"), ("d53", "\u{2192}"),
+    ("d54", "\u{2192}"), ("d55", "\u{2192}"), ("d56", "\u{2197}"),
+    ("d57", "\u{2197}"), ("d58", "\u{2197}"), ("d59", "\u{2197}"),
+    ("d6", "\u{2199}"), ("d60", "\u{2197}"), ("d61", "\u{2197}"),
+    ("d62", "\u{2197}"), ("d63", "\u{2197}"), ("d64", "\u{2197}"),
+    ("d65", "\u{2197}"), ("d66", "\u{2197}"), ("d67", "\u{2197}"),
+    ("d68", "\u{2197}"), ("d69", "\u{2197}"), ("d7", "\u{2193}"),
+    ("d70", "\u{2197}"), ("d71", "\u{2191}"), ("d72", "\u{2191}"),
+    ("d73", "\u{2191}"), ("d74", "\u{2191}"), ("d75", "\u{2191}"),
+    ("d76", "\u{2191}"), ("d77", "\u{2191}"), ("d78", "\u{2191}"),
+    ("d79", "\u{2191}"), ("d8", "\u{2193}"), ("d80", "\u{2191}"),
+    ("d81", "\u{2191}"), ("d82", "\u{2191}"), ("d83", "\u{2191}"),
+    ("d84", "\u{2191}"), ("d85", "\u{2191}"), ("d86", "\u{2191}"),
+    ("d87", "\u{2191}"), ("d88", "\u{2196}"), ("d89", "\u{2196}"),
+    ("d9", "\u{2193}"), ("d90", "\u{2196}"), ("d91", "\u{2196}"),
+    ("d92", "\u{2196}"), ("d93", "\u{2196}"), ("d94", "\u{2196}"),
+    ("d95", "\u{2196}"), ("d96", "\u{2196}"), ("d97", "\u{2196}"),
+    ("d98", "\u{2196}"), ("d99", "\u{2196}"),
 ];

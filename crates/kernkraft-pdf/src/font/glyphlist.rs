@@ -13,10 +13,44 @@
 //!
 //! The names of the TeX fonts that the list lacks, or gives only private use
 //! characters for, are read from [`TEX_GLYPH_LIST`] first (the list's value
-//! for any other name is the one used).
+//! for any other name is the one used). Names that neither list has are read
+//! from [`EXTRA_GLYPH_LIST`].
+//!
+//! The arrow tips of XY-pic and the symbols of LaTeX's `lasy` fonts are
+//! named by number, as other fonts name other glyphs, so those names are
+//! read only for the fonts that hold them ([`NUMBERED_NAMES`]).
 
+use super::data::extranames::EXTRA_GLYPH_LIST;
 use super::data::glyphlist::GLYPH_LIST;
-use super::data::texglyphs::TEX_GLYPH_LIST;
+use super::data::texglyphs::{LASY_LIST, TEX_GLYPH_LIST, XY_TIP_LIST};
+use super::standard::strip_subset;
+
+/// Glyph names and the text each stands for, sorted by name.
+type NameList = &'static [(&'static str, &'static str)];
+
+/// Names by number, each list with the fonts it is read for, by `BaseFont`
+/// without a subset tag.
+const NUMBERED_NAMES: [(&[&str], NameList); 2] = [
+    (
+        &[
+            "LASY5", "LASY6", "LASY7", "LASY8", "LASY9", "LASY10", "LASYB10",
+        ],
+        &LASY_LIST,
+    ),
+    (
+        &[
+            "XYATIP-Medium",
+            "XYBTIP-Medium",
+            "XYCMAT-Medium",
+            "XYCMBT-Medium",
+            "XYEUAT-Medium",
+            "XYEUBT-Medium",
+            "XYLUAT-Medium",
+            "XYLUBT-Medium",
+        ],
+        &XY_TIP_LIST,
+    ),
+];
 
 /// The code units one `uni` group stands for.
 const UNI_GROUP_DIGITS: usize = 4;
@@ -24,6 +58,24 @@ const UNI_GROUP_DIGITS: usize = 4;
 const U_MIN_DIGITS: usize = 4;
 const U_MAX_DIGITS: usize = 6;
 const SURROGATES: std::ops::Range<u32> = 0xD800..0xE000;
+
+/// The text of glyph `name` in the font whose `BaseFont` is `base_font`.
+pub(crate) fn text_for_glyph(base_font: Option<&str>, name: &str) -> Option<String> {
+    let numbered = base_font.map(strip_subset).and_then(|font| {
+        NUMBERED_NAMES
+            .iter()
+            .find(|(fonts, _)| fonts.contains(&font))
+            .and_then(|(_, list)| lookup(list, name))
+    });
+    numbered.map(str::to_owned).or_else(|| text_for_name(name))
+}
+
+fn lookup(list: NameList, name: &str) -> Option<&'static str> {
+    let index = list
+        .binary_search_by(|(listed, _)| (*listed).cmp(name))
+        .ok()?;
+    Some(list[index].1)
+}
 
 /// The text of glyph `name`, or `None` when the name stands for none.
 pub(crate) fn text_for_name(name: &str) -> Option<String> {
@@ -36,10 +88,11 @@ pub(crate) fn text_for_name(name: &str) -> Option<String> {
 }
 
 fn push_component(component: &str, text: &mut String) {
-    if let Ok(index) = TEX_GLYPH_LIST.binary_search_by(|(name, _)| (*name).cmp(component)) {
-        text.push_str(TEX_GLYPH_LIST[index].1);
-    } else if let Ok(index) = GLYPH_LIST.binary_search_by(|(name, _)| (*name).cmp(component)) {
-        text.push_str(GLYPH_LIST[index].1);
+    if let Some(listed) = lookup(&TEX_GLYPH_LIST, component)
+        .or_else(|| lookup(&GLYPH_LIST, component))
+        .or_else(|| lookup(&EXTRA_GLYPH_LIST, component))
+    {
+        text.push_str(listed);
     } else if let Some(digits) = component.strip_prefix("uni") {
         push_uni(digits, text);
     } else if let Some(digits) = component.strip_prefix('u') {
@@ -97,6 +150,11 @@ mod tests {
     fn the_list_is_sorted_for_binary_search() {
         assert!(GLYPH_LIST.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert!(TEX_GLYPH_LIST.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(LASY_LIST.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(XY_TIP_LIST.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(EXTRA_GLYPH_LIST
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0));
     }
 
     fn private_use(text: &str) -> bool {
@@ -121,6 +179,14 @@ mod tests {
                 && name.as_bytes()[0].is_ascii_alphabetic()
                 && name[1..].bytes().all(|b| b.is_ascii_digit());
             assert!(!numbered, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_extra_names_are_in_no_other_list() {
+        for (name, _) in EXTRA_GLYPH_LIST {
+            assert!(lookup(&GLYPH_LIST, name).is_none(), "{name}");
+            assert!(lookup(&TEX_GLYPH_LIST, name).is_none(), "{name}");
         }
     }
 

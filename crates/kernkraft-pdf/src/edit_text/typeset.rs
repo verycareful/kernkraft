@@ -24,12 +24,14 @@ use unicode_linebreak::{linebreaks, BreakOpportunity};
 
 use crate::PdfError;
 
-/// The horizontal displacement of one character in text space units.
-pub(super) type Advance<'a> = dyn Fn(char) -> Result<f64, PdfError> + 'a;
+/// The horizontal displacement in text space units of one character drawn
+/// for the one at this byte of [`Set::text`].
+pub(super) type Advance<'a> = dyn Fn(usize, char) -> Result<f64, PdfError> + 'a;
 
 /// What a line is measured with: its width in text space units. A shaped
-/// line is not the sum of its characters, so it is measured whole.
-pub(super) type Measure<'a> = dyn Fn(&str) -> Result<f64, PdfError> + 'a;
+/// line is not the sum of its characters, so it is measured whole. The
+/// number is the byte of [`Set::text`] the line starts at.
+pub(super) type Measure<'a> = dyn Fn(usize, &str) -> Result<f64, PdfError> + 'a;
 
 /// The relative error of one addition of two `f64`s is at most
 /// [`f64::EPSILON`]; a line's width is a sum of at most one term for each of
@@ -75,11 +77,16 @@ pub(super) struct Set {
     pub lines: Vec<Line>,
 }
 
+/// `text` with its soft hyphens taken out: [`Set::text`].
+pub(super) fn without_soft_hyphens(text: &str) -> String {
+    text.chars().filter(|&c| c != SOFT_HYPHEN).collect()
+}
+
 /// `text` broken into lines no wider than `width` (text space units), or
 /// not broken but at its hard breaks when `width` is not a positive number.
 /// A hard break at the very end of the text leaves an empty last line.
 pub(super) fn lines(text: &str, width: f64, measure: &Measure<'_>) -> Result<Set, PdfError> {
-    let text: String = text.chars().filter(|&c| c != SOFT_HYPHEN).collect();
+    let text = without_soft_hyphens(text);
     let limit = width * (1.0 + fit_slack(text.chars().count()));
     let mut out: Vec<Line> = Vec::new();
     let mut line = String::new();
@@ -92,7 +99,10 @@ pub(super) fn lines(text: &str, width: f64, measure: &Measure<'_>) -> Result<Set
         let body = segment.trim_end_matches(HARD_BREAKS);
         let ink = body.trim_end_matches(' ');
         let line_has_ink = !line.trim_end_matches(' ').is_empty();
-        if width > 0.0 && line_has_ink && measure(&format!("{line}{ink}"))? > limit {
+        if width > 0.0
+            && line_has_ink
+            && measure(line_start, &text[line_start..segment_start + ink.len()])? > limit
+        {
             let kept = line.trim_end_matches(' ').len();
             line.truncate(kept);
             out.push(Line {
@@ -134,7 +144,7 @@ mod tests {
     use super::*;
 
     /// Every character one unit wide, so a width is a count of characters.
-    fn unit(text: &str) -> Result<f64, PdfError> {
+    fn unit(_: usize, text: &str) -> Result<f64, PdfError> {
         Ok(text.chars().count() as f64)
     }
 
@@ -252,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_failing_measure_is_the_error() {
-        let refuse = |_: &str| Err(PdfError::NoGlyphForCharacter { character: 'a' });
+        let refuse = |_: usize, _: &str| Err(PdfError::NoGlyphForCharacter { character: 'a' });
         assert!(matches!(
             lines("ab cd", 5.0, &refuse),
             Err(PdfError::NoGlyphForCharacter { character: 'a' })

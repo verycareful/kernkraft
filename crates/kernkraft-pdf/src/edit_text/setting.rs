@@ -63,21 +63,27 @@ pub(super) fn lay(face: &mut Face, block: &Block<'_>) -> Result<Vec<Vec<Span>>, 
     }
 }
 
-fn reused_lines(reused: &Reused, block: &Block<'_>) -> Result<Vec<Vec<Span>>, PdfError> {
+fn reused_lines(reused: &mut Reused, block: &Block<'_>) -> Result<Vec<Vec<Span>>, PdfError> {
     let (tc, tw, th) = (
         block.state.char_spacing,
         block.state.word_spacing,
         block.state.horizontal_scaling,
     );
-    let advance = |c: char| -> Result<f64, PdfError> {
-        let word = if reused.takes_word_spacing(c) {
+    reused.keep_codes(&typeset::without_soft_hyphens(block.text));
+    let reused = &*reused;
+    let advance = |at: usize, c: char| -> Result<f64, PdfError> {
+        let word = if reused.takes_word_spacing(at, c) {
             tw
         } else {
             0.0
         };
-        Ok((reused.width(c)? * block.size / 1000.0 + tc + word) * th)
+        Ok((reused.width(at, c)? * block.size / 1000.0 + tc + word) * th)
     };
-    let measure = |line: &str| line.chars().map(&advance).sum::<Result<f64, _>>();
+    let measure = |at: usize, line: &str| {
+        line.char_indices()
+            .map(|(offset, c)| advance(at + offset, c))
+            .sum::<Result<f64, _>>()
+    };
     let set = typeset::lines(block.text, block.width, &measure)?;
     arrange::arrange(&set, &advance)?
         .into_iter()
@@ -91,7 +97,7 @@ fn reused_lines(reused: &Reused, block: &Block<'_>) -> Result<Vec<Vec<Span>>, Pd
                         steps: if piece.text.is_empty() {
                             Vec::new()
                         } else {
-                            vec![Step::Codes(reused.encode(&piece.text)?)]
+                            vec![Step::Codes(reused.encode(piece.at, &piece.text)?)]
                         },
                         joined: false,
                         actual: piece.actual,
@@ -112,7 +118,7 @@ fn shaped_lines(embedded: &mut Embedded, block: &Block<'_>) -> Result<Vec<Vec<Sp
         spacing: block.state.char_spacing,
         scaling: block.state.horizontal_scaling,
     };
-    let set = typeset::lines(block.text, block.width, &|line| setter.width(line))?;
+    let set = typeset::lines(block.text, block.width, &|_, line| setter.width(line))?;
     let info = BidiInfo::new(&set.text, None);
     // The distance one thousandth of the font size is along the line: what a
     // number of a `TJ` array counts in.

@@ -13,8 +13,10 @@ the math extension and symbol fonts and the XY-pic fonts the text it stands
 for, as lines `\\pdfglyphtounicode{name}{codes}`. glyphlist.txt is the Adobe
 Glyph List the font module reads first.
 
-Four changes are made, and the file the table is made from is otherwise
-kept as it is:
+Three tables are written. The arrow tips of XY-pic, named `d0` to `d127`,
+and the symbols of LaTeX's `lasy` fonts, named `a1` to `a61`, each go into
+one of their own, read only for those fonts. The third holds the remaining
+names, and four changes are made to what the file gives for it:
 
 * A name that is a letter and a number (`a1`, `d47`) is left out: ZapfDingbats
   names its glyphs `a1` to `a206`, and a subset font of any producer may
@@ -38,6 +40,10 @@ PRIVATE_USE = range(0xE000, 0xF900)
 VARIATION_SELECTORS = range(0xFE00, 0xFE10)
 PER_LINE = 3
 NUMBERED = re.compile(r"^[A-Za-z][0-9]+$")
+# The names the file gives under its `lasy` heading and under its `xyatip`
+# and `xybtip` heading.
+LASY = re.compile(r"^a[0-9]+$")
+XY_TIP = re.compile(r"^d[0-9]+$")
 
 LINE = re.compile(r"^\\pdfglyphtounicode\{([^}]+)\}\{([0-9A-F ]+)\}")
 
@@ -54,15 +60,20 @@ HEADER = [
     "//! Selinger, 2018 Ross Moore, distributed under the LaTeX Project Public",
     "//! License, version 1.2 or later. This table holds part of that file and",
     "//! was changed from it: only the names that the Adobe Glyph List lacks, or",
-    "//! gives only private use characters for, are kept, and a name that is a",
-    "//! letter and a number (`a1`, `d47`) is left out, since another font may",
-    "//! give it another glyph, and so is a name the source gives only private",
-    "//! use characters; the variation selectors U+FE00 to U+FE0F that end",
-    "//! some values are removed, so that `parenleftbig` is `(`; the data is a",
-    "//! Rust table. The authors of the source give no support for this table. A",
-    "//! complete, unmodified copy of the source is distributed with TeX Live's",
-    "//! `pdfx` package and with CTAN.",
-    "//! Sorted by name, bytewise, for binary search.",
+    "//! gives only private use characters for, are kept. A name that is a",
+    "//! letter and a number is left out, since another font may give it another",
+    "//! glyph, except two sets, each a table of its own that is read only for",
+    "//! its fonts: `d0` to `d127`, the arrow tips of XY-pic, and `a1` to `a61`,",
+    "//! the symbols of LaTeX's `lasy` fonts. The source gives the tips under",
+    "//! `xyatip` and `xybtip`; they are read for the Computer Modern, Euler and",
+    "//! Lucida tip fonts too, which number them alike. A",
+    "//! name the source gives only private use characters is left out too. The",
+    "//! variation selectors U+FE00 to U+FE0F that end some values are removed,",
+    "//! so that `parenleftbig` is `(`; the data is Rust tables. The authors of",
+    "//! the source give no support for these tables. A complete, unmodified copy",
+    "//! of the source is distributed with TeX Live's `pdfx` package and with",
+    "//! CTAN.",
+    "//! Each table is sorted by name, bytewise, for binary search.",
 ]
 
 
@@ -95,6 +106,21 @@ def escaped(text):
     return "".join(f"\\u{{{ord(c):04X}}}" for c in text)
 
 
+def table(name, entries):
+    lines = [
+        "",
+        "#[rustfmt::skip]",
+        f"pub(crate) static {name}: [(&str, &str); {len(entries)}] = [",
+    ]
+    for start in range(0, len(entries), PER_LINE):
+        chunk = entries[start : start + PER_LINE]
+        lines.append(
+            "    " + " ".join(f'("{name}", "{escaped(text)}"),' for name, text in chunk)
+        )
+    lines.append("];")
+    return lines
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit("usage: make-tex-glyph-table.py glyphtounicode-cmr.tex glyphlist.txt OUTPUT.rs")
@@ -107,20 +133,21 @@ def main():
         and not all(ord(c) in PRIVATE_USE for c in text)
         and (name not in adobe or all(ord(c) in PRIVATE_USE for c in adobe[name]))
     )
-    lines = HEADER + [
-        "",
-        "#[rustfmt::skip]",
-        f"pub(crate) static TEX_GLYPH_LIST: [(&str, &str); {len(kept)}] = [",
-    ]
-    for start in range(0, len(kept), PER_LINE):
-        chunk = kept[start : start + PER_LINE]
-        lines.append(
-            "    " + " ".join(f'("{name}", "{escaped(text)}"),' for name, text in chunk)
-        )
-    lines.append("];")
+    tips = sorted((name, text) for name, text in tex.items() if XY_TIP.match(name))
+    lasy = sorted((name, text) for name, text in tex.items() if LASY.match(name))
+    lines = (
+        HEADER
+        + table("TEX_GLYPH_LIST", kept)
+        + table("LASY_LIST", lasy)
+        + table("XY_TIP_LIST", tips)
+    )
     with open(sys.argv[3], "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
-    print(f"{len(kept)} names kept of {len(tex)}", file=sys.stderr)
+    print(
+        f"{len(kept)} names, {len(lasy)} lasy symbols and {len(tips)} arrow tips "
+        f"kept of {len(tex)}",
+        file=sys.stderr,
+    )
 
 
 main()

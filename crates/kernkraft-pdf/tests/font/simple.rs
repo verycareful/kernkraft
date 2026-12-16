@@ -512,3 +512,118 @@ fn flags_and_the_rest_of_the_descriptor_are_read() {
         (80.0, 450.0, 1100.0)
     );
 }
+
+/// A Type 1 font named `base_font` whose codes 65 on are `names`.
+fn named(base_font: &str, names: &[&str]) -> Vec<Option<String>> {
+    let differences: String = names.iter().map(|name| format!("/{name} ")).collect();
+    let (_, font) = font_of(
+        &[(
+            60,
+            &font(
+                "Type1",
+                &format!(
+                    "/BaseFont /{base_font} /Encoding << /Type /Encoding \
+                     /Differences [65 {differences}] >>"
+                ),
+            ),
+        )],
+        60,
+    );
+    let codes: Vec<u8> = (65..).take(names.len()).collect();
+    texts(&font, &codes)
+}
+
+/// Unicode's characters for the three names: U+25CB WHITE CIRCLE, U+25C0
+/// BLACK LEFT-POINTING TRIANGLE and U+25B6 BLACK RIGHT-POINTING TRIANGLE.
+#[test]
+fn glyph_names_in_no_published_list_have_their_characters() {
+    assert_eq!(
+        named(
+            "ABCDEF+MSAM10",
+            &["circlecopyrt", "triangleleftsld", "trianglerightsld"]
+        ),
+        [
+            Some("\u{25CB}".into()),
+            Some("\u{25C0}".into()),
+            Some("\u{25B6}".into())
+        ]
+    );
+}
+
+/// The values of glyphtounicode-cmr.tex of the `pdfx` package for the arrow
+/// tips of XY-pic: `d0` is U+2199, `d9` U+2193, `d47` U+2192, `d86` U+2191
+/// and `d127` U+2199.
+#[test]
+fn the_numbered_names_of_the_xy_tip_fonts_are_arrows() {
+    let arrows =
+        ['\u{2199}', '\u{2193}', '\u{2192}', '\u{2191}', '\u{2199}'].map(|c| Some(c.to_string()));
+    for base_font in ["ABCDEF+XYATIP-Medium", "XYBTIP-Medium"] {
+        assert_eq!(
+            named(base_font, &["d0", "d9", "d47", "d86", "d127"]),
+            arrows,
+            "{base_font}"
+        );
+    }
+}
+
+/// Another font's `d47` is another glyph.
+#[test]
+fn a_numbered_name_has_no_text_under_another_font() {
+    for base_font in ["ABCDEF+XYDASH-Medium", "ABCDEF+CMSY10", "XYATIP-MediumX"] {
+        assert_eq!(named(base_font, &["d47"]), [None], "{base_font}");
+    }
+}
+
+/// The XY-pic tips in the Computer Modern, Euler and Lucida styles are
+/// numbered as `xyatip` numbers them: one code is one direction.
+#[test]
+fn every_xy_tip_style_has_the_same_arrows() {
+    for base_font in [
+        "XYCMAT-Medium",
+        "XYCMBT-Medium",
+        "XYEUAT-Medium",
+        "XYEUBT-Medium",
+        "XYLUAT-Medium",
+        "XYLUBT-Medium",
+    ] {
+        assert_eq!(
+            named(base_font, &["d47", "d86"]),
+            [Some("\u{2192}".into()), Some("\u{2191}".into())],
+            "{base_font}"
+        );
+    }
+}
+
+/// The values of glyphtounicode-cmr.tex for LaTeX's symbol fonts: `a1` is
+/// U+25C1, `a2` U+22B4, `a50` U+25A1 and `a61` U+2290.
+#[test]
+fn the_numbered_names_of_the_lasy_fonts_are_symbols() {
+    let symbols = ['\u{25C1}', '\u{22B4}', '\u{25A1}', '\u{2290}'].map(|c| Some(c.to_string()));
+    for base_font in ["ABCDEF+LASY10", "LASY5", "ABCDEF+LASYB10"] {
+        assert_eq!(
+            named(base_font, &["a1", "a2", "a50", "a61"]),
+            symbols,
+            "{base_font}"
+        );
+    }
+    for base_font in ["ABCDEF+XYDASH-Medium", "ABCDEF+CMSY10"] {
+        assert_eq!(named(base_font, &["a1"]), [None], "{base_font}");
+    }
+}
+
+/// U+26A0 WARNING SIGN, U+2139 INFORMATION SOURCE and U+23F8 DOUBLE
+/// VERTICAL BAR.
+#[test]
+fn the_icon_names_have_their_characters() {
+    assert_eq!(
+        named(
+            "ABCDEF+FontAwesome5Free-Solid",
+            &["exclamation-triangle", "info-circle", "pause-circle"]
+        ),
+        [
+            Some("\u{26A0}".into()),
+            Some("\u{2139}".into()),
+            Some("\u{23F8}".into())
+        ]
+    );
+}

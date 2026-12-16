@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The tables of the `font` module, generated from the specification and
-//! Adobe's resource files, and not edited by hand.
+//! The tables of the `font` module, generated from the specification,
+//! published resource files and `scripts/extra_glyph_names.txt`, and not
+//! edited by hand.
 
 pub(crate) mod cmaps;
 pub(crate) mod encodings;
+pub(crate) mod extranames;
 pub(crate) mod glyphlist;
 pub(crate) mod standard14;
 pub(crate) mod texglyphs;

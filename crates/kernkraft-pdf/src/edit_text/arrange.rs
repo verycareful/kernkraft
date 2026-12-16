@@ -40,6 +40,8 @@ use crate::PdfError;
 pub(super) struct Piece {
     /// The characters whose glyphs are drawn.
     pub text: String,
+    /// The byte of [`Set::text`] the piece's first character was typed at.
+    pub at: usize,
     /// What the glyphs stand for when it is not `text`: the character typed
     /// where `text` is its mirror image.
     pub actual: Option<String>,
@@ -151,19 +153,19 @@ fn pieces_of(
     let levels = info.reordered_levels(paragraph, range.clone());
     // What is drawn for each character, in logical order: the character, or
     // its mirror image where it is mirrored.
-    let mut drawn: Vec<(char, Option<char>, Level)> = Vec::new();
+    let mut drawn: Vec<(char, Option<char>, Level, usize)> = Vec::new();
     for (offset, c) in text.char_indices() {
         let level = levels[range.start + offset];
         if level.is_rtl() && is_mirrored(c) {
             let Some(mirror) = mirror_of(c) else {
                 return Err(PdfError::MirroredGlyphNotSet { character: c });
             };
-            drawn.push((mirror.image, Some(c), level));
+            drawn.push((mirror.image, Some(c), level, range.start + offset));
         } else {
-            drawn.push((c, None, level));
+            drawn.push((c, None, level, range.start + offset));
         }
     }
-    let level_list: Vec<Level> = drawn.iter().map(|&(_, _, level)| level).collect();
+    let level_list: Vec<Level> = drawn.iter().map(|&(_, _, level, _)| level).collect();
     // `visual_to_logical[place]` is the character shown at `place`.
     let visual_to_logical = BidiInfo::reorder_visual(&level_list);
     let mut place_of = vec![0usize; drawn.len()];
@@ -172,10 +174,10 @@ fn pieces_of(
     for (place, &logical) in visual_to_logical.iter().enumerate() {
         place_of[logical] = place;
         left_of[logical] = width;
-        width += advance(drawn[logical].0)?;
+        width += advance(drawn[logical].3, drawn[logical].0)?;
     }
     let mut pieces: Vec<Piece> = Vec::new();
-    for (logical, &(c, typed, _)) in drawn.iter().enumerate() {
+    for (logical, &(c, typed, _, at)) in drawn.iter().enumerate() {
         let continues = logical > 0 && place_of[logical] == place_of[logical - 1] + 1;
         match pieces.last_mut() {
             Some(piece) if continues && typed.is_none() && piece.actual.is_none() => {
@@ -183,6 +185,7 @@ fn pieces_of(
             }
             _ => pieces.push(Piece {
                 text: c.to_string(),
+                at,
                 actual: typed.map(String::from),
                 left: left_of[logical],
             }),
@@ -211,9 +214,14 @@ pub(super) fn arrange(set: &Set, advance: &Advance<'_>) -> Result<Vec<Arranged>,
                 (pieces, width, paragraph.level.is_rtl())
             }
             _ => {
-                let width = line.text.chars().map(advance).sum::<Result<f64, _>>()?;
+                let width = line
+                    .text
+                    .char_indices()
+                    .map(|(at, c)| advance(line.range.start + at, c))
+                    .sum::<Result<f64, _>>()?;
                 let pieces = vec![Piece {
                     text: line.text.clone(),
+                    at: line.range.start,
                     actual: None,
                     left: 0.0,
                 }];
@@ -242,11 +250,11 @@ mod tests {
     const FINAL_MEM: &str = "\u{05dd}";
 
     /// Every character one unit wide.
-    fn unit(_: char) -> Result<f64, PdfError> {
+    fn unit(_: usize, _: char) -> Result<f64, PdfError> {
         Ok(1.0)
     }
 
-    fn counted(text: &str) -> Result<f64, PdfError> {
+    fn counted(_: usize, text: &str) -> Result<f64, PdfError> {
         Ok(text.chars().count() as f64)
     }
 

@@ -388,6 +388,7 @@ pub fn add_text(
     let state = GraphicsState::initial(Matrix::IDENTITY);
     let model = Model {
         op: template.as_ref().map(|template| &template.op),
+        originals: &[],
         state: &state,
         size,
         frame: Frame {

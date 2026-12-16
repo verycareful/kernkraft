@@ -66,6 +66,8 @@ pub struct SfntSpec {
     pub cap_height: i16,
     pub x_height: i16,
     pub italic_angle_tenths: i16,
+    /// `OS/2` `ulCodePageRange1`.
+    pub code_pages: u32,
 }
 
 impl SfntSpec {
@@ -89,6 +91,7 @@ impl SfntSpec {
             cap_height: 700,
             x_height: 500,
             italic_angle_tenths: 0,
+            code_pages: 0,
         }
     }
 }
@@ -274,7 +277,7 @@ fn os2_table(spec: &SfntSpec) -> Vec<u8> {
     t.extend(i16b(0));
     t.extend(u16b(spec.ascender as u16));
     t.extend(u16b((-spec.descender) as u16));
-    t.extend(u32b(0)); // ulCodePageRange
+    t.extend(u32b(spec.code_pages)); // ulCodePageRange1 and 2
     t.extend(u32b(0));
     t.extend(i16b(spec.x_height));
     t.extend(i16b(spec.cap_height));

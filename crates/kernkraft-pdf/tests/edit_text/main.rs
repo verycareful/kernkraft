@@ -20,6 +20,7 @@ mod editability;
 mod face;
 mod form;
 mod kept;
+mod language;
 mod layout_tables;
 mod remove;
 mod rotated;
@@ -49,9 +50,28 @@ pub fn build(
     contents: Option<&str>,
     extra: &[(u32, &[u8])],
 ) -> Fixture {
+    assemble("", content, fonts, entries, contents, extra)
+}
+
+/// A one-page document with `content` whose catalog has `entries` too.
+pub fn build_with_catalog(content: &str, entries: &str) -> Fixture {
+    assemble(entries, content, "", "", None, &[])
+}
+
+fn assemble(
+    catalog: &str,
+    content: &str,
+    fonts: &str,
+    entries: &str,
+    contents: Option<&str>,
+    extra: &[(u32, &[u8])],
+) -> Fixture {
     let contents = contents.unwrap_or("11 0 R");
     let mut objects: Vec<(u32, Vec<u8>)> = vec![
-        (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+        (
+            1,
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
+        ),
         (
             2,
             format!(

@@ -327,3 +327,41 @@ fn a_named_family_the_list_does_not_have_reaches_the_wire_without_a_character() 
     );
     assert!(!refused.message.contains("U+"), "{}", refused.message);
 }
+
+/// The block's replacement and an added text of two Han characters take the
+/// face of the `language` the request gives.
+#[test]
+fn the_language_of_new_text_reaches_the_library_from_the_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let han = ['\u{65E5}', '\u{672C}'];
+    let engine = Engine::new(OPTIONS);
+    let paths = vec![
+        face_file(dir.path(), "a-jp.ttf", "Test CJK JP", &han),
+        face_file(dir.path(), "b-sc.ttf", "Test CJK SC", &han),
+    ];
+    engine
+        .set_system_fonts(FontsRequest { paths, job: None })
+        .unwrap();
+    let handle = open(&engine);
+    let added: ApplyRequest = serde_json::from_value(json!({
+        "handle": handle,
+        "op": { "op": "addText", "page": 1, "at": [0.2, 0.2], "width": 0.5,
+                "text": "\u{65E5}\u{672C}", "size": 12.0, "language": "zh-Hans" }
+    }))
+    .unwrap();
+    let added = engine.apply(added).unwrap();
+    assert_eq!(added["family"], "Test CJK SC");
+
+    let (block, revision) = heading(&engine, handle);
+    let edited = engine
+        .apply(request(
+            handle,
+            block,
+            revision,
+            "\u{65E5}\u{672C}",
+            json!({ "language": "zh-CN" }),
+        ))
+        .unwrap();
+    let notes = edited["notes"].to_string();
+    assert!(notes.contains("Test CJK SC"), "{notes}");
+}

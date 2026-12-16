@@ -2,6 +2,25 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.6] - 2026-12-16 23:26 (IST)
+
+New Chinese, Japanese and Korean text is set in the glyph forms of its language. Still alpha.
+
+### Fixed
+- **New Chinese and Korean text was drawn with Japanese glyph forms** ([#57](https://github.com/verycareful/kernkraft/issues/57)): it went into the first face that covered it, which in `NotoSansCJK.ttc` is Noto Sans CJK JP. Of the faces that have all of the text, one made for its language is now taken: by the region in the family name (`JP`, `KR`, `SC`, `TC`, `HK`) or, for a name with none, by the code pages of its `OS/2` table. Text with no language, or no face for it, is set as before.
+
+### Added
+- `TextStyle::with_language` (a BCP 47 tag), and `language` on the `editText` and `addText` requests. Without it the document catalog's `Lang` is used. A language counts before the face the block's own font was made from.
+- `FaceInfo::code_page_range` and `FontList::in_style_order`.
+
+### Tests
+- kernkraft-pdf: the member each language tag takes; the catalog's `Lang` and a tag over it; code pages against family names; text with no CJK character; added text; a named family.
+- kernkraft-font: the code page range of an indexed face; every face in style order.
+- kernkraft-pdf-engine: `language` from the request.
+
+### Results
+- 3026 tests across 116 suites, all passed (276s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.5] - 2026-12-16 22:58 (IST)
 
 `NOTICE` has its entry for Adobe's CMap resources and holds each licence text once. No code changes. Still alpha.

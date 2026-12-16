@@ -17,7 +17,9 @@
 //! whose syllables are formed by the font, glyph substitutions for it: a
 //! face without them would show the text wrong. A family the caller names is
 //! the one exception: only its faces are looked at, and when none can show
-//! the text it is refused.
+//! the text it is refused. Chinese, Japanese and Korean text whose language
+//! is known takes, of the faces that can show it, one made for that language
+//! when there is one.
 
 use super::kept::{self, Original};
 use std::collections::HashMap;
@@ -30,6 +32,7 @@ use crate::content::glyph_of;
 use crate::diagnostic::Diagnostics;
 use crate::doc::Document;
 use crate::edit_text::collect::ShowOp;
+use crate::edit_text::language::Cjk;
 use crate::edit_text::shaping;
 use crate::font::shape::Shaper;
 use crate::font::{FontEmbedder, FontKind};
@@ -254,6 +257,10 @@ pub(super) fn postscript_name(show: &ShowOp) -> Option<String> {
 
 /// A face of `list` with a glyph for every character of `text`.
 ///
+/// With a `language`, the face that suits it best of those that have every
+/// character, the first of equals in the order below; with none that suits,
+/// that order alone decides.
+///
 /// With a family `named` by the caller, the closest in style of that
 /// family's faces that has every character; none is
 /// [`PdfError::FamilyLacksCharacter`], and no other family is looked at.
@@ -270,6 +277,7 @@ pub(super) fn embed(
     text: &str,
     postscript: Option<&str>,
     named: Option<&str>,
+    language: Option<Cjk>,
 ) -> Result<Embedded, PdfError> {
     let rules = shaping::scripts_needing_rules(text);
     // A join control is not drawn: no face need have a glyph for it.
@@ -279,8 +287,8 @@ pub(super) fn embed(
         .collect();
     let text = drawn.as_str();
     let face = match named {
-        Some(family) => in_family(list, query, family, text, &rules)?,
-        None => in_any_family(list, query, kind, text, &rules, postscript)?,
+        Some(family) => in_family(list, query, family, text, &rules, language)?,
+        None => in_any_family(list, query, kind, text, &rules, postscript, language)?,
     };
     let data = std::fs::read(&face.path).map_err(|source| {
         PdfError::Fs(kernkraft_fs::FsError::Io {
@@ -362,15 +370,17 @@ fn in_family<'l>(
     family: &str,
     text: &str,
     rules: &[(Script, char)],
+    language: Option<Cjk>,
 ) -> Result<&'l FaceInfo, PdfError> {
     let faces = list.by_family(&Query {
         families: &[family],
         ..query.clone()
     });
-    if let Some(face) = faces
-        .iter()
-        .copied()
-        .find(|face| text.chars().all(|c| face.covers(c)) && unruled(face, rules).is_none())
+    let able =
+        |face: &&FaceInfo| text.chars().all(|c| face.covers(c)) && unruled(face, rules).is_none();
+    if let Some(face) = language
+        .and_then(|language| suiting(language, faces.iter().copied(), able))
+        .or_else(|| faces.iter().copied().find(able))
     {
         return Ok(face);
     }
@@ -386,6 +396,20 @@ fn in_family<'l>(
     })
 }
 
+/// Of the faces `able` to show the text, the one that suits `language` best,
+/// the first of equals; `None` when none suits it.
+fn suiting<'l>(
+    language: Cjk,
+    faces: impl Iterator<Item = &'l FaceInfo>,
+    able: impl Fn(&&'l FaceInfo) -> bool,
+) -> Option<&'l FaceInfo> {
+    faces
+        .filter_map(|face| Some((language.rank(face)?, face)))
+        .filter(|(_, face)| able(face))
+        .min_by_key(|&(rank, _)| rank)
+        .map(|(_, face)| face)
+}
+
 /// A face with every character of `text`, from any family of the list, as
 /// [`embed`] describes for a family that was not named.
 fn in_any_family<'l>(
@@ -395,6 +419,7 @@ fn in_any_family<'l>(
     text: &str,
     rules: &[(Script, char)],
     postscript: Option<&str>,
+    language: Option<Cjk>,
 ) -> Result<&'l FaceInfo, PdfError> {
     let covers_all =
         |face: &&FaceInfo| text.chars().all(|c| face.covers(c)) && unruled(face, rules).is_none();
@@ -409,18 +434,26 @@ fn in_any_family<'l>(
         families: &families,
         ..query.clone()
     });
-    // The face the block's font was made from, when the list has it.
-    postscript
-        .and_then(|wanted| {
-            list.faces()
-                .iter()
-                .filter(|face| {
-                    face.postscript_name
-                        .as_deref()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
-                })
-                .find(covers_all)
+    // The faces the block's font was made from, when the list has them.
+    let own = || {
+        list.faces().iter().filter(|face| {
+            postscript.is_some_and(|wanted| {
+                face.postscript_name
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+            })
         })
+    };
+    if let Some(face) = language.and_then(|language| {
+        let faces = own()
+            .chain(named.iter().copied())
+            .chain(list.in_style_order(query));
+        suiting(language, faces, covers_all)
+    }) {
+        return Ok(face);
+    }
+    own()
+        .find(covers_all)
         .or_else(|| named.iter().copied().find(covers_all))
         .or_else(|| {
             list.covering_all(text, query)

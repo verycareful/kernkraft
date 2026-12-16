@@ -62,6 +62,9 @@ const OS2_USWIDTHCLASS: usize = 6;
 const OS2_FSSELECTION: usize = 62;
 /// Bytes of `OS/2` needed to reach `fsSelection`.
 const OS2_PREFIX_BYTES: usize = OS2_FSSELECTION + 2;
+/// `ulCodePageRange1`, which tables from version 1 on have.
+const OS2_CODEPAGERANGE1: usize = 78;
+const OS2_CODEPAGE_END: usize = OS2_CODEPAGERANGE1 + 4;
 const FS_SELECTION_ITALIC: u16 = 1 << 0;
 const FS_SELECTION_OBLIQUE: u16 = 1 << 9;
 const HEAD_MACSTYLE: usize = 44;
@@ -96,6 +99,9 @@ pub struct FaceInfo {
     /// Italic or oblique.
     pub italic: bool,
     pub monospaced: bool,
+    /// The code pages the `OS/2` table says the font serves
+    /// (`ulCodePageRange1`); 0 when it says none.
+    pub code_page_range: u32,
     /// The characters the font maps. `None` for a font whose characters are
     /// not known from a Unicode `cmap` (a symbol font, a Type 1 program);
     /// such a face never matches by coverage.
@@ -342,7 +348,7 @@ fn index_sfnt(
     let glyph_count = u32::from(be16(&maxp, MAXP_NUMGLYPHS));
 
     let os2 = dir
-        .read(file, file_len, b"OS/2", OS2_PREFIX_BYTES as u64)?
+        .read(file, file_len, b"OS/2", OS2_CODEPAGE_END as u64)?
         .filter(|t| t.len() >= OS2_PREFIX_BYTES);
     let head = dir
         .read(file, file_len, b"head", HEAD_PREFIX_BYTES as u64)?
@@ -366,6 +372,12 @@ fn index_sfnt(
         .filter(|t| t.len() >= POST_PREFIX_BYTES)
         .is_some_and(|t| be32(&t, POST_ISFIXEDPITCH) != 0);
 
+    // Version 0 ends before the field, whatever the table's length.
+    let code_page_range = os2
+        .as_ref()
+        .filter(|t| t.len() >= OS2_CODEPAGE_END && be16(t, 0) >= 1)
+        .map_or(0, |t| be32(t, OS2_CODEPAGERANGE1));
+
     let coverage = match dir.read(file, file_len, b"cmap", u64::MAX)? {
         None => None,
         Some(data) => unicode_coverage(&data, glyph_count),
@@ -380,6 +392,7 @@ fn index_sfnt(
         width,
         italic,
         monospaced,
+        code_page_range,
         coverage,
         instance: None,
     };
@@ -540,6 +553,7 @@ fn index_type1(path: &Path, data: &[u8]) -> Result<FaceInfo, FontError> {
         width: NORMAL_WIDTH,
         italic: metrics.is_italic.unwrap_or(false),
         monospaced: metrics.is_monospaced.unwrap_or(false),
+        code_page_range: 0,
         coverage: None,
         instance: None,
     })

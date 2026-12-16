@@ -689,3 +689,36 @@ fn an_italic_axis_makes_its_instances_italic_and_a_width_axis_sets_their_width()
     // 75 percent is class 3 (condensed in the OS/2 table) and 200 is 9.
     assert_eq!((w[0].width, w[1].width, w[2].width), (5, 3, 9));
 }
+
+#[test]
+fn a_face_is_indexed_with_its_code_page_range() {
+    let dir = tempfile::tempdir().unwrap();
+    // Bits 18 (Chinese, simplified) and 20 (Chinese, traditional).
+    let range = 1 << 18 | 1 << 20;
+    let glyphs = vec![Glyph {
+        name: ".notdef",
+        advance: 500,
+        contours: vec![],
+    }];
+    let bytes = sfnt::build(&SfntSpec {
+        code_pages: range,
+        ..SfntSpec::new(glyphs)
+    });
+    let path = write(dir.path(), "a.ttf", &bytes);
+    let list = FontList::index(&[path], &NoProgress).unwrap();
+    assert_eq!(list.faces()[0].code_page_range, range);
+}
+
+#[test]
+fn in_style_order_lists_every_face_closest_style_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = family_set(dir.path());
+    let all = list.in_style_order(&query(&[], 700, false));
+    assert_eq!(all.len(), list.faces().len());
+    // Upright before italic, then by the weight search for 700.
+    let slants: Vec<bool> = all.iter().map(|face| face.italic).collect();
+    let mut sorted = slants.clone();
+    sorted.sort_unstable();
+    assert_eq!(slants, sorted);
+    assert_eq!(all[0].weight, 700);
+}

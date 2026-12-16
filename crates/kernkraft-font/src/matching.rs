@@ -120,6 +120,14 @@ impl FontList {
         out
     }
 
+    /// Every face of the list, from the closest style to `q` to the farthest.
+    /// The families of `q` are not looked at.
+    pub fn in_style_order<'l>(&'l self, q: &Query<'_>) -> Vec<&'l FaceInfo> {
+        let mut faces: Vec<&FaceInfo> = self.faces.iter().collect();
+        faces.sort_by(|a, b| style_order(q, a, b));
+        faces
+    }
+
     /// The closest face of the first family in `q` that the list has.
     pub fn best<'l>(&'l self, q: &Query<'_>) -> Option<&'l FaceInfo> {
         q.families.iter().find_map(|family| {

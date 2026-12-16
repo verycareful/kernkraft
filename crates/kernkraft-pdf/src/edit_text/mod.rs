@@ -38,6 +38,7 @@ mod collect;
 mod face;
 mod insert;
 mod kept;
+mod language;
 mod mirrored_table;
 mod setting;
 mod shaping;
@@ -711,6 +712,14 @@ pub struct TextStyle {
     pub size: Option<f64>,
     /// The colour of the text, in DeviceRGB.
     pub colour: Option<Rgb>,
+    /// The language of the text, a BCP 47 tag; without one, the document
+    /// catalog's `Lang` (ISO 32000-1, 14.9.2). Chinese, Japanese and Korean
+    /// text is set, when a face that has all of it is made for its
+    /// language, in such a face: one whose family name ends in the region
+    /// (`SC`, `TC`, `HK`, `JP`, `KR`) or, naming none, whose `OS/2` code
+    /// pages list the language. It counts before the face the block's font
+    /// was made from, and chooses among the faces of a `family`.
+    pub language: Option<String>,
 }
 
 impl TextStyle {
@@ -726,6 +735,11 @@ impl TextStyle {
 
     pub fn with_colour(mut self, colour: Rgb) -> Self {
         self.colour = Some(colour);
+        self
+    }
+
+    pub fn with_language(mut self, tag: impl Into<String>) -> Self {
+        self.language = Some(tag.into());
         self
     }
 }
@@ -1146,6 +1160,15 @@ fn choose_face(
         (None, Some(op)) => face::postscript_name(op),
         _ => None,
     };
+    let cjk = if language::has_cjk(&shown) {
+        let tag = match &edit.style.language {
+            Some(tag) => Some(tag.clone()),
+            None => language::of_document(document)?,
+        };
+        tag.as_deref().and_then(language::Cjk::of_tag)
+    } else {
+        None
+    };
     let embedded = face::embed(
         list,
         &query,
@@ -1153,6 +1176,7 @@ fn choose_face(
         &shown,
         postscript.as_deref(),
         edit.style.family.as_deref(),
+        cjk,
     )?;
     if let (None, Some(op)) = (&edit.style.family, op) {
         diagnostics.push(

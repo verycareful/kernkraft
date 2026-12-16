@@ -781,7 +781,7 @@ fn variable_test_sans() -> Vec<u8> {
 }
 
 /// The `BaseFont` of the font `name` of the page's resources.
-fn base_font_of(doc: &Document, name: &[u8]) -> String {
+pub(super) fn base_font_of(doc: &Document, name: &[u8]) -> String {
     let page = doc
         .required(ObjectId {
             number: PAGE,

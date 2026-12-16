@@ -125,6 +125,9 @@ pub enum Op {
     /// left edge and `left` alone keeps the width. The block never moves
     /// vertically. A `left` or `width` that is not finite, a `width` of 0
     /// or less, or a box wholly off the page is refused as `Invalid`.
+    ///
+    /// `language`, a BCP 47 tag, says which forms Chinese, Japanese and
+    /// Korean text is drawn in; without it the document's own language does.
     EditText {
         page: u32,
         block: usize,
@@ -135,13 +138,15 @@ pub enum Op {
         colour: Option<[f64; 3]>,
         left: Option<f64>,
         width: Option<f64>,
+        language: Option<String>,
     },
     /// Puts new text on a page. `at` is the top left corner of its box and
     /// `width` the box's width, as fractions of the displayed page; the lines
     /// grow down from the top. The font, size and colour are those of the
     /// text block nearest `at`, or of the block `like` names (read by `text`
     /// at its `revision`); `family`, `size` and `colour` replace each. A page
-    /// with no text to follow needs the `size`.
+    /// with no text to follow needs the `size`. `language` is as
+    /// [`EditText`](Op::EditText)'s.
     AddText {
         page: u32,
         at: (f64, f64),
@@ -151,6 +156,7 @@ pub enum Op {
         family: Option<String>,
         size: Option<f64>,
         colour: Option<[f64; 3]>,
+        language: Option<String>,
     },
 }
 
@@ -354,6 +360,7 @@ fn make(
             colour,
             left,
             width,
+            language,
         } => {
             if revision != session.revision {
                 return Err(WireError::stale_block(revision, session.revision));
@@ -379,6 +386,9 @@ fn make(
             }
             if let Some(colour) = colour {
                 style = style.with_colour(wire::colour_from(colour));
+            }
+            if let Some(language) = language {
+                style = style.with_language(language);
             }
             let mut edit = TextEdit::new(text).with_style(style).with_fonts(fonts);
             if let Some(left) = left {
@@ -407,6 +417,7 @@ fn make(
             family,
             size,
             colour,
+            language,
         } => {
             if let Some(like) = like {
                 if like.revision != session.revision {
@@ -437,6 +448,9 @@ fn make(
             }
             if let Some(colour) = colour {
                 style = style.with_colour(wire::colour_from(colour));
+            }
+            if let Some(language) = language {
+                style = style.with_language(language);
             }
             let new = NewText::new(text, at, width)
                 .with_style(style)

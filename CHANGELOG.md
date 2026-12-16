@@ -2,6 +2,22 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.9.17] - 2026-12-16 09:50 (IST)
+
+A family named for new text is honoured or the edit is refused. Still alpha.
+
+### Fixed
+- **A family named in an edit was replaced by another face when it lacked a character, with no note** ([#47](https://github.com/verycareful/kernkraft/issues/47)). `TextStyle::with_family("X")` put X first in the search, but the search went on past it: when no face of X had every character of the new text, or X was not in the font list at all, the text was set in the block's kind of family, then another text family, then any face that covered it, and no `FontSubstituted` was raised because a family had been named. `editText` with the family `Oxanium` and the text `日本` set the text in Noto Sans CJK JP and said nothing. Now a named family is looked at alone: the closest in style of its faces that has every character sets the text, and when the list has no face of it, or none with every character, `edit_text` and `add_text` return the new `PdfError::FamilyLacksCharacter { family, character }` and write nothing. `character` is the first character the family lacks (one that no face of the family has, else one the closest face lacks) and `None` when the list has no face of the family. With no family named, the fallback and its `FontSubstituted` note are as before. The application decides what follows, for example to offer the text in a face that has the characters by retrying with no family.
+- **A new error variant on the wire.** `kernkraft-pdf-engine` reports it with the `kind` `FamilyLacksCharacter` for `editText` and `addText`. `PdfError` is not `non_exhaustive`, so a `match` on it outside this workspace needs an arm for the new variant.
+
+### Tests
+- `kernkraft-pdf/tests/edit_text/face.rs`: with a Latin-only family and a Japanese face in the list, `edit_text` and `add_text` naming the Latin family for Japanese text are refused with the family and the first character it lacks; the refusal names the first character the family lacks in a text it partly has; a character no face of a two-face family has is named before one that another face has; the Japanese face is not used in place of the named family; a family the list does not have is refused with no character; a named family that has every character sets the text with no `FontSubstituted`; with no family named the same Japanese text is set in the Japanese face and reported.
+- `kernkraft-pdf-engine/tests/edit.rs`: the refusal reaches the wire as `FamilyLacksCharacter` for `editText` and `addText`, with the family and the character in the message, the block unchanged afterwards, and no character in the message for a family the list lacks.
+- `kernkraft-pdf/tests/edit_text/edit.rs`: the test of a character the named family lacks now expects `FamilyLacksCharacter`, where the character was refused as `NoGlyphForCharacter`.
+
+### Results
+- 2927 tests across 116 suites, all passed (270s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.9.16] - 2026-12-15 18:26 (IST)
 
 A subscript set under the underline of its base reads as part of the base's line. Still alpha.

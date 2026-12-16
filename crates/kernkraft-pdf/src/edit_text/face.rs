@@ -11,9 +11,11 @@
 //! character a code and, when the font program is embedded, whose program
 //! has marks for that code (a subset has only the glyphs the page used).
 //! Otherwise a face of the application's font list is embedded: the face the
-//! block's font was made from; else one of the named families (the family
-//! asked for, those of the block's kind, then the other text families); else
-//! any face. Each must have every character of the new text.
+//! block's font was made from; else one of the families of the block's kind,
+//! then the other text families; else any face. Each must have every
+//! character of the new text. A family the caller names is the one exception:
+//! only its faces are looked at, and when none has every character the text
+//! is refused.
 
 use std::collections::HashMap;
 
@@ -195,48 +197,28 @@ pub(super) fn postscript_name(show: &ShowOp) -> Option<String> {
     })
 }
 
-/// A face of `list` with a glyph for every character of `text`: the one
-/// whose PostScript name is `postscript`; else the first of the families of
-/// `query`, then of `kind`, then of the other text families, in the weight
-/// and slant of `query`; else the closest in style of the whole list. The
-/// last step is what lets a script no named family has be set at all.
+/// A face of `list` with a glyph for every character of `text`.
+///
+/// With a family `named` by the caller, the closest in style of that
+/// family's faces that has every character; none is
+/// [`PdfError::FamilyLacksCharacter`], and no other family is looked at.
+///
+/// With none named: the face whose PostScript name is `postscript`; else the
+/// first of the families of `query`, then of `kind`, then of the other text
+/// families, in the weight and slant of `query`; else the closest in style of
+/// the whole list. The last step is what lets a script no listed family has
+/// be set at all.
 pub(super) fn embed(
     list: &FontList,
     query: &Query<'_>,
     kind: &[&str],
     text: &str,
     postscript: Option<&str>,
+    named: Option<&str>,
 ) -> Result<Embedded, PdfError> {
-    let covers_all = |face: &&FaceInfo| text.chars().all(|c| face.covers(c));
-    let families: Vec<&str> = query
-        .families
-        .iter()
-        .chain(kind)
-        .chain(TEXT_FAMILIES.iter().copied().flatten())
-        .copied()
-        .collect();
-    let named = list.by_family(&Query {
-        families: &families,
-        ..query.clone()
-    });
-    // The face the block's font was made from, when the list has it.
-    let face = postscript
-        .and_then(|wanted| {
-            list.faces()
-                .iter()
-                .filter(|face| {
-                    face.postscript_name
-                        .as_deref()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
-                })
-                .find(covers_all)
-        })
-        .or_else(|| named.iter().copied().find(covers_all))
-        .or_else(|| list.covering_all(text, query));
-    let Some(face) = face else {
-        return Err(PdfError::NoGlyphForCharacter {
-            character: refused(list, query, &named, text),
-        });
+    let face = match named {
+        Some(family) => in_family(list, query, family, text)?,
+        None => in_any_family(list, query, kind, text, postscript)?,
     };
     let data = std::fs::read(&face.path).map_err(|source| {
         PdfError::Fs(kernkraft_fs::FsError::Io {
@@ -252,11 +234,89 @@ pub(super) fn embed(
     let embedder = FontEmbedder::with_variations(data, face.index, &variations)?;
     for character in text.chars() {
         if !embedder.covers(character)? {
-            return Err(PdfError::NoGlyphForCharacter { character });
+            return Err(match named {
+                Some(family) => PdfError::FamilyLacksCharacter {
+                    family: family.to_owned(),
+                    character: Some(character),
+                },
+                None => PdfError::NoGlyphForCharacter { character },
+            });
         }
     }
     let family = face.families.first().cloned().unwrap_or_default();
     Ok(Embedded { embedder, family })
+}
+
+/// The closest in style of the faces of `family` that has every character of
+/// `text`. Without one the refusal names the character: one that no face of
+/// the family has; else the first that the closest face lacks; none when the
+/// list has no face of the family.
+fn in_family<'l>(
+    list: &'l FontList,
+    query: &Query<'_>,
+    family: &str,
+    text: &str,
+) -> Result<&'l FaceInfo, PdfError> {
+    let faces = list.by_family(&Query {
+        families: &[family],
+        ..query.clone()
+    });
+    if let Some(face) = faces
+        .iter()
+        .copied()
+        .find(|face| text.chars().all(|c| face.covers(c)))
+    {
+        return Ok(face);
+    }
+    let character = faces.first().and_then(|closest| {
+        text.chars()
+            .find(|c| !faces.iter().any(|face| face.covers(*c)))
+            .or_else(|| text.chars().find(|c| !closest.covers(*c)))
+    });
+    Err(PdfError::FamilyLacksCharacter {
+        family: family.to_owned(),
+        character,
+    })
+}
+
+/// A face with every character of `text`, from any family of the list, as
+/// [`embed`] describes for a family that was not named.
+fn in_any_family<'l>(
+    list: &'l FontList,
+    query: &Query<'_>,
+    kind: &[&str],
+    text: &str,
+    postscript: Option<&str>,
+) -> Result<&'l FaceInfo, PdfError> {
+    let covers_all = |face: &&FaceInfo| text.chars().all(|c| face.covers(c));
+    let families: Vec<&str> = query
+        .families
+        .iter()
+        .chain(kind)
+        .chain(TEXT_FAMILIES.iter().copied().flatten())
+        .copied()
+        .collect();
+    let named = list.by_family(&Query {
+        families: &families,
+        ..query.clone()
+    });
+    // The face the block's font was made from, when the list has it.
+    postscript
+        .and_then(|wanted| {
+            list.faces()
+                .iter()
+                .filter(|face| {
+                    face.postscript_name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+                })
+                .find(covers_all)
+        })
+        .or_else(|| named.iter().copied().find(covers_all))
+        .or_else(|| list.covering_all(text, query))
+        .ok_or_else(|| PdfError::NoGlyphForCharacter {
+            character: refused(list, query, &named, text),
+        })
 }
 
 /// The character a refusal names when no face of `list` has all of `text`:

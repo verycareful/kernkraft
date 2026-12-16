@@ -695,7 +695,10 @@ pub fn delete_text_block(
 #[non_exhaustive]
 pub struct TextStyle {
     /// A family of the font list. The text is set in its closest face to
-    /// the block's weight and slant, which is embedded.
+    /// the block's weight and slant that has every character of the text,
+    /// which is embedded. No other family stands in for it: a family the
+    /// list lacks, or has no face with every character, is
+    /// [`PdfError::FamilyLacksCharacter`].
     pub family: Option<String>,
     /// The font size, in text space units (points on an unscaled page).
     pub size: Option<f64>,
@@ -1089,7 +1092,14 @@ fn choose_face(
         (None, Some(op)) => face::postscript_name(op),
         _ => None,
     };
-    let embedded = face::embed(list, &query, wanted.families, &shown, postscript.as_deref())?;
+    let embedded = face::embed(
+        list,
+        &query,
+        wanted.families,
+        &shown,
+        postscript.as_deref(),
+        edit.style.family.as_deref(),
+    )?;
     if let (None, Some(op)) = (&edit.style.family, op) {
         diagnostics.push(
             DiagnosticKind::FontSubstituted {
@@ -1298,7 +1308,8 @@ fn substitutions_in(diagnostics: &Diagnostics) -> Vec<FontSubstitution> {
 /// A block that [`Document::text_block_editability`] refuses is
 /// [`PdfError::TextNotEditable`]; a character no usable font has is
 /// [`PdfError::NoGlyphForCharacter`]; a font from the list when none was
-/// given is [`PdfError::FontListRequired`].
+/// given is [`PdfError::FontListRequired`]; a family the style names that
+/// cannot show the text is [`PdfError::FamilyLacksCharacter`].
 pub fn edit_text(
     document: &Document,
     page: u32,

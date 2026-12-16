@@ -264,7 +264,7 @@ fn a_font_from_the_list_is_embedded_when_the_block_s_cannot_show_the_text() {
 }
 
 #[test]
-fn a_character_no_font_has_is_an_error() {
+fn a_character_the_named_family_lacks_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let list = font_list(&dir);
     let fixture = one_page("BT /F1 10 Tf 100 700 Td (Hello) Tj ET");
@@ -273,7 +273,9 @@ fn a_character_no_font_has_is_an_error() {
     let style = TextStyle::default().with_family("Test Sans");
     let edit = TextEdit::new("AZ").with_style(style).with_fonts(&list);
     match edit_text(&doc, 1, &block, &edit, &NoProgress) {
-        Err(PdfError::NoGlyphForCharacter { character }) => assert_eq!(character, 'Z'),
+        Err(PdfError::FamilyLacksCharacter { family, character }) => {
+            assert_eq!((family.as_str(), character), ("Test Sans", Some('Z')));
+        }
         other => panic!("{:?}", other.map(|_| ())),
     }
 }

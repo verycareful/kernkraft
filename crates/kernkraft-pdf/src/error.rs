@@ -315,6 +315,15 @@ pub enum PdfError {
     /// A character the font being embedded has no glyph for.
     #[error("the font has no glyph for U+{:04X}", u32::from(*.character))]
     NoGlyphForCharacter { character: char },
+    /// A family named for new text that the font list has no face of, or
+    /// none with a glyph for every character of the text. The text is not
+    /// set in another family. `character` is the first one the family
+    /// lacks, and `None` when the list has no face of it.
+    #[error("{}", family_lacks(.family, *.character))]
+    FamilyLacksCharacter {
+        family: String,
+        character: Option<char>,
+    },
     /// New text on a page that has no text to take a size from, and none
     /// was given.
     #[error("the new text has no size: the page has no text to follow and none was given")]
@@ -322,6 +331,16 @@ pub enum PdfError {
     /// The operation was cancelled through its progress handle.
     #[error("the operation was cancelled")]
     Cancelled,
+}
+
+fn family_lacks(family: &str, character: Option<char>) -> String {
+    match character {
+        Some(c) => format!(
+            "the family {family:?} has no glyph for U+{:04X}",
+            u32::from(c)
+        ),
+        None => format!("the font list has no face of the family {family:?}"),
+    }
 }
 
 fn describe(object: &Option<ObjectId>) -> String {

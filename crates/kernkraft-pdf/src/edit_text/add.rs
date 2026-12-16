@@ -326,8 +326,9 @@ fn colour_of(document: &Document, template: &Template) -> Result<Rgb, PdfError> 
 ///
 /// A face that is needed and no list was given is
 /// [`PdfError::FontListRequired`]; a character no usable font has is
-/// [`PdfError::NoGlyphForCharacter`]; a block named by [`Follow::Block`]
-/// that cannot be followed is [`PdfError::TextNotEditable`].
+/// [`PdfError::NoGlyphForCharacter`]; a family `new.style` names that cannot
+/// show the text is [`PdfError::FamilyLacksCharacter`]; a block named by
+/// [`Follow::Block`] that cannot be followed is [`PdfError::TextNotEditable`].
 pub fn add_text(
     document: &Document,
     page: u32,

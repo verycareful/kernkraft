@@ -4,17 +4,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! The box of an `editText` request: `left` and `width`, fractions of the
-//! displayed page's width, as `addText`'s `at` and `width` are.
+//! displayed page's width, as `addText`'s `at` and `width` are; and the
+//! refusal of a family that was named and cannot show the text.
 
 use std::path::{Path, PathBuf};
 
 use kernkraft_pdf::doc::OpenOptions;
 use kernkraft_pdf::file::ReadLimits;
 use kernkraft_pdf_engine::edit::{ApplyRequest, Op};
+use kernkraft_pdf_engine::fonts::FontsRequest;
 use kernkraft_pdf_engine::open::Source;
 use kernkraft_pdf_engine::read::TextRequest;
 use kernkraft_pdf_engine::Engine;
 use serde_json::{json, Value};
+
+#[path = "../../kernkraft-font/tests/common/mod.rs"]
+mod fontkit;
 
 const OPTIONS: OpenOptions = OpenOptions {
     limits: ReadLimits {
@@ -210,4 +215,115 @@ fn an_empty_text_ignores_the_box() {
         ))
         .unwrap();
     assert_eq!(done["lines"], 0);
+}
+
+/// A face of `family` with a square glyph for each of `chars`, written to
+/// `dir`.
+fn face_file(dir: &Path, file: &str, family: &'static str, chars: &[char]) -> PathBuf {
+    use fontkit::sfnt::{self, Glyph, SfntSpec};
+    let square = vec![vec![
+        (0, 0, true),
+        (500, 0, true),
+        (500, 500, true),
+        (0, 500, true),
+    ]];
+    let mut glyphs = vec![Glyph {
+        name: ".notdef",
+        advance: 500,
+        contours: vec![],
+    }];
+    let mut unicode: Vec<(u16, u16)> = Vec::new();
+    for c in chars {
+        unicode.push((
+            u16::try_from(u32::from(*c)).unwrap(),
+            u16::try_from(glyphs.len()).unwrap(),
+        ));
+        glyphs.push(Glyph {
+            name: "glyph",
+            advance: 600,
+            contours: square.clone(),
+        });
+    }
+    unicode.sort_unstable();
+    let mut spec = SfntSpec::new(glyphs);
+    spec.unicode = unicode;
+    spec.family = family;
+    spec.full = family;
+    spec.postscript = family;
+    let path = dir.join(file);
+    std::fs::write(&path, sfnt::build(&spec)).unwrap();
+    path
+}
+
+/// An engine with a Latin-only family and a Japanese face in its font list.
+fn engine_with_fonts(dir: &Path) -> Engine {
+    let engine = Engine::new(OPTIONS);
+    let paths = vec![
+        face_file(dir, "a-latin.ttf", "Latin Only", &['K', 'e', 'r', 'n']),
+        face_file(dir, "b-cjk.ttf", "Japanese Sans", &['\u{65E5}', '\u{672C}']),
+    ];
+    engine
+        .set_system_fonts(FontsRequest { paths, job: None })
+        .unwrap();
+    engine
+}
+
+#[test]
+fn a_named_family_that_lacks_a_character_reaches_the_wire_by_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_fonts(dir.path());
+    let handle = open(&engine);
+    let (block, revision) = heading(&engine, handle);
+    let refused = engine
+        .apply(request(
+            handle,
+            block,
+            revision,
+            "\u{65E5}\u{672C}",
+            json!({ "family": "Latin Only" }),
+        ))
+        .unwrap_err();
+    assert_eq!(refused.kind, "FamilyLacksCharacter");
+    assert!(
+        refused.message.contains("Latin Only"),
+        "{}",
+        refused.message
+    );
+    assert!(refused.message.contains("U+65E5"), "{}", refused.message);
+    // Nothing was changed: the heading is still there to be read.
+    assert_eq!(heading(&engine, handle), (block, revision));
+
+    let added: ApplyRequest = serde_json::from_value(json!({
+        "handle": handle,
+        "op": { "op": "addText", "page": 1, "at": [0.2, 0.2], "width": 0.5,
+                "text": "\u{65E5}\u{672C}", "family": "Latin Only", "size": 12.0 }
+    }))
+    .unwrap();
+    let refused = engine.apply(added).unwrap_err();
+    assert_eq!(refused.kind, "FamilyLacksCharacter");
+    assert!(refused.message.contains("U+65E5"), "{}", refused.message);
+}
+
+#[test]
+fn a_named_family_the_list_does_not_have_reaches_the_wire_without_a_character() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_fonts(dir.path());
+    let handle = open(&engine);
+    let (block, revision) = heading(&engine, handle);
+    let refused = engine
+        .apply(request(
+            handle,
+            block,
+            revision,
+            "Kern",
+            json!({ "family": "Absent Sans" }),
+        ))
+        .unwrap_err();
+    assert_eq!(refused.kind, "FamilyLacksCharacter");
+    assert!(
+        refused.message.contains("Absent Sans"),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains("U+"), "{}", refused.message);
 }

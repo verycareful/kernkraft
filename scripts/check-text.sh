@@ -12,6 +12,9 @@
 # page: the left and right edges and the vertical centre of each word, within
 # the limits stated there. A file poppler cannot read is skipped. A run that
 # compared no file fails, so that a missing input cannot pass as a clean one.
+# scripts/known-text-differences.tsv lists the pages on which the two differ
+# for a reason that was examined; such a page passes while its counts are the
+# listed ones. An entry for a file not given to the run is printed.
 # The last line counts, over the files compared, the words of each of the
 # four kinds scripts/compare_bbox.py judges apart from words whose text
 # agrees: split (broken differently), regrouped (broken at different places,
@@ -31,6 +34,11 @@ out_dir="$1"
 shift
 mkdir -p "$out_dir"
 
+known_list=scripts/known-text-differences.tsv
+# Reads the whole list before any file is compared: one it cannot read ends
+# the run here.
+unrun="$(python3 -I scripts/compare_bbox.py --unrun "$known_list" "$@")" || exit 1
+
 cargo build -q --release -p kernkraft-pdf --example text_words || exit 1
 words=target/release/examples/text_words
 
@@ -42,10 +50,11 @@ splits=0
 regroups=0
 unmapped=0
 oblique=0
+known_pages=0
 
 # The sum, over a report's page lines, of the number that follows `$1`.
 sum_of() {
-    sed -n "s/.* $1 \([0-9][0-9]*\).*/\1/p" "$2" | awk '{ n += $1 } END { print n + 0 }'
+    sed -n "s/^page .* $1 \([0-9][0-9]*\).*/\1/p" "$2" | awk '{ n += $1 } END { print n + 0 }'
 }
 
 for pdf in "$@"; do
@@ -64,7 +73,7 @@ for pdf in "$@"; do
         continue
     fi
     report="$out_dir/$name.report.txt"
-    if python3 -I scripts/compare_bbox.py "$ours" "$theirs" >"$report"; then
+    if python3 -I scripts/compare_bbox.py "$ours" "$theirs" "$known_list" "$pdf" >"$report"; then
         passed=$((passed + 1))
     else
         echo "FAIL  $pdf:"
@@ -75,8 +84,14 @@ for pdf in "$@"; do
     regroups=$((regroups + $(sum_of regrouped "$report")))
     unmapped=$((unmapped + $(sum_of unmapped "$report")))
     oblique=$((oblique + $(sum_of 'oblique ours' "$report")))
+    known_pages=$((known_pages + $(grep -c '^  known difference' "$report")))
 done
+
+if [ -n "$unrun" ]; then
+    echo "$unrun"
+fi
 
 echo "== text positions: $passed passed, $failed failed, $skipped skipped (not read by poppler)"
 echo "== judged apart: $splits split, $regroups regrouped, $unmapped unmapped, $oblique oblique"
+echo "== known differences: $known_pages pages passed with their listed counts"
 [ "$((passed + failed))" -gt 0 ] && [ "$failed" -eq 0 ]

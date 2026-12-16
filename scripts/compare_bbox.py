@@ -4,7 +4,8 @@
 
 """Compares the word positions kernkraft-pdf reads with those of poppler.
 
-    compare_bbox.py OURS THEIRS
+    compare_bbox.py OURS THEIRS [KNOWN NAME]
+    compare_bbox.py --unrun KNOWN PDF...
 
 OURS is the output of examples/text_words.rs: `page N WIDTH HEIGHT ROTATE`
 lines, each followed by `LEFT TOP RIGHT BOTTOM OFF S0X S0Y S3X S3Y E1X E1Y
@@ -76,13 +77,26 @@ as one word on each side, as does a regrouped pair, and an unmapped pair, an obl
 words of theirs set aside with it are not counted. Prints one line for
 each page and, for a page that fails, the first words at fault. Exits with 0
 when every page passes, and 1 otherwise.
+
+KNOWN lists the pages of named files on which the two tools differ for a
+reason that was examined: one line each of five fields set apart by tabs,
+FILE PAGE KIND COUNTS REASON. NAME is the PDF compared; an entry is for it
+when FILE is its file name. KIND is one of KINDS. COUNTS is what follows
+`page PAGE: ` in this script's report. A listed page passes when its report
+has exactly those counts and its size is the same, and fails when a count
+differs in either direction, so that an entry is true or is noticed. A line
+that is empty or starts with # is not an entry. An entry for a page the file
+does not have fails. With --unrun, prints the entries whose FILE is the name
+of none of the PDFs, so that an entry no run reads is seen.
 """
 
+import os
 import re
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
+from typing import NamedTuple
 
 # The edges along the text follow from the widths of the glyphs and the
 # spacing operands, which both tools take from the file, so they agree to the
@@ -125,6 +139,12 @@ OBLIQUE_DEGREES = 2.0
 SIZE_TOLERANCE_PT = 0.01
 
 SHOWN = 5
+
+# How the two tools differ on a listed page: they break the same text into
+# words differently (split), group its characters differently (regrouped),
+# one has no Unicode text for a glyph (unmapped), or one lists words the
+# other does not (missing).
+KINDS = ("split", "regrouped", "unmapped", "missing")
 
 # The fields of a word line of OURS: four edges, OFF, the eight numbers of the
 # start and end sides, and the text.
@@ -526,8 +546,59 @@ def holds(box, word):
     return box.left <= x <= box.right and box.top <= y <= box.bottom
 
 
-def compare_page(number, ours_page, their_page):
-    """The report lines for one page, and whether it passes."""
+class Known(NamedTuple):
+    """One entry of the list of known differences."""
+
+    file: str
+    page: int
+    kind: str
+    counts: str
+    reason: str
+
+
+def read_known(path):
+    """The entries of the list at `path`; a line that is not an entry as the
+    header describes, or a second entry for one page, ends the script."""
+    entries, seen = [], set()
+    with open(path, encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) != len(Known._fields) or not all(fields):
+                raise SystemExit(f"{path}:{number}: not an entry: {line!r}")
+            file, page, kind, counts, reason = fields
+            if not page.isdecimal() or int(page) == 0:
+                raise SystemExit(f"{path}:{number}: not a page number: {page!r}")
+            if kind not in KINDS:
+                raise SystemExit(f"{path}:{number}: not a kind: {kind!r}")
+            if (file, int(page)) in seen:
+                raise SystemExit(f"{path}:{number}: {file} page {page} listed twice")
+            seen.add((file, int(page)))
+            entries.append(Known(file, int(page), kind, counts, reason))
+    return entries
+
+
+def known_for(entries, pdf):
+    """{page: entry} of the entries for the file at `pdf`."""
+    name = os.path.basename(pdf)
+    return {e.page: e for e in entries if e.file == name}
+
+
+def unrun(entries, pdfs):
+    """A line for each entry whose file is none of `pdfs`."""
+    names = {os.path.basename(pdf) for pdf in pdfs}
+    return [
+        f"known difference not in this run: {e.file} page {e.page}"
+        for e in entries
+        if e.file not in names
+    ]
+
+
+def compare_page(number, ours_page, their_page, listed=None):
+    """The report lines for one page, and whether it passes. `listed` is the
+    page's entry in the list of known differences, if it has one."""
     width, height, rotate, ours = ours_page
     their_width, their_height, theirs = their_page
     page_vertical = vertical_text(rotate)
@@ -600,31 +671,38 @@ def compare_page(number, ours_page, their_page):
     size_differs = any(
         abs(a - b) > SIZE_TOLERANCE_PT for a, b in zip(sizes[:2], sizes[2:])
     )
-    passed = (
-        not size_differs
-        and not displaced
-        and in_place_count >= MATCH_LIMIT * most
-    )
-    line = (
-        f"page {number}: ours {len(words)} theirs {len(theirs)} "
+    counts = (
+        f"ours {len(words)} theirs {len(theirs)} "
         f"in place {len(placed)} displaced {len(displaced)} "
         f"only ours {len(only_ours_left)} only theirs {len(only_theirs_left)}"
     )
     if splits:
-        line += f" split {splits}"
+        counts += f" split {splits}"
     if mapped:
-        line += f" unmapped {len(mapped)}"
+        counts += f" unmapped {len(mapped)}"
     if regrouped:
-        line += f" regrouped {len(regrouped)}"
+        counts += f" regrouped {len(regrouped)}"
     if oblique:
-        line += f" oblique ours {len(oblique)} theirs {set_aside}"
-    lines = [line]
+        counts += f" oblique ours {len(oblique)} theirs {set_aside}"
+    if listed is None:
+        passed = (
+            not size_differs
+            and not displaced
+            and in_place_count >= MATCH_LIMIT * most
+        )
+    else:
+        passed = not size_differs and counts == listed.counts
+    lines = [f"page {number}: {counts}"]
     if size_differs:
         lines.append(
             f"  size: ours {width} x {height} (turn {rotate}), "
             f"theirs {their_width} x {their_height}"
         )
+    if listed is not None and passed:
+        lines.append(f"  known difference ({listed.kind}): {listed.reason}")
     if not passed:
+        if listed is not None:
+            lines.append(f"  listed as: {listed.counts}")
         for o, t in displaced[:SHOWN]:
             lines.append(f"  displaced: ours {o}; theirs {t}")
         for w in only_ours_left[:SHOWN]:
@@ -634,8 +712,10 @@ def compare_page(number, ours_page, their_page):
     return lines, passed
 
 
-def compare(ours_pages, theirs_pages):
-    """The report lines for a document, and whether every page passes."""
+def compare(ours_pages, theirs_pages, known=None):
+    """The report lines for a document, and whether every page passes.
+    `known` is what known_for answers for it."""
+    known = known or {}
     if len(ours_pages) != len(theirs_pages):
         return (
             [f"page count: ours {len(ours_pages)} theirs {len(theirs_pages)}"],
@@ -643,17 +723,30 @@ def compare(ours_pages, theirs_pages):
         )
     report, ok = [], True
     for number, (ours, theirs) in enumerate(zip(ours_pages, theirs_pages), 1):
-        lines, passed = compare_page(number, ours, theirs)
+        lines, passed = compare_page(number, ours, theirs, known.get(number))
         report.extend(lines)
         ok = ok and passed
+    for page in sorted(known):
+        if page > len(ours_pages):
+            report.append(f"known page {page}: the file has {len(ours_pages)}")
+            ok = False
     return report, ok
 
 
 def main(argv):
-    if len(argv) != 3:
-        print("usage: compare_bbox.py OURS THEIRS", file=sys.stderr)
+    if len(argv) >= 3 and argv[1] == "--unrun":
+        for line in unrun(read_known(argv[2]), argv[3:]):
+            print(line)
+        return 0
+    if len(argv) not in (3, 5):
+        print(
+            "usage: compare_bbox.py OURS THEIRS [KNOWN NAME]\n"
+            "       compare_bbox.py --unrun KNOWN PDF...",
+            file=sys.stderr,
+        )
         return 2
-    report, ok = compare(read_ours(argv[1]), read_theirs(argv[2]))
+    known = known_for(read_known(argv[3]), argv[4]) if len(argv) == 5 else {}
+    report, ok = compare(read_ours(argv[1]), read_theirs(argv[2]), known)
     print("\n".join(report))
     return 0 if ok else 1
 

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+#
+# Differences between the words kernkraft-pdf reads and those of poppler that
+# were examined, one page a line, for scripts/check-text.sh. The fields, set
+# apart by tabs: the PDF's file name, the page, the kind, the counts of the
+# page's line in the report, the reason. scripts/compare_bbox.py states what
+# each means. The files are of TeX Live and are not in testdata/. The counts
+# are those with poppler 26.12.0.
+os_muldif.pdf	254	regrouped	ours 75 theirs 846 in place 69 displaced 0 only ours 4 only theirs 773 split 2	a plot of period glyphs drawn over one another: we read 969 of its dots as two words, poppler 849 as 771; and two words 'Bézier' set as an acute accent drawn over an e, which poppler joins into é and we do not
+ce-mathpictos-all.pdf	166	missing	ours 19 theirs 24 in place 19 displaced 0 only ours 0 only theirs 5	poppler lists the 5 line numbers of a code listing, which the document hides with an ActualText of one space
+ce-mathpictos-all.pdf	167	missing	ours 19 theirs 24 in place 19 displaced 0 only ours 0 only theirs 5	poppler lists the 5 line numbers of a code listing, which the document hides with an ActualText of one space
+ce-mathpictos-all.pdf	168	missing	ours 19 theirs 24 in place 19 displaced 0 only ours 0 only theirs 5	poppler lists the 5 line numbers of a code listing, which the document hides with an ActualText of one space
+ce-mathpictos-all.pdf	169	missing	ours 19 theirs 24 in place 19 displaced 0 only ours 0 only theirs 5	poppler lists the 5 line numbers of a code listing, which the document hides with an ActualText of one space
+ce-mathpictos-all.pdf	170	missing	ours 19 theirs 24 in place 19 displaced 0 only ours 0 only theirs 5	poppler lists the 5 line numbers of a code listing, which the document hides with an ActualText of one space

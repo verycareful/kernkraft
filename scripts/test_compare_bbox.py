@@ -8,6 +8,8 @@ by git, never the system temp directory), and compares them. Every expectation i
 worked out from the tolerances in compare_bbox.py, not taken from a run.
 """
 
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -619,6 +621,153 @@ class CompareBbox(unittest.TestCase):
         report, ok = self.run_compare(ours, theirs)
         self.assertTrue(ok, report)
         self.assertIn("split 1", report[0])
+
+
+class KnownDifferences(unittest.TestCase):
+    """The list of differences from poppler that were examined and accepted.
+
+    The page used here has 20 words of ours, the last 3 of which poppler does
+    not list: 17 are in place, under the 18 a page needs to pass."""
+
+    COUNTS = "ours 20 theirs 17 in place 17 displaced 0 only ours 3 only theirs 0"
+
+    def setUp(self):
+        os.makedirs(SCRATCH, exist_ok=True)
+        self._tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(self._tmp.cleanup)
+        self.root = self._tmp.name
+
+    def write(self, name, text):
+        path = os.path.join(self.root, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def listed(self, *entries):
+        """The entries of a list holding `entries`, each (file, page, kind,
+        counts, reason), after a comment and a blank line."""
+        text = "# a comment\n\n" + "".join(
+            "\t".join(str(field) for field in entry) + "\n" for entry in entries
+        )
+        return compare_bbox.read_known(self.write("known.tsv", text))
+
+    def run_page(self, missing, entries, their_width=200):
+        """(report, ok) of one page of 20 words of ours, the last `missing` of
+        which theirs does not have, listed as `entries` says."""
+        ours = [(f"w{i}", 0.01 * i, 0.3, 0.01 * i + 0.005, 0.4) for i in range(20)]
+        theirs = [(f"w{i}", 2 * i, 30, 2 * i + 1, 40) for i in range(20 - missing)]
+        return compare_bbox.compare(
+            compare_bbox.read_ours(
+                self.write("ours.txt", ours_file([(200, 100, 0, ours)]))
+            ),
+            compare_bbox.read_theirs(
+                self.write(
+                    "theirs.xhtml", theirs_file([(their_width, 100, theirs)])
+                )
+            ),
+            compare_bbox.known_for(entries, "a.pdf"),
+        )
+
+    def entry(self, counts=COUNTS, file="a.pdf", page=1):
+        return (file, page, "missing", counts, "poppler lists three more words")
+
+    def test_a_listed_page_with_its_counts_passes_and_says_why(self):
+        report, ok = self.run_page(3, self.listed(self.entry()))
+        self.assertTrue(ok, report)
+        self.assertEqual(report[0], f"page 1: {self.COUNTS}")
+        self.assertEqual(
+            report[1:], ["  known difference (missing): poppler lists three more words"]
+        )
+
+    def test_a_listed_count_off_by_one_either_way_fails(self):
+        for listed in ("only ours 2 only theirs 0", "only ours 4 only theirs 0"):
+            counts = self.COUNTS.replace("only ours 3 only theirs 0", listed)
+            report, ok = self.run_page(3, self.listed(self.entry(counts)))
+            self.assertFalse(ok, report)
+            self.assertIn(f"  listed as: {counts}", report)
+            self.assertIn("only ours: 'w19'", "\n".join(report))
+
+    def test_a_listed_page_that_got_better_fails(self):
+        # 18 words in place would pass an unlisted page.
+        report, ok = self.run_page(2, self.listed(self.entry()))
+        self.assertFalse(ok, report)
+        self.assertIn(f"  listed as: {self.COUNTS}", report)
+
+    def test_a_listed_page_whose_size_differs_fails(self):
+        report, ok = self.run_page(3, self.listed(self.entry()), their_width=210)
+        self.assertFalse(ok, report)
+        self.assertIn("size:", "\n".join(report))
+
+    def test_an_entry_for_another_file_changes_nothing(self):
+        report, ok = self.run_page(3, self.listed(self.entry(file="b.pdf")))
+        self.assertFalse(ok, report)
+        self.assertNotIn("known", "\n".join(report))
+
+    def test_an_entry_for_a_page_past_the_end_fails(self):
+        report, ok = self.run_page(0, self.listed(self.entry(page=2)))
+        self.assertFalse(ok, report)
+        self.assertIn("known page 2: the file has 1", report)
+
+    def test_entries_of_files_not_in_the_run_are_reported(self):
+        entries = self.listed(
+            self.entry(file="a.pdf"),
+            self.entry(file="b.pdf", page=3),
+        )
+        self.assertEqual(
+            compare_bbox.unrun(entries, ["corpus/a.pdf", "corpus/c.pdf"]),
+            ["known difference not in this run: b.pdf page 3"],
+        )
+        self.assertEqual(compare_bbox.unrun(entries, ["x/a.pdf", "y/b.pdf"]), [])
+
+    def test_a_list_that_cannot_be_read_as_written_is_refused(self):
+        good = ["a.pdf", "1", "split", "ours 1", "why"]
+        for name, lines in (
+            ("four fields", [good[:4]]),
+            ("six fields", [good + ["more"]]),
+            ("page not a number", [["a.pdf", "one", "split", "ours 1", "why"]]),
+            ("page zero", [["a.pdf", "0", "split", "ours 1", "why"]]),
+            ("unknown kind", [["a.pdf", "1", "other", "ours 1", "why"]]),
+            ("no reason", [["a.pdf", "1", "split", "ours 1", ""]]),
+            ("listed twice", [good, good]),
+        ):
+            text = "".join("\t".join(line) + "\n" for line in lines)
+            with self.subTest(name), self.assertRaises(SystemExit):
+                compare_bbox.read_known(self.write("known.tsv", text))
+
+    def test_the_list_beside_the_script_can_be_read(self):
+        entries = compare_bbox.read_known(
+            os.path.join(HERE, "known-text-differences.tsv")
+        )
+        self.assertEqual(
+            sorted((e.file, e.page) for e in entries),
+            [("ce-mathpictos-all.pdf", page) for page in range(166, 171)]
+            + [("os_muldif.pdf", 254)],
+        )
+
+    def command(self, *arguments):
+        """(exit status, printed lines) of compare_bbox.py with `arguments`."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = compare_bbox.main(["compare_bbox.py", *arguments])
+        return status, out.getvalue().splitlines()
+
+    def test_the_command_takes_the_list_and_the_file_name(self):
+        ours = self.write(
+            "ours.txt", ours_file([(200, 100, 0, [("Hello", 0.1, 0.3, 0.3, 0.4)])])
+        )
+        theirs = self.write("theirs.xhtml", theirs_file([(200, 100, [])]))
+        counts = "ours 1 theirs 0 in place 0 displaced 0 only ours 1 only theirs 0"
+        known = self.write("known.tsv", f"a.pdf\t1\tmissing\t{counts}\twhy\n")
+        self.assertEqual(self.command(ours, theirs)[0], 1)
+        self.assertEqual(self.command(ours, theirs, known, "dir/a.pdf")[0], 0)
+        self.assertEqual(self.command(ours, theirs, known, "dir/b.pdf")[0], 1)
+
+    def test_the_command_reports_entries_not_in_the_run_and_succeeds(self):
+        known = self.write("known.tsv", "a.pdf\t1\tsplit\tours 1\twhy\n")
+        self.assertEqual(
+            self.command("--unrun", known, "b.pdf"),
+            (0, ["known difference not in this run: a.pdf page 1"]),
+        )
 
 
 if __name__ == "__main__":

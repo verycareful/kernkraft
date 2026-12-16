@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.3] - 2026-12-16 22:26 (IST)
+
+The text corpus check no longer fails on two differences from poppler that were examined, so a new failure shows. Still alpha.
+
+### Fixed
+- **The text corpus check always failed** ([#54](https://github.com/verycareful/kernkraft/issues/54)), on six pages of two documents. They are now listed in `scripts/known-text-differences.tsv` with the counts each page gives and the reason. A listed page passes only while its counts are exactly those, and fails when one changes in either direction. A list that cannot be read ends the run, and an entry for a file not given to the run is printed. The last lines of the run say how many pages passed this way.
+
+### Tests
+- `scripts/test_compare_bbox.py`: a listed page with its counts, with a count off by one either way, with fewer differences than listed and with another page size; an entry for another file, for a page past the end and for a file not in the run; a list that cannot be read; the two command forms.
+
+### Results
+- 2996 tests across 116 suites, all passed (278s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.2] - 2026-12-16 21:40 (IST)
 
 Symbols that were read as U+FFFD are read as characters, and an edit keeps the glyph each character was shown with. Still alpha.

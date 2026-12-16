@@ -79,6 +79,10 @@ pub(super) struct RawGlyph {
     pub corners: [(f64, f64); 4],
     pub slot: Option<Slot>,
     pub source: GlyphSource,
+    /// For a glyph after the first of a sequence with an `ActualText`,
+    /// which has no text of its own, where that first glyph stands: the
+    /// glyph is of its line, a mark set above or below it among them.
+    pub leader: Option<(f64, f64)>,
 }
 
 /// One glyph of the page that has no size: the text of a font size of 0, or
@@ -115,7 +119,8 @@ enum Actual {
     /// Not yet given to a glyph.
     Pending(String),
     /// Given to the first glyph of the sequence; the others have no text.
-    Spent,
+    /// Holds where that glyph stands, when it has a place.
+    Spent(Option<(f64, f64)>),
 }
 
 pub(super) struct Collector<'a> {
@@ -165,18 +170,13 @@ impl<'a> Collector<'a> {
         self.out
     }
 
-    /// The text the outermost open sequence with an `ActualText` gives the
-    /// next glyph: the whole of it for the first glyph, nothing for the
-    /// rest. `None` when no open sequence has one.
-    fn actual_for_next_glyph(&mut self, ctx: &Context<'_>) -> Option<String> {
+    /// Where in [`Self::actual`] the outermost open sequence with an
+    /// `ActualText` is, if one is open.
+    fn actual_sequence(&self, ctx: &Context<'_>) -> Option<usize> {
         let open = ctx.marked.len().min(self.actual.len());
-        let sequence = self.actual[..open]
-            .iter_mut()
-            .find(|actual| !matches!(actual, Actual::None))?;
-        match std::mem::replace(sequence, Actual::Spent) {
-            Actual::Pending(text) => Some(text),
-            Actual::Spent | Actual::None => Some(String::new()),
-        }
+        self.actual[..open]
+            .iter()
+            .position(|actual| !matches!(actual, Actual::None))
     }
 
     /// The structure slot of the innermost marked-content sequence that
@@ -221,6 +221,7 @@ impl<'a> Collector<'a> {
             corners: placed.corners,
             slot,
             source,
+            leader: None,
         })
     }
 }
@@ -540,8 +541,23 @@ impl Device for Collector<'_> {
                 invocation: self.invocations.last().copied().unwrap_or(0),
             };
             string.1 += source.len;
-            let text = if let Some(text) = self.actual_for_next_glyph(ctx) {
-                text
+            // The text of a glyph in a sequence with an `ActualText`, and,
+            // for one after the first, where the first stands.
+            let sequence = self.actual_sequence(ctx);
+            let (mut first, mut leader) = (None, None);
+            let text = if let Some(depth) = sequence {
+                match std::mem::replace(&mut self.actual[depth], Actual::Spent(None)) {
+                    Actual::Pending(text) => {
+                        first = Some(depth);
+                        text
+                    }
+                    Actual::Spent(at) => {
+                        self.actual[depth] = Actual::Spent(at);
+                        leader = at;
+                        String::new()
+                    }
+                    Actual::None => String::new(),
+                }
             } else {
                 match glyph.unicode.as_deref() {
                     // A character the font maps to no text at all.
@@ -564,7 +580,11 @@ impl Device for Collector<'_> {
                     origin,
                     source,
                 });
-            } else if let Some(raw) = self.glyph(run, glyph, text, slot, source) {
+            } else if let Some(mut raw) = self.glyph(run, glyph, text, slot, source) {
+                if let Some(depth) = first {
+                    self.actual[depth] = Actual::Spent(Some(raw.origin));
+                }
+                raw.leader = leader;
                 if held >= self.max_glyphs {
                     self.out.overflow = Some(ctx.span);
                     return;

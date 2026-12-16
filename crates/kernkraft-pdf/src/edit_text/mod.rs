@@ -38,6 +38,8 @@ mod collect;
 mod face;
 mod insert;
 mod mirrored_table;
+mod setting;
+mod shaping;
 mod splice;
 mod tagged;
 mod typeset;
@@ -169,12 +171,15 @@ fn glyphs_of(block: &TextBlock) -> Result<Vec<GlyphSource>, EditBlocker> {
     {
         return Err(EditBlocker::NoSize);
     }
-    let sources: Vec<GlyphSource> = block
+    let mut chars: Vec<_> = block
         .lines
         .iter()
         .flat_map(|line| line.visual_chars())
-        .filter_map(|ch| ch.source)
         .collect();
+    // The first of them is the glyph the new text follows, so one with text
+    // comes first: a glyph with none may be a mark set off the baseline.
+    chars.sort_by_key(|ch| ch.text.is_empty());
+    let sources: Vec<GlyphSource> = chars.iter().filter_map(|ch| ch.source).collect();
     let Some(first) = sources.first() else {
         return Err(EditBlocker::NoGlyphs);
     };
@@ -1017,8 +1022,12 @@ fn frame_of(inspected: &Inspected, block: &TextBlock) -> Result<Frame, PdfError>
     let mut left = f64::INFINITY;
     let mut starts = Vec::new();
     for line in &block.lines {
-        let mut sources = line.visual_chars().into_iter().filter_map(|ch| ch.source);
-        let (Some(head), tail) = (sources.next(), sources.next_back()) else {
+        let chars = line.visual_chars();
+        let head = chars
+            .iter()
+            .filter(|ch| !ch.text.is_empty())
+            .find_map(|ch| ch.source);
+        let (Some(head), tail) = (head, chars.iter().rev().find_map(|ch| ch.source)) else {
             continue;
         };
         let tail = tail.unwrap_or(head);
@@ -1064,7 +1073,9 @@ fn choose_face(
     // A bracket in a right-to-left run is drawn as its mirror image, so the
     // face needs that glyph too.
     let shown = arrange::with_mirror_images(&typeset::shown(&edit.text));
-    if let (None, Some(op)) = (&edit.style.family, op) {
+    // The page's font shows one glyph for each character.
+    let reusable = !shaping::needs_shaping(&shown);
+    if let (None, Some(op), true) = (&edit.style.family, op, reusable) {
         if let Some(reused) = face::reuse(document, op, &shown, diagnostics)? {
             return Ok(Face::Reused(reused));
         }
@@ -1192,42 +1203,18 @@ fn compose(
         None => frame.first,
     };
 
-    let spacing = &state.text;
-    let (tc, tw, th) = (
-        spacing.char_spacing,
-        spacing.word_spacing,
-        spacing.horizontal_scaling,
-    );
-    let advance = |c: char| -> Result<f64, PdfError> {
-        let word = if face.takes_word_spacing(c) { tw } else { 0.0 };
-        Ok((face.width(c)? * size / 1000.0 + tc + word) * th)
+    let block = setting::Block {
+        text: &edit.text,
+        width: frame.width,
+        right: frame.right,
+        size,
+        state: &state.text,
     };
-    let set = typeset::lines(&edit.text, frame.width, &advance)?;
-    let arranged = arrange::arrange(&set, &advance)?;
+    let laid = setting::lay(&mut face, &block)?;
     let pitch = match frame.pitch {
         Some(measured) => measured * size / frame.size,
         None => face.line_height()? / 1000.0 * size,
     };
-    let mut codes: Vec<Vec<insert::Piece>> = Vec::with_capacity(arranged.len());
-    for line in &arranged {
-        // A right-to-left paragraph ends at the block's right edge, a
-        // left-to-right one starts at its first glyph.
-        let line_left = if line.right_to_left {
-            frame.right - line.width
-        } else {
-            0.0
-        };
-        let mut row = Vec::with_capacity(line.pieces.len());
-        for piece in &line.pieces {
-            row.push(insert::Piece {
-                left: line_left + piece.left,
-                codes: face.encode(&piece.text)?,
-                actual: piece.actual.clone(),
-            });
-        }
-        codes.push(row);
-    }
-
     let family = match &face {
         Face::Embedded(embedded) => embedded.family.clone(),
         Face::Reused(_) => op.and_then(face::postscript_name).unwrap_or_default(),
@@ -1253,10 +1240,10 @@ fn compose(
         cm,
     };
     let mut bytes = vec![b'\n'];
-    bytes.extend(insert::show(&setting, &codes)?);
+    bytes.extend(insert::show(&setting, &laid)?);
     Ok(Composed {
         bytes,
-        lines: set.lines.len(),
+        lines: laid.len(),
         family,
         resources: new_resources,
         substitutions,
@@ -1309,12 +1296,20 @@ fn substitutions_in(diagnostics: &Diagnostics) -> Vec<FontSubstitution> {
 /// its first strong character is (UAX #9, P2 and P3); its lines are shown in
 /// the order their levels give and are set against the block's right edge,
 /// and the glyphs are written in the order typed, each piece where it
-/// stands. Shaping is not done: one character is one glyph of the font's
-/// Unicode map, so ligatures, kerning, combining marks and the joining of
-/// Arabic letters are not formed. A character that is drawn mirrored in a
-/// right-to-left run (a bracket) is set as the glyph of its mirror image,
-/// with the character typed as the `ActualText` around it; one with no exact
-/// mirror image is [`PdfError::MirroredGlyphNotSet`].
+/// stands. A character that is drawn mirrored in a right-to-left run (a
+/// bracket) is set as the glyph of its mirror image, with the character
+/// typed as the `ActualText` around it; one with no exact mirror image is
+/// [`PdfError::MirroredGlyphNotSet`].
+///
+/// Text set in a face of the list is shaped with the face's own tables:
+/// joining forms, reordered syllables, mark positions, ligatures and
+/// kerning (no optional ligature where the block has letter spacing, and no
+/// letter spacing between joined letters). The block's own font shows one
+/// glyph for each character, so it is not used again for text that needs
+/// shaping to be read: a letter of a script a shaper handles, a combining
+/// mark, a conjoining Hangul jamo or a join control. A face with no glyph
+/// substitutions for a script whose letters are joined or whose syllables
+/// are formed by the font is not taken for its text.
 ///
 /// A block that [`Document::text_block_editability`] refuses is
 /// [`PdfError::TextNotEditable`]; a character no usable font has is

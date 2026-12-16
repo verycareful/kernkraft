@@ -11,8 +11,9 @@
 //! when it is a variable font, and the characters shown with it so far.
 //! [`FontEmbedder::encode`] turns text into the bytes of a string for `Tj`,
 //! and [`FontEmbedder::write`] writes the font as a Type 0 font with an
-//! `Identity-H` encoding: every character is two bytes, the glyph's number in
-//! the subset, which is also its CID. The descendant is a CIDFontType2
+//! `Identity-H` encoding: every glyph is two bytes, its number in the
+//! subset, which is also its CID. `encode` takes one glyph for each
+//! character; text editing shapes its text and gives the glyphs. The descendant is a CIDFontType2
 //! (TrueType outlines, `CIDToGIDMap` `Identity`) or a CIDFontType0 (CFF
 //! outlines). The subset keeps only the glyphs shown, and a ToUnicode CMap
 //! keeps their text so that the font can be searched and copied from.
@@ -29,6 +30,7 @@ use kernkraft_font::{subset, Format, GlyphId, GlyphSet, Outline, Program, Segmen
 use md5::{Digest, Md5};
 
 use super::descriptor::FontFlags;
+use super::shape::Shaper;
 use crate::build::{number, ObjectBuilder, StreamEncoding};
 use crate::syntax::{Dictionary, Name, Object, ObjectId, PdfString, Value};
 use crate::PdfError;
@@ -57,6 +59,25 @@ const STEM_GLYPHS: [char; 3] = ['l', 'I', '|'];
 /// The glyph whose top is the cap height (Table 122, `CapHeight`).
 const CAP_GLYPH: char = 'H';
 
+/// What a font says of its glyphs.
+pub(crate) struct Inspector<'a> {
+    program: Program<'a>,
+    scale: f64,
+}
+
+impl Inspector<'_> {
+    /// The glyph the font's `cmap` gives `character`.
+    pub(crate) fn nominal_glyph(&self, character: char) -> Option<GlyphId> {
+        glyph_of(&self.program, character)
+    }
+
+    /// The width the `W` array gives `glyph`, in thousandths of a text space
+    /// unit.
+    pub(crate) fn written_width(&self, glyph: GlyphId) -> f64 {
+        round_to(advance(&self.program, glyph, self.scale), WIDTH_DECIMALS)
+    }
+}
+
 /// A font being embedded. See the module documentation.
 #[derive(Debug, Clone)]
 pub struct FontEmbedder {
@@ -65,10 +86,10 @@ pub struct FontEmbedder {
     /// The instance of a variable font; empty for the default instance.
     variations: Variations,
     glyphs: GlyphSet,
-    /// The character that first selected each glyph of the subset, for the
+    /// The text that first selected each glyph of the subset, for the
     /// ToUnicode CMap: a glyph two characters select (a space and a no-break
-    /// space) keeps the first.
-    text: BTreeMap<u16, char>,
+    /// space) keeps the first. A ligature's is its several characters.
+    text: BTreeMap<u16, String>,
 }
 
 impl FontEmbedder {
@@ -147,11 +168,42 @@ impl FontEmbedder {
             .collect::<Result<Vec<_>, _>>()?;
         let mut codes = Vec::with_capacity(found.len() * CODE_BYTES);
         for (character, glyph) in found {
-            let cid = self.glyphs.add(glyph)?;
-            self.text.entry(cid).or_insert(character);
+            let cid = self.add_glyph(glyph, Some(&character.to_string()))?;
             codes.extend_from_slice(&cid.to_be_bytes());
         }
         Ok(codes)
+    }
+
+    /// Keeps `glyph` in the subset and gives its CID. `text`, when given,
+    /// is what the glyph stands for in the ToUnicode CMap, unless an earlier
+    /// use of the glyph has said.
+    pub(crate) fn add_glyph(
+        &mut self,
+        glyph: GlyphId,
+        text: Option<&str>,
+    ) -> Result<u16, PdfError> {
+        let cid = self.glyphs.add(glyph)?;
+        if let Some(text) = text {
+            self.text.entry(cid).or_insert_with(|| text.to_owned());
+        }
+        Ok(cid)
+    }
+
+    /// What the ToUnicode CMap says the glyph of `cid` stands for.
+    pub(crate) fn text_of(&self, cid: u16) -> Option<&str> {
+        self.text.get(&cid).map(String::as_str)
+    }
+
+    /// The font at its instance, parsed once, to ask about many glyphs.
+    pub(crate) fn inspector(&self) -> Result<Inspector<'_>, PdfError> {
+        let program = self.parsed()?;
+        let scale = glyph_scale(&program);
+        Ok(Inspector { program, scale })
+    }
+
+    /// The font's program, to shape text with.
+    pub(crate) fn shaper(&self) -> Result<Shaper, PdfError> {
+        Shaper::new(self.program.clone(), self.index, &self.variations)
     }
 
     /// The ascent (Table 122) of the font's own metrics, in thousandths of
@@ -407,7 +459,7 @@ impl FontEmbedder {
 
 /// The ToUnicode CMap (9.10.3): the character each glyph was first chosen
 /// for, as UTF-16BE.
-fn to_unicode_cmap(text: &BTreeMap<u16, char>) -> Vec<u8> {
+fn to_unicode_cmap(text: &BTreeMap<u16, String>) -> Vec<u8> {
     let mut out = String::new();
     out.push_str("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n");
     out.push_str(&format!(
@@ -418,14 +470,12 @@ fn to_unicode_cmap(text: &BTreeMap<u16, char>) -> Vec<u8> {
     ));
     out.push_str("/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n");
     out.push_str("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
-    let entries: Vec<(&u16, &char)> = text.iter().collect();
+    let entries: Vec<(&u16, &String)> = text.iter().collect();
     for section in entries.chunks(BFCHAR_PER_SECTION) {
         out.push_str(&format!("{} beginbfchar\n", section.len()));
-        for (cid, character) in section {
-            let mut units = [0u16; 2];
-            let hex: String = character
-                .encode_utf16(&mut units)
-                .iter()
+        for (cid, characters) in section {
+            let hex: String = characters
+                .encode_utf16()
                 .map(|unit| format!("{unit:04X}"))
                 .collect();
             out.push_str(&format!("<{cid:04X}> <{hex}>\n"));
@@ -627,7 +677,7 @@ mod tests {
 
     #[test]
     fn a_character_past_the_bmp_is_a_surrogate_pair() {
-        let text = BTreeMap::from([(1u16, 'A'), (2, '\u{1F600}')]);
+        let text = BTreeMap::from([(1u16, "A".to_owned()), (2, "\u{1F600}".to_owned())]);
         let cmap = String::from_utf8(to_unicode_cmap(&text)).unwrap();
         assert!(cmap.contains("2 beginbfchar\n<0001> <0041>\n<0002> <D83DDE00>\nendbfchar\n"));
         assert!(cmap.contains("<0000> <FFFF>\nendcodespacerange"));
@@ -635,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_bfchar_section_holds_at_most_a_hundred_entries() {
-        let text: BTreeMap<u16, char> = (1..=101u16).map(|cid| (cid, 'x')).collect();
+        let text: BTreeMap<u16, String> = (1..=101u16).map(|cid| (cid, "x".to_owned())).collect();
         let cmap = String::from_utf8(to_unicode_cmap(&text)).unwrap();
         assert!(cmap.contains("100 beginbfchar"));
         assert!(cmap.contains("\n1 beginbfchar\n<0065> <0078>\nendbfchar"));

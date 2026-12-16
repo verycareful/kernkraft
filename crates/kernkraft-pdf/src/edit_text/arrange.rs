@@ -6,6 +6,9 @@
 //! N2 and I1 to I2 (the level of a character), L1 and L2 (the order of a
 //! line) and L4 (mirroring), with the pairs of BidiMirroring.txt.
 //!
+//! This is the setting of text in the page's own font, a code for each
+//! character; an embedded face's text is shaped ([`super::shaping`]).
+//!
 //! The text of an edit is in logical order, the order it was typed in. A
 //! line is broken in that order ([`super::typeset`]), and each broken line
 //! is then shown in the order its levels give. The glyphs are not written
@@ -58,7 +61,7 @@ pub(super) struct Arranged {
 
 /// Whether `c` is drawn mirrored where its direction is right to left: it
 /// has the Bidi_Mirrored property.
-fn is_mirrored(c: char) -> bool {
+pub(super) fn is_mirrored(c: char) -> bool {
     let code = u32::from(c);
     BIDI_MIRRORED
         .binary_search_by(|&(first, last)| {
@@ -75,7 +78,7 @@ fn is_mirrored(c: char) -> bool {
 
 /// The character whose glyph is the mirror image of `c`'s, when there is
 /// one that is exact.
-fn mirror_of(c: char) -> Option<char> {
+pub(super) fn mirror_of(c: char) -> Option<char> {
     let code = u32::from(c);
     let at = MIRROR_PAIRS
         .binary_search_by_key(&code, |&(first, _)| first)
@@ -199,8 +202,12 @@ mod tests {
         Ok(1.0)
     }
 
+    fn counted(text: &str) -> Result<f64, PdfError> {
+        Ok(text.chars().count() as f64)
+    }
+
     fn arranged(text: &str, width: f64) -> Vec<Arranged> {
-        arrange(&lines(text, width, &unit).unwrap(), &unit).unwrap()
+        arrange(&lines(text, width, &counted).unwrap(), &unit).unwrap()
     }
 
     fn pieces(line: &Arranged) -> Vec<(&str, f64)> {
@@ -317,7 +324,7 @@ mod tests {
         // U+2209 is the best fit of U+220C, not an exact image, and is
         // level 1 after a right-to-left letter.
         let text = format!("{SHIN}\u{2209}");
-        let set = lines(&text, 99.0, &unit).unwrap();
+        let set = lines(&text, 99.0, &counted).unwrap();
         assert!(matches!(
             arrange(&set, &unit),
             Err(PdfError::MirroredGlyphNotSet {

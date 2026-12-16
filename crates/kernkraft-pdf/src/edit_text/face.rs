@@ -6,25 +6,31 @@
 //! code 32 only), 9.8 (Table 122: `Ascent`, `Descent`, `Leading`) and
 //! 9.9 (embedded font programs).
 //!
-//! The font the block was set in is used again when it can show every
-//! character of the new text: a simple font whose encoding gives each
+//! The font the block was set in is used again when the text needs no
+//! shaping and it can show every character of it: a simple font whose encoding gives each
 //! character a code and, when the font program is embedded, whose program
 //! has marks for that code (a subset has only the glyphs the page used).
 //! Otherwise a face of the application's font list is embedded: the face the
 //! block's font was made from; else one of the families of the block's kind,
 //! then the other text families; else any face. Each must have every
-//! character of the new text. A family the caller names is the one exception:
-//! only its faces are looked at, and when none has every character the text
-//! is refused.
+//! character of the new text, and, for a script whose letters are joined or
+//! whose syllables are formed by the font, glyph substitutions for it: a
+//! face without them would show the text wrong. A family the caller names is
+//! the one exception: only its faces are looked at, and when none can show
+//! the text it is refused.
 
 use std::collections::HashMap;
 
 use kernkraft_font::{FaceInfo, FontList, Query};
+use read_fonts::{FontRef, TableProvider};
+use unicode_script::Script;
 
 use crate::content::glyph_of;
 use crate::diagnostic::Diagnostics;
 use crate::doc::Document;
 use crate::edit_text::collect::ShowOp;
+use crate::edit_text::shaping;
+use crate::font::shape::Shaper;
 use crate::font::{FontEmbedder, FontKind};
 use crate::render::glyphs::{Glyphs, Presence, TEXT_FAMILIES};
 use crate::syntax::Name;
@@ -48,9 +54,10 @@ pub(super) struct Reused {
     line: f64,
 }
 
-/// A face of the font list, to be embedded.
+/// A face of the font list, to be embedded. Its text is shaped.
 pub(super) struct Embedded {
     pub embedder: FontEmbedder,
+    pub shaper: Shaper,
     pub family: String,
 }
 
@@ -59,41 +66,34 @@ pub(super) enum Face {
     Embedded(Embedded),
 }
 
-impl Face {
+impl Reused {
     /// The width of `c` in thousandths of a text space unit.
     pub(super) fn width(&self, c: char) -> Result<f64, PdfError> {
-        match self {
-            Face::Reused(reused) => reused
-                .codes
-                .get(&c)
-                .map(|(_, width)| *width)
-                .ok_or(PdfError::NoGlyphForCharacter { character: c }),
-            Face::Embedded(embedded) => embedded.embedder.width(c.encode_utf8(&mut [0; 4])),
-        }
+        self.codes
+            .get(&c)
+            .map(|(_, width)| *width)
+            .ok_or(PdfError::NoGlyphForCharacter { character: c })
     }
 
     /// Whether word spacing moves the glyph of `c` (9.3.3: the single-byte
     /// code 32 only).
     pub(super) fn takes_word_spacing(&self, c: char) -> bool {
-        matches!(self, Face::Reused(reused) if reused.codes.get(&c).is_some_and(|(code, _)| *code == 32))
+        self.codes.get(&c).is_some_and(|(code, _)| *code == 32)
     }
 
-    pub(super) fn encode(&mut self, text: &str) -> Result<Vec<u8>, PdfError> {
-        match self {
-            Face::Reused(reused) => text
-                .chars()
-                .map(|c| {
-                    reused
-                        .codes
-                        .get(&c)
-                        .map(|(code, _)| *code)
-                        .ok_or(PdfError::NoGlyphForCharacter { character: c })
-                })
-                .collect(),
-            Face::Embedded(embedded) => embedded.embedder.encode(text),
-        }
+    pub(super) fn encode(&self, text: &str) -> Result<Vec<u8>, PdfError> {
+        text.chars()
+            .map(|c| {
+                self.codes
+                    .get(&c)
+                    .map(|(code, _)| *code)
+                    .ok_or(PdfError::NoGlyphForCharacter { character: c })
+            })
+            .collect()
     }
+}
 
+impl Face {
     /// How far the font reaches above the baseline, in thousandths of an
     /// em.
     pub(super) fn ascent(&self) -> Result<f64, PdfError> {
@@ -206,9 +206,16 @@ pub(super) fn embed(
     postscript: Option<&str>,
     named: Option<&str>,
 ) -> Result<Embedded, PdfError> {
+    let rules = shaping::scripts_needing_rules(text);
+    // A join control is not drawn: no face need have a glyph for it.
+    let drawn: String = text
+        .chars()
+        .filter(|c| !shaping::JOIN_CONTROLS.contains(c))
+        .collect();
+    let text = drawn.as_str();
     let face = match named {
-        Some(family) => in_family(list, query, family, text)?,
-        None => in_any_family(list, query, kind, text, postscript)?,
+        Some(family) => in_family(list, query, family, text, &rules)?,
+        None => in_any_family(list, query, kind, text, &rules, postscript)?,
     };
     let data = std::fs::read(&face.path).map_err(|source| {
         PdfError::Fs(kernkraft_fs::FsError::Io {
@@ -234,7 +241,50 @@ pub(super) fn embed(
         }
     }
     let family = face.families.first().cloned().unwrap_or_default();
-    Ok(Embedded { embedder, family })
+    let shaper = embedder.shaper()?;
+    Ok(Embedded {
+        embedder,
+        shaper,
+        family,
+    })
+}
+
+/// The first letter of `rules` that `face` has no glyph substitutions for:
+/// its `GSUB` lists none of the script's OpenType tags (OpenType 1.9,
+/// `GSUB`, the script list). A face that cannot be read has none.
+fn unruled(face: &FaceInfo, rules: &[(Script, char)]) -> Option<char> {
+    if rules.is_empty() {
+        return None;
+    }
+    let listed: Vec<[u8; 4]> = std::fs::read(&face.path)
+        .ok()
+        .and_then(|data| {
+            let font = FontRef::from_index(&data, face.index).ok()?;
+            let scripts = font.gsub().ok()?.script_list().ok()?;
+            Some(
+                scripts
+                    .script_records()
+                    .iter()
+                    .map(|record| record.script_tag().to_be_bytes())
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    rules
+        .iter()
+        .find(|(script, _)| {
+            let wanted = <[u8; 4]>::try_from(script.short_name().as_bytes())
+                .ok()
+                .and_then(|tag| harfrust::Script::from_iso15924_tag(harfrust::Tag::new(&tag)))
+                .map(harfrust::Script::tags);
+            !wanted.is_some_and(|wanted| {
+                wanted
+                    .as_slice()
+                    .iter()
+                    .any(|tag| listed.contains(&tag.to_be_bytes()))
+            })
+        })
+        .map(|&(_, letter)| letter)
 }
 
 /// The closest in style of the faces of `family` that has every character of
@@ -246,6 +296,7 @@ fn in_family<'l>(
     query: &Query<'_>,
     family: &str,
     text: &str,
+    rules: &[(Script, char)],
 ) -> Result<&'l FaceInfo, PdfError> {
     let faces = list.by_family(&Query {
         families: &[family],
@@ -254,7 +305,7 @@ fn in_family<'l>(
     if let Some(face) = faces
         .iter()
         .copied()
-        .find(|face| text.chars().all(|c| face.covers(c)))
+        .find(|face| text.chars().all(|c| face.covers(c)) && unruled(face, rules).is_none())
     {
         return Ok(face);
     }
@@ -262,6 +313,7 @@ fn in_family<'l>(
         text.chars()
             .find(|c| !faces.iter().any(|face| face.covers(*c)))
             .or_else(|| text.chars().find(|c| !closest.covers(*c)))
+            .or_else(|| unruled(closest, rules))
     });
     Err(PdfError::FamilyLacksCharacter {
         family: family.to_owned(),
@@ -276,9 +328,11 @@ fn in_any_family<'l>(
     query: &Query<'_>,
     kind: &[&str],
     text: &str,
+    rules: &[(Script, char)],
     postscript: Option<&str>,
 ) -> Result<&'l FaceInfo, PdfError> {
-    let covers_all = |face: &&FaceInfo| text.chars().all(|c| face.covers(c));
+    let covers_all =
+        |face: &&FaceInfo| text.chars().all(|c| face.covers(c)) && unruled(face, rules).is_none();
     let families: Vec<&str> = query
         .families
         .iter()
@@ -303,9 +357,18 @@ fn in_any_family<'l>(
                 .find(covers_all)
         })
         .or_else(|| named.iter().copied().find(covers_all))
-        .or_else(|| list.covering_all(text, query))
+        .or_else(|| {
+            list.covering_all(text, query)
+                .filter(|face| unruled(face, rules).is_none())
+        })
+        .or_else(|| list.faces().iter().find(covers_all))
         .ok_or_else(|| PdfError::NoGlyphForCharacter {
-            character: refused(list, query, &named, text),
+            // Faces with every character and no substitutions for a script
+            // leave that script's letter to name.
+            character: list
+                .covering_all(text, query)
+                .and_then(|face| unruled(face, rules))
+                .unwrap_or_else(|| refused(list, query, &named, text)),
         })
 }
 

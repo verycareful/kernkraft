@@ -19,9 +19,11 @@ mod edit;
 mod editability;
 mod face;
 mod form;
+mod layout_tables;
 mod remove;
 mod rotated;
 mod session;
+mod shaping;
 mod tagged;
 
 use kernkraft_fs::NoProgress;

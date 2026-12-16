@@ -2,6 +2,31 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.0] - 2026-12-16 19:05 (IST)
+
+New text is shaped: Arabic letters join, Indic syllables are formed and reordered, and marks sit on their letters. Still alpha.
+
+### Added
+- **Text set in a font of the list is shaped** ([#51](https://github.com/verycareful/kernkraft/issues/51)), by `harfrust`, the Rust port of HarfBuzz, with the face's own tables: joining forms, reordered syllables and conjuncts, mark positions, ligatures and kerning. Search and copy give the text as it was typed, through an `ActualText` wherever glyphs and characters do not correspond one for one. A block with letter spacing gets no optional ligature, and no letter spacing goes between joined letters.
+
+### Changed
+- **The block's own font is not used again for text that needs shaping** (a letter of a script a shaper handles, a combining mark, a conjoining Hangul jamo or a join control). A font of the list is embedded instead, and without a list the edit is `FontListRequired`.
+- **A face with no glyph substitutions for a script that joins or forms syllables is not taken for its text.** When no other face can be, the edit is refused with `NoGlyphForCharacter`, or `FamilyLacksCharacter` for a family named, giving the first such letter.
+- **Latin text in a font of the list is now kerned and has the font's ligatures**, so its widths and line breaks can differ from those of 0.2.10.2. Text set in the block's own font is placed as before.
+- A join control (U+200C, U+200D) needs no glyph in the face.
+- `kernkraft-pdf` depends on `harfrust` and `unicode-script`, which `resvg` already brings into the workspace.
+
+### Fixed
+- **New text that needs shaping was drawn wrong instead of refused** ([#51](https://github.com/verycareful/kernkraft/issues/51)): Arabic letters unjoined, Devanagari signs out of place, marks over or beside their letters.
+- **Glyphs of one `ActualText` group could be lost to the text layer.** One set more than half an em above or below its line, or at the same place as another of the group, was dropped, so deleting or editing the block left it on the page. The glyphs after the first are now read on the first one's line.
+
+### Tests
+- `kernkraft-pdf/tests/edit_text/shaping.rs`: joining forms from the right; a kern pair; a ligature that reads as its letters; letter spacing against ligatures and against joined letters; a vowel sign set before its consonant; a mark far above the line, read, removed and edited again; text that needs shaping against a page font that has its codes; faces with no substitutions; lines broken by their shaped width; an empty line and text of no script; added text; a variable face at a bold instance. The faces are built by the tests, with `GSUB` and `GPOS` tables written by `tests/edit_text/layout_tables.rs`.
+- `kernkraft-pdf/src/edit_text/shaping.rs`: which text needs shaping, which scripts need a face's rules, and the script of a character that has none of its own.
+
+### Results
+- 2972 tests across 116 suites, all passed (278s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.10.2] - 2026-12-16 11:05 (IST)
 
 The lines of a double-spaced paragraph are one block, so an editor can open the paragraph and reflow it. Still alpha.

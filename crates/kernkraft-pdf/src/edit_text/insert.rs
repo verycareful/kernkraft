@@ -96,12 +96,28 @@ pub(super) struct Setting<'a> {
     pub cm: Option<Matrix>,
 }
 
-/// The bytes of a string and where it starts on its line.
-pub(super) struct Piece {
+/// One step of the showing of a span.
+#[derive(Debug, PartialEq)]
+pub(super) enum Step {
+    /// Codes of the font, shown one after the other (`Tj`, or a string of a
+    /// `TJ` array).
+    Codes(Vec<u8>),
+    /// A number of a `TJ` array, in thousandths of the font size: the next
+    /// glyph moves back by it (9.4.3, Table 109).
+    Adjust(f64),
+    /// The rise of the glyphs that follow above the line's own, in text
+    /// space units (`Ts`).
+    Rise(f64),
+}
+
+/// What is shown from one place on a line.
+pub(super) struct Span {
     /// The distance from the first glyph's origin along the line, in text
     /// space units.
     pub left: f64,
-    pub codes: Vec<u8>,
+    pub steps: Vec<Step>,
+    /// Whether character spacing is left out: the letters are joined.
+    pub joined: bool,
     /// The text the glyphs stand for when it is not what they show, as the
     /// `ActualText` of a marked-content sequence around them.
     pub actual: Option<String>,
@@ -117,8 +133,8 @@ fn actual_text(text: &str) -> Object {
     direct(Value::Dictionary(properties))
 }
 
-/// The `q ... Q` that shows `lines`, each the pieces of one line.
-pub(super) fn show(setting: &Setting<'_>, lines: &[Vec<Piece>]) -> Result<Vec<u8>, PdfError> {
+/// The `q ... Q` that shows `lines`, each the spans of one line.
+pub(super) fn show(setting: &Setting<'_>, lines: &[Vec<Span>]) -> Result<Vec<u8>, PdfError> {
     let text = &setting.state.text;
     let mut out = ContentBuilder::new();
     out.save_state()?;
@@ -147,23 +163,66 @@ pub(super) fn show(setting: &Setting<'_>, lines: &[Vec<Piece>]) -> Result<Vec<u8
         "Tr",
     )?;
     out.operator(&numbers(&[text.rise])?, "Ts")?;
-    for (index, pieces) in lines.iter().enumerate() {
-        for piece in pieces.iter().filter(|piece| !piece.codes.is_empty()) {
+    let (mut spaced, mut rise) = (true, 0.0);
+    for (index, spans) in lines.iter().enumerate() {
+        for span in spans.iter().filter(|span| !span.steps.is_empty()) {
             let at =
-                Matrix::translation(piece.left, -setting.pitch * index as f64).then(setting.first);
-            if let Some(typed) = &piece.actual {
+                Matrix::translation(span.left, -setting.pitch * index as f64).then(setting.first);
+            if spaced == span.joined {
+                spaced = !span.joined;
+                let spacing = if spaced { text.char_spacing } else { 0.0 };
+                out.operator(&numbers(&[spacing])?, "Tc")?;
+            }
+            if let Some(typed) = &span.actual {
                 out.operator(&[name_object(b"Span"), actual_text(typed)], "BDC")?;
             }
             out.operator(&numbers(&at.to_array())?, "Tm")?;
-            out.show_text(&piece.codes)?;
-            if piece.actual.is_some() {
+            // The strings and numbers gathered for one showing operator.
+            let mut shown: Vec<Object> = Vec::new();
+            for step in &span.steps {
+                match step {
+                    Step::Codes(codes) => {
+                        shown.push(direct(Value::String(PdfString::new(codes.as_slice()))));
+                    }
+                    Step::Adjust(amount) => shown.push(number(*amount)?),
+                    Step::Rise(to) => {
+                        flush(&mut out, &mut shown)?;
+                        if *to != rise {
+                            rise = *to;
+                            out.operator(&numbers(&[text.rise + rise])?, "Ts")?;
+                        }
+                    }
+                }
+            }
+            flush(&mut out, &mut shown)?;
+            if span.actual.is_some() {
                 out.operator(&[], "EMC")?;
+            }
+            if rise != 0.0 {
+                rise = 0.0;
+                out.operator(&numbers(&[text.rise])?, "Ts")?;
             }
         }
     }
     out.end_text()?;
     out.restore_state()?;
     Ok(out.finish())
+}
+
+/// Writes the strings and numbers gathered as one showing operator: `Tj`
+/// for one string alone, else `TJ`.
+fn flush(out: &mut ContentBuilder, shown: &mut Vec<Object>) -> Result<(), PdfError> {
+    let items = std::mem::take(shown);
+    match items.as_slice() {
+        [] => {}
+        [only] if matches!(only.value(), Value::String(_)) => {
+            out.operator(&items, "Tj")?;
+        }
+        _ => {
+            out.operator(&[direct(Value::Array(items))], "TJ")?;
+        }
+    }
+    Ok(())
 }
 
 /// `resources` with `object` added to its `category` (`Font`, `XObject`)

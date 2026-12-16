@@ -24,13 +24,16 @@ use unicode_linebreak::{linebreaks, BreakOpportunity};
 
 use crate::PdfError;
 
-/// What a line is measured with: the horizontal displacement of one
-/// character in text space units.
+/// The horizontal displacement of one character in text space units.
 pub(super) type Advance<'a> = dyn Fn(char) -> Result<f64, PdfError> + 'a;
 
+/// What a line is measured with: its width in text space units. A shaped
+/// line is not the sum of its characters, so it is measured whole.
+pub(super) type Measure<'a> = dyn Fn(&str) -> Result<f64, PdfError> + 'a;
+
 /// The relative error of one addition of two `f64`s is at most
-/// [`f64::EPSILON`]; a line's width is a sum of one term for each of its
-/// characters, so a line that fills the block exactly, up to the rounding of
+/// [`f64::EPSILON`]; a line's width is a sum of at most one term for each of
+/// its characters, so a line that fills the block exactly, up to the rounding of
 /// that sum, is allowed this many `EPSILON` more than the block's width.
 fn fit_slack(characters: usize) -> f64 {
     f64::EPSILON * (characters + 1) as f64
@@ -75,13 +78,12 @@ pub(super) struct Set {
 /// `text` broken into lines no wider than `width` (text space units), or
 /// not broken but at its hard breaks when `width` is not a positive number.
 /// A hard break at the very end of the text leaves an empty last line.
-pub(super) fn lines(text: &str, width: f64, advance: &Advance<'_>) -> Result<Set, PdfError> {
+pub(super) fn lines(text: &str, width: f64, measure: &Measure<'_>) -> Result<Set, PdfError> {
     let text: String = text.chars().filter(|&c| c != SOFT_HYPHEN).collect();
     let limit = width * (1.0 + fit_slack(text.chars().count()));
     let mut out: Vec<Line> = Vec::new();
     let mut line = String::new();
     let mut line_start = 0;
-    let mut taken = 0.0;
     let mut start = 0;
     for (end, kind) in linebreaks(&text) {
         let segment_start = start;
@@ -89,29 +91,25 @@ pub(super) fn lines(text: &str, width: f64, advance: &Advance<'_>) -> Result<Set
         start = end;
         let body = segment.trim_end_matches(HARD_BREAKS);
         let ink = body.trim_end_matches(' ');
-        let ink_width = measure(ink, advance)?;
         let line_has_ink = !line.trim_end_matches(' ').is_empty();
-        if width > 0.0 && line_has_ink && taken + ink_width > limit {
+        if width > 0.0 && line_has_ink && measure(&format!("{line}{ink}"))? > limit {
             let kept = line.trim_end_matches(' ').len();
             line.truncate(kept);
             out.push(Line {
                 text: std::mem::take(&mut line),
                 range: line_start..line_start + kept,
             });
-            taken = 0.0;
         }
         if line.is_empty() {
             line_start = segment_start;
         }
         line.push_str(body);
-        taken += ink_width + measure(&body[ink.len()..], advance)?;
         if kind == BreakOpportunity::Mandatory {
             let length = line.len();
             out.push(Line {
                 text: std::mem::take(&mut line),
                 range: line_start..line_start + length,
             });
-            taken = 0.0;
             if end == text.len() && segment.len() != body.len() {
                 out.push(Line {
                     text: String::new(),
@@ -129,10 +127,6 @@ pub(super) fn lines(text: &str, width: f64, advance: &Advance<'_>) -> Result<Set
     Ok(Set { text, lines: out })
 }
 
-fn measure(text: &str, advance: &Advance<'_>) -> Result<f64, PdfError> {
-    text.chars().map(advance).sum()
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -140,8 +134,8 @@ mod tests {
     use super::*;
 
     /// Every character one unit wide, so a width is a count of characters.
-    fn unit(_: char) -> Result<f64, PdfError> {
-        Ok(1.0)
+    fn unit(text: &str) -> Result<f64, PdfError> {
+        Ok(text.chars().count() as f64)
     }
 
     fn wrapped(text: &str, width: f64) -> Vec<String> {
@@ -257,10 +251,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_advance_is_the_error() {
-        let refuse = |c: char| Err(PdfError::NoGlyphForCharacter { character: c });
+    fn a_failing_measure_is_the_error() {
+        let refuse = |_: &str| Err(PdfError::NoGlyphForCharacter { character: 'a' });
         assert!(matches!(
-            lines("ab", 5.0, &refuse),
+            lines("ab cd", 5.0, &refuse),
             Err(PdfError::NoGlyphForCharacter { character: 'a' })
         ));
     }

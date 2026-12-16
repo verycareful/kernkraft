@@ -226,10 +226,20 @@ fn lines(glyphs: &[RawGlyph], rules: &[RawRule]) -> Vec<Line> {
             }
         });
     }
+    // A glyph that says the rest of its leader's text is taken on its
+    // leader's baseline, when it is within an em of it: further off, the
+    // sequence covers more than one line.
     let perp: Vec<f64> = glyphs
         .iter()
         .zip(&group_of)
-        .map(|(glyph, &group)| cross(glyph.origin, groups[group]))
+        .map(|(glyph, &group)| {
+            let own = cross(glyph.origin, groups[group]);
+            glyph
+                .leader
+                .map(|leader| cross(leader, groups[group]))
+                .filter(|leading| (own - leading).abs() < glyph.size)
+                .unwrap_or(own)
+        })
         .collect();
     let start: Vec<f64> = glyphs
         .iter()
@@ -404,18 +414,21 @@ fn split_cluster(
         if let Some(&(last, _)) = current.last() {
             let size = glyphs[last].size.max(glyphs[glyph].size);
             let gap = start[glyph] - reach;
-            let drawn_twice = current
-                .iter()
-                .rev()
-                .take_while(|&&(other, _)| {
-                    start[glyph] - start[other]
-                        <= SAME_POSITION * glyphs[other].size.max(glyphs[glyph].size)
-                })
-                .any(|&(other, _)| {
-                    (perp[glyph] - perp[other]).abs()
-                        <= SAME_POSITION * glyphs[other].size.max(glyphs[glyph].size)
-                        && glyphs[glyph].text == glyphs[other].text
-                });
+            // A glyph with no text of its own says the rest of another's:
+            // two marks at one place are two glyphs.
+            let drawn_twice = !glyphs[glyph].text.is_empty()
+                && current
+                    .iter()
+                    .rev()
+                    .take_while(|&&(other, _)| {
+                        start[glyph] - start[other]
+                            <= SAME_POSITION * glyphs[other].size.max(glyphs[glyph].size)
+                    })
+                    .any(|&(other, _)| {
+                        (perp[glyph] - perp[other]).abs()
+                            <= SAME_POSITION * glyphs[other].size.max(glyphs[glyph].size)
+                            && glyphs[glyph].text == glyphs[other].text
+                    });
             if drawn_twice {
                 continue;
             }

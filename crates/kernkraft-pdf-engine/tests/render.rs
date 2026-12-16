@@ -106,7 +106,7 @@ fn a_render_lists_the_font_it_could_not_draw() {
 
     assert_eq!(
         answer["left_out"],
-        json!([{ "kind": "font_unavailable", "font": "F1" }])
+        json!([{ "kind": "font_unavailable", "resource": "F1", "base_font": "Helvetica" }])
     );
 }
 
@@ -151,8 +151,8 @@ fn each_font_a_page_cannot_draw_is_listed() {
     assert_eq!(
         answer["left_out"],
         json!([
-            { "kind": "font_unavailable", "font": "F1" },
-            { "kind": "font_unavailable", "font": "F2" },
+            { "kind": "font_unavailable", "resource": "F1", "base_font": "Helvetica-Bold" },
+            { "kind": "font_unavailable", "resource": "F2", "base_font": "Helvetica" },
         ])
     );
 }

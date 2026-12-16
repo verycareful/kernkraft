@@ -324,8 +324,8 @@ fn the_frame_of_a_render_carries_the_text_it_left_out() {
     assert_eq!(
         answer["left_out"],
         json!([
-            { "kind": "font_unavailable", "font": "F1" },
-            { "kind": "font_unavailable", "font": "F2" },
+            { "kind": "font_unavailable", "resource": "F1", "base_font": "Helvetica-Bold" },
+            { "kind": "font_unavailable", "resource": "F2", "base_font": "Helvetica" },
         ])
     );
 }

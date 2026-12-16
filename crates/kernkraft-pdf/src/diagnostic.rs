@@ -371,14 +371,31 @@ pub enum DiagnosticKind {
     ColourUnusable,
     /// Text shown in a font that has no embedded program, drawn with a
     /// font from the application's list (`family` is the one used).
-    FontSubstituted { name: Name, family: String },
+    ///
+    /// `resource` is the name the page's resources give the font (the
+    /// operand of `Tf`, such as `F1`), which another page may give to
+    /// another font; `base_font` is the font's own `BaseFont` name without
+    /// its subset tag (ISO 32000-1, 9.6.4), `None` for a font with none.
+    FontSubstituted {
+        resource: Name,
+        base_font: Option<String>,
+        family: String,
+    },
     /// Text shown in a font that has no embedded program, when the
     /// application gave no font list or the list holds no usable face. The
-    /// text is not drawn.
-    FontUnavailable { name: Name },
+    /// text is not drawn. `resource` and `base_font` name the font as for
+    /// `FontSubstituted`.
+    FontUnavailable {
+        resource: Name,
+        base_font: Option<String>,
+    },
     /// A glyph the font program does not hold, or holds without an
-    /// outline. Nothing is drawn for it. Raised once for each font.
-    GlyphMissing { name: Name },
+    /// outline. Nothing is drawn for it. Raised once for each font, which
+    /// `resource` and `base_font` name as for `FontSubstituted`.
+    GlyphMissing {
+        resource: Name,
+        base_font: Option<String>,
+    },
 }
 
 /// One tolerant decision.

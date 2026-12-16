@@ -156,7 +156,8 @@ impl<'d> Glyphs<'d> {
                 if self.reported.insert(key) {
                     diagnostics.push(
                         DiagnosticKind::GlyphMissing {
-                            name: run.font_name.clone(),
+                            resource: run.font_name.clone(),
+                            base_font: run.font.postscript_name().map(str::to_owned),
                         },
                         0,
                     );
@@ -216,7 +217,8 @@ impl<'d> Glyphs<'d> {
                 }) => {
                     diagnostics.push(
                         DiagnosticKind::FontSubstituted {
-                            name: name.clone(),
+                            resource: name.clone(),
+                            base_font: font.postscript_name().map(str::to_owned),
                             family,
                         },
                         0,
@@ -229,7 +231,13 @@ impl<'d> Glyphs<'d> {
                     }
                 }
                 None => {
-                    diagnostics.push(DiagnosticKind::FontUnavailable { name: name.clone() }, 0);
+                    diagnostics.push(
+                        DiagnosticKind::FontUnavailable {
+                            resource: name.clone(),
+                            base_font: font.postscript_name().map(str::to_owned),
+                        },
+                        0,
+                    );
                     Origin::Unavailable
                 }
             },

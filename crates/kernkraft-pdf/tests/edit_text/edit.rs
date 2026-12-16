@@ -612,8 +612,8 @@ fn logged_substitutions(doc: &Document) -> usize {
 
 #[test]
 fn an_edit_that_needs_a_face_of_the_list_reports_the_font_it_replaced() {
-    // Tf names the font by the page's resource name, `F1`; that is the name
-    // the substitution carries (ISO 32000-1, 9.3.1).
+    // Tf names the font by the page's resource name, `F1` (ISO 32000-1,
+    // 9.3.1), and the font itself is Courier (`BaseFont`, 9.6.2.1).
     let dir = tempfile::tempdir().unwrap();
     let list = cyrillic_list(&dir);
     let fixture = one_page("BT /F1 10 Tf 100 700 Td (Hello) Tj ET");
@@ -624,7 +624,8 @@ fn an_edit_that_needs_a_face_of_the_list_reports_the_font_it_replaced() {
     assert_eq!(
         edited.substitutions,
         vec![FontSubstitution {
-            name: Name::new(&b"F1"[..]),
+            resource: Name::new(&b"F1"[..]),
+            base_font: Some("Courier".to_owned()),
             family: "Cyrillic Sans".to_owned(),
         }]
     );
@@ -1054,4 +1055,55 @@ fn a_box_that_reaches_the_page_only_in_part_is_allowed() {
     )
     .unwrap();
     assert!(done.0.ends_with("1 0 0 1 -20 700 Tm (Hi) Tj ET Q"));
+}
+
+/// The substitution reported by an edit of a block set in `/F9`, the font
+/// `font` (object 61), to a Cyrillic letter that no Courier-like font of the
+/// page can show.
+fn substitution_for(font: &[u8]) -> FontSubstitution {
+    let dir = tempfile::tempdir().unwrap();
+    let list = cyrillic_list(&dir);
+    let fixture = build(
+        "BT /F9 10 Tf 100 700 Td (Hello) Tj ET",
+        "/F9 61 0 R",
+        "",
+        None,
+        &[(61, font)],
+    );
+    let doc = fixture.open();
+    let block = page_of(&doc).blocks.remove(0);
+    let edit = TextEdit::new("\u{416}").with_fonts(&list);
+    let mut edited = edit_text(&doc, 1, &block, &edit, &NoProgress).unwrap();
+    assert_eq!(edited.substitutions.len(), 1, "{:?}", edited.substitutions);
+    edited.substitutions.remove(0)
+}
+
+#[test]
+fn a_font_with_a_subset_tag_is_reported_without_the_tag() {
+    // 9.6.4: the tag is six capitals and a plus before the font's name.
+    let substitution = substitution_for(
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+Courier /Encoding /WinAnsiEncoding >>",
+    );
+    assert_eq!(substitution.resource, Name::new(&b"F9"[..]));
+    assert_eq!(substitution.base_font.as_deref(), Some("Courier"));
+}
+
+#[test]
+fn a_name_that_only_looks_like_a_subset_tag_is_kept_whole() {
+    // Five capitals, and a tag with a lower-case letter, are not tags.
+    for name in ["ABCDE+Courier", "ABCdEF+Courier"] {
+        let font = format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>"
+        );
+        let substitution = substitution_for(font.as_bytes());
+        assert_eq!(substitution.base_font.as_deref(), Some(name));
+    }
+}
+
+#[test]
+fn a_font_with_no_basefont_is_reported_with_none() {
+    let substitution =
+        substitution_for(b"<< /Type /Font /Subtype /Type1 /Encoding /WinAnsiEncoding >>");
+    assert_eq!(substitution.resource, Name::new(&b"F9"[..]));
+    assert_eq!(substitution.base_font, None);
 }

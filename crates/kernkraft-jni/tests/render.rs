@@ -107,8 +107,8 @@ fn asked_with_ok_and_left_out(size: &Value) -> Value {
     let mut value = size.clone();
     value["ok"] = Value::Bool(true);
     value["left_out"] = json!([
-        { "kind": "font_unavailable", "font": "F1" },
-        { "kind": "font_unavailable", "font": "F2" },
+        { "kind": "font_unavailable", "resource": "F1", "base_font": "Helvetica-Bold" },
+        { "kind": "font_unavailable", "resource": "F2", "base_font": "Helvetica" },
     ]);
     value
 }

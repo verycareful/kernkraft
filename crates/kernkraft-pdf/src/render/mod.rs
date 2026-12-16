@@ -104,21 +104,30 @@ impl Default for RenderOptions<'_> {
     }
 }
 
-/// Text a render did not draw. `font` is the name the page's resources give
-/// the font (`F1`), as in the document's diagnostics.
+/// Text a render did not draw. Each kind names the font it belongs to twice:
+/// `resource` is the name the page's resources give the font (the operand of
+/// `Tf`, such as `F1`), which another page may give to another font, and
+/// `base_font` is the font's own `BaseFont` name without its subset tag
+/// (ISO 32000-1, 9.6.4), `None` for a font with none.
 ///
 /// More kinds of left-out content may be added, so a `match` on it outside
-/// this crate needs a wildcard arm; `code` and `font` answer for every kind
-/// and are what a caller that only reports a kind should use.
+/// this crate needs a wildcard arm; `code`, `resource` and `base_font` answer
+/// for every kind and are what a caller that only reports a kind should use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LeftOut {
     /// The font has no program of its own and the application's list holds
     /// no face for it: none of its text is drawn.
-    FontUnavailable { font: Name },
+    FontUnavailable {
+        resource: Name,
+        base_font: Option<String>,
+    },
     /// The font's program lacks a glyph the text shows, or holds it without
     /// an outline: that glyph is not drawn. Listed once for a font.
-    GlyphMissing { font: Name },
+    GlyphMissing {
+        resource: Name,
+        base_font: Option<String>,
+    },
 }
 
 impl LeftOut {
@@ -131,11 +140,24 @@ impl LeftOut {
         }
     }
 
-    /// The font the content belongs to, by the name the page's resources give
-    /// it, or `None` for a kind of content that has no font.
-    pub fn font(&self) -> Option<&Name> {
+    /// The name the page's resources give the font the content belongs to,
+    /// or `None` for a kind of content that has no font.
+    pub fn resource(&self) -> Option<&Name> {
         match self {
-            Self::FontUnavailable { font } | Self::GlyphMissing { font } => Some(font),
+            Self::FontUnavailable { resource, .. } | Self::GlyphMissing { resource, .. } => {
+                Some(resource)
+            }
+        }
+    }
+
+    /// The `BaseFont` name of the font the content belongs to, without its
+    /// subset tag: `None` for a font with no `BaseFont` and for a kind of
+    /// content that has no font.
+    pub fn base_font(&self) -> Option<&str> {
+        match self {
+            Self::FontUnavailable { base_font, .. } | Self::GlyphMissing { base_font, .. } => {
+                base_font.as_deref()
+            }
         }
     }
 
@@ -146,12 +168,20 @@ impl LeftOut {
             .as_slice()
             .iter()
             .filter_map(|diagnostic| match &diagnostic.kind {
-                DiagnosticKind::FontUnavailable { name } => {
-                    Some(Self::FontUnavailable { font: name.clone() })
-                }
-                DiagnosticKind::GlyphMissing { name } => {
-                    Some(Self::GlyphMissing { font: name.clone() })
-                }
+                DiagnosticKind::FontUnavailable {
+                    resource,
+                    base_font,
+                } => Some(Self::FontUnavailable {
+                    resource: resource.clone(),
+                    base_font: base_font.clone(),
+                }),
+                DiagnosticKind::GlyphMissing {
+                    resource,
+                    base_font,
+                } => Some(Self::GlyphMissing {
+                    resource: resource.clone(),
+                    base_font: base_font.clone(),
+                }),
                 _ => None,
             })
             .collect()
@@ -311,20 +341,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_font_with_no_face_has_its_own_code_and_font() {
+    fn a_font_with_no_face_has_its_own_code_and_names() {
         let left_out = LeftOut::FontUnavailable {
-            font: Name::new("F1"),
+            resource: Name::new("F1"),
+            base_font: Some("Helvetica".to_owned()),
         };
         assert_eq!(left_out.code(), "font_unavailable");
-        assert_eq!(left_out.font(), Some(&Name::new("F1")));
+        assert_eq!(left_out.resource(), Some(&Name::new("F1")));
+        assert_eq!(left_out.base_font(), Some("Helvetica"));
     }
 
     #[test]
-    fn a_missing_glyph_has_its_own_code_and_font() {
+    fn a_missing_glyph_has_its_own_code_and_names() {
         let left_out = LeftOut::GlyphMissing {
-            font: Name::new("F2"),
+            resource: Name::new("F2"),
+            base_font: None,
         };
         assert_eq!(left_out.code(), "glyph_missing");
-        assert_eq!(left_out.font(), Some(&Name::new("F2")));
+        assert_eq!(left_out.resource(), Some(&Name::new("F2")));
+        assert_eq!(left_out.base_font(), None);
     }
 }

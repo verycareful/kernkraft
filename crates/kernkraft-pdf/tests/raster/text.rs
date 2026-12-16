@@ -589,7 +589,10 @@ fn a_character_the_font_lacks_is_in_the_raster_left_out_once() {
     assert_eq!(
         raster.left_out,
         vec![LeftOut::GlyphMissing {
-            font: Name::new("F1")
+            resource: Name::new("F1"),
+            // The font is `/AAAAAA+Test`; the subset tag is not part of the
+            // name (9.6.4).
+            base_font: Some("Test".to_owned()),
         }]
     );
 }
@@ -600,7 +603,8 @@ fn a_font_with_no_program_and_no_list_is_in_the_raster_left_out() {
     assert_eq!(
         raster.left_out,
         vec![LeftOut::FontUnavailable {
-            font: Name::new("F1")
+            resource: Name::new("F1"),
+            base_font: Some("Helvetica".to_owned()),
         }]
     );
 }
@@ -627,4 +631,58 @@ fn a_font_drawn_with_a_face_from_the_list_leaves_nothing_out() {
     let raster = render_with(&unembedded_helvetica_page(), &options).unwrap();
     assert_box(&raster, 2, 4, 12, 18, BLACK);
     assert!(raster.left_out.is_empty(), "{:?}", raster.left_out);
+}
+
+#[test]
+fn a_font_with_no_basefont_is_left_out_by_its_resource_name_alone() {
+    let objects: Vec<(u32, Vec<u8>)> = vec![(
+        20,
+        b"<< /Type /Font /Subtype /Type1 /Encoding /WinAnsiEncoding >>".to_vec(),
+    )];
+    let raster = render(&page_with("BT /F1 20 Tf 2 2 Td (A) Tj ET", &objects));
+    assert_eq!(
+        raster.left_out,
+        vec![LeftOut::FontUnavailable {
+            resource: Name::new("F1"),
+            base_font: None,
+        }]
+    );
+}
+
+#[test]
+fn the_sample_leaves_out_each_font_by_its_resource_name_and_its_own_name() {
+    // testdata/kern-sample.pdf shows its text in Helvetica-Bold (`/F1`) and
+    // Helvetica (`/F2`), neither embedded, and the render has no font list.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kern-sample.pdf");
+    let doc = Document::open(&path, &OPTIONS, "").unwrap();
+    let mut left_out = render(&doc).left_out;
+    left_out.sort_by(|a, b| a.resource().cmp(&b.resource()));
+    assert_eq!(
+        left_out,
+        vec![
+            LeftOut::FontUnavailable {
+                resource: Name::new("F1"),
+                base_font: Some("Helvetica-Bold".to_owned()),
+            },
+            LeftOut::FontUnavailable {
+                resource: Name::new("F2"),
+                base_font: Some("Helvetica".to_owned()),
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_diagnostics_name_the_font_by_both_names() {
+    let doc = unembedded_helvetica_page();
+    render(&doc);
+    let found = diagnostics_of(&doc, |k| {
+        matches!(
+            k,
+            DiagnosticKind::FontUnavailable { resource, base_font }
+                if resource == &Name::new("F1") && base_font.as_deref() == Some("Helvetica")
+        )
+    });
+    assert_eq!(found.len(), 1, "{:?}", doc.diagnostics());
 }

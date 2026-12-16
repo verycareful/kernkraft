@@ -495,7 +495,12 @@ fn an_edit_that_needs_a_face_of_the_font_list_answers_a_note_each_time() {
     let first = ok(&apply(&engine, handle, edit.clone()));
     let notes = notes_of(&first);
     assert_eq!(notes.len(), 1, "{first}");
-    assert!(notes[0].ends_with("(Cyrillic Sans)"), "{notes:?}");
+    // The heading is set in Helvetica-Bold, which is the name the note gives
+    // and not the page's resource name for it.
+    assert_eq!(
+        notes,
+        ["substitute font used for: Helvetica-Bold (Cyrillic Sans)"]
+    );
 
     // An undo and the same edit again make the same substitution on the same
     // block, which the document's log holds once: the answer still names it.

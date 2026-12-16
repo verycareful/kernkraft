@@ -7,6 +7,8 @@
 //! written until a save. A change that changes nothing adds no step, and its
 //! answer lists no changed pages.
 
+use std::borrow::Cow;
+
 use kernkraft_fs::Progress;
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::text::TextBlock;
@@ -478,16 +480,52 @@ fn added(
     Ok(made)
 }
 
-/// The fonts the edit had to substitute, as notes for the user.
+/// The fonts the edit had to substitute, as notes for the user: each is
+/// named by its `BaseFont`, or by the page's resource name when the font has
+/// none.
 fn notes(substitutions: &[FontSubstitution]) -> Vec<Value> {
     substitutions
         .iter()
         .map(|substitution| {
+            let named = substitution.base_font.as_ref().map_or_else(
+                || String::from_utf8_lossy(substitution.resource.as_bytes()),
+                |base_font| Cow::Borrowed(base_font.as_str()),
+            );
             json!(format!(
-                "substitute font used for: {} ({})",
-                String::from_utf8_lossy(substitution.name.as_bytes()),
+                "substitute font used for: {named} ({})",
                 substitution.family
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use kernkraft_pdf::syntax::Name;
+
+    use super::*;
+
+    fn substitution(base_font: Option<&str>) -> FontSubstitution {
+        FontSubstitution {
+            resource: Name::new("F1"),
+            base_font: base_font.map(str::to_owned),
+            family: "DejaVu Sans".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_note_names_the_font_by_its_basefont() {
+        assert_eq!(
+            notes(&[substitution(Some("Helvetica"))]),
+            [json!("substitute font used for: Helvetica (DejaVu Sans)")]
+        );
+    }
+
+    #[test]
+    fn a_note_names_a_font_with_no_basefont_by_its_resource_name() {
+        assert_eq!(
+            notes(&[substitution(None)]),
+            [json!("substitute font used for: F1 (DejaVu Sans)")]
+        );
+    }
 }

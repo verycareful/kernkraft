@@ -63,6 +63,8 @@ pub(crate) const MAX_CMAP_BYTES: usize = 4 << 20;
 const MAX_CID_TO_GID_BYTES: usize = 2 << 16;
 /// 9.3.3: word spacing applies to the single-byte code 32.
 const SPACE_CODE: u32 = 32;
+/// 9.6.4: a subset tag is six capital letters, then a plus.
+const SUBSET_TAG_LETTERS: usize = 6;
 /// 9.2.4: the thousandths of a unit that widths are given in.
 const WIDTH_UNIT: f64 = 1000.0;
 
@@ -156,6 +158,22 @@ impl Font {
     /// The `BaseFont` name, with a subset prefix if it has one.
     pub fn base_font(&self) -> Option<&str> {
         self.base_font.as_deref()
+    }
+
+    /// The `BaseFont` name without its subset tag (9.6.4: six capitals and a
+    /// plus), which names the face the font was made from; `None` for a
+    /// font with no `BaseFont`.
+    pub fn postscript_name(&self) -> Option<&str> {
+        let name = self.base_font()?;
+        Some(match name.split_once('+') {
+            Some((tag, rest))
+                if tag.len() == SUBSET_TAG_LETTERS
+                    && tag.bytes().all(|b| b.is_ascii_uppercase()) =>
+            {
+                rest
+            }
+            _ => name,
+        })
     }
 
     /// The font descriptor; a composite font's is its descendant's. A

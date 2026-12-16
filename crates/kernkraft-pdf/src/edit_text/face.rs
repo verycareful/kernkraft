@@ -35,8 +35,6 @@ use crate::PdfError;
 /// 5.2: 700 and 400).
 pub(super) const WEIGHT_BOLD: u16 = 700;
 pub(super) const WEIGHT_REGULAR: u16 = 400;
-/// 9.6.4: a subset tag is six capital letters.
-const SUBSET_TAG_LETTERS: usize = 6;
 
 /// A font the page already has.
 pub(super) struct Reused {
@@ -186,15 +184,7 @@ pub(super) fn reuse(
 /// The PostScript name of `show`'s font without its subset tag (9.6.4: six
 /// capitals and a plus), which names the face the font was made from.
 pub(super) fn postscript_name(show: &ShowOp) -> Option<String> {
-    let name = show.run.font.base_font()?;
-    Some(match name.split_once('+') {
-        Some((tag, rest))
-            if tag.len() == SUBSET_TAG_LETTERS && tag.bytes().all(|b| b.is_ascii_uppercase()) =>
-        {
-            rest.to_owned()
-        }
-        _ => name.to_owned(),
-    })
+    show.run.font.postscript_name().map(str::to_owned)
 }
 
 /// A face of `list` with a glyph for every character of `text`.

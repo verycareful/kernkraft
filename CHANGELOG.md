@@ -2,6 +2,29 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.10.1] - 2026-12-16 10:26 (IST)
+
+A font a render or an edit reports is named by its own name as well as by the page's key for it. Still alpha.
+
+### Fixed
+- **Substituted and left-out fonts were named by their resource key (`F1`), not by the font's name** ([#49](https://github.com/verycareful/kernkraft/issues/49)). Every font a render or an edit reported carried the operand of `Tf`, which means nothing to a user and can be another font on the next page, though `FontSubstitution::name` was documented as the `BaseFont`. On `kern-sample.pdf` an edit of a Helvetica block answered the note `substitute font used for: F1 (DejaVu Sans)`; it now answers `substitute font used for: Helvetica (DejaVu Sans)`. A font with no `BaseFont` is named in the note by its resource name.
+
+### Changed
+- **`DiagnosticKind::FontSubstituted`, `FontUnavailable` and `GlyphMissing` carry `resource: Name` and `base_font: Option<String>`** where they carried `name: Name`. `base_font` is the `BaseFont` without its subset tag (ISO 32000-1, 9.6.4), `None` for a font with none. A caller that matches on `name` needs the new field names.
+- **`FontSubstitution` and `LeftOut` carry the same two fields.** `FontSubstitution::name` is now `resource` and `base_font`. `LeftOut::font()` is replaced by `LeftOut::resource()` and `LeftOut::base_font()`, which answer for every kind.
+- **The wire gives both names.** Each entry of the `left_out` answer of `render` is `{ "kind", "resource", "base_font" }`, with `base_font` `null` for a font with no `BaseFont`; the `font` key is gone. The `notes` of an edit stay strings and name the `BaseFont`, or the resource name when there is none.
+
+### Added
+- **`Font::postscript_name`** gives the `BaseFont` without its subset tag, which the font editor already used to find the face a font was made from.
+
+### Tests
+- `kernkraft-pdf/tests/raster/text.rs`: a render of `kern-sample.pdf` with no font list leaves out `F1` as `Helvetica-Bold` and `F2` as `Helvetica`; a font with no program leaves out by its `BaseFont`; a font with a subset tag is left out without the tag; a font with no `BaseFont` is left out with `None`; the diagnostics carry both names.
+- `kernkraft-pdf/tests/edit_text/edit.rs`: an edit reports the block's `BaseFont` and its resource name; a subset tag is removed; a name that only looks like a tag (five capitals, or a lower-case letter in the tag) is kept whole; a font with no `BaseFont` reports `None`.
+- `kernkraft-pdf-engine` (`edit::tests`): a note names the `BaseFont`, or the resource name when there is none. The engine, JNI and Tauri render tests expect `resource` and `base_font` on the wire, and the JNI edit test expects the whole note, `substitute font used for: Helvetica-Bold (Cyrillic Sans)`.
+
+### Results
+- 2937 tests across 116 suites, all passed (270s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.10.0] - 2026-12-16 10:09 (IST)
 
 A new kind of left-out content no longer breaks a caller without a compile error. Still alpha.

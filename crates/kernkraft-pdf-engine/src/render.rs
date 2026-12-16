@@ -78,10 +78,13 @@ impl Engine {
     /// Draws the page into `buffer`, which must hold the whole picture. The
     /// answer is the size of the picture, as `render_size` gives it, and
     /// `left_out`: the text this render did not draw, a list of
-    /// `{kind, font}` made for this render alone. `kind` is
+    /// `{kind, resource, base_font}` made for this render alone. `kind` is
     /// `font_unavailable` (the font has no program and the application's
     /// fonts hold no face for it) or `glyph_missing` (a glyph the font
-    /// lacks); `font` is the name the page's resources give the font.
+    /// lacks); `resource` is the name the page's resources give the font
+    /// (`F1`), which another page may give to another font, and `base_font`
+    /// is the font's own `BaseFont` name without its subset tag, or `null`
+    /// for a font with none.
     pub fn render(&self, request: RenderRequest, buffer: &mut [u8]) -> Result<Fields, WireError> {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let target = self.target(&request)?;
@@ -150,8 +153,9 @@ impl Engine {
 
 fn left_out_value(left_out: &LeftOut) -> Value {
     let mut value = json!({ "kind": left_out.code() });
-    if let Some(font) = left_out.font() {
-        value["font"] = json!(String::from_utf8_lossy(font.as_bytes()));
+    if let Some(resource) = left_out.resource() {
+        value["resource"] = json!(String::from_utf8_lossy(resource.as_bytes()));
+        value["base_font"] = json!(left_out.base_font());
     }
     value
 }

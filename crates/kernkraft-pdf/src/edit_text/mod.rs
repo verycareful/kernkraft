@@ -805,8 +805,13 @@ pub struct Edited {
 /// A font of a block that an edit replaced with a face of the font list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontSubstitution {
-    /// The `BaseFont` name of the font the block was shown in.
-    pub name: Name,
+    /// The name the page's resources give the font the block was shown in
+    /// (the operand of `Tf`, such as `F1`). Another page may give it to
+    /// another font.
+    pub resource: Name,
+    /// The `BaseFont` name of that font without its subset tag (ISO 32000-1,
+    /// 9.6.4), `None` for a font with no `BaseFont`.
+    pub base_font: Option<String>,
     /// The family of the face that was used instead.
     pub family: String,
 }
@@ -1103,7 +1108,8 @@ fn choose_face(
     if let (None, Some(op)) = (&edit.style.family, op) {
         diagnostics.push(
             DiagnosticKind::FontSubstituted {
-                name: op.run.font_name.clone(),
+                resource: op.run.font_name.clone(),
+                base_font: postscript.clone(),
                 family: embedded.family.clone(),
             },
             op.span.range.start,
@@ -1263,8 +1269,13 @@ fn substitutions_in(diagnostics: &Diagnostics) -> Vec<FontSubstitution> {
         .as_slice()
         .iter()
         .filter_map(|diagnostic| match &diagnostic.kind {
-            DiagnosticKind::FontSubstituted { name, family } => Some(FontSubstitution {
-                name: name.clone(),
+            DiagnosticKind::FontSubstituted {
+                resource,
+                base_font,
+                family,
+            } => Some(FontSubstitution {
+                resource: resource.clone(),
+                base_font: base_font.clone(),
                 family: family.clone(),
             }),
             _ => None,

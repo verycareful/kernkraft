@@ -2,6 +2,25 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.1] - 2026-12-16 20:27 (IST)
+
+A right-to-left character whose mirror image is only approximate is set, and the edit says so. Still alpha.
+
+### Fixed
+- **A right-to-left character with only a best-fit mirror image was refused** ([#52](https://github.com/verycareful/kernkraft/issues/52)): Hebrew text holding U+2209 could not be set. The 74 pairs that BidiMirroring.txt marks `[BEST FIT]` are now used beside the exact ones, as HarfBuzz uses them. The character is drawn with its pair's glyph, and search and copy give what was typed. A mirrored character with no pair is still `MirroredGlyphNotSet`.
+
+### Changed
+- **`Edited` and `TextAdded` have a new field, `approximate_mirrors`**: the typed characters that were drawn with an approximate image. The engine's answer to an edit or an added text names each one in `notes`.
+- **A font needs the mirror's glyph for a best-fit character that is right to left**, and only there. Without it the edit is refused with `NoGlyphForCharacter`, or `FamilyLacksCharacter` for a family named, giving the mirror character.
+
+### Tests
+- `kernkraft-pdf/src/edit_text/arrange.rs`: a best fit drawn with the typed character; a character with no pair; which characters count as approximate, by direction and paragraph; which images a font needs.
+- `kernkraft-pdf/tests/edit_text/bidi.rs`: a best fit set, read back and answered, in an edit and in added text; exact pairs and left-to-right characters not answered; a face without the image; a character with no pair; the shaper draws the table's image for every pair.
+- `kernkraft-pdf-engine/src/edit.rs`: the note of each character.
+
+### Results
+- 2982 tests across 116 suites, all passed (285s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.0] - 2026-12-16 19:05 (IST)
 
 New text is shaped: Arabic letters join, Indic syllables are formed and reordered, and marks sit on their letters. Still alpha.

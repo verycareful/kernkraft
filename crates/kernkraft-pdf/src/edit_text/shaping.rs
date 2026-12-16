@@ -290,7 +290,7 @@ impl Setter<'_> {
     /// paragraph's level is its first strong character's (UAX #9, P2, P3).
     ///
     /// [`PdfError::MirroredGlyphNotSet`] for a character that is mirrored
-    /// in a right-to-left run and has no exact mirror image.
+    /// in a right-to-left run and has no mirror image.
     pub(super) fn line(
         &self,
         info: &BidiInfo<'_>,

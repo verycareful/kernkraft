@@ -109,6 +109,9 @@ pub struct TextAdded {
     pub followed: Option<usize>,
     /// The fonts of the block followed that a face of the list replaced.
     pub substitutions: Vec<FontSubstitution>,
+    /// The characters drawn with an approximate mirror image, as for
+    /// [`Edited::approximate_mirrors`](crate::Edited::approximate_mirrors).
+    pub approximate_mirrors: Vec<char>,
 }
 
 /// What a block gives the text that follows it.
@@ -444,5 +447,6 @@ pub fn add_text(
         family: composed.family,
         followed,
         substitutions: composed.substitutions,
+        approximate_mirrors: super::arrange::approximated(&edit.text),
     })
 }

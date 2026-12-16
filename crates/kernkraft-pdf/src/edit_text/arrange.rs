@@ -22,16 +22,17 @@
 //! A character that is drawn mirrored where its level is odd (a bracket) is
 //! a piece of its own: the glyph of the character that is its mirror image,
 //! with the character typed as its `ActualText` (ISO 32000-1, 14.9.4), as
-//! Cairo writes it. One with no exact mirror image (a pair that
-//! BidiMirroring.txt marks as a best fit, or none) is
+//! Cairo writes it. Where BidiMirroring.txt marks the pair as a best fit the
+//! image is only approximate, and the edit's answer names the character
+//! ([`approximated`]). One with no mirror image at all is
 //! [`PdfError::MirroredGlyphNotSet`].
 
 use std::ops::Range;
 
 use unicode_bidi::{BidiInfo, Level};
 
-use super::mirrored_table::{BIDI_MIRRORED, MIRROR_PAIRS};
-use super::typeset::{Advance, Set};
+use super::mirrored_table::{BEST_FIT_PAIRS, BIDI_MIRRORED, MIRROR_PAIRS};
+use super::typeset::{self, Advance, Set};
 use crate::PdfError;
 
 /// A run of characters shown side by side in the order they were typed in.
@@ -76,22 +77,65 @@ pub(super) fn is_mirrored(c: char) -> bool {
         .is_ok()
 }
 
-/// The character whose glyph is the mirror image of `c`'s, when there is
-/// one that is exact.
-pub(super) fn mirror_of(c: char) -> Option<char> {
-    let code = u32::from(c);
-    let at = MIRROR_PAIRS
-        .binary_search_by_key(&code, |&(first, _)| first)
-        .ok()?;
-    char::from_u32(MIRROR_PAIRS[at].1)
+/// The character whose glyph is drawn for a mirrored one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Mirror {
+    pub image: char,
+    /// Whether the glyph is only approximately the mirror image.
+    pub best_fit: bool,
 }
 
-/// `text` and, after it, the mirror image of each of its characters that
-/// has one: the characters a font must have for `text` to be set whatever
-/// the direction of its runs.
+/// The character whose glyph is the mirror image of `c`'s, exactly or as the
+/// best fit, when there is one.
+pub(super) fn mirror_of(c: char) -> Option<Mirror> {
+    let code = u32::from(c);
+    [(MIRROR_PAIRS, false), (BEST_FIT_PAIRS, true)]
+        .into_iter()
+        .find_map(|(pairs, best_fit)| {
+            let at = pairs
+                .binary_search_by_key(&code, |&(first, _)| first)
+                .ok()?;
+            let image = char::from_u32(pairs[at].1)?;
+            Some(Mirror { image, best_fit })
+        })
+}
+
+/// The characters of `text` that are drawn with an approximate mirror image:
+/// those with only a best fit that stand in a right-to-left run, each once,
+/// in the order typed.
+pub(super) fn approximated(text: &str) -> Vec<char> {
+    let info = BidiInfo::new(text, None);
+    let mut found = Vec::new();
+    for (at, c) in text.char_indices() {
+        if info.levels[at].is_rtl()
+            && mirror_of(c).is_some_and(|mirror| mirror.best_fit)
+            && !found.contains(&c)
+        {
+            found.push(c);
+        }
+    }
+    found
+}
+
+/// The drawn characters of `text` and, after them, the mirror images a font
+/// must have for `text` to be set: the exact one of each character that has
+/// one, whatever the direction of its run, and the best fit of each
+/// [`approximated`] one.
 pub(super) fn with_mirror_images(text: &str) -> String {
-    let mut all = text.to_owned();
-    all.extend(text.chars().filter_map(mirror_of));
+    let mut all = typeset::shown(text);
+    let exact: Vec<char> = all
+        .chars()
+        .filter_map(mirror_of)
+        .filter(|mirror| !mirror.best_fit)
+        .map(|mirror| mirror.image)
+        .collect();
+    all.extend(exact);
+    all.extend(
+        approximated(text)
+            .into_iter()
+            .filter_map(mirror_of)
+            .map(|mirror| mirror.image),
+    );
     all
 }
 
@@ -111,10 +155,10 @@ fn pieces_of(
     for (offset, c) in text.char_indices() {
         let level = levels[range.start + offset];
         if level.is_rtl() && is_mirrored(c) {
-            let Some(image) = mirror_of(c) else {
+            let Some(mirror) = mirror_of(c) else {
                 return Err(PdfError::MirroredGlyphNotSet { character: c });
             };
-            drawn.push((image, Some(c), level));
+            drawn.push((mirror.image, Some(c), level));
         } else {
             drawn.push((c, None, level));
         }
@@ -320,26 +364,74 @@ mod tests {
     }
 
     #[test]
-    fn a_mirrored_character_with_only_a_best_fit_image_is_refused() {
-        // U+2209 is the best fit of U+220C, not an exact image, and is
-        // level 1 after a right-to-left letter.
-        let text = format!("{SHIN}\u{2209}");
+    fn a_mirrored_character_with_only_a_best_fit_image_is_drawn_as_that_image() {
+        // BidiMirroring.txt gives U+2209 the best fit U+220C. After a
+        // right-to-left letter it is level 1, at the leftmost of two places.
+        let all = arranged(&format!("{SHIN}\u{2209}"), 99.0);
+        let pieces: Vec<(&str, Option<&str>, f64)> = all[0]
+            .pieces
+            .iter()
+            .map(|piece| (piece.text.as_str(), piece.actual.as_deref(), piece.left))
+            .collect();
+        assert_eq!(
+            pieces,
+            [(SHIN, None, 1.0), ("\u{220c}", Some("\u{2209}"), 0.0)]
+        );
+    }
+
+    #[test]
+    fn a_mirrored_character_with_no_image_is_refused() {
+        // U+2140 has Bidi_Mirrored and no Bidi_Mirroring_Glyph.
+        let text = format!("{SHIN}\u{2140}");
         let set = lines(&text, 99.0, &counted).unwrap();
         assert!(matches!(
             arrange(&set, &unit),
             Err(PdfError::MirroredGlyphNotSet {
-                character: '\u{2209}'
+                character: '\u{2140}'
             })
         ));
     }
 
     #[test]
-    fn the_mirror_image_of_a_bracket_is_the_other_bracket() {
-        assert_eq!(mirror_of('('), Some(')'));
-        assert_eq!(mirror_of(']'), Some('['));
+    fn a_mirror_image_says_whether_it_is_exact() {
+        let exact = |image| {
+            Some(Mirror {
+                image,
+                best_fit: false,
+            })
+        };
+        assert_eq!(mirror_of('('), exact(')'));
+        assert_eq!(mirror_of(']'), exact('['));
+        assert_eq!(
+            mirror_of('\u{2209}'),
+            Some(Mirror {
+                image: '\u{220c}',
+                best_fit: true
+            })
+        );
         assert_eq!(mirror_of('a'), None);
-        assert_eq!(mirror_of('\u{2209}'), None);
-        assert_eq!(with_mirror_images("(a"), "(a)");
+        assert_eq!(mirror_of('\u{2140}'), None);
+    }
+
+    #[test]
+    fn the_approximated_characters_are_the_best_fits_drawn_right_to_left_once_each() {
+        // After a right-to-left letter every neutral is level 1. The bracket
+        // has an exact image and U+2140 none, so neither is approximated.
+        let text = format!("{SHIN} \u{220c} \u{2209} \u{220c} ( \u{2140}");
+        assert_eq!(approximated(&text), ['\u{220c}', '\u{2209}']);
+        assert!(approximated("abc \u{2209}").is_empty());
+        // A hard break ends the paragraph: the second is left to right.
+        assert!(approximated(&format!("{SHIN}\nabc \u{2209}")).is_empty());
+    }
+
+    #[test]
+    fn a_face_needs_the_image_of_a_best_fit_only_where_it_is_right_to_left() {
+        assert_eq!(with_mirror_images("(a\n"), "(a)");
+        assert_eq!(with_mirror_images("a\u{2209}"), "a\u{2209}");
+        assert_eq!(
+            with_mirror_images(&format!("{SHIN}\u{2209}")),
+            format!("{SHIN}\u{2209}\u{220c}")
+        );
     }
 
     #[test]

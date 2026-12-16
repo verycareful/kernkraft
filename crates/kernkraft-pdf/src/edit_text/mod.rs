@@ -805,6 +805,11 @@ pub struct Edited {
     /// diagnostic of `document`, but a diagnostic already logged is not
     /// logged again, so this is the answer for this edit alone.
     pub substitutions: Vec<FontSubstitution>,
+    /// The characters of the new text that were drawn with a mirror image
+    /// that is only approximate: in a right-to-left run, those whose pair
+    /// BidiMirroring.txt marks as a best fit. Each once, in the order typed.
+    /// The text reads back as typed.
+    pub approximate_mirrors: Vec<char>,
 }
 
 /// A font of a block that an edit replaced with a face of the font list.
@@ -1072,7 +1077,7 @@ fn choose_face(
     // A hard break ends a line and a soft hyphen is dropped: neither is drawn.
     // A bracket in a right-to-left run is drawn as its mirror image, so the
     // face needs that glyph too.
-    let shown = arrange::with_mirror_images(&typeset::shown(&edit.text));
+    let shown = arrange::with_mirror_images(&edit.text);
     // The page's font shows one glyph for each character.
     let reusable = !shaping::needs_shaping(&shown);
     if let (None, Some(op), true) = (&edit.style.family, op, reusable) {
@@ -1298,8 +1303,10 @@ fn substitutions_in(diagnostics: &Diagnostics) -> Vec<FontSubstitution> {
 /// and the glyphs are written in the order typed, each piece where it
 /// stands. A character that is drawn mirrored in a right-to-left run (a
 /// bracket) is set as the glyph of its mirror image, with the character
-/// typed as the `ActualText` around it; one with no exact mirror image is
-/// [`PdfError::MirroredGlyphNotSet`].
+/// typed as the `ActualText` around it. Where the pair is only a best fit
+/// (U+2209 and U+220C) the glyph is approximate, and
+/// [`Edited::approximate_mirrors`] names the character; one with no mirror
+/// image at all is [`PdfError::MirroredGlyphNotSet`].
 ///
 /// Text set in a face of the list is shaped with the face's own tables:
 /// joining forms, reordered syllables, mark positions, ligatures and
@@ -1328,6 +1335,7 @@ pub fn edit_text(
             document: delete_text_block(document, page, block, progress)?,
             lines: 0,
             substitutions: Vec::new(),
+            approximate_mirrors: Vec::new(),
         });
     }
     let inspected = match inspect(document, page, block, progress)? {
@@ -1390,5 +1398,6 @@ pub fn edit_text(
         document: document.apply(rewriter.finish())?,
         lines,
         substitutions,
+        approximate_mirrors: arrange::approximated(&edit.text),
     })
 }

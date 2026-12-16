@@ -232,7 +232,11 @@ fn plan(embedder: &FontEmbedder, clusters: &[Cluster]) -> Result<Vec<Vec<Planned
                         return Err(PdfError::NoGlyphForCharacter { character });
                     }
                     let nominal = cluster.text.chars().find_map(|c| {
-                        let mirrored = cluster.right_to_left.then(|| mirror_of(c)).flatten();
+                        let mirrored = cluster
+                            .right_to_left
+                            .then(|| mirror_of(c))
+                            .flatten()
+                            .map(|mirror| mirror.image);
                         [Some(c), mirrored]
                             .into_iter()
                             .flatten()

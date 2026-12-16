@@ -389,10 +389,13 @@ fn make(
             }
             let edited = edit_text(document, page, block, &edit, progress)?;
             let (lines, substituted) = (edited.lines, edited.substitutions);
+            let approximated = edited.approximate_mirrors;
             let mut made = Made::new(edited.document, Changed::one(page));
             made.extra.insert("lines".to_owned(), json!(lines));
-            made.extra
-                .insert("notes".to_owned(), Value::Array(notes(&substituted)));
+            made.extra.insert(
+                "notes".to_owned(),
+                Value::Array(notes(&substituted, &approximated)),
+            );
             made
         }
         Op::AddText {
@@ -446,7 +449,7 @@ fn make(
             made.extra.insert("followed".to_owned(), json!(block));
             made.extra.insert(
                 "notes".to_owned(),
-                Value::Array(notes(&added.substitutions)),
+                Value::Array(notes(&added.substitutions, &added.approximate_mirrors)),
             );
             made
         }
@@ -480,10 +483,17 @@ fn added(
     Ok(made)
 }
 
-/// The fonts the edit had to substitute, as notes for the user: each is
-/// named by its `BaseFont`, or by the page's resource name when the font has
-/// none.
-fn notes(substitutions: &[FontSubstitution]) -> Vec<Value> {
+/// What the edit did not do exactly, as notes for the user. Each font it had
+/// to substitute is named by its `BaseFont`, or by the page's resource name
+/// when the font has none; each character drawn with an approximate mirror
+/// image is named with its code point.
+fn notes(substitutions: &[FontSubstitution], approximate_mirrors: &[char]) -> Vec<Value> {
+    let mirrors = approximate_mirrors.iter().map(|&c| {
+        json!(format!(
+            "approximate mirror image used for: {c} (U+{:04X})",
+            u32::from(c)
+        ))
+    });
     substitutions
         .iter()
         .map(|substitution| {
@@ -496,6 +506,7 @@ fn notes(substitutions: &[FontSubstitution]) -> Vec<Value> {
                 substitution.family
             ))
         })
+        .chain(mirrors)
         .collect()
 }
 
@@ -516,7 +527,7 @@ mod tests {
     #[test]
     fn a_note_names_the_font_by_its_basefont() {
         assert_eq!(
-            notes(&[substitution(Some("Helvetica"))]),
+            notes(&[substitution(Some("Helvetica"))], &[]),
             [json!("substitute font used for: Helvetica (DejaVu Sans)")]
         );
     }
@@ -524,8 +535,19 @@ mod tests {
     #[test]
     fn a_note_names_a_font_with_no_basefont_by_its_resource_name() {
         assert_eq!(
-            notes(&[substitution(None)]),
+            notes(&[substitution(None)], &[]),
             [json!("substitute font used for: F1 (DejaVu Sans)")]
+        );
+    }
+
+    #[test]
+    fn a_note_names_each_character_drawn_with_an_approximate_mirror() {
+        assert_eq!(
+            notes(&[], &['\u{2209}', '\u{220c}']),
+            [
+                json!("approximate mirror image used for: \u{2209} (U+2209)"),
+                json!("approximate mirror image used for: \u{220c} (U+220C)"),
+            ]
         );
     }
 }

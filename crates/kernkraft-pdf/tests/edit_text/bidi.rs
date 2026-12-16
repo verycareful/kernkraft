@@ -7,7 +7,9 @@
 //!
 //! The font is made here: every glyph is 500 units, 5 points at 10 points,
 //! and it has `A`, `B`, the space, four Hebrew letters (shin, lamed, vav and
-//! final mem) and the two round brackets. The block edited is `Hello` in
+//! final mem), the two round brackets and three symbols: U+2209 (500 units),
+//! U+220C, its best-fit mirror image in BidiMirroring.txt (1000 units), and
+//! U+2140, which is mirrored and has no image. The block edited is `Hello` in
 //! 10 point Courier at x 100, which is 30 points wide, so its right edge is
 //! at x 130.
 
@@ -15,7 +17,12 @@ use super::*;
 use crate::pdf_fixture::fontkit::sfnt::{build, Glyph, SfntSpec};
 use kernkraft_font::FontList;
 use kernkraft_pdf::doc::Document;
-use kernkraft_pdf::{edit_text, PdfError, TextEdit, TextStyle};
+use kernkraft_pdf::{add_text, edit_text, Edited, Follow, NewText, PdfError, TextEdit, TextStyle};
+
+/// The exact and the best-fit pairs the editor draws mirrored text with.
+#[allow(dead_code)]
+#[path = "../../src/edit_text/mirrored_table.rs"]
+mod mirrored_table;
 
 const SHIN: &str = "\u{05e9}";
 const LAMED: &str = "\u{05dc}";
@@ -29,9 +36,14 @@ const ADVANCE: f64 = 5.0;
 const RIGHT_EDGE: f64 = 130.0;
 
 fn bidi_font() -> Vec<u8> {
+    bidi_font_with(true)
+}
+
+/// The font, with or without its glyph for U+220C.
+fn bidi_font_with(image: bool) -> Vec<u8> {
     let glyph = |name: &'static str, marks: bool| Glyph {
         name,
-        advance: 500,
+        advance: if name == "notsuchthat" { 1000 } else { 500 },
         contours: if marks {
             vec![vec![
                 (0, 0, true),
@@ -54,6 +66,9 @@ fn bidi_font() -> Vec<u8> {
         glyph("finalmem", true),
         glyph("parenleft", true),
         glyph("parenright", true),
+        glyph("notelement", true),
+        glyph("sum", true),
+        glyph("notsuchthat", true),
     ];
     let mut spec = SfntSpec::new(glyphs);
     spec.unicode = vec![
@@ -66,7 +81,12 @@ fn bidi_font() -> Vec<u8> {
         (0x05DD, 7),
         (0x28, 8),
         (0x29, 9),
+        (0x2209, 10),
+        (0x2140, 11),
     ];
+    if image {
+        spec.unicode.push((0x220C, 12));
+    }
     spec.family = "Bidi Sans";
     spec.full = "Bidi Sans";
     spec.postscript = "BidiSans-Regular";
@@ -81,12 +101,17 @@ fn font_list(dir: &tempfile::TempDir) -> FontList {
 
 /// The page of `Hello` edited to `text`, and the document it is in.
 fn edited(text: &str, list: &FontList) -> Result<Document, PdfError> {
+    Ok(edit_answer(text, list)?.document)
+}
+
+/// What editing the page of `Hello` to `text` answers.
+fn edit_answer(text: &str, list: &FontList) -> Result<Edited, PdfError> {
     let fixture = one_page("BT /F1 10 Tf 100 700 Td (Hello) Tj ET");
     let doc = fixture.open();
     let block = doc.text_page(1, &NoProgress).unwrap().blocks.remove(0);
     let style = TextStyle::default().with_family("Bidi Sans");
     let edit = TextEdit::new(text).with_style(style).with_fonts(list);
-    Ok(edit_text(&doc, 1, &block, &edit, &NoProgress)?.document)
+    edit_text(&doc, 1, &block, &edit, &NoProgress)
 }
 
 fn left_of(page: &TextPage, index: usize) -> f64 {
@@ -262,4 +287,129 @@ fn a_narrower_box_breaks_a_right_to_left_paragraph_and_keeps_its_right_edge_in_i
     assert_eq!(page.blocks[0].lines.len(), 2);
     let right = page.blocks[0].rect.right * PAGE_WIDTH;
     assert!((right - 120.0).abs() < 1e-6, "{right}");
+}
+
+#[test]
+fn a_best_fit_mirror_is_drawn_reads_back_as_typed_and_is_answered() {
+    // Shin and U+2209 in a right-to-left paragraph, ending at 130: shin is
+    // 5 points at 125, and U+220C, which is 10 points wide, starts at 115.
+    let dir = tempfile::tempdir().unwrap();
+    let typed = format!("{SHIN}\u{2209}");
+    let answer = edit_answer(&typed, &font_list(&dir)).unwrap();
+    assert_eq!(answer.approximate_mirrors, ['\u{2209}']);
+    let page = answer.document.text_page(1, &NoProgress).unwrap();
+    assert_eq!(page.text(), typed);
+    assert_left(&page, 0, 125.0);
+    assert_left(&page, 1, 115.0);
+}
+
+#[test]
+fn added_text_answers_its_best_fit_mirrors() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = font_list(&dir);
+    let doc = one_page("BT /F1 10 Tf 100 700 Td (Hello) Tj ET").open();
+    let text = format!("{SHIN}\u{2209}");
+    let style = TextStyle::default().with_family("Bidi Sans");
+    let new = NewText::new(text.as_str(), (0.1, 0.5), 0.5)
+        .with_style(style)
+        .with_fonts(&list);
+    let page = doc.text_page(1, &NoProgress).unwrap();
+    let added = add_text(&doc, 1, Follow::Nearest(&page), &new, &NoProgress).unwrap();
+    assert_eq!(added.approximate_mirrors, ['\u{2209}']);
+}
+
+#[test]
+fn an_exact_mirror_and_a_left_to_right_character_are_not_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = font_list(&dir);
+    let brackets = edit_answer(&format!("({SHIN})"), &list).unwrap();
+    assert!(brackets.approximate_mirrors.is_empty());
+    let latin = edit_answer("A\u{2209}", &list).unwrap();
+    assert!(latin.approximate_mirrors.is_empty());
+}
+
+#[test]
+fn a_face_without_the_image_takes_the_character_only_left_to_right() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bidi-sans.ttf");
+    std::fs::write(&path, bidi_font_with(false)).unwrap();
+    let list = FontList::index(&[path], &NoProgress).unwrap();
+    edit_answer("A\u{2209}", &list).unwrap();
+    assert!(matches!(
+        edit_answer(&format!("{SHIN}\u{2209}"), &list),
+        Err(PdfError::FamilyLacksCharacter {
+            character: Some('\u{220c}'),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_mirrored_character_with_no_image_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        edit_answer(&format!("{SHIN}\u{2140}"), &font_list(&dir)),
+        Err(PdfError::MirroredGlyphNotSet {
+            character: '\u{2140}'
+        })
+    ));
+}
+
+#[test]
+fn the_shaper_draws_the_image_of_the_table_for_every_pair() {
+    // A glyph for each character of a pair; a right-to-left run of one
+    // character must come out as the glyph of its image.
+    let pairs: Vec<(u32, u32)> = mirrored_table::MIRROR_PAIRS
+        .iter()
+        .chain(mirrored_table::BEST_FIT_PAIRS)
+        .copied()
+        .collect();
+    let mut codes: Vec<u32> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    let glyph = || Glyph {
+        name: "g",
+        advance: 500,
+        contours: vec![],
+    };
+    let mut spec = SfntSpec::new(
+        std::iter::repeat_with(glyph)
+            .take(codes.len() + 1)
+            .collect(),
+    );
+    let glyph_of = |code: u32| codes.binary_search(&code).unwrap() + 1;
+    spec.unicode = codes
+        .iter()
+        .map(|&code| {
+            (
+                u16::try_from(code).unwrap(),
+                u16::try_from(glyph_of(code)).unwrap(),
+            )
+        })
+        .collect();
+    spec.family = "Pairs";
+    spec.full = "Pairs";
+    spec.postscript = "Pairs-Regular";
+    let data = build(&spec);
+
+    let font = harfrust::Font::new(data, 0).unwrap();
+    let hebrew = harfrust::Script::from_iso15924_tag(harfrust::Tag::new(b"Hebr"));
+    for &(typed, image) in &pairs {
+        let mut buffer = harfrust::Buffer::new();
+        buffer.push_str(&char::from_u32(typed).unwrap().to_string());
+        buffer.set_direction(harfrust::Direction::RightToLeft);
+        buffer.set_script(hebrew);
+        harfrust::shape(
+            &harfrust::ShaperFont::new(&font),
+            &mut buffer,
+            harfrust::ShapeOptions::new(),
+        )
+        .unwrap();
+        let ids: Vec<usize> = buffer
+            .glyph_infos()
+            .iter()
+            .map(|info| info.glyph_id as usize)
+            .collect();
+        assert_eq!(ids, [glyph_of(image)], "U+{typed:04X}");
+    }
 }

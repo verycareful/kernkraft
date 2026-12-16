@@ -12,8 +12,10 @@
 //! gave, matched on the name and flags in its descriptor, and fitted to the
 //! font's widths, weight and slant (see [`fit`](super::fit)); with no list,
 //! or no face that fits, its text is not drawn and a diagnostic says so.
+//! `Symbol` and `ZapfDingbats` take the face with the most of their
+//! characters when the list has none of their families.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use kernkraft_font::{CmapSelector, FaceInfo, FontList, GlyphId, Program, Query, Variations};
@@ -260,7 +262,14 @@ impl<'d> Glyphs<'d> {
             width: NORMAL_WIDTH,
             italic: wanted.italic,
         };
-        let face: &FaceInfo = list.best(&query)?;
+        let face: &FaceInfo = list.best(&query).or_else(|| {
+            // A symbol face is found by what it draws as well as by name:
+            // its glyphs are reached by character (`by_unicode`).
+            wanted
+                .symbols
+                .then(|| list.covering_most(&encoded_characters(font), &query))
+                .flatten()
+        })?;
         let data = std::fs::read(&face.path).ok()?;
         let variations = face
             .instance
@@ -468,9 +477,26 @@ fn by_unicode(program: &Program<'_>, glyph: &PlacedGlyph) -> Option<GlyphId> {
     program.glyph_by_unicode(c)
 }
 
+/// The characters with marks that the codes of a simple font stand for. None
+/// for a composite font, whose codes are not one byte each.
+fn encoded_characters(font: &Font) -> Vec<char> {
+    if font.kind() == FontKind::Type0 {
+        return Vec::new();
+    }
+    let codes: Vec<u8> = (0..=u8::MAX).collect();
+    let characters: BTreeSet<char> = font
+        .chars(&codes)
+        .filter_map(|shown| shown.unicode.and_then(|text| text.chars().next()))
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    characters.into_iter().collect()
+}
+
 /// What a descriptor and a name ask of a substitute.
 pub(crate) struct Wanted {
     pub families: &'static [&'static str],
+    /// A symbol font (`Symbol`, `ZapfDingbats`), by its name.
+    pub symbols: bool,
     pub bold: bool,
     pub italic: bool,
 }
@@ -481,6 +507,7 @@ impl Wanted {
     pub(crate) fn plain_sans() -> Wanted {
         Wanted {
             families: SANS,
+            symbols: false,
             bold: false,
             italic: false,
         }
@@ -506,9 +533,11 @@ pub(crate) fn wanted_style(font: &Font) -> Wanted {
         .collect::<String>()
         .to_ascii_lowercase();
     let flags = font.descriptor().map(|d| d.flags).unwrap_or_default();
-    let families = if name.contains("zapfdingbats") || name.contains("dingbats") {
+    let dingbats = name.contains("zapfdingbats") || name.contains("dingbats");
+    let symbols = dingbats || name.contains("symbol");
+    let families = if dingbats {
         DINGBATS
-    } else if name.contains("symbol") {
+    } else if symbols {
         SYMBOL
     } else if name.contains("courier") || name.contains("mono") || flags.fixed_pitch() {
         MONO
@@ -522,6 +551,7 @@ pub(crate) fn wanted_style(font: &Font) -> Wanted {
     let angle = font.descriptor().map_or(0.0, |d| d.italic_angle);
     Wanted {
         families,
+        symbols,
         bold: ["bold", "black", "heavy", "demi"]
             .iter()
             .any(|word| name.contains(word))

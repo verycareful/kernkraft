@@ -153,6 +153,23 @@ impl FontList {
             .filter(|f| text.chars().all(|c| f.covers(c)))
             .min_by(|a, b| style_order(q, a, b))
     }
+
+    /// The face of the whole list with a glyph for the most of `characters`,
+    /// the closest in style to `q` among equals. The families of `q` are not
+    /// looked at. `None` when no face has any of them.
+    pub fn covering_most<'l>(&'l self, characters: &[char], q: &Query<'_>) -> Option<&'l FaceInfo> {
+        self.faces
+            .iter()
+            .map(|face| {
+                let covered = characters.iter().filter(|&&c| face.covers(c)).count();
+                (covered, face)
+            })
+            .filter(|&(covered, _)| covered > 0)
+            .min_by(|(a_covered, a), (b_covered, b)| {
+                b_covered.cmp(a_covered).then_with(|| style_order(q, a, b))
+            })
+            .map(|(_, face)| face)
+    }
 }
 
 #[cfg(test)]

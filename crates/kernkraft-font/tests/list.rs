@@ -455,6 +455,44 @@ fn covering_all_wants_one_face_with_every_character() {
 }
 
 #[test]
+fn covering_most_takes_the_face_with_the_most_of_the_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = family_set(dir.path());
+    let fam = ["Test Sans"];
+    let q = query(&fam, 400, false);
+    // Other Serif has 'A' and 'Z', Test Sans 'A' and 'B': two of the three
+    // characters beat one, whatever families are asked for.
+    assert_eq!(
+        list.covering_most(&['A', 'Z', 'Q'], &q).unwrap().families[0],
+        "Other Serif"
+    );
+}
+
+#[test]
+fn covering_most_breaks_a_tie_by_the_closest_style() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = family_set(dir.path());
+    let fam: [&str; 0] = [];
+    // Every face of Test Sans has 'B': the wanted weight and slant decide.
+    let bold = list
+        .covering_most(&['B'], &query(&fam, 700, false))
+        .unwrap();
+    assert_eq!((bold.weight, bold.italic), (700, false));
+    let italic = list.covering_most(&['B'], &query(&fam, 400, true)).unwrap();
+    assert_eq!((italic.weight, italic.italic), (400, true));
+}
+
+#[test]
+fn covering_most_takes_no_face_that_has_none_of_the_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = family_set(dir.path());
+    let fam = ["Test Sans"];
+    let q = query(&fam, 400, false);
+    assert!(list.covering_most(&['Q'], &q).is_none());
+    assert!(list.covering_most(&[], &q).is_none());
+}
+
+#[test]
 fn a_type_1_file_is_listed_by_name_with_no_coverage() {
     let dir = tempfile::tempdir().unwrap();
     let spec = Type1Spec::new(vec![(

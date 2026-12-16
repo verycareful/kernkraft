@@ -2,6 +2,27 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.4] - 2026-12-16 22:42 (IST)
+
+`Symbol` and `ZapfDingbats` text that a file does not embed is drawn on Android, and `ZapfDingbats` is read as characters everywhere. Still alpha.
+
+### Fixed
+- **`Symbol` and `ZapfDingbats` text was not drawn on Android** ([#56](https://github.com/verycareful/kernkraft/issues/56)), which has none of the font families a substitute was looked for in. When the list has none of them, the face with the most of the font's characters now draws it, and is reported as `FontSubstituted`. One face draws the whole font: a character it lacks is left out and reported as `GlyphMissing`.
+- **`ZapfDingbats` glyph names had no text**, so without a `ToUnicode` map its text was read as U+FFFD, and a substitute face, which finds its glyphs by character, drew none of it, on the desktop as on Android. The names are now read from Adobe's ITC Zapf Dingbats Glyph List, in that font only.
+
+### Added
+- `FontList::covering_most`: the face with a glyph for the most of a set of characters.
+
+### Changed
+- `NOTICE` gives the licence of the ITC Zapf Dingbats Glyph List.
+
+### Tests
+- `kernkraft-pdf`: non-embedded `ZapfDingbats` and `Symbol` drawn by coverage; the face with more characters taken over an earlier one; a family of the list still taken first; a face with only a space of the font's characters refused; a character the chosen face lacks reported; a font that is not a symbol font left unchosen; the text of `ZapfDingbats` names.
+- `kernkraft-font`: `covering_most` by count, by style among equals, and with no face to give.
+
+### Results
+- 3007 tests across 116 suites, all passed (276s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.3] - 2026-12-16 22:26 (IST)
 
 The text corpus check no longer fails on two differences from poppler that were examined, so a new failure shows. Still alpha.

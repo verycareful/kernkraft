@@ -11,6 +11,7 @@ pub(crate) mod extranames;
 pub(crate) mod glyphlist;
 pub(crate) mod standard14;
 pub(crate) mod texglyphs;
+pub(crate) mod zapfdingbats;
 
 /// A range of a predefined CMap: the `span + 1` codes of `len` bytes from
 /// `code` map to the CIDs from `cid` on.

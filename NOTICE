@@ -73,7 +73,16 @@ What the licence asks of a Derived Work distributed under another licence:
   The authors of the source give no support for these tables. A complete, unmodified copy of the source is
   distributed with TeX Live's `pdfx` package and with CTAN.
 
-4. Adobe Glyph List
+4. Adobe glyph lists
+
+crates/kernkraft-pdf/src/font/data/zapfdingbats.rs is generated from
+zapfdingbats.txt, the ITC Zapf Dingbats Glyph List (table version 2.0) of
+the Adobe Glyph List Specification.
+
+  Source:  https://github.com/adobe-type-tools/agl-aglfn
+  Holder:  Copyright 2002-2019 Adobe (http://www.adobe.com/)
+  Licence: BSD-3-Clause; its conditions and disclaimer are those of
+           Appendix C.
 
 crates/kernkraft-pdf/src/font/data/glyphlist.rs is generated from
 glyphlist.txt of the Adobe Glyph List Specification (table version 2.0).

@@ -20,6 +20,7 @@ mod paths;
 mod patterns;
 mod robustness;
 mod shadings;
+mod symbols;
 mod text;
 mod transparency;
 

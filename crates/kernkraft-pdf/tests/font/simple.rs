@@ -627,3 +627,25 @@ fn the_icon_names_have_their_characters() {
         ]
     );
 }
+
+/// Annex D.6 and the ITC Zapf Dingbats Glyph List: the built-in encoding
+/// names its glyphs by number, `!` is `a1` (U+2701) and `3` is `a19`, the
+/// check mark (U+2713). The names mean that in ZapfDingbats only.
+#[test]
+fn zapf_dingbats_glyph_names_have_their_text() {
+    for name in ["ZapfDingbats", "ABCDEF+ZapfDingbats"] {
+        let (document, font) = font_of(&[(60, &font("Type1", &format!("/BaseFont /{name}")))], 60);
+        assert_eq!(
+            texts(&font, b"!3"),
+            [Some("\u{2701}".into()), Some("\u{2713}".into())],
+            "{name}"
+        );
+        assert!(document.diagnostics().is_empty());
+    }
+    let other = font(
+        "Type1",
+        "/BaseFont /Foo /Encoding << /Differences [51 /a19] >>",
+    );
+    let (_, other) = font_of(&[(60, &other)], 60);
+    assert_eq!(texts(&other, b"3"), [None]);
+}

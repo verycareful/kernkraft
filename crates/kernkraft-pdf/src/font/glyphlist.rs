@@ -16,13 +16,15 @@
 //! for any other name is the one used). Names that neither list has are read
 //! from [`EXTRA_GLYPH_LIST`].
 //!
-//! The arrow tips of XY-pic and the symbols of LaTeX's `lasy` fonts are
-//! named by number, as other fonts name other glyphs, so those names are
-//! read only for the fonts that hold them ([`NUMBERED_NAMES`]).
+//! The arrow tips of XY-pic, the symbols of LaTeX's `lasy` fonts and the
+//! glyphs of ZapfDingbats (the specification's ITC Zapf Dingbats Glyph
+//! List) are named by number, as other fonts name other glyphs, so those
+//! names are read only for the fonts that hold them ([`NUMBERED_NAMES`]).
 
 use super::data::extranames::EXTRA_GLYPH_LIST;
 use super::data::glyphlist::GLYPH_LIST;
 use super::data::texglyphs::{LASY_LIST, TEX_GLYPH_LIST, XY_TIP_LIST};
+use super::data::zapfdingbats::ZAPF_DINGBATS_LIST;
 use super::standard::strip_subset;
 
 /// Glyph names and the text each stands for, sorted by name.
@@ -30,7 +32,8 @@ type NameList = &'static [(&'static str, &'static str)];
 
 /// Names by number, each list with the fonts it is read for, by `BaseFont`
 /// without a subset tag.
-const NUMBERED_NAMES: [(&[&str], NameList); 2] = [
+const NUMBERED_NAMES: [(&[&str], NameList); 3] = [
+    (&["ZapfDingbats"], &ZAPF_DINGBATS_LIST),
     (
         &[
             "LASY5", "LASY6", "LASY7", "LASY8", "LASY9", "LASY10", "LASYB10",

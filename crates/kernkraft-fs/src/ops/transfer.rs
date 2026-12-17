@@ -14,7 +14,10 @@
 //!   directory. A directory over a file, or a file over a directory, is
 //!   refused with [`FsError::Exists`] instead of deleting anything.
 //! - A move across devices deletes a source only after its copy has
-//!   completed and been synced, with no entry inside it failed or skipped.
+//!   completed and been synced, with no entry inside it failed or skipped,
+//!   and after every folder the copy put a name in has been synced too, so
+//!   a crash cannot lose the names on one disk after the source is gone
+//!   from the other.
 //! - A source is never placed inside itself: that is checked for every
 //!   source before the first byte is written.
 //! - A copied file or directory keeps its extended attributes (POSIX ACLs
@@ -22,12 +25,14 @@
 //!   [`OpReport::warnings`], never dropped unsaid. A symlink's own
 //!   attributes are not copied.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, File, FileTimes, Metadata, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{copy_file_range, syncfs};
 use rustix::io::Errno;
 
 use super::names::unique_name_for;
@@ -39,8 +44,8 @@ use crate::sys::{parent_dir, renameat_noreplace};
 use crate::xattr::copy_all;
 use crate::{FsError, Progress};
 
-/// Read and write unit for file contents, and the granularity of progress
-/// reports and cancel polls.
+/// Copy unit for file contents, in the kernel or through the buffer, and
+/// the granularity of progress reports and cancel polls.
 const CHUNK: usize = 1 << 20;
 
 /// Mode of a temp file while it is filled; the source's bits are applied
@@ -145,6 +150,12 @@ struct Transfer<'a> {
     done_bytes: u64,
     total_bytes: u64,
     report: OpReport,
+    /// The buffer for copies the kernel cannot do, made on first use and
+    /// reused by every file after.
+    buf: Vec<u8>,
+    /// While a move copies across devices: the folders the copy put a
+    /// name in, synced before the source is deleted.
+    placed_in: Option<Vec<PathBuf>>,
 }
 
 impl<'a> Transfer<'a> {
@@ -162,6 +173,8 @@ impl<'a> Transfer<'a> {
             done_bytes: 0,
             total_bytes: sources.iter().map(|s| tree_size(s)).sum(),
             report: OpReport::default(),
+            buf: Vec::new(),
+            placed_in: None,
         };
         for src in sources {
             match t.place(mode, src, dest_dir, true) {
@@ -262,14 +275,19 @@ impl<'a> Transfer<'a> {
                 Placed::Done(target.to_path_buf())
             }
             Err(e) if e.raw_os_error() == Some(Errno::XDEV.raw_os_error()) => {
-                match self.copy_entry(src, meta, target, replace) {
-                    Placed::Done(t) => match delete_tree(src) {
-                        Ok(()) => Placed::Done(t),
-                        Err(e) => {
-                            self.fail(src, e);
-                            Placed::Partial
+                let outer = self.placed_in.replace(Vec::new());
+                let copied = self.copy_entry(src, meta, target, replace);
+                let placed_in = std::mem::replace(&mut self.placed_in, outer).unwrap_or_default();
+                match copied {
+                    Placed::Done(t) => {
+                        match sync_dirs(&placed_in).and_then(|()| delete_tree(src)) {
+                            Ok(()) => Placed::Done(t),
+                            Err(e) => {
+                                self.fail(src, e);
+                                Placed::Partial
+                            }
                         }
-                    },
+                    }
                     other => other,
                 }
             }
@@ -284,6 +302,24 @@ impl<'a> Transfer<'a> {
     }
 
     fn copy_entry(&mut self, src: &Path, meta: &Metadata, target: &Path, replace: bool) -> Placed {
+        let placed = self.copy_entry_kind(src, meta, target, replace);
+        if let (Placed::Done(_), Some(dirs)) = (&placed, &mut self.placed_in) {
+            let dir = parent_dir(target);
+            // Entries of one folder are placed one after another.
+            if dirs.last().map(PathBuf::as_path) != Some(dir) {
+                dirs.push(dir.to_path_buf());
+            }
+        }
+        placed
+    }
+
+    fn copy_entry_kind(
+        &mut self,
+        src: &Path,
+        meta: &Metadata,
+        target: &Path,
+        replace: bool,
+    ) -> Placed {
         let kind = meta.file_type();
         if kind.is_file() {
             self.copy_file(src, meta, target, replace)
@@ -320,21 +356,47 @@ impl<'a> Transfer<'a> {
             Err(e) => return self.fail(src, FsError::io(target, e)),
         };
 
-        let mut buf = vec![0u8; CHUNK];
         let stage = src.to_string_lossy();
+        let mut in_kernel = true;
+        let mut copied: u64 = 0;
         loop {
             if self.progress.is_cancelled() {
                 return Placed::Cancelled;
             }
-            let n = match input.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) => return self.fail(src, FsError::io(src, e)),
+            let n = if in_kernel {
+                match copy_file_range(&input, None, temp.as_file(), None, CHUNK) {
+                    Ok(0) if copied == 0 => {
+                        in_kernel = false;
+                        continue;
+                    }
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(Errno::INTR) => continue,
+                    Err(e) if kernel_copy_unavailable(e, copied) => {
+                        in_kernel = false;
+                        continue;
+                    }
+                    Err(e) => {
+                        let at = kernel_copy_failed_at(e, src, temp.path());
+                        return self.fail(src, FsError::io(at, e.into()));
+                    }
+                }
+            } else {
+                if self.buf.is_empty() {
+                    self.buf = vec![0u8; CHUNK];
+                }
+                let n = match input.read(&mut self.buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => return self.fail(src, FsError::io(src, e)),
+                };
+                if let Err(e) = temp.write_all(&self.buf[..n]) {
+                    return self.fail(src, FsError::io(temp.path(), e));
+                }
+                n
             };
-            if let Err(e) = temp.write_all(&buf[..n]) {
-                return self.fail(src, FsError::io(temp.path(), e));
-            }
+            copied += n as u64;
             self.done_bytes += n as u64;
             self.progress
                 .report(self.done_bytes, self.total_bytes, &stage);
@@ -587,8 +649,10 @@ fn copy_symlink(src: &Path, target: &Path, replace: bool) -> Result<(), FsError>
 /// Copies the single entry `src` to the new path `target` as [`copy`]
 /// copies it (contents, permission bits, times and extended attributes;
 /// a symlink recreated, never followed), never replacing anything at
-/// `target`. `progress` is polled for cancellation; its reports count
-/// bytes. Returns the warnings the copy produced.
+/// `target`, and syncs every folder it placed a name in, so the copy is on
+/// disk whole before the caller deletes its source. `progress` is polled
+/// for cancellation; its reports count bytes. Returns the warnings the copy
+/// produced.
 ///
 /// On failure or cancel nothing is left at `target`: what this call
 /// created there holds only what it copied, and is removed again.
@@ -605,12 +669,21 @@ pub(crate) fn copy_exact(
         done_bytes: 0,
         total_bytes: tree_size(src),
         report: OpReport::default(),
+        buf: Vec::new(),
+        placed_in: Some(Vec::new()),
     };
     let placed = t.copy_entry(src, &meta, target, false);
+    let placed_in = t.placed_in.take().unwrap_or_default();
     let mut report = t.report;
     let complete = report.failed.is_empty() && report.skipped.is_empty();
     match placed {
-        Placed::Done(_) if complete => return Ok(report.warnings),
+        Placed::Done(_) if complete => match sync_dirs(&placed_in) {
+            Ok(()) => return Ok(report.warnings),
+            Err(e) => {
+                delete_tree(target)?;
+                return Err(e);
+            }
+        },
         Placed::Done(_) | Placed::Partial => delete_tree(target)?,
         Placed::Skipped | Placed::Failed | Placed::Cancelled => {}
     }
@@ -621,6 +694,63 @@ pub(crate) fn copy_exact(
         return Err(FsError::Exists { path });
     }
     Err(FsError::Cancelled)
+}
+
+/// Whether `copy_file_range(2)` failing with `error`, after `copied` bytes
+/// of the file went through it, means the kernel cannot copy this pair of
+/// files, so the rest is copied through the buffer from where it stopped.
+/// The same answer as the Rust standard library's `io::copy` on Linux
+/// gives: a file system or kernel without it (`ENOSYS`, `EOPNOTSUPP`), two
+/// file systems it does not copy between (`EXDEV`), a file it does not take
+/// (`EINVAL`, `EBADF`, `EPERM`, as some file systems and seccomp filters
+/// answer) count only before anything was copied; a size beyond what one
+/// call takes (`EOVERFLOW`) counts at any point.
+fn kernel_copy_unavailable(error: Errno, copied: u64) -> bool {
+    match error {
+        Errno::OVERFLOW => true,
+        Errno::NOSYS
+        | Errno::XDEV
+        | Errno::INVAL
+        | Errno::PERM
+        | Errno::OPNOTSUPP
+        | Errno::BADF => copied == 0,
+        _ => false,
+    }
+}
+
+/// The file an error of `copy_file_range(2)` is about: `dest` when it says
+/// there is no room for the bytes (`ENOSPC`, `EDQUOT`) or that the file
+/// would be too large (`EFBIG`), else `src`.
+fn kernel_copy_failed_at<'p>(error: Errno, src: &'p Path, dest: &'p Path) -> &'p Path {
+    match error {
+        Errno::NOSPC | Errno::DQUOT | Errno::FBIG => dest,
+        _ => src,
+    }
+}
+
+/// Syncs each folder in `dirs` once, so the names placed in them are on
+/// disk.
+fn sync_dirs(dirs: &[PathBuf]) -> Result<(), FsError> {
+    let mut synced = HashSet::new();
+    for dir in dirs {
+        if synced.insert(dir.as_path()) {
+            sync_dir(dir).map_err(|e| FsError::io(dir, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// Syncs the names in `dir`. `fsync(2)` needs the folder open for reading;
+/// a folder that can be written to but not read is synced with its whole
+/// file system (`syncfs(2)`), through an unnamed file made in it.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    match File::open(dir) {
+        Ok(d) => d.sync_all(),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            Ok(syncfs(tempfile::tempfile_in(dir)?)?)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Deletes a moved source after its copy: a directory with its contents,
@@ -704,5 +834,31 @@ mod tests {
         // Another failure of a mount point is not a mount point refusal.
         assert!(mount_point_refusal(Path::new("/proc"), &os_error(Errno::ACCESS)).is_none());
         assert!(mount_point_refusal(Path::new("/proc"), &io::Error::other("no code")).is_none());
+    }
+
+    #[test]
+    fn a_folder_that_can_be_written_to_but_not_read_is_synced() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("drop");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("f"), "x").unwrap();
+        fs::set_permissions(&dir, Permissions::from_mode(0o300)).unwrap();
+        let synced = sync_dirs(std::slice::from_ref(&dir));
+        fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
+        synced.unwrap();
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["f"]);
+    }
+
+    #[test]
+    fn a_kernel_copy_that_ran_out_of_room_names_the_destination() {
+        let (src, dest) = (Path::new("/src"), Path::new("/dest"));
+        for errno in [Errno::NOSPC, Errno::DQUOT, Errno::FBIG] {
+            assert_eq!(kernel_copy_failed_at(errno, src, dest), dest, "{errno:?}");
+        }
+        assert_eq!(kernel_copy_failed_at(Errno::IO, src, dest), src);
     }
 }

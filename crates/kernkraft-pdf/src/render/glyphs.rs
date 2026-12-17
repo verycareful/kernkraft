@@ -22,18 +22,18 @@
 //! the characters its glyph names stand for and then through the name the
 //! font's encoding gives the code.
 
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::path::Path as FilePath;
+use std::sync::{Arc, Mutex};
 
 use kernkraft_font::{
-    CmapSelector, FaceInfo, FontList, Format, GlyphId, Program, Query, Variations,
+    CmapSelector, FaceInfo, FontList, Format, GlyphId, Program, Query, SharedProgram, Variations,
 };
 use tiny_skia::{Path, Transform};
 
 use crate::content::{PlacedGlyph, TextRun};
 use crate::diagnostic::{DiagnosticKind, Diagnostics};
-use crate::doc::Document;
+use crate::doc::{lock, Document};
 use crate::font::{text_for_glyph, text_for_name, BaseEncoding, Font, FontKind, ProgramKind};
 use crate::render::fit::Fit;
 use crate::render::{shape, shipped};
@@ -103,35 +103,104 @@ pub(crate) const TEXT_FAMILIES: [&[&str]; 3] = [SANS, SERIF, MONO];
 /// Where a font's glyphs come from.
 enum Origin {
     /// The font's own embedded program.
-    Embedded(Vec<u8>),
-    /// A face of the application's list or one the crate carries: its font,
-    /// opened at the named instance of a variable font when the face is one,
-    /// and how its glyphs are fitted to the font.
+    Embedded(SharedProgram),
+    /// A face of the application's list or one the crate carries, read at the
+    /// named instance of a variable font when the face is one, and how its
+    /// glyphs are fitted to the font.
     Substitute {
-        data: Cow<'static, [u8]>,
-        index: u32,
-        variations: Variations,
+        program: SharedProgram,
         fit: Fit,
         characters: Characters,
+        /// The face's first family name.
+        family: String,
     },
     /// Nothing to draw with.
     Unavailable,
 }
 
-struct Entry {
-    /// Kept so the pointer that keys the entry is never reused.
-    font: Arc<Font>,
+/// What a font draws with, and the glyphs drawn from it, by character code.
+/// Kept between renders of a document (see [`faces`](super::faces)), so a
+/// font's program is read and parsed once, not on every render and glyph.
+pub(crate) struct Face {
     origin: Origin,
+    /// The embedded program could not be read.
+    unreadable: bool,
     cid_to_gid: Option<Vec<u16>>,
-    /// Glyph paths in em units (y up), by character code.
-    glyphs: HashMap<u32, Option<Arc<Path>>>,
+    /// Paths in em units (y up).
+    glyphs: Mutex<HashMap<u32, Drawn>>,
 }
 
-/// The glyph outlines of a page's fonts, read as they are first shown.
+impl Face {
+    /// A face with no program that the store counts as `bytes` long.
+    #[cfg(test)]
+    pub(crate) fn holding(bytes: usize) -> Self {
+        Self {
+            origin: Origin::Unavailable,
+            unreadable: false,
+            cid_to_gid: Some(vec![0; bytes / 2]),
+            glyphs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// What the face holds of its program: the measure the store of faces is
+    /// bounded by.
+    pub(crate) fn bytes(&self) -> usize {
+        let program = match &self.origin {
+            Origin::Embedded(program) | Origin::Substitute { program, .. } => program.data().len(),
+            Origin::Unavailable => 0,
+        };
+        let map = self.cid_to_gid.as_ref().map_or(0, |map| map.len() * 2);
+        program + map
+    }
+
+    /// Reports what reading the font found, for the render that shows `font`
+    /// through the resource `name`.
+    fn report(&self, font: &Font, name: &Name, diagnostics: &mut Diagnostics) {
+        if self.unreadable {
+            diagnostics.push(DiagnosticKind::FontProgramUnreadable, 0);
+        }
+        let base_font = || font.postscript_name().map(str::to_owned);
+        match &self.origin {
+            Origin::Embedded(_) => {}
+            Origin::Substitute { family, .. } => diagnostics.push(
+                DiagnosticKind::FontSubstituted {
+                    resource: name.clone(),
+                    base_font: base_font(),
+                    family: family.clone(),
+                },
+                0,
+            ),
+            Origin::Unavailable => diagnostics.push(
+                DiagnosticKind::FontUnavailable {
+                    resource: name.clone(),
+                    base_font: base_font(),
+                },
+                0,
+            ),
+        }
+    }
+
+    /// The glyph for `glyph`'s code, drawn the first time it is asked for.
+    fn drawn(&self, font: &Font, glyph: &PlacedGlyph) -> Drawn {
+        if let Some(known) = lock(&self.glyphs).get(&glyph.code) {
+            return known.clone();
+        }
+        let drawn = draw(self, font, glyph);
+        lock(&self.glyphs)
+            .entry(glyph.code)
+            .or_insert(drawn)
+            .clone()
+    }
+}
+
+/// The glyph outlines of the fonts a page shows, read as they are first
+/// shown.
 pub(crate) struct Glyphs<'d> {
     doc: &'d Document,
     list: Option<&'d FontList>,
-    entries: HashMap<*const Font, Entry>,
+    /// The face of each font shown, with the font, which keeps the pointer
+    /// that keys it from being reused.
+    entries: HashMap<*const Font, (Arc<Font>, Arc<Face>)>,
     /// The fonts a missing glyph has been reported for.
     reported: HashSet<*const Font>,
 }
@@ -156,21 +225,11 @@ impl<'d> Glyphs<'d> {
         glyph: &PlacedGlyph,
         diagnostics: &mut Diagnostics,
     ) -> Option<Arc<Path>> {
-        let key = Arc::as_ptr(&run.font);
-        if !self.entries.contains_key(&key) {
-            let entry = self.open(&run.font, &run.font_name, diagnostics);
-            self.entries.insert(key, entry);
-        }
-        let entry = self.entries.get_mut(&key)?;
-        if let Some(known) = entry.glyphs.get(&glyph.code) {
-            return known.clone();
-        }
-        let found = draw(entry, glyph);
-        let outline = match found {
-            Drawn::Path(path) => Some(Arc::new(path)),
+        match self.face(run, diagnostics).drawn(&run.font, glyph) {
+            Drawn::Path(path) => Some(path),
             Drawn::Blank => None,
             Drawn::Missing => {
-                if self.reported.insert(key) {
+                if self.reported.insert(Arc::as_ptr(&run.font)) {
                     diagnostics.push(
                         DiagnosticKind::GlyphMissing {
                             resource: run.font_name.clone(),
@@ -181,9 +240,7 @@ impl<'d> Glyphs<'d> {
                 }
                 None
             }
-        };
-        entry.glyphs.insert(glyph.code, outline.clone());
-        outline
+        }
     }
 
     /// Whether the font has marks for `glyph`, a blank one or none at all.
@@ -193,79 +250,75 @@ impl<'d> Glyphs<'d> {
         glyph: &PlacedGlyph,
         diagnostics: &mut Diagnostics,
     ) -> Presence {
-        let key = Arc::as_ptr(&run.font);
-        if !self.entries.contains_key(&key) {
-            let entry = self.open(&run.font, &run.font_name, diagnostics);
-            self.entries.insert(key, entry);
-        }
-        match self.entries.get(&key).map(|entry| draw(entry, glyph)) {
-            Some(Drawn::Path(_)) => Presence::Marks,
-            Some(Drawn::Blank) => Presence::Blank,
-            Some(Drawn::Missing) | None => Presence::Missing,
+        match self.face(run, diagnostics).drawn(&run.font, glyph) {
+            Drawn::Path(_) => Presence::Marks,
+            Drawn::Blank => Presence::Blank,
+            Drawn::Missing => Presence::Missing,
         }
     }
 
-    fn open(&self, font: &Arc<Font>, name: &Name, diagnostics: &mut Diagnostics) -> Entry {
+    /// The face of `run`'s font, reported the first time this render shows
+    /// it.
+    fn face(&mut self, run: &TextRun, diagnostics: &mut Diagnostics) -> Arc<Face> {
+        let key = Arc::as_ptr(&run.font);
+        if let Some((_, face)) = self.entries.get(&key) {
+            return face.clone();
+        }
+        let face = self.kept_face(&run.font);
+        face.report(&run.font, &run.font_name, diagnostics);
+        self.entries.insert(key, (run.font.clone(), face.clone()));
+        face
+    }
+
+    /// The document's face for `font`, read now when it has none. A font
+    /// that is not an indirect object is read for this render alone.
+    fn kept_face(&self, font: &Font) -> Arc<Face> {
+        let Some(id) = font.id() else {
+            return Arc::new(self.open(font));
+        };
+        let key = (self.doc.serial(), id, self.list.map(FontList::id));
+        if let Some(face) = lock(self.doc.font_faces()).get(&key) {
+            return face;
+        }
+        // Read without the lock: renders of other pages go on meanwhile.
+        let face = Arc::new(self.open(font));
+        lock(self.doc.font_faces()).insert(key, face)
+    }
+
+    fn open(&self, font: &Font) -> Face {
         let cid_to_gid = font.cid_to_gid(self.doc).ok().flatten();
-        let embedded = match font.embedded_program(self.doc) {
+        let (embedded, unreadable) = match font.embedded_program(self.doc) {
             Ok(Some(program)) => {
-                if Program::parse(&program.data, 0).is_ok() {
-                    Some(program.data)
-                } else {
-                    diagnostics.push(DiagnosticKind::FontProgramUnreadable, 0);
-                    None
+                match SharedProgram::parse(program.data.into(), 0, &Variations::new()) {
+                    Ok(program) => (Some(program), false),
+                    Err(_) => (None, true),
                 }
             }
-            Ok(None) => None,
-            Err(_) => {
-                diagnostics.push(DiagnosticKind::FontProgramUnreadable, 0);
-                None
-            }
+            Ok(None) => (None, false),
+            Err(_) => (None, true),
         };
         let origin = match embedded {
-            Some(data) => Origin::Embedded(data),
+            Some(program) => Origin::Embedded(program),
             None => match self.substitute(font) {
                 Some(Substitute {
-                    data,
-                    index,
-                    variations,
+                    program,
                     fit,
                     characters,
                     family,
-                }) => {
-                    diagnostics.push(
-                        DiagnosticKind::FontSubstituted {
-                            resource: name.clone(),
-                            base_font: font.postscript_name().map(str::to_owned),
-                            family,
-                        },
-                        0,
-                    );
-                    Origin::Substitute {
-                        data,
-                        index,
-                        variations,
-                        fit,
-                        characters,
-                    }
-                }
-                None => {
-                    diagnostics.push(
-                        DiagnosticKind::FontUnavailable {
-                            resource: name.clone(),
-                            base_font: font.postscript_name().map(str::to_owned),
-                        },
-                        0,
-                    );
-                    Origin::Unavailable
-                }
+                }) => Origin::Substitute {
+                    program,
+                    fit,
+                    characters,
+                    family,
+                },
+                None => Origin::Unavailable,
             },
         };
-        Entry {
-            font: Arc::clone(font),
+        Face {
             origin,
+            unreadable,
             cid_to_gid,
-            glyphs: HashMap::new(),
+            glyphs: Mutex::new(HashMap::new()),
         }
     }
 
@@ -296,14 +349,14 @@ impl<'d> Glyphs<'d> {
                 .then(|| list.covering_most(&encoded_characters(font), &query))
                 .flatten()
         })?;
-        let data = std::fs::read(&face.path).ok()?;
+        let data = self.face_file(&face.path)?;
         let variations = face
             .instance
             .as_ref()
             .map(kernkraft_font::Instance::variations)
             .unwrap_or_default();
         Some(Source {
-            data: Cow::Owned(data),
+            data,
             index: face.index,
             variations,
             weight: face.weight,
@@ -311,11 +364,22 @@ impl<'d> Glyphs<'d> {
             family: face.families.first().cloned().unwrap_or_default(),
         })
     }
+
+    /// The bytes of the face file at `path`: those a font of the document
+    /// already holds, else read now.
+    fn face_file(&self, path: &FilePath) -> Option<Arc<[u8]>> {
+        if let Some(bytes) = lock(self.doc.font_faces()).file(path) {
+            return Some(bytes);
+        }
+        let bytes: Arc<[u8]> = std::fs::read(path).ok()?.into();
+        lock(self.doc.font_faces()).keep_file(path, &bytes);
+        Some(bytes)
+    }
 }
 
 /// A face chosen for a font, not yet read as a program.
 struct Source {
-    data: Cow<'static, [u8]>,
+    data: Arc<[u8]>,
     /// The font's number in a collection.
     index: u32,
     variations: Variations,
@@ -330,7 +394,7 @@ impl Source {
     /// An upright face of regular weight, as the carried ones are.
     fn shipped(face: shipped::Shipped) -> Source {
         Source {
-            data: Cow::Borrowed(face.data),
+            data: face.data.into(),
             index: 0,
             variations: Variations::new(),
             weight: REGULAR,
@@ -342,10 +406,7 @@ impl Source {
 
 /// A face that stands in for a font.
 struct Substitute {
-    data: Cow<'static, [u8]>,
-    /// The font's number in a collection.
-    index: u32,
-    variations: Variations,
+    program: SharedProgram,
     fit: Fit,
     characters: Characters,
     /// The face's first family name.
@@ -356,17 +417,18 @@ impl Substitute {
     /// `source` read and fitted to `font`; `None` when its program cannot be
     /// read.
     fn open(font: &Font, source: Source) -> Option<Substitute> {
-        let program = Program::parse(&source.data, source.index)
-            .ok()?
-            .with_variations(&source.variations)
-            .ok()?;
+        let program = SharedProgram::parse(source.data, source.index, &source.variations).ok()?;
         let names_of = (wanted_style(font).families == DINGBATS).then_some(ZAPF_DINGBATS);
-        let characters = Characters::of(&program, names_of);
-        let fit = Fit::new(font, source.weight, source.italic, &program, &characters);
+        let characters = Characters::of(program.get(), names_of);
+        let fit = Fit::new(
+            font,
+            source.weight,
+            source.italic,
+            program.get(),
+            &characters,
+        );
         Some(Substitute {
-            data: source.data,
-            index: source.index,
-            variations: source.variations,
+            program,
             fit,
             characters,
             family: source.family,
@@ -428,36 +490,35 @@ pub(crate) enum Presence {
     Missing,
 }
 
+#[derive(Clone)]
 enum Drawn {
-    Path(Path),
+    Path(Arc<Path>),
     /// A glyph with no marks.
     Blank,
     Missing,
 }
 
-fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
-    let (data, index, substitute): (&[u8], _, _) = match &entry.origin {
-        Origin::Embedded(data) => (data, 0, None),
+fn draw(face: &Face, font: &Font, glyph: &PlacedGlyph) -> Drawn {
+    let (program, found, fit) = match &face.origin {
+        Origin::Embedded(program) => {
+            let program = program.get();
+            let found = embedded_glyph(font, program, glyph, face.cid_to_gid.as_deref());
+            (program, found, None)
+        }
         Origin::Substitute {
-            data,
-            index,
-            variations,
+            program,
             fit,
             characters,
-        } => (data, *index, Some((variations, fit, characters))),
+            ..
+        } => {
+            let program = program.get();
+            (
+                program,
+                substitute_glyph(program, characters, glyph),
+                Some(fit),
+            )
+        }
         Origin::Unavailable => return Drawn::Blank,
-    };
-    let Ok(program) = Program::parse(data, index) else {
-        return Drawn::Missing;
-    };
-    let default_instance = Variations::new();
-    let variations = substitute.map_or(&default_instance, |(variations, ..)| variations);
-    let Ok(program) = program.with_variations(variations) else {
-        return Drawn::Missing;
-    };
-    let found = match substitute {
-        Some((_, _, characters)) => substitute_glyph(&program, characters, glyph),
-        None => embedded_glyph(&entry.font, &program, glyph, entry.cid_to_gid.as_deref()),
     };
     let Some(id) = found else {
         return Drawn::Missing;
@@ -465,12 +526,12 @@ fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
     let Ok(mut outline) = program.outline(id) else {
         return Drawn::Missing;
     };
-    if let Some((_, fit, _)) = substitute {
+    if let Some(fit) = fit {
         outline = fit.apply(
             &outline,
-            &program,
+            program,
             program.advance(id),
-            stated_width(&entry.font, glyph),
+            stated_width(font, glyph),
         );
     }
     if outline.is_empty() {
@@ -481,7 +542,7 @@ fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
     };
     let [a, b, c, d, e, f] = program.font_matrix();
     match path.transform(Transform::from_row(a, b, c, d, e, f)) {
-        Some(path) => Drawn::Path(path),
+        Some(path) => Drawn::Path(Arc::new(path)),
         None => Drawn::Missing,
     }
 }

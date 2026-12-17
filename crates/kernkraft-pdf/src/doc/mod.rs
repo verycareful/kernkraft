@@ -24,6 +24,7 @@ mod tree;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub use changes::{Changes, ObjectBuilder, StreamEncoding};
@@ -36,6 +37,7 @@ use crate::crypt::{decrypt_file, Decryptor, Encryption};
 use crate::diagnostic::{Diagnostic, Diagnostics};
 use crate::file::{Body, Location, ObjectStream, PdfFile, ReadLimits, XrefEntry};
 use crate::filter::{Decoded, Pipeline};
+use crate::render::faces::{Faces, MAX_FONT_BYTES};
 use crate::syntax::{Dictionary, Object, ObjectId, Span, Value};
 use crate::{FileSource, MemorySource, PdfError, Source};
 use cache::Lru;
@@ -209,6 +211,8 @@ struct Base {
     /// What each output intent's profile stream came to
     /// ([`Document::cmyk_profile`]), for the streams no edit touched.
     intent_profiles: Mutex<HashMap<ObjectId, IntentOutcome>>,
+    /// The fonts read for drawing, for every snapshot.
+    faces: Mutex<Faces>,
 }
 
 /// What a snapshot holds beyond the file: the objects its edits set or
@@ -250,6 +254,16 @@ pub struct Document {
     /// The CMYK profile of the snapshot's output intents once read: the
     /// outer `None` is not read yet, the inner `None` is no usable intent.
     output_intent: Arc<Mutex<Option<Option<CmykProfile>>>>,
+    /// Tells this snapshot from every other made in this process; a clone,
+    /// the same snapshot, has the same.
+    serial: u64,
+}
+
+/// The serial the next snapshot made is given.
+static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+fn next_serial() -> u64 {
+    NEXT_SERIAL.fetch_add(1, Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for Document {
@@ -371,6 +385,7 @@ impl Document {
                 revision_view,
                 application_cmyk: Arc::default(),
                 intent_profiles: Mutex::new(HashMap::new()),
+                faces: Mutex::new(Faces::new(MAX_FONT_BYTES)),
             }),
             edits: Arc::new(Edits {
                 objects: HashMap::new(),
@@ -379,6 +394,7 @@ impl Document {
             }),
             pages: Arc::new(Mutex::new(None)),
             output_intent: Arc::default(),
+            serial: next_serial(),
         }
     }
 
@@ -422,10 +438,12 @@ impl Document {
                 revision_view: base.revision_view,
                 application_cmyk: base.application_cmyk.clone(),
                 intent_profiles: Mutex::new(HashMap::new()),
+                faces: Mutex::new(Faces::new(MAX_FONT_BYTES)),
             }),
             edits: self.edits.clone(),
             pages: Arc::new(Mutex::new(None)),
             output_intent: Arc::default(),
+            serial: next_serial(),
         })
     }
 
@@ -435,6 +453,16 @@ impl Document {
 
     pub(crate) fn intent_profile_cache(&self) -> &Mutex<HashMap<ObjectId, IntentOutcome>> {
         &self.base.intent_profiles
+    }
+
+    /// The fonts read for drawing, which every snapshot of the file shares;
+    /// a snapshot's are kept under its [`Self::serial`].
+    pub(crate) fn font_faces(&self) -> &Mutex<Faces> {
+        &self.base.faces
+    }
+
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
     }
 
     pub(crate) fn output_intent_cache(&self) -> &Mutex<Option<Option<CmykProfile>>> {
@@ -525,6 +553,7 @@ impl Document {
             }),
             pages: Arc::new(Mutex::new(None)),
             output_intent: Arc::default(),
+            serial: next_serial(),
         }
     }
 
@@ -877,6 +906,7 @@ impl Document {
             edits: Arc::new(edits),
             pages: Arc::new(Mutex::new(None)),
             output_intent: Arc::default(),
+            serial: next_serial(),
         })
     }
 

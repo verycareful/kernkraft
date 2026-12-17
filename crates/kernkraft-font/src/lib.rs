@@ -31,6 +31,6 @@ pub use error::FontError;
 pub use list::{FaceInfo, FontList, Instance, Skipped};
 pub use matching::Query;
 pub use outline::{Outline, Point, Segment};
-pub use program::{CmapSelector, Format, GlyphId, Metrics, Names, Program};
+pub use program::{CmapSelector, Format, GlyphId, Metrics, Names, Program, SharedProgram};
 pub use subset::{subset, GlyphSet, Subset};
 pub use variation::{Axis, AxisTag, Variations, AXIS_ITALIC, AXIS_SLANT, AXIS_WEIGHT};

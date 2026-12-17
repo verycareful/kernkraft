@@ -156,6 +156,11 @@ impl Font {
         self.kind
     }
 
+    /// The font dictionary's object, when it is an indirect one.
+    pub(crate) fn id(&self) -> Option<ObjectId> {
+        self.id
+    }
+
     /// The `BaseFont` name, with a subset prefix if it has one.
     pub fn base_font(&self) -> Option<&str> {
         self.base_font.as_deref()

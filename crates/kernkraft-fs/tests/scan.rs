@@ -3,12 +3,16 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use kernkraft_fs::{list_dir, measure, scan, Entry, EntryKind, NoProgress, Progress, ScanOptions};
+use kernkraft_fs::{
+    list_dir, measure, scan, scan_where, Candidate, Entry, EntryKind, NoProgress, Progress,
+    ScanOptions,
+};
 
 fn all(_: &Entry) -> bool {
     true
@@ -202,6 +206,83 @@ fn scan_keep_filters_entries() {
         found,
         vec![root.path().join("a.pdf"), root.path().join("sub/c.pdf")]
     );
+}
+
+#[test]
+fn scan_where_decides_by_name_and_kind_before_reading_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let sub = root.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("b.txt"), "").unwrap();
+    fs::write(root.path().join("a.txt"), "12").unwrap();
+    fs::write(root.path().join("c.bin"), "").unwrap();
+    fs::write(root.path().join(".h.txt"), "").unwrap();
+    symlink(&sub, root.path().join("link")).unwrap();
+    let offered = RefCell::new(Vec::new());
+    let wanted = |c: &Candidate| {
+        offered.borrow_mut().push((c.name.to_owned(), c.kind));
+        c.name.ends_with(".txt") || c.kind == EntryKind::Symlink
+    };
+    let report = scan_where(
+        &[root.path().to_path_buf()],
+        &ScanOptions::default(),
+        &wanted,
+        &all,
+        &NoProgress,
+    );
+    // `link` comes before `sub` by name, so the folder is entered through
+    // it, once; dotfiles are never offered.
+    assert_eq!(
+        offered.into_inner(),
+        [
+            ("a.txt".to_owned(), EntryKind::File),
+            ("c.bin".to_owned(), EntryKind::File),
+            ("link".to_owned(), EntryKind::Symlink),
+            ("sub".to_owned(), EntryKind::Dir),
+            ("b.txt".to_owned(), EntryKind::File),
+        ]
+    );
+    assert_eq!(names(&report.entries), ["a.txt", "link", "b.txt"]);
+    assert_eq!(report.entries[0].len, 2);
+    assert!(report.entries[1].target_is_dir);
+    assert_eq!(report.entries[2].path, root.path().join("link/b.txt"));
+}
+
+#[test]
+fn scan_where_reads_no_metadata_of_unwanted_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let listable = root.path().join("listable");
+    fs::create_dir(&listable).unwrap();
+    fs::write(listable.join("f.txt"), "").unwrap();
+    // Read but not search permission: the names can be listed, the
+    // metadata of the entries cannot be read.
+    fs::set_permissions(&listable, fs::Permissions::from_mode(0o400)).unwrap();
+    if fs::symlink_metadata(listable.join("f.txt")).is_ok() {
+        // Running as root: permissions do not stop the read.
+        fs::set_permissions(&listable, fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    let roots = [root.path().to_path_buf()];
+    let opts = ScanOptions::default();
+    let none = scan_where(
+        &roots,
+        &opts,
+        &|c| c.kind == EntryKind::Dir,
+        &all,
+        &NoProgress,
+    );
+    let txt = scan_where(
+        &roots,
+        &opts,
+        &|c| c.name.ends_with(".txt"),
+        &all,
+        &NoProgress,
+    );
+    fs::set_permissions(&listable, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(none.unreadable.is_empty());
+    assert_eq!(names(&none.entries), ["listable"]);
+    assert_eq!(txt.unreadable, vec![listable]);
+    assert!(txt.entries.is_empty());
 }
 
 struct CancelNow(AtomicBool);

@@ -23,7 +23,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use kernkraft_fs::{scan, Entry, EntryKind, Progress, ScanOptions};
+use kernkraft_fs::{scan_where, Candidate, Entry, EntryKind, Progress, ScanOptions};
 use kernkraft_xdg_apps::MimeDb;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Runtime};
@@ -86,7 +86,33 @@ fn is_document(e: &Entry, db: &MimeDb) -> bool {
         EntryKind::Symlink => std::fs::metadata(&e.path).is_ok_and(|m| m.is_file()),
         EntryKind::Dir | EntryKind::Other => false,
     };
-    file && db.by_name(&e.name).is_some_and(|m| db.is_text(m))
+    file && is_text_name(&e.name, db)
+}
+
+/// Whether a file named `name` is typed as text by its name.
+fn is_text_name(name: &str, db: &MimeDb) -> bool {
+    db.by_name(name).is_some_and(|m| db.is_text(m))
+}
+
+/// Whether `name` in lower case contains `needle`, which is already in
+/// lower case: `name.to_lowercase().contains(needle)` without making the
+/// lower-case copy when `name` is ASCII, as most names are. An ASCII name
+/// lowers to ASCII, so it can only hold an ASCII needle.
+fn contains_lowercase(name: &str, needle: &str) -> bool {
+    if !name.is_ascii() {
+        return name.to_lowercase().contains(needle);
+    }
+    if !needle.is_ascii() {
+        return false;
+    }
+    let (name, needle) = (name.as_bytes(), needle.as_bytes());
+    needle.is_empty()
+        || name.windows(needle.len()).any(|window| {
+            window
+                .iter()
+                .zip(needle)
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        })
 }
 
 /// Runs `walk`, which hands each item it finds to the sink it is given, and
@@ -239,10 +265,18 @@ impl<R: Runtime> Kernkraft<R> {
             // serialize, and this is plain data.
             let _ = self.0.app.emit(EVENT_SEARCH_HIT, event);
         };
+        // Decided from the name and type alone, so only a match has its
+        // metadata read.
+        let wanted = |c: &Candidate| match filter {
+            ScanFilter::Name(q) => contains_lowercase(c.name, q),
+            ScanFilter::Documents => {
+                matches!(c.kind, EntryKind::File | EntryKind::Symlink) && is_text_name(c.name, db)
+            }
+        };
         let report = stream_batches(SEARCH_BATCH, SEARCH_FLUSH, &send, |sink| {
             let keep = |e: &Entry| {
                 let hit = match filter {
-                    ScanFilter::Name(q) => e.name.to_lowercase().contains(q.as_str()),
+                    ScanFilter::Name(_) => true,
                     ScanFilter::Documents => is_document(e, db),
                 };
                 if hit {
@@ -252,7 +286,7 @@ impl<R: Runtime> Kernkraft<R> {
                 // Never kept in the report: sent in batches instead.
                 false
             };
-            scan(roots, &opts, &keep, progress)
+            scan_where(roots, &opts, &wanted, &keep, progress)
         });
         let found = *lock(&found);
         Ok(WireScanDone {
@@ -270,7 +304,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::stream_batches;
+    use super::{contains_lowercase, stream_batches};
 
     /// Longer than any test waits for a flush it expects, shorter than the
     /// time a hung test is worth waiting for.
@@ -324,5 +358,28 @@ mod tests {
             })
         });
         assert!(outcome.is_err());
+    }
+
+    #[test]
+    fn contains_lowercase_matches_a_lower_case_copy() {
+        let names = [
+            "Report.PDF",
+            "report",
+            "ÉTÉ.txt",
+            "\u{212a}elvin",
+            "straße",
+            "",
+            "a",
+        ];
+        let needles = ["report", "pdf", "été", "k", "kelvin", "ss", "ß", "", "ab"];
+        for name in names {
+            for needle in needles {
+                assert_eq!(
+                    contains_lowercase(name, needle),
+                    name.to_lowercase().contains(needle),
+                    "{name:?} contains {needle:?}"
+                );
+            }
+        }
     }
 }

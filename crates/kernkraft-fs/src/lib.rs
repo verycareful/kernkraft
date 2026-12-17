@@ -33,7 +33,8 @@ pub use ops::{
 pub use progress::{NoProgress, Progress};
 pub use same_fs::same_filesystem;
 pub use scan::{
-    list_dir, measure, scan, Entry, EntryKind, Measure, ScanOptions, ScanReport, DEFAULT_MAX_DEPTH,
+    list_dir, measure, scan, scan_where, Candidate, Entry, EntryKind, Measure, ScanOptions,
+    ScanReport, DEFAULT_MAX_DEPTH,
 };
 pub use trash::{
     choose_target, decode_trash_path, encode_trash_path, parse_trashinfo, Trash, TrashListing,

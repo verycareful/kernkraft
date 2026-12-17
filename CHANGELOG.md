@@ -2,6 +2,22 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.11] - 2026-12-17 18:24 (IST)
+
+A page drawn for the desktop is copied once on its way out ([#19](https://github.com/verycareful/kernkraft/issues/19)). Still alpha.
+
+### Added
+- `Engine::render_picture`: the fields `Engine::render` answers, with the picture itself, for a caller with no buffer of its own.
+
+### Changed
+- `pdf_render` uses it, so it holds two copies of the pixels, where it held three ([#19](https://github.com/verycareful/kernkraft/issues/19)).
+
+### Tests
+- `kernkraft-pdf-engine`: the same fields and bytes as `render`; a bad request refused; a cancelled job.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.10] - 2026-12-17 18:24 (IST)
 
 Opening a file does not read every desktop file again ([#14](https://github.com/verycareful/kernkraft/issues/14)). Still alpha.

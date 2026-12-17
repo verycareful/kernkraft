@@ -2,6 +2,16 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.3] - 2026-12-17 18:24 (IST)
+
+The CI test step has time to finish. Still alpha.
+
+### Changed
+- The test step of CI may take 30 minutes, where it took about 14 of the 15 it had and some runs stopped with no test failed.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.2] - 2026-12-17 12:15 (IST)
 
 A file or folder whose name is not UTF-8 keeps the bytes of its name when both are kept ([#65](https://github.com/verycareful/kernkraft/issues/65)). Still alpha.

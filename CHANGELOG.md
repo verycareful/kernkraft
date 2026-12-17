@@ -2,6 +2,23 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.10] - 2026-12-17 18:24 (IST)
+
+Opening a file does not read every desktop file again ([#14](https://github.com/verycareful/kernkraft/issues/14)). Still alpha.
+
+### Added
+- `AppRegistry::is_current`: whether a new load would read the same files. It compares the applications folders, the desktop files, the `mimeapps.list` files, the places `TryExec` programs are looked for, and `PATH`.
+
+### Changed
+- The plugin keeps one registry and loads it again only when it is not current, or after a default is set ([#14](https://github.com/verycareful/kernkraft/issues/14)). One that read a file modified less than 2 seconds before is loaded again on its next use.
+
+### Tests
+- `kernkraft-xdg-apps`: an edit, an added, a removed and a replaced file; a `mimeapps.list`, an applications folder, a `TryExec` program and the target of a dangling symlink that appear; a program in `PATH` made executable; another `PATH`; a file modified just before the load.
+- `kernkraft-tauri`: an application installed and a default changed after a lookup.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.9] - 2026-12-17 18:24 (IST)
 
 Opening a text file holds one copy of it while it is decoded ([#21](https://github.com/verycareful/kernkraft/issues/21)). Still alpha.

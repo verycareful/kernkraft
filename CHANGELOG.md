@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.9] - 2026-12-17 18:24 (IST)
+
+Opening a text file holds one copy of it while it is decoded ([#21](https://github.com/verycareful/kernkraft/issues/21)). Still alpha.
+
+### Changed
+- A file is read into a buffer of its size, and UTF-8 text is made of those bytes without a copy; its BOM and the CR of each CR LF are removed in place. Other text is copied once ([#21](https://github.com/verycareful/kernkraft/issues/21)).
+
+### Tests
+- `kernkraft-text`: every kind of line break in mixed text and in text that is not UTF-8, and a CR LF file with a BOM.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.8] - 2026-12-17 18:24 (IST)
 
 `dir-changed` names the entries that changed, so a view need not list the whole folder again ([#22](https://github.com/verycareful/kernkraft/issues/22)). Still alpha.

@@ -77,8 +77,10 @@ subsetter = { version = "0.2" }
 yoke = { version = "0.8", features = ["derive"] }
 # Image codecs behind the PDF filter interface (kernkraft-pdf filter/): DCT,
 # JPEG 2000, JBIG2 and CCITT fax. No `image` feature on the hayro crates: pixels
-# leave as raw bytes.
-zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"] }
+# leave as raw bytes. zune-jpeg 0.5.17 is the first with scaled decoding
+# (`JpegScale`), which kernkraft-thumb uses: an older lock entry would not
+# compile.
+zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "x86", "neon"] }
 hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"] }
 hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"] }
 hayro-ccitt = "0.5"

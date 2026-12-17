@@ -148,7 +148,8 @@ fn pick_scheme(src: &Sources, user: &UserChoice, system_colours: bool) -> (Schem
 /// The system palette (Hyprland's colours) applies when `follow.colours` is
 /// on and the mode is [`Mode::System`]; a pinned Light or Dark mode uses
 /// Kern's neutrals for that scheme. `fonts_ok` says whether fontconfig
-/// resolves a family; a family it rejects falls to the next source's.
+/// resolves a family; a family it rejects falls to the next source's. The
+/// fontconfig defaults are not asked about: fontconfig named them itself.
 pub fn resolve(
     src: &Sources,
     follow: &Follow,
@@ -380,6 +381,6 @@ fn first_resolvable(
     cands
         .iter()
         .filter_map(|(f, o)| f.map(|f| (f, *o)))
-        .find(|(f, _)| fonts_ok(f))
+        .find(|(f, o)| *o == Origin::Fontconfig || fonts_ok(f))
         .map(|(f, o)| (f.to_string(), o))
 }

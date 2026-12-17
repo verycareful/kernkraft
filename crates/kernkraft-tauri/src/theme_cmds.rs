@@ -29,6 +29,8 @@
 //! that exist but cannot be read are in `problems` of every payload
 //! resolved from them.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use kernkraft_fs::BaseDirs;
@@ -68,11 +70,39 @@ pub(crate) struct ThemeState {
     /// Bus and watcher failures, each reported in one payload only.
     once: Vec<WireError>,
     watcher: Option<Watcher>,
+    /// fontconfig's answers for the font families asked about since the
+    /// last gather.
+    fonts: FontAnswers,
+}
+
+/// Whether fontconfig resolves each family asked about, kept so a family
+/// is asked once (an `fc-match` run each) until the answers are cleared.
+/// Only installing or removing fonts changes an answer. Each gather clears
+/// them, so the next change of theme sources asks again.
+#[derive(Default)]
+struct FontAnswers(RefCell<HashMap<String, bool>>);
+
+impl FontAnswers {
+    /// Whether `family` resolves, asking `check` only the first time.
+    fn resolves(&self, family: &str, check: &dyn Fn(&str) -> bool) -> bool {
+        if let Some(&known) = self.0.borrow().get(family) {
+            return known;
+        }
+        let answer = check(family);
+        self.0.borrow_mut().insert(family.to_owned(), answer);
+        answer
+    }
+
+    fn clear(&mut self) {
+        self.0.get_mut().clear();
+    }
 }
 
 impl ThemeState {
     fn payload(&mut self, follow: &Follow, user: &UserChoice) -> WireTheme {
-        let tokens = resolve(&self.sources, follow, user, &fc_resolves);
+        let fonts = &self.fonts;
+        let fonts_ok = |family: &str| fonts.resolves(family, &fc_resolves);
+        let tokens = resolve(&self.sources, follow, user, &fonts_ok);
         let mut problems = std::mem::take(&mut self.once);
         problems.extend(self.errors.iter().cloned());
         WireTheme {
@@ -84,6 +114,7 @@ impl ThemeState {
     }
 
     fn take(&mut self, g: Gathered) {
+        self.fonts.clear();
         self.sources = g.sources;
         self.errors = g.errors.into_iter().map(WireError::from).collect();
     }
@@ -293,5 +324,23 @@ mod tests {
         assert!(watcher.is_none());
         assert_eq!(calls.get(), 1);
         assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn a_font_family_is_asked_about_once_until_cleared() {
+        let asked = Cell::new(0);
+        let check = |family: &str| {
+            asked.set(asked.get() + 1);
+            family == "Inter"
+        };
+        let mut answers = super::FontAnswers::default();
+        assert!(answers.resolves("Inter", &check));
+        assert!(!answers.resolves("Oxanium", &check));
+        assert!(answers.resolves("Inter", &check));
+        assert!(!answers.resolves("Oxanium", &check));
+        assert_eq!(asked.get(), 2);
+        answers.clear();
+        assert!(answers.resolves("Inter", &check));
+        assert_eq!(asked.get(), 3);
     }
 }

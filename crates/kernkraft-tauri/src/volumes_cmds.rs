@@ -75,7 +75,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use kernkraft_volumes::{
     find_listed, list, verify_mount, watch, Device, DiskId, Identity, ListProblem, Mount, OnChange,
@@ -129,6 +129,9 @@ pub(crate) struct VolumesState {
     /// distinct ones than it holds.
     not_kept_overflowed: bool,
     watcher: Option<VolumeWatcher>,
+    /// The UDisks connection listings and actions share, kept until a call
+    /// over it fails.
+    udisks: Option<Arc<Udisks>>,
 }
 
 impl VolumesState {
@@ -281,7 +284,7 @@ impl<R: Runtime> Kernkraft<R> {
         };
         let mut problems: Vec<WireError> = std::mem::take(&mut once);
         problems.extend(listing.problems.iter().map(problem));
-        let unmounted = match Udisks::connect().and_then(|u| u.unmounted()) {
+        let unmounted = match self.with_udisks(Udisks::unmounted) {
             Ok(devices) => devices,
             Err(e) => {
                 problems.push(WireError::from(e));
@@ -356,10 +359,10 @@ impl<R: Runtime> Kernkraft<R> {
     /// is not listed.
     pub fn volume_mount(&self, device: Device) -> Result<WirePath, WireError> {
         let wanted = device.identity.known()?;
-        let udisks = Udisks::connect()?;
-        let listed = find_listed(udisks.unmounted()?, &device.object_path, wanted)?
+        let unmounted = self.with_udisks(Udisks::unmounted)?;
+        let listed = find_listed(unmounted, &device.object_path, wanted)?
             .ok_or_else(|| PluginError::UnknownDevice(device.object_path.clone()))?;
-        Ok(WirePath::from(&udisks.mount(&listed)?))
+        Ok(WirePath::from(&self.with_udisks(|u| u.mount(&listed))?))
     }
 
     /// Unmounts the filesystem at `mount_point`, which must still be on the
@@ -372,7 +375,7 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn volume_unmount(&self, mount_point: WirePath, disk: DiskId) -> Result<(), WireError> {
         let mount_point = PathBuf::try_from(mount_point)?;
         verify_mount(&mount_point, &disk)?;
-        Ok(Udisks::connect()?.unmount(&mount_point)?)
+        Ok(self.with_udisks(|u| u.unmount(&mount_point))?)
     }
 
     /// Unmounts every volume on the drive of the volume at `mount_point` and
@@ -383,8 +386,50 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn volume_eject(&self, mount_point: WirePath, disk: DiskId) -> Result<(), WireError> {
         let mount_point = PathBuf::try_from(mount_point)?;
         verify_mount(&mount_point, &disk)?;
-        Ok(Udisks::connect()?.eject(&mount_point)?)
+        Ok(self.with_udisks(|u| u.eject(&mount_point))?)
     }
+
+    /// Runs `call` over the shared UDisks connection, connecting first if
+    /// there is none.
+    fn with_udisks<T>(
+        &self,
+        call: impl FnOnce(&Udisks) -> Result<T, VolumesError>,
+    ) -> Result<T, VolumesError> {
+        reuse(&self.0.volumes, |s| &mut s.udisks, Udisks::connect, call)
+    }
+}
+
+/// Runs `call` with the value `slot` holds in `state`, made by `connect`
+/// when there is none. The lock is held only to read or set the slot, never
+/// during `connect` or `call`, so a slow bus does not hold up the watcher's
+/// callbacks. When `call` fails, the value is dropped from the slot (unless
+/// another call has replaced it), so the next call connects again: a
+/// connection the bus closed is not used twice.
+fn reuse<S, C, T, E>(
+    state: &Mutex<S>,
+    slot: fn(&mut S) -> &mut Option<Arc<C>>,
+    connect: impl FnOnce() -> Result<C, E>,
+    call: impl FnOnce(&C) -> Result<T, E>,
+) -> Result<T, E> {
+    let held = slot(&mut lock(state)).clone();
+    let conn = match held {
+        Some(conn) => conn,
+        None => {
+            let made = Arc::new(connect()?);
+            let mut guard = lock(state);
+            // Another call may have connected meanwhile: one is kept.
+            slot(&mut guard).get_or_insert(made).clone()
+        }
+    };
+    let result = call(&conn);
+    if result.is_err() {
+        let mut guard = lock(state);
+        let held = slot(&mut guard);
+        if held.as_ref().is_some_and(|h| Arc::ptr_eq(h, &conn)) {
+            *held = None;
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -447,6 +492,31 @@ mod tests {
 
     fn kinds(v: &WireVolumes) -> Vec<String> {
         v.problems.iter().map(|p| p.kind.clone()).collect()
+    }
+
+    #[test]
+    fn a_connection_is_reused_until_a_call_over_it_fails() {
+        let state: Mutex<Option<Arc<u32>>> = Mutex::new(None);
+        let made = Cell::new(0);
+        let connect = || -> Result<u32, ()> {
+            made.set(made.get() + 1);
+            Ok(made.get())
+        };
+        let ok = |c: &u32| -> Result<u32, ()> { Ok(*c) };
+        assert_eq!(super::reuse(&state, |s| s, connect, ok), Ok(1));
+        assert_eq!(super::reuse(&state, |s| s, connect, ok), Ok(1));
+        assert_eq!(made.get(), 1);
+        assert_eq!(
+            super::reuse(&state, |s| s, connect, |_| Err::<u32, ()>(())),
+            Err(())
+        );
+        assert!(lock(&state).is_none());
+        assert_eq!(super::reuse(&state, |s| s, connect, ok), Ok(2));
+        // A failed connect leaves nothing held.
+        *lock(&state) = None;
+        let refused = || -> Result<u32, ()> { Err(()) };
+        assert_eq!(super::reuse(&state, |s| s, refused, ok), Err(()));
+        assert!(lock(&state).is_none());
     }
 
     /// Nothing is watched until the first listing; the first listing starts

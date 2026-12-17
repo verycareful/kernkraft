@@ -955,3 +955,112 @@ fn duplicating_in_place_cuts_a_name_to_fit_name_max() {
         assert_eq!(report.done[0].1, Some(s.src.join(numbered)));
     }
 }
+
+/// A file, a folder and a dotfile whose names are not UTF-8 (a Latin-1 é, the
+/// byte 0xE9), each with the names keep-both gives its second and third
+/// copies. The extension of the last file is not UTF-8 either.
+fn non_utf8_names() -> [(bool, OsString, [OsString; 2]); 4] {
+    let n = |bytes: &[u8]| OsString::from_vec(bytes.to_vec());
+    [
+        (
+            false,
+            n(b"caf\xe9.txt"),
+            [n(b"caf\xe9 (2).txt"), n(b"caf\xe9 (3).txt")],
+        ),
+        (
+            true,
+            n(b"caf\xe9.dir"),
+            [n(b"caf\xe9.dir (2)"), n(b"caf\xe9.dir (3)")],
+        ),
+        (
+            false,
+            n(b".caf\xe9"),
+            [n(b".caf\xe9 (2)"), n(b".caf\xe9 (3)")],
+        ),
+        (
+            false,
+            n(b"menu.\xe9t\xe9"),
+            [n(b"menu (2).\xe9t\xe9"), n(b"menu (3).\xe9t\xe9")],
+        ),
+    ]
+}
+
+/// A file holding `text`, or a folder holding it in `inner`.
+fn make_entry(path: &Path, is_dir: bool, text: &str) {
+    if is_dir {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("inner"), text).unwrap();
+    } else {
+        fs::write(path, text).unwrap();
+    }
+}
+
+fn entry_text(path: &Path, is_dir: bool) -> String {
+    let file = if is_dir {
+        path.join("inner")
+    } else {
+        path.to_path_buf()
+    };
+    fs::read_to_string(file).unwrap()
+}
+
+fn sorted(mut names: Vec<OsString>) -> Vec<OsString> {
+    names.sort();
+    names
+}
+
+#[test]
+fn duplicating_in_place_keeps_the_bytes_of_a_name_that_is_not_utf_8() {
+    for (is_dir, name, numbered) in non_utf8_names() {
+        let s = setup();
+        make_entry(&s.src.join(&name), is_dir, "x");
+        for second in &numbered {
+            let report = copy(&[s.src.join(&name)], &s.src, &never, &NoProgress).unwrap();
+            assert!(report.failed.is_empty(), "{:?}", report.failed);
+            assert_eq!(report.done[0].1, Some(s.src.join(second)));
+            assert_eq!(entry_text(&s.src.join(second), is_dir), "x");
+        }
+        let [second, third] = numbered;
+        assert_eq!(
+            sorted(entry_names(&s.src)),
+            sorted(vec![name, second, third])
+        );
+    }
+}
+
+#[test]
+fn keep_both_copy_and_move_keep_the_bytes_of_a_name_that_is_not_utf_8() {
+    for mode in [copy, move_items] {
+        for (is_dir, name, [second, _]) in non_utf8_names() {
+            let s = setup();
+            make_entry(&s.src.join(&name), is_dir, "new");
+            make_entry(&s.dest.join(&name), is_dir, "old");
+            let report = mode(
+                &[s.src.join(&name)],
+                &s.dest,
+                &always(Conflict::KeepBoth),
+                &NoProgress,
+            )
+            .unwrap();
+            assert!(report.failed.is_empty(), "{:?}", report.failed);
+            assert_eq!(report.done[0].1, Some(s.dest.join(&second)));
+            assert_eq!(entry_text(&s.dest.join(&name), is_dir), "old");
+            assert_eq!(entry_text(&s.dest.join(&second), is_dir), "new");
+            assert_eq!(sorted(entry_names(&s.dest)), sorted(vec![name, second]));
+        }
+    }
+}
+
+#[test]
+fn keep_both_cuts_a_long_name_that_is_not_utf_8_without_changing_its_bytes() {
+    let name = OsString::from_vec(vec![0xff; 255]);
+    // 255 - 4 bytes of the name and the 4 of ` (2)`.
+    let mut second = vec![0xff; 251];
+    second.extend_from_slice(b" (2)");
+    let second = OsString::from_vec(second);
+    let s = setup();
+    fs::write(s.src.join(&name), "x").unwrap();
+    let report = copy(&[s.src.join(&name)], &s.src, &never, &NoProgress).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.done[0].1, Some(s.src.join(&second)));
+}

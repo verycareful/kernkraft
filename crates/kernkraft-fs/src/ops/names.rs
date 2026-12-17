@@ -3,6 +3,7 @@
 
 //! Name rules for entries kernkraft creates or renames.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -36,7 +37,9 @@ pub fn unique_name(dir: &Path, name: &str) -> Result<String, FsError> {
     let is_dir = fs::symlink_metadata(dir.join(name))
         .map(|m| m.is_dir())
         .unwrap_or(false);
-    unique_name_for(dir, name, is_dir)
+    let free = unique_name_for(dir, OsStr::new(name), is_dir)?;
+    // A text name is numbered as text, so nothing is replaced.
+    Ok(free.to_string_lossy().into_owned())
 }
 
 /// [`unique_name`] for an entry whose kind the caller knows.
@@ -44,8 +47,8 @@ pub fn unique_name(dir: &Path, name: &str) -> Result<String, FsError> {
 /// A name counts as taken when anything is there, a dangling symlink
 /// included: a name is only offered when it is certain not to replace
 /// anything. [`FsError::Exists`] if every number is taken.
-pub(crate) fn unique_name_for(dir: &Path, name: &str, is_dir: bool) -> Result<String, FsError> {
-    let free = |candidate: &str| {
+pub(crate) fn unique_name_for(dir: &Path, name: &OsStr, is_dir: bool) -> Result<OsString, FsError> {
+    let free = |candidate: &OsStr| {
         let path = dir.join(candidate);
         match fs::symlink_metadata(&path) {
             Ok(_) => Ok(false),
@@ -54,7 +57,7 @@ pub(crate) fn unique_name_for(dir: &Path, name: &str, is_dir: bool) -> Result<St
         }
     };
     if free(name)? {
-        return Ok(name.to_string());
+        return Ok(name.to_os_string());
     }
     for n in 2..=u32::MAX {
         let candidate = numbered(name, Some(n), !is_dir, 0);

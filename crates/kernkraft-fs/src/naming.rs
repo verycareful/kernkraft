@@ -5,8 +5,8 @@
 //! clashing name, shared by the trash and by copy and move, and the cut that
 //! keeps a name built around another one short enough to create.
 
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 /// Linux's `NAME_MAX` (include/uapi/linux/limits.h): the most bytes in one
 /// file name.
@@ -35,7 +35,9 @@ pub(crate) fn fitting(name: &OsStr, fixed: usize) -> &OsStr {
 }
 
 /// `name`, or `name (n)` when a number is given, cut to fit in one file name
-/// beside `reserved` more bytes.
+/// beside `reserved` more bytes. A file name is bytes, not text: every byte
+/// kept is kept as it is, so a name that is not UTF-8 stays itself, and a name
+/// that is UTF-8 gives a result that is too.
 ///
 /// The number goes before the extension (`a.txt` becomes `a (2).txt`), and at
 /// the very end with `keep_extension = false` (directories) or when the only
@@ -43,37 +45,55 @@ pub(crate) fn fitting(name: &OsStr, fixed: usize) -> &OsStr {
 /// the number, so the number and the extension stay whole. An extension that
 /// leaves no character of that part is cut as part of the name.
 pub(crate) fn numbered(
-    name: &str,
+    name: &OsStr,
     n: Option<u32>,
     keep_extension: bool,
     reserved: usize,
-) -> String {
+) -> OsString {
     let number = n.map(|n| format!(" ({n})")).unwrap_or_default();
+    let bytes = name.as_bytes();
     let split = keep_extension
-        .then(|| name.rfind('.'))
+        .then(|| bytes.iter().rposition(|&b| b == b'.'))
         .flatten()
         .filter(|&dot| dot > 0)
-        .unwrap_or(name.len());
-    let (stem, extension) = name.split_at(split);
-    // A cut at a character boundary of text is text, so nothing is replaced.
-    let cut = |part: &str, fixed| {
-        fitting(OsStr::new(part), fixed)
-            .to_string_lossy()
-            .into_owned()
+        .unwrap_or(bytes.len());
+    let (stem, extension) = bytes.split_at(split);
+    let cut = fitting(
+        OsStr::from_bytes(stem),
+        reserved + number.len() + extension.len(),
+    )
+    .as_bytes();
+    let joined = if cut.is_empty() && !extension.is_empty() {
+        let whole = fitting(name, reserved + number.len()).as_bytes();
+        [whole, number.as_bytes()].concat()
+    } else {
+        [cut, number.as_bytes(), extension].concat()
     };
-    let kept = cut(stem, reserved + number.len() + extension.len());
-    if kept.is_empty() && !extension.is_empty() {
-        return cut(name, reserved + number.len()) + &number;
-    }
-    format!("{kept}{number}{extension}")
+    OsString::from_vec(joined)
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    use super::{fitting, numbered, NAME_MAX};
+    use super::{fitting, NAME_MAX};
+
+    /// [`super::numbered`] of a text name, whose result is text.
+    fn numbered(name: &str, n: Option<u32>, keep_extension: bool, reserved: usize) -> String {
+        super::numbered(OsStr::new(name), n, keep_extension, reserved)
+            .into_string()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_number_leaves_every_byte_of_a_name_that_is_not_utf_8() {
+        let name = OsStr::from_bytes(b"caf\xe9.\xff");
+        let second = super::numbered(name, Some(2), true, 0);
+        assert_eq!(second.as_bytes(), b"caf\xe9 (2).\xff");
+    }
 
     #[test]
     fn a_name_that_fits_is_whole() {

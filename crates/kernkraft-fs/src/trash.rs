@@ -13,7 +13,7 @@
 //! `$topdir/.Trash-$uid`. Files are only ever renamed into a trash, never
 //! copied across devices.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -448,7 +448,10 @@ fn reserve_info(
 ) -> Result<(String, PathBuf), FsError> {
     let mut n = None;
     loop {
-        let candidate = numbered(name, n, !is_dir, INFO_EXT.len());
+        // A text name is numbered and cut as text, so nothing is replaced.
+        let candidate = numbered(OsStr::new(name), n, !is_dir, INFO_EXT.len())
+            .to_string_lossy()
+            .into_owned();
         let info_path = info.join(format!("{candidate}{INFO_EXT}"));
         let opened = OpenOptions::new()
             .write(true)

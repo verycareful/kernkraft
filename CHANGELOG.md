@@ -2,6 +2,19 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.2] - 2026-12-17 12:15 (IST)
+
+A file or folder whose name is not UTF-8 keeps the bytes of its name when both are kept ([#65](https://github.com/verycareful/kernkraft/issues/65)). Still alpha.
+
+### Fixed
+- **Keep-both replaced the bytes of a name that is not UTF-8** ([#65](https://github.com/verycareful/kernkraft/issues/65)): each byte that could not be read became U+FFFD, and the new entry got no number, so a move renamed the file it moved. `caf\xe9.txt` now gives `caf\xe9 (2).txt`, in a copy or move with keep-both and in a copy into the item's own folder.
+
+### Tests
+- `kernkraft-fs`: duplicate, keep-both copy and keep-both move of names that are not UTF-8 (a file, a folder, a dotfile, an extension that is not UTF-8), and a second copy taking `(3)`; a 255-byte name of such bytes; the number put into a name's bytes.
+
+### Results
+- 3069 tests across 116 suites, all passed (276s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.1] - 2026-12-17 12:03 (IST)
 
 A file whose name is close to 255 bytes long can be trashed, and copied or moved with both files kept ([#64](https://github.com/verycareful/kernkraft/issues/64)). Still alpha.

@@ -2,6 +2,22 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.8] - 2026-12-17 18:24 (IST)
+
+`dir-changed` names the entries that changed, so a view need not list the whole folder again ([#22](https://github.com/verycareful/kernkraft/issues/22)). Still alpha.
+
+### Added
+- `DirEvent` has `changed`, the entries that changed other than by a rename inside the folder, and `relist`, set when the folder must be listed again: past `MAX_CHANGED` (4096) names, after lost events, or for a change of the folder itself ([#22](https://github.com/verycareful/kernkraft/issues/22)). Both are left out of the JSON when empty. Rust code that builds a `DirEvent` must set them.
+
+### Changed
+- An entry whose move out is still unpaired when an event is sent is reported in that event, where it waited for the next.
+
+### Tests
+- `kernkraft-tauri`: a file written slowly among 200 others named alone; moves in and out; a changed entry that is then renamed; more names than the cap; a change of the folder itself; the field over IPC.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.7] - 2026-12-17 18:24 (IST)
 
 Listing volumes reuses one system bus connection ([#18](https://github.com/verycareful/kernkraft/issues/18)). Still alpha.

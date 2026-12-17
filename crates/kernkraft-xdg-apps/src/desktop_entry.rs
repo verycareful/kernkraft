@@ -224,6 +224,8 @@ pub(crate) enum Walked {
     /// A path that could not be used: a dangling symlink or an unreadable
     /// entry.
     Skipped(AppsError),
+    /// A directory that was listed, before its files.
+    Dir(PathBuf),
 }
 
 /// Calls `visit` for every `.desktop` file below `dir`, which is `root` or
@@ -249,6 +251,7 @@ pub(crate) fn walk_applications(
             return Ok(());
         }
     }
+    visit(Walked::Dir(dir.to_path_buf()));
     let mut paths = Vec::new();
     for item in listing {
         paths.push(item.map_err(|e| AppsError::io(dir, e))?.path());

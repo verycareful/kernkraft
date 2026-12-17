@@ -77,6 +77,7 @@ use crate::desktop_entry::{
 };
 use crate::error::AppsError;
 use crate::mime::MimeDb;
+use crate::stamp::Stamps;
 
 const ADDED: &str = "Added Associations";
 const REMOVED: &str = "Removed Associations";
@@ -173,6 +174,8 @@ pub struct AppRegistry {
     /// IDs of the entries in `entries` whose `TryExec` program is not an
     /// executable file, looked at when the registry was loaded.
     not_installed: HashSet<String>,
+    /// Everything the load read or looked for.
+    stamps: Stamps,
 }
 
 impl AppRegistry {
@@ -186,6 +189,7 @@ impl AppRegistry {
     /// for [`AppRegistry::skipped`]. A `Type=Link` or `Type=Directory` entry
     /// is not an application and is left out without an error.
     pub fn load(base: &BaseDirs) -> Result<AppRegistry, AppsError> {
+        let path = std::env::var_os("PATH");
         let mut registry = AppRegistry {
             entries: BTreeMap::new(),
             rank: HashMap::new(),
@@ -193,13 +197,14 @@ impl AppRegistry {
             steps: Vec::new(),
             skipped: Vec::new(),
             not_installed: HashSet::new(),
+            stamps: Stamps::begin(path.clone()),
         };
         let mut app_dirs = vec![base.data.join("applications")];
         app_dirs.extend(base.data_dirs.iter().map(|d| d.join("applications")));
         for (rank, dir) in app_dirs.iter().enumerate() {
             registry.scan(dir, rank)?;
         }
-        let path = std::env::var_os("PATH");
+        registry.stamp_programs(path.as_deref());
         registry.not_installed = registry
             .entries
             .values()
@@ -218,6 +223,7 @@ impl AppRegistry {
             let users = index == 0 || index == first_app_dir;
             for name in list_names(base) {
                 let path = dir.join(name);
+                registry.stamps.add(&path);
                 match fs::read_to_string(&path) {
                     Ok(text) => match parse_mimeapps(&path, &text) {
                         Ok(list) => registry.steps.push(Step::List {
@@ -247,12 +253,18 @@ impl AppRegistry {
 
     fn scan(&mut self, root: &Path, rank: usize) -> Result<(), AppsError> {
         let mut visited = HashSet::new();
+        // A missing directory is looked at again: it may be created.
+        if !root.exists() {
+            self.stamps.add(root);
+        }
         walk_applications(root, root, &mut visited, &mut |walked| match walked {
             Walked::Skipped(e) => self.skipped.push(e),
+            Walked::Dir(dir) => self.stamps.add(&dir),
             Walked::File { id, path } => {
                 if self.entries.contains_key(&id) || self.shadowed.contains(&id) {
                     return;
                 }
+                self.stamps.add(&path);
                 match fs::read_to_string(&path) {
                     Ok(text) => match parse_desktop_entry(&id, &path, &text) {
                         Ok(entry) if entry.hidden => {
@@ -269,6 +281,43 @@ impl AppRegistry {
                 }
             }
         })
+    }
+
+    /// Records where the `TryExec` programs were looked for: each absolute
+    /// one, and for the others the folder each would be in below every
+    /// `PATH` directory. A program installed or removed changes its folder.
+    fn stamp_programs(&mut self, path: Option<&std::ffi::OsStr>) {
+        let dirs: Vec<PathBuf> = path
+            .into_iter()
+            .flat_map(std::env::split_paths)
+            .filter(|d| !d.as_os_str().is_empty())
+            .collect();
+        let mut looked: HashSet<PathBuf> = HashSet::new();
+        for program in self.entries.values().filter_map(|e| e.try_exec.as_deref()) {
+            if Path::new(program).is_absolute() {
+                looked.insert(PathBuf::from(program));
+                continue;
+            }
+            for dir in &dirs {
+                let at = dir.join(program);
+                looked.insert(at.parent().map_or_else(|| dir.clone(), Path::to_path_buf));
+            }
+        }
+        let mut looked: Vec<PathBuf> = looked.into_iter().collect();
+        looked.sort();
+        for path in &looked {
+            self.stamps.add(path);
+        }
+    }
+
+    /// Whether loading again would read the same files and give the same
+    /// registry: no desktop file, applications directory or
+    /// `mimeapps.list` it read or looked for has changed or appeared since,
+    /// no `TryExec` program has come or gone, and `PATH` is the same. A
+    /// file changed within moments of the load may not show in its times,
+    /// so a registry that read one is not current until it is loaded again.
+    pub fn is_current(&self) -> bool {
+        self.stamps.current(std::env::var_os("PATH").as_ref())
     }
 
     /// The entry with desktop file ID `id`. A `Hidden` entry is never returned.

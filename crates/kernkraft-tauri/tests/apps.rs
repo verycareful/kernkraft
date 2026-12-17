@@ -709,3 +709,23 @@ fn open_url_refuses_a_default_that_takes_only_files() {
     assert_eq!(err.kind, "NoUrlArgument");
     assert!(no_records("rec-browser", "files-only-test"));
 }
+
+#[test]
+fn an_application_installed_or_a_default_changed_after_a_lookup_is_seen() {
+    stubs();
+    let e = env();
+    viewer(&e);
+    let doc = file(&e.dir("later"), "a.txt", b"x");
+    assert_eq!(e.kk.all_apps().unwrap().apps.len(), 1);
+
+    desktop(
+        &e,
+        "editor.desktop",
+        "[Desktop Entry]\nType=Application\nName=Editor\nExec=rec-open %f\nMimeType=text/plain;\n",
+    );
+    assert_eq!(e.kk.all_apps().unwrap().apps.len(), 2);
+
+    mimeapps(&e, "[Default Applications]\ntext/plain=editor.desktop\n");
+    let default = e.kk.app_default(w(&doc)).unwrap();
+    assert_eq!(default.app.unwrap().id, "editor.desktop");
+}

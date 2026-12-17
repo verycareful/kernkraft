@@ -21,10 +21,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     # The limit of the step that installs packages is sized for a slow package
-    # mirror; the other step limits are guards against a hang, not
-    # measurements. Nothing is cached between runs. The steps take: checkout 1 s, system
-    # libraries 32 s, toolchain 1 s, format 2 s, clippy 266 s, test 380 s,
-    # release timing 11 s, boundary 2 s, deny 15 s (run 41583328405). The
+    # mirror, and the test step's for its time; the other step limits are
+    # guards against a hang, not measurements. Nothing is cached between runs.
+    # The steps take: checkout 2 s, system libraries 23 s, toolchain 1 s,
+    # format 4 s, clippy 110 s, test 851 s, release timing 12 s, boundary 1 s,
+    # deny 9 s (run 49995468588). The
     # release timing step builds only kernkraft-xdg-apps and its few small
     # dependencies in release (`-p`), so a cache would save next to nothing.
     # The system libraries are a download from the package mirror, which can
@@ -70,8 +71,14 @@ jobs:
       # runner user with setpriv before any test code runs. The btrfs
       # subvolume test of same_filesystem is ignored here: this runner is not
       # on btrfs.
+      #
+      # About 4 minutes of the step build the tests and about 11 run them. 8
+      # of those are four of kernkraft-pdf's suites, features 184 s, text
+      # 128 s, write 108 s and font 70 s (run 50003744953), each waiting on
+      # its robustness tests, which read a copy of a fixture once for every
+      # byte changed, in a debug build. The limit is twice the step's time.
       - name: Test
-        timeout-minutes: 15
+        timeout-minutes: 30
         env:
           KERN_TEST_SUDO_MOUNTNS: "1"
         run: cargo test --workspace --all-features --no-fail-fast

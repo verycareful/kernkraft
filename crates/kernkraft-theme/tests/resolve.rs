@@ -454,7 +454,18 @@ fn unresolvable_font_falls_down() {
         (t.font_ui.as_str(), t.origins["font_ui"]),
         ("DejaVu Sans", Origin::Fontconfig)
     );
+    // fontconfig's own defaults are taken without asking it again.
     let t = resolve(&src, &f, &u, &|_| false);
+    assert_eq!(
+        (t.font_ui.as_str(), t.origins["font_ui"]),
+        ("DejaVu Sans", Origin::Fontconfig)
+    );
+    assert_eq!(t.font_mono, "DejaVu Sans Mono");
+    let no_defaults = Sources {
+        fontconfig: None,
+        ..fonts_src()
+    };
+    let t = resolve(&no_defaults, &f, &u, &|_| false);
     assert_eq!(
         (t.font_ui.as_str(), t.origins["font_ui"]),
         ("Outfit", Origin::Kern)

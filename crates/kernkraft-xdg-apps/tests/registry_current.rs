@@ -68,6 +68,18 @@ fn age(dir: &Path) {
     File::open(dir).unwrap().set_modified(old).unwrap();
 }
 
+/// Sets the files and folders directly in `dir`, and `dir`, to a
+/// modification time an hour ago, passing over dangling symlinks.
+fn age_folder(dir: &Path) {
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    for entry in fs::read_dir(dir).unwrap() {
+        if let Ok(file) = File::open(entry.unwrap().path()) {
+            file.set_modified(old).unwrap();
+        }
+    }
+    File::open(dir).unwrap().set_modified(old).unwrap();
+}
+
 fn loaded(t: &Tree) -> AppRegistry {
     age(&t.data);
     age(&t.config);
@@ -149,5 +161,22 @@ fn a_try_exec_program_that_appears_is_seen() {
     let registry = loaded(&t);
     assert!(registry.get("viewer.desktop").is_some());
     fs::write(&program, "").unwrap();
+    assert!(!registry.is_current());
+}
+
+#[test]
+fn the_target_of_a_dangling_symlink_that_appears_is_seen() {
+    let t = tree();
+    let target = t.data.join("elsewhere.desktop");
+    let link = t.data.join("applications/linked.desktop");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    age_folder(&t.data.join("applications/kde"));
+    age_folder(&t.data.join("applications"));
+    let registry = AppRegistry::load(&t.base).unwrap();
+    assert!(registry.is_current());
+    assert!(registry.get("linked.desktop").is_none());
+
+    fs::write(&target, ENTRY).unwrap();
+
     assert!(!registry.is_current());
 }

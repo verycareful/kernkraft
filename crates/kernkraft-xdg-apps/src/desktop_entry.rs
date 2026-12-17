@@ -223,7 +223,7 @@ pub(crate) enum Walked {
     File { id: String, path: PathBuf },
     /// A path that could not be used: a dangling symlink or an unreadable
     /// entry.
-    Skipped(AppsError),
+    Skipped { path: PathBuf, error: AppsError },
     /// A directory that was listed, before its files.
     Dir(PathBuf),
 }
@@ -261,7 +261,8 @@ pub(crate) fn walk_applications(
         let meta = match fs::metadata(&path) {
             Ok(m) => m,
             Err(e) => {
-                visit(Walked::Skipped(AppsError::io(&path, e)));
+                let error = AppsError::io(&path, e);
+                visit(Walked::Skipped { path, error });
                 continue;
             }
         };

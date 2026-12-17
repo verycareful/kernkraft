@@ -258,7 +258,11 @@ impl AppRegistry {
             self.stamps.add(root);
         }
         walk_applications(root, root, &mut visited, &mut |walked| match walked {
-            Walked::Skipped(e) => self.skipped.push(e),
+            Walked::Skipped { path, error } => {
+                // A dangling symlink's target may appear later.
+                self.stamps.add(&path);
+                self.skipped.push(error);
+            }
             Walked::Dir(dir) => self.stamps.add(&dir),
             Walked::File { id, path } => {
                 if self.entries.contains_key(&id) || self.shadowed.contains(&id) {
@@ -283,9 +287,10 @@ impl AppRegistry {
         })
     }
 
-    /// Records where the `TryExec` programs were looked for: each absolute
-    /// one, and for the others the folder each would be in below every
-    /// `PATH` directory. A program installed or removed changes its folder.
+    /// Records every path the `TryExec` programs are looked for at: each
+    /// absolute one, and for the others the path below every `PATH`
+    /// directory. A program installed, removed or made executable changes
+    /// what is there.
     fn stamp_programs(&mut self, path: Option<&std::ffi::OsStr>) {
         let dirs: Vec<PathBuf> = path
             .into_iter()
@@ -299,8 +304,7 @@ impl AppRegistry {
                 continue;
             }
             for dir in &dirs {
-                let at = dir.join(program);
-                looked.insert(at.parent().map_or_else(|| dir.clone(), Path::to_path_buf));
+                looked.insert(dir.join(program));
             }
         }
         let mut looked: Vec<PathBuf> = looked.into_iter().collect();
@@ -313,7 +317,7 @@ impl AppRegistry {
     /// Whether loading again would read the same files and give the same
     /// registry: no desktop file, applications directory or
     /// `mimeapps.list` it read or looked for has changed or appeared since,
-    /// no `TryExec` program has come or gone, and `PATH` is the same. A
+    /// no `TryExec` program has come, gone or changed, and `PATH` is the same. A
     /// file changed within moments of the load may not show in its times,
     /// so a registry that read one is not current until it is loaded again.
     pub fn is_current(&self) -> bool {

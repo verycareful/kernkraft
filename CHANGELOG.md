@@ -2,6 +2,21 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.6] - 2026-12-17 18:24 (IST)
+
+A theme change no longer starts `fc-match` for fonts it has asked about ([#17](https://github.com/verycareful/kernkraft/issues/17)). Still alpha.
+
+### Changed
+- fontconfig is asked about each font family once, until the theme sources are read again. A preference change after the first payload starts no `fc-match` for a family already asked about ([#17](https://github.com/verycareful/kernkraft/issues/17)).
+- A font installed while the application runs is picked up when a theme source next changes or at the next start, where it was at the next preference change.
+
+### Tests
+- `kernkraft-tauri`: a family asked about once until the answers are cleared.
+- `kernkraft-theme`: the fontconfig defaults used when every other family is refused, and the Kern fonts when there are none.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.5] - 2026-12-17 18:24 (IST)
 
 A search reads the metadata of the entries it finds, not of every entry it passes ([#15](https://github.com/verycareful/kernkraft/issues/15)). Still alpha.

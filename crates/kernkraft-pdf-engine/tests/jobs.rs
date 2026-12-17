@@ -265,6 +265,25 @@ fn a_cancelled_render_draws_nothing() {
 }
 
 #[test]
+fn a_cancelled_render_picture_answers_cancelled() {
+    let engine = Engine::new(OPTIONS);
+    let handle = open(&engine);
+    cancel(&engine, 7);
+
+    let stopped = engine
+        .render_picture(RenderRequest {
+            handle,
+            page: 1,
+            region: None,
+            width_px: 200,
+            job: Some(7),
+        })
+        .unwrap_err();
+
+    assert_eq!(stopped.kind, "Cancelled");
+}
+
+#[test]
 fn a_cancelled_page_read_and_a_cancelled_search_answer_cancelled() {
     let engine = Engine::new(OPTIONS);
     let handle = open(&engine);

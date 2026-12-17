@@ -410,30 +410,13 @@ impl<R: Runtime> Kernkraft<R> {
         width_px: u32,
         job: Option<JobId>,
     ) -> Result<Vec<u8>, WireError> {
-        let request = |job| RenderRequest {
+        let (answer, picture) = self.engine().render_picture(RenderRequest {
             handle,
             page,
             region,
             width_px,
             job,
-        };
-        let size = self.engine().render_size(request(None))?;
-        let bytes = size
-            .get("bytes")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                WireError::from(PluginError::Internal(
-                    "the render size has no byte count".to_owned(),
-                ))
-            })?;
-        let length = usize::try_from(bytes).map_err(|_| {
-            WireError::from(PluginError::InvalidArgument {
-                what: "picture size",
-                value: bytes.to_string(),
-            })
         })?;
-        let mut picture = vec![0_u8; length];
-        let answer = self.engine().render(request(job), &mut picture)?;
         render_frame(&answer, &picture)
     }
 

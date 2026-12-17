@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use crate::engine::Engine;
 use crate::error::WireError;
 use crate::fields::Fields;
-use crate::jobs::JobId;
+use crate::jobs::{JobId, Running};
 use crate::wire;
 
 /// Bytes to a pixel.
@@ -92,9 +92,33 @@ impl Engine {
         if target.bytes > given {
             return Err(WireError::buffer_too_small(target.bytes, given));
         }
+        let length = usize::try_from(target.bytes)
+            .map_err(|_| WireError::buffer_too_small(target.bytes, given))?;
+        let (fields, picture) = self.draw(&request, &target, &running)?;
+        buffer[..length].copy_from_slice(&picture);
+        Ok(fields)
+    }
+
+    /// Draws the page as [`render`](Self::render) does and answers the same
+    /// fields with the picture the renderer made, so a caller that has no
+    /// buffer of its own takes the pixels without a copy.
+    pub fn render_picture(&self, request: RenderRequest) -> Result<(Fields, Vec<u8>), WireError> {
+        let running = self.jobs.begin(request.job, Some(request.handle))?;
+        let target = self.target(&request)?;
+        self.draw(&request, &target, &running)
+    }
+
+    /// Renders the page `target` was worked out for, checks the picture has
+    /// its size, and answers the fields of a render and the picture.
+    fn draw(
+        &self,
+        request: &RenderRequest,
+        target: &Target,
+        running: &Running<'_>,
+    ) -> Result<(Fields, Vec<u8>), WireError> {
         let fonts = self.fonts();
         let options = target.options(&fonts);
-        let raster = render_page(&target.document, request.page, &options, &running)?;
+        let raster = render_page(&target.document, request.page, &options, running)?;
         if (raster.width, raster.height) != (target.width, target.height) {
             return Err(PdfError::Invalid(format!(
                 "the picture is {} by {} pixels, not the {} by {} that was asked",
@@ -102,15 +126,12 @@ impl Engine {
             ))
             .into());
         }
-        let length = usize::try_from(target.bytes)
-            .map_err(|_| WireError::buffer_too_small(target.bytes, given))?;
-        buffer[..length].copy_from_slice(&raster.rgba);
         let mut fields = size_fields(target.width, target.height, target.bytes);
         fields.insert(
             "left_out".to_owned(),
             Value::Array(raster.left_out.iter().map(left_out_value).collect()),
         );
-        Ok(fields)
+        Ok((fields, raster.rgba))
     }
 
     fn target(&self, request: &RenderRequest) -> Result<Target, WireError> {

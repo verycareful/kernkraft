@@ -16,6 +16,7 @@
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use kernkraft_fs::Progress;
 use read_fonts::tables::cmap::{Cmap, CmapIterLimits, PlatformId};
@@ -154,11 +155,36 @@ pub struct Skipped {
 /// The indexed fonts. Faces are in the order of path, then index, then
 /// instance (a variable font's default face before its named instances), so
 /// the same files give the same list in any order they are handed in.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// Two lists are equal when they hold the same faces and skipped files,
+/// whatever their [`FontList::id`].
+#[derive(Debug, Clone)]
 pub struct FontList {
     pub(crate) faces: Vec<FaceInfo>,
     skipped: Vec<Skipped>,
+    id: u64,
 }
+
+/// The id the next list made is given.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+impl Default for FontList {
+    fn default() -> Self {
+        Self {
+            faces: Vec::new(),
+            skipped: Vec::new(),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+impl PartialEq for FontList {
+    fn eq(&self, other: &Self) -> bool {
+        self.faces == other.faces && self.skipped == other.skipped
+    }
+}
+
+impl Eq for FontList {}
 
 impl FontList {
     /// Indexes `paths`. A file that cannot be read or is not a font is not
@@ -195,6 +221,13 @@ impl FontList {
 
     pub fn skipped(&self) -> &[Skipped] {
         &self.skipped
+    }
+
+    /// A number no other list made in this process has: what was chosen from
+    /// this list can be kept under it, since a list does not change once
+    /// made. A clone has the id of its original, whose faces it holds.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 }
 

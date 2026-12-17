@@ -253,6 +253,28 @@ fn the_same_files_give_the_same_list_in_any_order() {
     assert_eq!(forward, backward);
 }
 
+#[test]
+fn each_list_made_has_its_own_id_and_a_clone_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "a.ttf",
+        &font(&Face {
+            family: "Aa",
+            weight: 400,
+            italic: false,
+            mono: false,
+            chars: &['A'],
+        }),
+    );
+    let first = FontList::index(std::slice::from_ref(&path), &NoProgress).unwrap();
+    let second = FontList::index(&[path], &NoProgress).unwrap();
+    assert_eq!(first, second);
+    assert_ne!(first.id(), second.id());
+    assert_ne!(FontList::default().id(), FontList::default().id());
+    assert_eq!(first.clone().id(), first.id());
+}
+
 struct Cancelled;
 impl Progress for Cancelled {
     fn report(&self, _: u64, _: u64, _: &str) {}

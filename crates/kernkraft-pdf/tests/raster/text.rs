@@ -12,8 +12,9 @@
 
 use fontkit::sfnt::{self, Glyph, SfntSpec};
 use kernkraft_font::FontList;
+use kernkraft_pdf::doc::ObjectBuilder;
 use kernkraft_pdf::render::LeftOut;
-use kernkraft_pdf::syntax::Name;
+use kernkraft_pdf::syntax::{Dictionary, Name, Object, ObjectId, Value};
 
 use super::*;
 
@@ -685,4 +686,101 @@ fn the_diagnostics_name_the_font_by_both_names() {
         )
     });
     assert_eq!(found.len(), 1, "{:?}", doc.diagnostics());
+}
+
+#[test]
+fn a_page_drawn_again_draws_the_same_and_reports_the_same() {
+    let doc = simple_page("BT /F1 20 Tf 2 2 Td (AC) Tj ET");
+    let first = render(&doc);
+    let second = render(&doc);
+    assert_box(&second, 2, 4, 12, 18, BLACK);
+    assert_eq!(second.rgba, first.rgba);
+    assert_eq!(second.left_out, first.left_out);
+    assert_eq!(first.left_out.len(), 1);
+}
+
+/// The font dictionary of a Helvetica that is not embedded.
+fn unembedded_helvetica() -> Object {
+    let mut font = Dictionary::new();
+    for (key, value) in [
+        ("Type", "Font"),
+        ("Subtype", "Type1"),
+        ("BaseFont", "Helvetica"),
+        ("Encoding", "WinAnsiEncoding"),
+    ] {
+        font.insert(Name::new(key), Object::new(Value::Name(Name::new(value))));
+    }
+    Object::new(Value::Dictionary(font))
+}
+
+#[test]
+fn an_edit_that_changes_a_font_draws_with_the_font_it_made() {
+    let doc = simple_page("BT /F1 20 Tf 2 2 Td (A) Tj ET");
+    assert_box(&render(&doc), 2, 4, 12, 18, BLACK);
+    let mut builder = ObjectBuilder::new(&doc);
+    builder.set(
+        ObjectId {
+            number: 20,
+            generation: 0,
+        },
+        unembedded_helvetica(),
+    );
+    let edited = doc.apply(builder.finish()).unwrap();
+
+    let raster = render(&edited);
+
+    assert_eq!(
+        raster.left_out,
+        vec![LeftOut::FontUnavailable {
+            resource: Name::new("F1"),
+            base_font: Some("Helvetica".to_owned()),
+        }]
+    );
+    assert_box(&render(&doc), 2, 4, 12, 18, BLACK);
+}
+
+#[test]
+fn a_font_drawn_with_one_list_is_drawn_again_without_it_as_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("helvetica.ttf");
+    std::fs::write(&path, truetype("Helvetica")).unwrap();
+    let list = FontList::index(&[path], &NoProgress).unwrap();
+    let doc = unembedded_helvetica_page();
+    let options = RenderOptions {
+        fonts: Some(&list),
+        ..Default::default()
+    };
+    assert_box(&render_with(&doc, &options).unwrap(), 2, 4, 12, 18, BLACK);
+
+    let raster = render(&doc);
+
+    assert_eq!(raster.left_out.len(), 1);
+    assert!(matches!(
+        raster.left_out[0],
+        LeftOut::FontUnavailable { .. }
+    ));
+    assert_box(&render_with(&doc, &options).unwrap(), 2, 4, 12, 18, BLACK);
+}
+
+#[test]
+fn a_face_file_that_could_not_be_read_is_read_again_on_the_next_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("helvetica.ttf");
+    let away = dir.path().join("away");
+    std::fs::write(&path, truetype("Helvetica")).unwrap();
+    let list = FontList::index(std::slice::from_ref(&path), &NoProgress).unwrap();
+    let doc = unembedded_helvetica_page();
+    let options = RenderOptions {
+        fonts: Some(&list),
+        ..Default::default()
+    };
+    std::fs::rename(&path, &away).unwrap();
+    let missing = render_with(&doc, &options).unwrap();
+    assert_eq!(missing.left_out.len(), 1);
+
+    std::fs::rename(&away, &path).unwrap();
+    let raster = render_with(&doc, &options).unwrap();
+
+    assert_box(&raster, 2, 4, 12, 18, BLACK);
+    assert!(raster.left_out.is_empty(), "{:?}", raster.left_out);
 }

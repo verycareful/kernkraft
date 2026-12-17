@@ -41,6 +41,7 @@ mod canvas;
 mod colour;
 mod coverage;
 mod device;
+pub(crate) mod faces;
 mod fit;
 pub(crate) mod glyphs;
 mod shading;

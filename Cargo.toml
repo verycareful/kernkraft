@@ -72,6 +72,9 @@ read-fonts = { version = "0.47", default-features = false, features = ["std"] }
 # default) pulls skrifa, write-fonts and kurbo: it fixes a variable font at one
 # instance, and it redraws a CFF2 font as glyf outlines, which a PDF can embed.
 subsetter = { version = "0.2" }
+# Keeps a parsed font program beside the bytes it borrows from, so it is read
+# once (ICU4X; Unicode-3.0, no unsafe in the code that uses it).
+yoke = { version = "0.8", features = ["derive"] }
 # Image codecs behind the PDF filter interface (kernkraft-pdf filter/): DCT,
 # JPEG 2000, JBIG2 and CCITT fax. No `image` feature on the hayro crates: pixels
 # leave as raw bytes.

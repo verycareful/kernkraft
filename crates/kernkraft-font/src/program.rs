@@ -10,7 +10,7 @@
 //! Font Format Specification; Adobe Type 1 Font Format.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use read_fonts::ps::cff::{CffFontRef, Subfont};
 use read_fonts::ps::Sid;
@@ -22,6 +22,7 @@ use skrifa::outline::{
 };
 use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider};
+use yoke::{Yoke, Yokeable};
 
 use crate::error::FontError;
 use crate::outline::Outline;
@@ -134,8 +135,41 @@ enum Inner<'a> {
 
 /// A parsed font program. It borrows the bytes of TrueType, OpenType and
 /// CFF programs; a Type 1 program is decoded into owned data.
+#[derive(Yokeable)]
 pub struct Program<'a> {
     inner: Inner<'a>,
+}
+
+/// A program parsed once and kept with the bytes it was read from, so it can
+/// be held as long as needed and shared between threads. Reading a Type 1
+/// program decrypts all of it, and reading any program builds its tables'
+/// views; holding one parsed spares that work on every glyph.
+pub struct SharedProgram {
+    program: Yoke<Program<'static>, Arc<[u8]>>,
+}
+
+impl SharedProgram {
+    /// [`Program::parse`] of `data` and `index`, at the instance `variations`
+    /// picks ([`Program::with_variations`]).
+    pub fn parse(
+        data: Arc<[u8]>,
+        index: u32,
+        variations: &Variations,
+    ) -> Result<SharedProgram, FontError> {
+        let program = Yoke::try_attach_to_cart(data, |bytes: &[u8]| {
+            Program::parse(bytes, index)?.with_variations(variations)
+        })?;
+        Ok(SharedProgram { program })
+    }
+
+    pub fn get(&self) -> &Program<'_> {
+        self.program.get()
+    }
+
+    /// The bytes the program was read from.
+    pub fn data(&self) -> &[u8] {
+        self.program.backing_cart()
+    }
 }
 
 /// The face of `data` that `index` picks. Only a TrueType collection holds

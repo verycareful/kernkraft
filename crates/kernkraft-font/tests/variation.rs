@@ -16,7 +16,7 @@ use common::cff::{self, Cs2};
 use common::sfnt::{self, Glyph, Instance, Move, SfntSpec, Variable};
 use kernkraft_font::{
     subset, Axis, FontError, Format, GlyphId, GlyphSet, Outline, Point, Program, Segment,
-    Variations, AXIS_ITALIC, AXIS_SLANT, AXIS_WEIGHT,
+    SharedProgram, Variations, AXIS_ITALIC, AXIS_SLANT, AXIS_WEIGHT,
 };
 
 const WGHT_MIN: i32 = 400;
@@ -185,6 +185,46 @@ fn a_program_at_an_instance_gives_that_instances_outlines_and_advances() {
             default.outline(GlyphId(ARC)).unwrap()
         );
     }
+}
+
+#[test]
+fn a_shared_program_reads_as_the_program_at_its_instance() {
+    let bytes = variable_font();
+    let data: std::sync::Arc<[u8]> = bytes.clone().into();
+    for value in [WGHT_DEFAULT as f32, HALFWAY, 900.0] {
+        let shared = SharedProgram::parse(data.clone(), 0, &weight(value)).unwrap();
+        let at = Program::parse(&bytes, 0)
+            .unwrap()
+            .with_variations(&weight(value))
+            .unwrap();
+        assert_eq!(shared.data(), &bytes[..]);
+        for g in (0..at.glyph_count()).map(GlyphId) {
+            assert_eq!(shared.get().advance(g), at.advance(g), "{value}");
+            assert_eq!(
+                shared.get().outline(g).unwrap(),
+                at.outline(g).unwrap(),
+                "{value}"
+            );
+        }
+    }
+    let shared = SharedProgram::parse(data, 0, &weight(HALFWAY)).unwrap();
+    let elsewhere = std::thread::spawn(move || shared.get().advance(GlyphId(TRIANGLE)))
+        .join()
+        .unwrap();
+    assert_eq!(elsewhere, Some(triangle_advance(reach(HALFWAY))));
+}
+
+#[test]
+fn a_shared_program_refuses_what_parse_and_with_variations_refuse() {
+    let data: std::sync::Arc<[u8]> = variable_font().into();
+    assert!(matches!(
+        SharedProgram::parse(data, 0, &weight(901.0)),
+        Err(FontError::AxisOutOfRange { tag }) if tag == AXIS_WEIGHT
+    ));
+    assert!(matches!(
+        SharedProgram::parse(b"not a font".to_vec().into(), 0, &Variations::new()),
+        Err(FontError::UnknownFormat)
+    ));
 }
 
 #[test]

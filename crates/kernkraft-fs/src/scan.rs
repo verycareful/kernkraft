@@ -9,8 +9,10 @@
 //! is walked once.
 
 use std::collections::HashSet;
-use std::fs::{self, Metadata};
+use std::ffi::OsString;
+use std::fs::{self, FileType, Metadata};
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -32,6 +34,34 @@ pub enum EntryKind {
     Symlink,
     /// FIFO, socket or device.
     Other,
+}
+
+impl EntryKind {
+    /// The kind of an entry of type `file_type`, a symlink not followed.
+    fn of(file_type: FileType) -> EntryKind {
+        if file_type.is_symlink() {
+            EntryKind::Symlink
+        } else if file_type.is_dir() {
+            EntryKind::Dir
+        } else if file_type.is_file() {
+            EntryKind::File
+        } else {
+            EntryKind::Other
+        }
+    }
+}
+
+/// What a scan knows of an entry before it reads the entry's metadata: its
+/// name and its type, both from the directory listing itself (`readdir(3)`
+/// gives the type as `d_type` on most file systems), so deciding on it
+/// costs no system call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Candidate<'a> {
+    /// The file name for display, as [`Entry::name`] gives it.
+    pub name: &'a str,
+    /// The entry's own kind: a symlink is [`EntryKind::Symlink`], not
+    /// followed.
+    pub kind: EntryKind,
 }
 
 /// One directory entry. For a symlink, `kind` is `Symlink`, `len` and
@@ -64,23 +94,23 @@ impl Entry {
     }
 
     fn new(path: PathBuf, meta: &Metadata) -> Entry {
+        Entry::with_target(path, meta, None)
+    }
+
+    /// The entry for `path`, whose `lstat` is `meta`. For a symlink,
+    /// `target_is_dir` is what the caller already found by following it, or
+    /// `None` to follow it here.
+    fn with_target(path: PathBuf, meta: &Metadata, target_is_dir: Option<bool>) -> Entry {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let file_type = meta.file_type();
-        let kind = if file_type.is_symlink() {
-            EntryKind::Symlink
-        } else if file_type.is_dir() {
-            EntryKind::Dir
-        } else if file_type.is_file() {
-            EntryKind::File
-        } else {
-            EntryKind::Other
-        };
+        let kind = EntryKind::of(meta.file_type());
         let target_is_dir = match kind {
             EntryKind::Dir => true,
-            EntryKind::Symlink => fs::metadata(&path).is_ok_and(|m| m.is_dir()),
+            EntryKind::Symlink => {
+                target_is_dir.unwrap_or_else(|| fs::metadata(&path).is_ok_and(|m| m.is_dir()))
+            }
             _ => false,
         };
         Entry {
@@ -101,16 +131,17 @@ impl Entry {
 pub fn list_dir(dir: &Path, include_hidden: bool) -> Result<Vec<Entry>, FsError> {
     let mut entries = Vec::new();
     for dirent in fs::read_dir(dir).map_err(|e| FsError::not_found_or_io(dir, e))? {
-        let path = dirent.map_err(|e| FsError::io(dir, e))?.path();
+        let dirent = dirent.map_err(|e| FsError::io(dir, e))?;
+        if !include_hidden && is_hidden(&dirent.file_name()) {
+            continue;
+        }
+        let path = dirent.path();
         let meta = match fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
             Err(e) => return Err(FsError::io(&path, e)),
         };
-        let entry = Entry::new(path, &meta);
-        if include_hidden || !entry.hidden {
-            entries.push(entry);
-        }
+        entries.push(Entry::new(path, &meta));
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
@@ -154,6 +185,21 @@ pub fn scan(
     keep: &dyn Fn(&Entry) -> bool,
     progress: &dyn Progress,
 ) -> ScanReport {
+    scan_where(roots, opts, &|_| true, keep, progress)
+}
+
+/// [`scan`], with `wanted` deciding first from each entry's name and type
+/// alone. Only an entry `wanted` accepts has its metadata read and is given
+/// to `keep`, so a walk that keeps few entries reads the metadata of few:
+/// a directory is still `stat`ed to be entered, and a symlink to find
+/// whether it leads to one.
+pub fn scan_where(
+    roots: &[PathBuf],
+    opts: &ScanOptions,
+    wanted: &dyn Fn(&Candidate) -> bool,
+    keep: &dyn Fn(&Entry) -> bool,
+    progress: &dyn Progress,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let mut visited: HashSet<(u64, u64)> = HashSet::new();
     let mut stack: Vec<(PathBuf, u32)> = Vec::new();
@@ -175,33 +221,117 @@ pub fn scan(
             break;
         }
         progress.report(seen, 0, &dir.to_string_lossy());
-        let entries = match list_dir(&dir, opts.include_hidden) {
-            Ok(entries) => entries,
-            Err(_) => {
-                report.unreadable.push(dir);
-                continue;
-            }
-        };
         let depth = depth + 1;
-        let mut subdirs = Vec::new();
-        for entry in entries {
-            seen += 1;
-            if entry.target_is_dir && depth < opts.max_depth {
-                let target = fs::metadata(&entry.path);
-                if let Ok(m) = target {
-                    if visited.insert((m.dev(), m.ino())) {
-                        subdirs.push((entry.path.clone(), depth));
-                    }
-                }
-            }
-            if keep(&entry) {
-                report.entries.push(entry);
-            }
-        }
+        let walked = walk_dir(&dir, opts, depth < opts.max_depth, wanted, &mut visited);
+        let Ok(walked) = walked else {
+            report.unreadable.push(dir);
+            continue;
+        };
+        seen += walked.seen;
+        report
+            .entries
+            .extend(walked.found.into_iter().filter(|e| keep(e)));
         // Reversed so the first subdirectory by name is walked first.
-        stack.extend(subdirs.into_iter().rev());
+        stack.extend(walked.subdirs.into_iter().rev().map(|d| (d, depth)));
     }
     report
+}
+
+/// What [`walk_dir`] found in one directory.
+struct Walked {
+    /// Entries listed, dotfiles left out unless asked for.
+    seen: u64,
+    /// The entries `wanted` accepted, by name.
+    found: Vec<Entry>,
+    /// The directories to enter, by name.
+    subdirs: Vec<PathBuf>,
+}
+
+/// Lists `dir` for [`scan_where`]: every entry is decided on by name and
+/// type, and only those wanted, and the directories to enter, have their
+/// metadata read. A directory not entered before is added to `visited`
+/// when `descend`. Nothing is returned for a directory whose listing, or
+/// the metadata of an entry in it, cannot be read, as [`list_dir`] fails
+/// for it.
+fn walk_dir(
+    dir: &Path,
+    opts: &ScanOptions,
+    descend: bool,
+    wanted: &dyn Fn(&Candidate) -> bool,
+    visited: &mut HashSet<(u64, u64)>,
+) -> Result<Walked, FsError> {
+    let mut listed: Vec<(OsString, FileType)> = Vec::new();
+    for dirent in fs::read_dir(dir).map_err(|e| FsError::not_found_or_io(dir, e))? {
+        let dirent = dirent.map_err(|e| FsError::io(dir, e))?;
+        let name = dirent.file_name();
+        if !opts.include_hidden && is_hidden(&name) {
+            continue;
+        }
+        match dirent.file_type() {
+            Ok(file_type) => listed.push((name, file_type)),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(FsError::io(&dirent.path(), e)),
+        }
+    }
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut walked = Walked {
+        seen: 0,
+        found: Vec::new(),
+        subdirs: Vec::new(),
+    };
+    let mut entered = Vec::new();
+    for (name, file_type) in listed {
+        let kind = EntryKind::of(file_type);
+        let path = dir.join(&name);
+        // The directory or symlink target's metadata, when it is one to
+        // enter: its device and inode key the visited set.
+        let mut target: Option<Metadata> = None;
+        if descend && matches!(kind, EntryKind::Dir | EntryKind::Symlink) {
+            match fs::metadata(&path) {
+                Ok(m) if m.is_dir() => target = Some(m),
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound && kind == EntryKind::Dir => continue,
+                Err(e) if kind == EntryKind::Dir => return Err(FsError::io(&path, e)),
+                // A dangling or unreadable link: listed, not entered.
+                Err(_) => {}
+            }
+        }
+        let display = name.to_string_lossy();
+        if wanted(&Candidate {
+            name: &display,
+            kind,
+        }) {
+            let meta = match (kind, &target) {
+                // A directory's own metadata is what it resolved to.
+                (EntryKind::Dir, Some(m)) => m.clone(),
+                _ => match fs::symlink_metadata(&path) {
+                    Ok(m) => m,
+                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) => return Err(FsError::io(&path, e)),
+                },
+            };
+            let target_is_dir = (kind == EntryKind::Symlink && descend).then_some(target.is_some());
+            walked
+                .found
+                .push(Entry::with_target(path.clone(), &meta, target_is_dir));
+        }
+        walked.seen += 1;
+        if let Some(m) = target {
+            entered.push(((m.dev(), m.ino()), path));
+        }
+    }
+    for (key, path) in entered {
+        if visited.insert(key) {
+            walked.subdirs.push(path);
+        }
+    }
+    Ok(walked)
+}
+
+/// Whether a file name marks a hidden entry: it starts with `.`.
+fn is_hidden(name: &std::ffi::OsStr) -> bool {
+    name.as_bytes().starts_with(b".")
 }
 
 /// Totals of [`measure`].

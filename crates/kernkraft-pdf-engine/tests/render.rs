@@ -175,3 +175,46 @@ fn the_size_answer_has_no_list() {
 
     assert!(!size.contains_key("left_out"));
 }
+
+#[test]
+fn render_picture_answers_what_render_writes_into_a_buffer() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kern-sample.pdf");
+    let engine = Engine::new(OPTIONS);
+    let handle = open_file(&engine, sample);
+    let request = || RenderRequest {
+        handle,
+        page: 1,
+        region: Some([0.25, 0.1, 0.75, 0.6]),
+        width_px: WIDTH_PX,
+        job: None,
+    };
+    let bytes = engine.render_size(request()).unwrap()["bytes"]
+        .as_u64()
+        .unwrap();
+    let mut buffer = vec![0_u8; usize::try_from(bytes).unwrap()];
+    let written = engine.render(request(), &mut buffer).unwrap();
+
+    let (answer, picture) = engine.render_picture(request()).unwrap();
+
+    assert_eq!(answer, written);
+    assert_eq!(picture, buffer);
+}
+
+#[test]
+fn render_picture_checks_the_request_as_render_does() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kern-sample.pdf");
+    let engine = Engine::new(OPTIONS);
+    let handle = open_file(&engine, sample);
+
+    let refused = engine
+        .render_picture(RenderRequest {
+            handle,
+            page: 1,
+            region: None,
+            width_px: 0,
+            job: None,
+        })
+        .unwrap_err();
+
+    assert_eq!(refused.kind, "BadRequest");
+}

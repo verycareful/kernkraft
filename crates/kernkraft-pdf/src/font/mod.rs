@@ -48,7 +48,7 @@ pub use cmap::{CMap, CidSystemInfo};
 pub use descriptor::{FontDescriptor, FontFile, FontFlags, ProgramKind};
 pub use embed::FontEmbedder;
 pub use encoding::BaseEncoding;
-pub(crate) use glyphlist::text_for_name;
+pub(crate) use glyphlist::{text_for_glyph, text_for_name};
 pub use widths::VerticalMetrics;
 
 use crate::diagnostic::{DiagnosticKind, Diagnostics};

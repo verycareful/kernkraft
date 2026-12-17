@@ -2,6 +2,21 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.11.10] - 2026-12-17 11:16 (IST)
+
+A Type 1 font taken in place of a font that is not embedded draws its text ([#62](https://github.com/verycareful/kernkraft/issues/62)). Still alpha.
+
+### Fixed
+- **A Type 1 substitute face drew nothing** ([#62](https://github.com/verycareful/kernkraft/issues/62)): a substitute's glyphs were found through its `cmap`, which a Type 1 program does not have. They are now found by the character each of the face's glyph names stands for, and, for a code no character leads to, by the name the PDF's encoding gives it. A name with no suffix is taken before one with (`A` before `A.alt`), and a dingbats face's numbered names are read by the Zapf Dingbats glyph list. With TeX Live's `usyr.pfb` and `uzdr.pfb`, all 188 named `Symbol` codes and all 187 named `ZapfDingbats` codes are drawn, where none were.
+- **A regular Type 1 face standing in for a bold font was not emboldened** ([#62](https://github.com/verycareful/kernkraft/issues/62)): its stem could not be measured, for the same reason.
+- The issue also names bare CFF faces. A font list does not index a bare CFF file, so one was never a substitute.
+
+### Tests
+- `kernkraft-pdf`: a Type 1 face as the substitute, one test each for a glyph found by its character, by a suffixed name, by the PDF's name, the order between them, a code named `.notdef`, a dingbats face's numbered names, a composite font, and emboldening to the font's stem.
+
+### Results
+- 3050 tests across 116 suites, all passed (278s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.9] - 2026-12-17 00:07 (IST)
 
 The volume watcher's UDisks2 test no longer fails when the machine mounts or unmounts something while it runs ([#60](https://github.com/verycareful/kernkraft/issues/60)). The library does not change. Still alpha.

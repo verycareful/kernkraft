@@ -17,9 +17,9 @@
 use kernkraft_font::{FaceInfo, Outline, Point, Program, Segment};
 
 use crate::content::{DEFAULT_MITER_LIMIT, GLYPH_UNITS_PER_EM};
-use crate::font::embed::stem_width;
+use crate::font::embed::{glyph_of, stem_width};
 use crate::font::Font;
-use crate::render::glyphs::{wanted_style, BOLD};
+use crate::render::glyphs::{wanted_style, Characters, BOLD};
 
 /// What a substitute face needs to look like the font it stands in for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,8 +33,14 @@ pub(super) struct Fit {
 }
 
 impl Fit {
-    /// The fit of `face`, read as `program`, to `font`.
-    pub(super) fn new(font: &Font, face: &FaceInfo, program: &Program<'_>) -> Fit {
+    /// The fit of `face`, read as `program` with its glyphs reached as
+    /// `characters` gives, to `font`.
+    pub(super) fn new(
+        font: &Font,
+        face: &FaceInfo,
+        program: &Program<'_>,
+        characters: &Characters,
+    ) -> Fit {
         let wanted = wanted_style(font);
         let descriptor = font.descriptor();
         let standard = font.standard();
@@ -53,7 +59,11 @@ impl Fit {
             .filter(|stem| *stem > 0.0)
             .or_else(|| standard.map(|s| f64::from(s.std_vw)));
         let stems = if wanted.bold && face.weight < BOLD {
-            declared.zip(stem_width(program).map(|stem| stem * thousandths(program)))
+            let own = match characters {
+                Characters::Cmap => stem_width(program, |c| glyph_of(program, c)),
+                Characters::Names(found) => stem_width(program, |c| found.get(&c).copied()),
+            };
+            declared.zip(own.map(|stem| stem * thousandths(program)))
         } else {
             None
         };

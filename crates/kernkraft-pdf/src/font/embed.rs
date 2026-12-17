@@ -426,7 +426,7 @@ impl FontEmbedder {
         put(
             &mut dictionary,
             b"StemV",
-            number((stem_width(program).unwrap_or(0.0) * scale).round())?,
+            number((stem_width(program, |c| glyph_of(program, c)).unwrap_or(0.0) * scale).round())?,
         );
         Ok(dictionary)
     }
@@ -498,7 +498,7 @@ fn round_to(value: f64, decimals: i32) -> f64 {
 
 /// The glyph of `character` through the font's Unicode `cmap`; none for a
 /// character it maps to `.notdef`.
-fn glyph_of(program: &Program<'_>, character: char) -> Option<GlyphId> {
+pub(crate) fn glyph_of(program: &Program<'_>, character: char) -> Option<GlyphId> {
     program
         .glyph_by_unicode(character)
         .filter(|glyph| glyph.0 != 0)
@@ -549,12 +549,16 @@ fn subset_tag(subset: &[u8]) -> String {
         .collect()
 }
 
-/// The thickness of the vertical stem of the first of [`STEM_GLYPHS`] the
-/// font has, in design units: the distance between the two edges the glyph's
-/// outline has at half its height. `None` when no glyph gives exactly two.
-pub(crate) fn stem_width(program: &Program<'_>) -> Option<f64> {
+/// The thickness of the vertical stem of the first of [`STEM_GLYPHS`] that
+/// `glyph` finds in the font, in design units: the distance between the two
+/// edges the glyph's outline has at half its height. `None` when no glyph
+/// gives exactly two.
+pub(crate) fn stem_width(
+    program: &Program<'_>,
+    glyph: impl Fn(char) -> Option<GlyphId>,
+) -> Option<f64> {
     STEM_GLYPHS.iter().find_map(|&c| {
-        let outline = program.outline(glyph_of(program, c)?).ok()?;
+        let outline = program.outline(glyph(c)?).ok()?;
         let [_, bottom, _, top] = outline.control_box()?;
         match crossings(&outline, (bottom + top) / 2.0)[..] {
             [left, right] => Some(f64::from(right - left)),

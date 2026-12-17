@@ -102,6 +102,7 @@ pub fn encrypt(plain: &[u8], key: u16, pad: usize) -> Vec<u8> {
 
 pub struct Type1Spec {
     pub font_name: String,
+    pub family: String,
     pub encoding: Option<Vec<(u8, String)>>,
     pub font_matrix: Option<String>,
     pub len_iv: i32,
@@ -114,6 +115,7 @@ impl Type1Spec {
     pub fn new(glyphs: Vec<(&str, Cs)>) -> Type1Spec {
         Type1Spec {
             font_name: "TestFont".into(),
+            family: "Test".into(),
             encoding: None,
             font_matrix: None,
             len_iv: 4,
@@ -135,7 +137,8 @@ impl Type1Spec {
         let mut t = String::new();
         t.push_str("%!PS-AdobeFont-1.0: TestFont 1.0\n11 dict begin\n");
         t.push_str("/FontInfo 5 dict dup begin\n/FullName (Test Font) readonly def\n");
-        t.push_str("/FamilyName (Test) readonly def\n/ItalicAngle -12 def\n/isFixedPitch true def\nend readonly def\n");
+        t.push_str(&format!("/FamilyName ({}) readonly def\n", self.family));
+        t.push_str("/ItalicAngle -12 def\n/isFixedPitch true def\nend readonly def\n");
         t.push_str(&format!("/FontName /{} def\n", self.font_name));
         match &self.encoding {
             None => t.push_str("/Encoding StandardEncoding def\n"),

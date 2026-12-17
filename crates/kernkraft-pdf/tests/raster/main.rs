@@ -23,6 +23,7 @@ mod shadings;
 mod symbols;
 mod text;
 mod transparency;
+mod type1;
 
 use kernkraft_fs::NoProgress;
 use kernkraft_pdf::doc::Document;

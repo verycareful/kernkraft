@@ -14,17 +14,24 @@
 //! or no face that fits, its text is not drawn and a diagnostic says so.
 //! `Symbol` and `ZapfDingbats` take the face with the most of their
 //! characters when the list has none of their families.
+//!
+//! A substitute's glyph is found by the character the code stands for: through
+//! its `cmap`, or, for a Type 1 or bare CFF program, which has none, through
+//! the characters its glyph names stand for and then through the name the
+//! font's encoding gives the code.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use kernkraft_font::{CmapSelector, FaceInfo, FontList, GlyphId, Program, Query, Variations};
+use kernkraft_font::{
+    CmapSelector, FaceInfo, FontList, Format, GlyphId, Program, Query, Variations,
+};
 use tiny_skia::{Path, Transform};
 
 use crate::content::{PlacedGlyph, TextRun};
 use crate::diagnostic::{DiagnosticKind, Diagnostics};
 use crate::doc::Document;
-use crate::font::{text_for_name, BaseEncoding, Font, FontKind, ProgramKind};
+use crate::font::{text_for_glyph, text_for_name, BaseEncoding, Font, FontKind, ProgramKind};
 use crate::render::fit::Fit;
 use crate::render::shape;
 use crate::syntax::Name;
@@ -48,6 +55,10 @@ pub(crate) const BOLD: u16 = 700;
 const NORMAL_WIDTH: u8 = 5;
 /// A subset font's name starts with six capital letters and a plus (9.6.4).
 const SUBSET_PREFIX_LETTERS: usize = 6;
+/// The glyph of a code an encoding does not assign (9.6.6).
+const NOTDEF: &str = ".notdef";
+/// The font whose numbered glyph names a `ZapfDingbats` face uses.
+const ZAPF_DINGBATS: &str = "ZapfDingbats";
 
 /// The families a substitute is looked for in, in order. The last of `SANS`
 /// and of `MONO` are Android's own (`sans-serif` and `monospace` of its
@@ -98,6 +109,7 @@ enum Origin {
         index: u32,
         variations: Variations,
         fit: Fit,
+        characters: Characters,
     },
     /// Nothing to draw with.
     Unavailable,
@@ -215,6 +227,7 @@ impl<'d> Glyphs<'d> {
                     index,
                     variations,
                     fit,
+                    characters,
                     family,
                 }) => {
                     diagnostics.push(
@@ -230,6 +243,7 @@ impl<'d> Glyphs<'d> {
                         index,
                         variations,
                         fit,
+                        characters,
                     }
                 }
                 None => {
@@ -264,7 +278,7 @@ impl<'d> Glyphs<'d> {
         };
         let face: &FaceInfo = list.best(&query).or_else(|| {
             // A symbol face is found by what it draws as well as by name:
-            // its glyphs are reached by character (`by_unicode`).
+            // its glyphs are reached by character (`substitute_glyph`).
             wanted
                 .symbols
                 .then(|| list.covering_most(&encoded_characters(font), &query))
@@ -280,13 +294,16 @@ impl<'d> Glyphs<'d> {
             .ok()?
             .with_variations(&variations)
             .ok()?;
-        let fit = Fit::new(font, face, &program);
+        let names_of = (wanted.families == DINGBATS).then_some(ZAPF_DINGBATS);
+        let characters = Characters::of(&program, names_of);
+        let fit = Fit::new(font, face, &program, &characters);
         let family = face.families.first().cloned().unwrap_or_default();
         Some(Substitute {
             data,
             index: face.index,
             variations,
             fit,
+            characters,
             family,
         })
     }
@@ -299,8 +316,55 @@ struct Substitute {
     index: u32,
     variations: Variations,
     fit: Fit,
+    characters: Characters,
     /// The face's first family name.
     family: String,
+}
+
+/// How the glyphs of a substitute face are reached by character.
+pub(super) enum Characters {
+    /// Through the program's Unicode `cmap`.
+    Cmap,
+    /// A Type 1 or bare CFF program has no `cmap`: the glyph of each
+    /// character that one of its glyph names stands for.
+    Names(HashMap<char, GlyphId>),
+}
+
+impl Characters {
+    /// The characters of `program`, its glyph names read as those of the font
+    /// `names_of` where that font has names of its own.
+    fn of(program: &Program<'_>, names_of: Option<&str>) -> Characters {
+        if !matches!(program.format(), Format::Type1 | Format::Cff) {
+            return Characters::Cmap;
+        }
+        let mut found = HashMap::new();
+        // `A` is taken before `A.alt`, a variant of the same character.
+        for suffixed in [false, true] {
+            for glyph in (0..program.glyph_count()).map(GlyphId) {
+                let Some(name) = program.glyph_name(glyph) else {
+                    continue;
+                };
+                if name.contains('.') != suffixed {
+                    continue;
+                }
+                let Some(text) = text_for_glyph(names_of, &name) else {
+                    continue;
+                };
+                let mut characters = text.chars();
+                if let (Some(c), None) = (characters.next(), characters.next()) {
+                    found.entry(c).or_insert(glyph);
+                }
+            }
+        }
+        Characters::Names(found)
+    }
+
+    fn glyph(&self, program: &Program<'_>, c: char) -> Option<GlyphId> {
+        match self {
+            Characters::Cmap => program.glyph_by_unicode(c),
+            Characters::Names(found) => found.get(&c).copied(),
+        }
+    }
 }
 
 /// What a font has for a character.
@@ -319,26 +383,28 @@ enum Drawn {
 }
 
 fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
-    let (data, index, fit, variations) = match &entry.origin {
-        Origin::Embedded(data) => (data, 0, None, None),
+    let (data, index, substitute) = match &entry.origin {
+        Origin::Embedded(data) => (data, 0, None),
         Origin::Substitute {
             data,
             index,
             variations,
             fit,
-        } => (data, *index, Some(fit), Some(variations)),
+            characters,
+        } => (data, *index, Some((variations, fit, characters))),
         Origin::Unavailable => return Drawn::Blank,
     };
     let Ok(program) = Program::parse(data, index) else {
         return Drawn::Missing;
     };
-    let Ok(program) = program.with_variations(variations.unwrap_or(&Variations::new())) else {
+    let default_instance = Variations::new();
+    let variations = substitute.map_or(&default_instance, |(variations, ..)| variations);
+    let Ok(program) = program.with_variations(variations) else {
         return Drawn::Missing;
     };
-    let found = if fit.is_some() {
-        by_unicode(&program, glyph)
-    } else {
-        embedded_glyph(&entry.font, &program, glyph, entry.cid_to_gid.as_deref())
+    let found = match substitute {
+        Some((_, _, characters)) => substitute_glyph(&program, characters, glyph),
+        None => embedded_glyph(&entry.font, &program, glyph, entry.cid_to_gid.as_deref()),
     };
     let Some(id) = found else {
         return Drawn::Missing;
@@ -346,7 +412,7 @@ fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
     let Ok(mut outline) = program.outline(id) else {
         return Drawn::Missing;
     };
-    if let Some(fit) = fit {
+    if let Some((_, fit, _)) = substitute {
         outline = fit.apply(
             &outline,
             &program,
@@ -392,9 +458,7 @@ fn embedded_glyph(
     }
     match font.descriptor().and_then(|d| d.font_file).map(|f| f.kind) {
         Some(ProgramKind::TrueType) => truetype_glyph(font, program, glyph),
-        _ if program.format() == kernkraft_font::Format::TrueType => {
-            truetype_glyph(font, program, glyph)
-        }
+        _ if program.format() == Format::TrueType => truetype_glyph(font, program, glyph),
         _ => named_glyph(program, glyph),
     }
 }
@@ -405,7 +469,7 @@ fn embedded_glyph(
 fn by_cid(program: &Program<'_>, cid: u32, map: Option<&[u16]>) -> Option<GlyphId> {
     let cid = u16::try_from(cid).ok()?;
     match program.format() {
-        kernkraft_font::Format::TrueType => match map {
+        Format::TrueType => match map {
             Some(map) => map.get(usize::from(cid)).copied().map(GlyphId),
             None => Some(GlyphId(cid)),
         },
@@ -461,9 +525,30 @@ fn truetype_glyph(font: &Font, program: &Program<'_>, glyph: &PlacedGlyph) -> Op
         .or_else(by_symbol_cmap)
 }
 
-/// The glyph of a substitute face: by the character's Unicode value.
-fn by_unicode(program: &Program<'_>, glyph: &PlacedGlyph) -> Option<GlyphId> {
-    let c = glyph
+/// The glyph of a substitute face: by the character's Unicode value, and in a
+/// program with no `cmap`, failing that, by the name the encoding gives the
+/// code.
+fn substitute_glyph(
+    program: &Program<'_>,
+    characters: &Characters,
+    glyph: &PlacedGlyph,
+) -> Option<GlyphId> {
+    let by_character = character_of(glyph).and_then(|c| characters.glyph(program, c));
+    match characters {
+        Characters::Cmap => by_character,
+        Characters::Names(_) => by_character.or_else(|| {
+            glyph
+                .glyph_name
+                .as_deref()
+                .filter(|name| *name != NOTDEF)
+                .and_then(|name| program.glyph_by_name(name))
+        }),
+    }
+}
+
+/// The character `glyph` stands for.
+fn character_of(glyph: &PlacedGlyph) -> Option<char> {
+    glyph
         .unicode
         .as_deref()
         .and_then(|text| text.chars().next())
@@ -473,8 +558,7 @@ fn by_unicode(program: &Program<'_>, glyph: &PlacedGlyph) -> Option<GlyphId> {
                 .as_deref()
                 .and_then(text_for_name)
                 .and_then(|text| text.chars().next())
-        })?;
-    program.glyph_by_unicode(c)
+        })
 }
 
 /// The characters with marks that the codes of a simple font stand for. None

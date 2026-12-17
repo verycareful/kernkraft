@@ -2,6 +2,21 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.12] - 2026-12-17 18:24 (IST)
+
+A photo's thumbnail is made without decoding the photo at full size ([#16](https://github.com/verycareful/kernkraft/issues/16)). Still alpha.
+
+### Changed
+- A JPEG is decoded at the smallest eighth of its size that covers the thumbnail ([#16](https://github.com/verycareful/kernkraft/issues/16)). The shorter side of a thumbnail can differ by one pixel from that of a full decode.
+- The raster decodes that run at once share 512 MiB; one waits until it fits.
+- `zune-jpeg` is 0.5.17 and `zune-core` 0.5.5.
+
+### Tests
+- `kernkraft-thumb`: a large JPEG against its full decode, a grey one, and one turned by its EXIF orientation; the choice of size; the budget.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.11] - 2026-12-17 18:24 (IST)
 
 A page drawn for the desktop is copied once on its way out ([#19](https://github.com/verycareful/kernkraft/issues/19)). Still alpha.

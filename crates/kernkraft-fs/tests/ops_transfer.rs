@@ -1064,3 +1064,68 @@ fn keep_both_cuts_a_long_name_that_is_not_utf_8_without_changing_its_bytes() {
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.done[0].1, Some(s.src.join(&second)));
 }
+
+/// Bytes that do not repeat at any chunk boundary, so a chunk written twice,
+/// skipped or written at the wrong offset changes the copy.
+fn patterned(len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 7) as u8)
+        .collect()
+}
+
+#[test]
+fn a_file_of_several_chunks_copies_byte_for_byte() {
+    let s = setup();
+    let body = patterned(3 * MIB + 12_345);
+    let file = s.src.join("big.bin");
+    fs::write(&file, &body).unwrap();
+
+    let report = copy(std::slice::from_ref(&file), &s.dest, &never, &NoProgress).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(fs::read(s.dest.join("big.bin")).unwrap(), body);
+}
+
+#[test]
+fn many_files_of_different_sizes_copy_byte_for_byte() {
+    let s = setup();
+    let tree = s.src.join("tree");
+    fs::create_dir(&tree).unwrap();
+    let sizes = [
+        0,
+        1,
+        4095,
+        4096,
+        4097,
+        65_537,
+        MIB - 1,
+        MIB,
+        MIB + 1,
+        2 * MIB + 3,
+    ];
+    for (i, len) in sizes.iter().enumerate() {
+        fs::write(tree.join(format!("f{i}")), patterned(*len)).unwrap();
+    }
+
+    let report = copy(std::slice::from_ref(&tree), &s.dest, &never, &NoProgress).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    for (i, len) in sizes.iter().enumerate() {
+        let copied = fs::read(s.dest.join(format!("tree/f{i}"))).unwrap();
+        assert_eq!(copied, patterned(*len), "f{i}");
+    }
+}
+
+/// A file whose contents the kernel makes up when it is read, and which
+/// `copy_file_range` copies nothing of, still copies through a read.
+#[test]
+fn a_file_the_kernel_copy_skips_is_copied_by_reading_it() {
+    let s = setup();
+    let source = Path::new("/proc/self/stat");
+    if !source.exists() {
+        eprintln!("skipped: no procfs");
+        return;
+    }
+    let report = copy(&[source.to_path_buf()], &s.dest, &never, &NoProgress).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let copied = fs::read_to_string(s.dest.join("stat")).unwrap();
+    assert!(!copied.is_empty());
+}

@@ -2,6 +2,22 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.4] - 2026-12-17 18:24 (IST)
+
+Copies are made by the kernel where it can, and a move to another disk survives a crash right after it ([#20](https://github.com/verycareful/kernkraft/issues/20)). Still alpha.
+
+### Changed
+- A copied file goes through `copy_file_range(2)` in 1 MiB steps, so btrfs and XFS can share its blocks. Where the kernel cannot copy a pair of files, one buffer is used for the whole transfer, where each file had a new one of 1 MiB ([#20](https://github.com/verycareful/kernkraft/issues/20)).
+
+### Fixed
+- **A crash right after a move to another disk could lose the moved names**: the copied files were synced before the source was deleted, but not the folders that hold their names. They are now, and so are those of the copy an undo makes. A folder that can be written to but not read is synced with its whole file system.
+
+### Tests
+- `kernkraft-fs`: a file of several chunks and files of sizes around the page and chunk sizes copied byte for byte; a procfs file, which the kernel copies nothing of; a folder without read permission synced; the file named when there is no room left.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.3] - 2026-12-17 18:24 (IST)
 
 The CI test step has time to finish. Still alpha.

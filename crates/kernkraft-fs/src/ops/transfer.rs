@@ -32,7 +32,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use rustix::fs::copy_file_range;
+use rustix::fs::{copy_file_range, syncfs};
 use rustix::io::Errno;
 
 use super::names::unique_name_for;
@@ -376,7 +376,10 @@ impl<'a> Transfer<'a> {
                         in_kernel = false;
                         continue;
                     }
-                    Err(e) => return self.fail(src, FsError::io(src, e.into())),
+                    Err(e) => {
+                        let at = kernel_copy_failed_at(e, src, temp.path());
+                        return self.fail(src, FsError::io(at, e.into()));
+                    }
                 }
             } else {
                 if self.buf.is_empty() {
@@ -715,18 +718,39 @@ fn kernel_copy_unavailable(error: Errno, copied: u64) -> bool {
     }
 }
 
+/// The file an error of `copy_file_range(2)` is about: `dest` when it says
+/// there is no room for the bytes (`ENOSPC`, `EDQUOT`) or that the file
+/// would be too large (`EFBIG`), else `src`.
+fn kernel_copy_failed_at<'p>(error: Errno, src: &'p Path, dest: &'p Path) -> &'p Path {
+    match error {
+        Errno::NOSPC | Errno::DQUOT | Errno::FBIG => dest,
+        _ => src,
+    }
+}
+
 /// Syncs each folder in `dirs` once, so the names placed in them are on
 /// disk.
 fn sync_dirs(dirs: &[PathBuf]) -> Result<(), FsError> {
     let mut synced = HashSet::new();
     for dir in dirs {
         if synced.insert(dir.as_path()) {
-            File::open(dir)
-                .and_then(|d| d.sync_all())
-                .map_err(|e| FsError::io(dir, e))?;
+            sync_dir(dir).map_err(|e| FsError::io(dir, e))?;
         }
     }
     Ok(())
+}
+
+/// Syncs the names in `dir`. `fsync(2)` needs the folder open for reading;
+/// a folder that can be written to but not read is synced with its whole
+/// file system (`syncfs(2)`), through an unnamed file made in it.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    match File::open(dir) {
+        Ok(d) => d.sync_all(),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            Ok(syncfs(tempfile::tempfile_in(dir)?)?)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Deletes a moved source after its copy: a directory with its contents,
@@ -810,5 +834,31 @@ mod tests {
         // Another failure of a mount point is not a mount point refusal.
         assert!(mount_point_refusal(Path::new("/proc"), &os_error(Errno::ACCESS)).is_none());
         assert!(mount_point_refusal(Path::new("/proc"), &io::Error::other("no code")).is_none());
+    }
+
+    #[test]
+    fn a_folder_that_can_be_written_to_but_not_read_is_synced() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("drop");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("f"), "x").unwrap();
+        fs::set_permissions(&dir, Permissions::from_mode(0o300)).unwrap();
+        let synced = sync_dirs(std::slice::from_ref(&dir));
+        fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
+        synced.unwrap();
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["f"]);
+    }
+
+    #[test]
+    fn a_kernel_copy_that_ran_out_of_room_names_the_destination() {
+        let (src, dest) = (Path::new("/src"), Path::new("/dest"));
+        for errno in [Errno::NOSPC, Errno::DQUOT, Errno::FBIG] {
+            assert_eq!(kernel_copy_failed_at(errno, src, dest), dest, "{errno:?}");
+        }
+        assert_eq!(kernel_copy_failed_at(Errno::IO, src, dest), src);
     }
 }

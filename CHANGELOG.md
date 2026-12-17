@@ -2,6 +2,21 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.7] - 2026-12-17 18:24 (IST)
+
+Listing volumes reuses one system bus connection ([#18](https://github.com/verycareful/kernkraft/issues/18)). Still alpha.
+
+### Changed
+- Volume listings and actions share one `Udisks`, where each call opened two connections. It is dropped when a call over it fails, and the next call connects again ([#18](https://github.com/verycareful/kernkraft/issues/18)).
+- The connection for mount, unmount, eject and power off is opened by the first of them.
+
+### Tests
+- `kernkraft-tauri`: a connection reused until a call fails, and none kept after a failed connect.
+- `kernkraft-volumes`: a `Udisks` that lists adds one connection to the bus.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.6] - 2026-12-17 18:24 (IST)
 
 A theme change no longer starts `fc-match` for fonts it has asked about ([#17](https://github.com/verycareful/kernkraft/issues/17)). Still alpha.

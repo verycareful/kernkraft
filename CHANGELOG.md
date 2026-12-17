@@ -2,6 +2,23 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.5] - 2026-12-17 18:24 (IST)
+
+A search reads the metadata of the entries it finds, not of every entry it passes ([#15](https://github.com/verycareful/kernkraft/issues/15)). Still alpha.
+
+### Added
+- `kernkraft_fs::scan_where` and `Candidate`: a scan with a filter that sees each entry's name and type before its metadata is read.
+
+### Changed
+- Name search and the Documents walk use it, so an entry that does not match costs no `lstat` ([#15](https://github.com/verycareful/kernkraft/issues/15)). `list_dir` passes over hidden names before it reads their metadata.
+
+### Tests
+- `kernkraft-fs`: what the filter is offered, in order, and what comes back; no metadata read of an entry it refuses.
+- `kernkraft-tauri`: the comparison in lower case without a copy, against the one with.
+
+### Results
+- Covered by the full run of 0.2.12.13, which holds this change.
+
 ## [0.2.12.4] - 2026-12-17 18:24 (IST)
 
 Copies are made by the kernel where it can, and a move to another disk survives a crash right after it ([#20](https://github.com/verycareful/kernkraft/issues/20)). Still alpha.

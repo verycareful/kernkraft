@@ -129,3 +129,17 @@ fn nul_bytes_in_valid_utf8_still_text() {
     assert_eq!(d.text, "a\0b\nc\0");
     assert_eq!(encode(&d.text, d.ending, d.bom), input);
 }
+
+#[test]
+fn every_break_becomes_one_lf_in_a_lossy_copy() {
+    let mixed = decode(b"a\r\r\nb\n\rc\r");
+    assert_eq!(mixed.text, "a\n\nb\n\nc\n");
+    let invalid = decode(b"\xffa\r\nb\rc\xc3\r\n");
+    assert_eq!(invalid.read_only, Some(ReadOnly::NotUtf8 { offset: 0 }));
+    assert_eq!(invalid.text, "\u{fffd}a\nb\nc\u{fffd}\n");
+    let crlf = decode(b"\xEF\xBB\xBFa\r\n\r\nb");
+    assert_eq!(
+        (crlf.text.as_str(), crlf.ending),
+        ("a\n\nb", LineEnding::CrLf)
+    );
+}

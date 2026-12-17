@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use kernkraft_fs::{write_bytes_atomic, Expect, FileStamp, FsError};
 use rustix::fs::{access, fcntl_getfl, fcntl_setfl, Access, OFlags};
 
-use crate::decode::{decode, Decoded, LineEnding, ReadOnly};
+use crate::decode::{decode_owned, Decoded, LineEnding, ReadOnly};
 use crate::encode::encode;
 use crate::TextError;
 
@@ -62,7 +62,7 @@ pub fn open(path: &Path) -> Result<TextFile, TextError> {
     }
     let (bytes, stamp) = read_regular(path)?;
 
-    let mut decoded = decode(&bytes);
+    let mut decoded = decode_owned(bytes);
     if stamp.len > EDITABLE_LIMIT {
         decoded.read_only = Some(ReadOnly::TooLarge {
             len: stamp.len,
@@ -128,7 +128,9 @@ fn read_regular(path: &Path) -> Result<(Vec<u8>, FileStamp), TextError> {
     // what every reader of the handle expects.
     let flags = fcntl_getfl(&file).map_err(|e| io(e.into()))?;
     fcntl_setfl(&file, flags - OFlags::NONBLOCK).map_err(|e| io(e.into()))?;
-    let mut bytes = Vec::new();
+    // Room for the whole file and one byte more, so the read that finds
+    // the end of the file does not grow the buffer.
+    let mut bytes = Vec::with_capacity(usize::try_from(stamp.len).unwrap_or(0) + 1);
     (&file)
         .take(OPEN_LIMIT + 1)
         .read_to_end(&mut bytes)
@@ -236,7 +238,7 @@ fn check_existing(path: &Path, expected: Option<&FileStamp>) -> Result<(), TextE
         }
         .into());
     }
-    let reason = decode(&bytes)
+    let reason = decode_owned(bytes)
         .read_only
         .filter(ReadOnly::is_content)
         .or_else(|| {

@@ -84,14 +84,20 @@ pub struct Decoded {
 /// `NoWritePermission` come from the file system, see [`crate::open`].)
 /// NUL bytes are valid UTF-8 and stay in the text.
 pub fn decode(bytes: &[u8]) -> Decoded {
+    decode_owned(bytes.to_vec())
+}
+
+/// [`decode`], taking the bytes: UTF-8 text becomes the `String` in the
+/// same buffer, with no copy, and line breaks are rewritten in place.
+pub(crate) fn decode_owned(mut bytes: Vec<u8>) -> Decoded {
     if bytes.starts_with(&UTF16_LE_BOM) || bytes.starts_with(&UTF16_BE_BOM) {
-        return decode_utf16(bytes);
+        return decode_utf16(&bytes);
     }
-    let (body, bom) = match bytes.strip_prefix(&UTF8_BOM) {
-        Some(rest) => (rest, true),
-        None => (bytes, false),
-    };
-    let counts = count_breaks(body);
+    let bom = bytes.starts_with(&UTF8_BOM);
+    if bom {
+        bytes.drain(..UTF8_BOM.len());
+    }
+    let counts = count_breaks(&bytes);
     let ending = if counts.crlf > 0 && counts.lf == 0 && counts.cr == 0 {
         LineEnding::CrLf
     } else {
@@ -99,12 +105,13 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     };
     let mixed = counts.cr > 0 || (counts.lf > 0 && counts.crlf > 0);
 
-    match std::str::from_utf8(body) {
-        Ok(text) if !mixed => {
-            let text = match ending {
-                LineEnding::Lf => text.to_owned(),
-                LineEnding::CrLf => text.replace("\r\n", "\n"),
-            };
+    match String::from_utf8(bytes) {
+        Ok(mut text) if !mixed => {
+            if ending == LineEnding::CrLf {
+                // Every CR is followed by LF here, so dropping each CR is
+                // the whole rewrite.
+                text.retain(|c| c != '\r');
+            }
             Decoded {
                 text,
                 ending,
@@ -122,14 +129,15 @@ pub fn decode(bytes: &[u8]) -> Decoded {
                 cr: counts.cr,
             }),
         },
-        Err(e) => Decoded {
-            text: normalise_breaks(&String::from_utf8_lossy(body)),
-            ending,
-            bom,
-            read_only: Some(ReadOnly::NotUtf8 {
-                offset: e.valid_up_to() + if bom { UTF8_BOM.len() } else { 0 },
-            }),
-        },
+        Err(e) => {
+            let offset = e.utf8_error().valid_up_to() + if bom { UTF8_BOM.len() } else { 0 };
+            Decoded {
+                text: normalise_breaks(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+                ending,
+                bom,
+                read_only: Some(ReadOnly::NotUtf8 { offset }),
+            }
+        }
     }
 }
 
@@ -147,7 +155,7 @@ fn decode_utf16(bytes: &[u8]) -> Decoded {
         .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
     Decoded {
-        text: normalise_breaks(&text),
+        text: normalise_breaks(text),
         ending: LineEnding::Lf,
         bom: false,
         read_only: Some(ReadOnly::Utf16),
@@ -182,7 +190,27 @@ fn count_breaks(bytes: &[u8]) -> BreakCounts {
     counts
 }
 
-/// CR LF and lone CR become LF.
-fn normalise_breaks(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+/// CR LF and lone CR become LF, in one pass over `text`'s own buffer.
+fn normalise_breaks(text: String) -> String {
+    let mut bytes = text.into_bytes();
+    let mut kept = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = match bytes[i] {
+            b'\r' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                b'\n'
+            }
+            other => other,
+        };
+        bytes[kept] = byte;
+        kept += 1;
+        i += 1;
+    }
+    bytes.truncate(kept);
+    // A CR is ASCII, never part of a longer UTF-8 sequence, so dropping or
+    // replacing one leaves the text valid and the lossy branch never runs.
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }

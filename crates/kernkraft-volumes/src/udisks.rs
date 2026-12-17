@@ -18,12 +18,14 @@
 //! `kernkraft-bus`. zbus sets its method timeout on the connection, not per
 //! call, so `Mount`, `Unmount`, `Eject` and `PowerOff` (a slow stick, a
 //! polkit prompt the user has not answered yet) go over a second connection
-//! with [`ACTION_TIMEOUT`].
+//! with [`ACTION_TIMEOUT`], opened by the first of them, so a [`Udisks`]
+//! that only lists opens one connection.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -121,8 +123,9 @@ pub fn find_listed(
 pub struct Udisks {
     /// Reads, with the 3 s timeout.
     read: Connection,
-    /// Mount, unmount, eject and power off, with [`ACTION_TIMEOUT`].
-    act: Connection,
+    /// Mount, unmount, eject and power off, with [`ACTION_TIMEOUT`];
+    /// opened by the first of them.
+    act: OnceLock<Connection>,
 }
 
 pub(crate) fn bad(what: &str, reason: impl Into<String>) -> VolumesError {
@@ -363,13 +366,24 @@ fn call_error(what: &str, e: zbus::Error, mount_point: Option<&Path>) -> Volumes
 }
 
 impl Udisks {
-    /// Connects to the system bus (twice, see the module doc) over its Unix
-    /// socket. UDisks being absent shows on the first call that needs it.
+    /// Connects to the system bus over its Unix socket, for reads; the
+    /// connection for actions is opened by the first action (see the module
+    /// doc). UDisks being absent shows on the first call that needs it.
     pub fn connect() -> Result<Udisks, VolumesError> {
         Ok(Udisks {
             read: kernkraft_bus::system()?,
-            act: kernkraft_bus::system_with_timeout(ACTION_TIMEOUT)?,
+            act: OnceLock::new(),
         })
+    }
+
+    /// The connection for actions, opened on first use. Two threads opening
+    /// it at once each connect, and the one set first is kept.
+    fn act_connection(&self) -> Result<&Connection, VolumesError> {
+        if let Some(conn) = self.act.get() {
+            return Ok(conn);
+        }
+        let opened = kernkraft_bus::system_with_timeout(ACTION_TIMEOUT)?;
+        Ok(self.act.get_or_init(|| opened))
     }
 
     fn objects(&self) -> Result<Objects, VolumesError> {
@@ -393,7 +407,7 @@ impl Udisks {
         mount_point: Option<&Path>,
     ) -> Result<zbus::Message, VolumesError> {
         let options: HashMap<&str, Value<'_>> = HashMap::new();
-        self.act
+        self.act_connection()?
             .call_method(Some(SERVICE), path, Some(iface), method, &options)
             .map_err(|e| call_error(method, e, mount_point))
     }

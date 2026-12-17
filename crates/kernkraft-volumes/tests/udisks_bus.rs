@@ -30,7 +30,7 @@ use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use common::Sandbox;
-use kernkraft_volumes::{watch_with, OnChange, VolumeWatcher, VolumesError, DEBOUNCE};
+use kernkraft_volumes::{watch_with, OnChange, Udisks, VolumeWatcher, VolumesError, DEBOUNCE};
 use zbus::blocking::Connection;
 use zbus::zvariant::{ObjectPath, Value};
 
@@ -206,8 +206,39 @@ fn private_bus() {
     let sandbox = Sandbox::start();
     let daemon = Daemon::start();
     let _env = EnvGuard::set(&daemon.address);
+    // First, while no other scenario's connection can still be opening or
+    // closing.
+    udisks_lists_over_one_connection(&daemon);
     udisks_signals_call_back(&daemon, &sandbox);
     udisks_arrival_departure_and_return(&daemon, &sandbox);
+}
+
+/// The connections on the bus: its unique names, each `:` and a number.
+fn connections(probe: &Connection) -> usize {
+    let reply = probe
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "ListNames",
+            &(),
+        )
+        .unwrap();
+    let names: Vec<String> = reply.body().deserialize().unwrap();
+    names.iter().filter(|n| n.starts_with(':')).count()
+}
+
+/// A `Udisks` that only lists holds one connection; the one for actions is
+/// opened by the first action.
+fn udisks_lists_over_one_connection(daemon: &Daemon) {
+    let probe = daemon.connect().unwrap();
+    let before = connections(&probe);
+    let udisks = Udisks::connect().unwrap();
+    // Nothing owns the UDisks2 name here, so the listing fails, after
+    // reaching the bus.
+    assert!(udisks.unmounted().is_err());
+    assert_eq!(connections(&probe), before + 1);
+    drop(udisks);
 }
 
 /// UDisks2 present from the start: its Block and Filesystem signals call

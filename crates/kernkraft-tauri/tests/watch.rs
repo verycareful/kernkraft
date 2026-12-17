@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! Folder watching: `dir-changed` once per burst, with the renames inside
-//! the folder; `dir-gone` when the folder itself goes away.
+//! the folder and the names of the other entries that changed; `dir-gone`
+//! when the folder itself goes away.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -15,7 +16,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use common::{env, w, Env};
-use kernkraft_tauri::{DEBOUNCE_MS, EVENT_DIR_CHANGED, EVENT_DIR_GONE, MAX_RENAMES};
+use kernkraft_tauri::{DEBOUNCE_MS, EVENT_DIR_CHANGED, EVENT_DIR_GONE, MAX_CHANGED, MAX_RENAMES};
 use serde_json::Value;
 
 #[test]
@@ -32,7 +33,10 @@ fn watch_dir_changed_debounced() {
 
     let event = e.next_event();
     assert_eq!(event.name, EVENT_DIR_CHANGED);
-    assert_eq!(event.payload, serde_json::json!({"key": "tab-1"}));
+    let written: BTreeSet<String> = (0..50).map(|i| json(&dir.join(format!("f{i}")))).collect();
+    assert_eq!(event.payload["key"], "tab-1");
+    assert_eq!(changed(std::slice::from_ref(&event.payload)), written);
+    assert!(event.payload.get("relist").is_none());
     // The event waits for the burst to go quiet for the debounce time.
     assert!(event.at.duration_since(last_change) >= Duration::from_millis(DEBOUNCE_MS));
     // One event for the whole burst: nothing follows it once the folder is
@@ -200,9 +204,87 @@ fn a_move_out_of_or_into_the_folder_is_a_plain_change() {
 
     let events = changes_until_quiet(&e);
     assert!(!events.is_empty());
-    for payload in events {
-        assert_eq!(payload, serde_json::json!({"key": "k"}));
+    assert!(events.iter().all(|p| p.get("renamed").is_none()));
+    assert_eq!(
+        changed(&events),
+        BTreeSet::from([json(&dir.join("in")), json(&dir.join("out"))])
+    );
+}
+
+/// Every name in the `changed` lists of `events`, each as its JSON text
+/// (a JSON value has no order, its text does).
+fn changed(events: &[Value]) -> BTreeSet<String> {
+    events
+        .iter()
+        .filter_map(|p| p.get("changed"))
+        .flat_map(|c| {
+            c.as_array()
+                .unwrap()
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// `path` as the JSON text the event carries for it.
+fn json(path: &std::path::Path) -> String {
+    serde_json::to_value(w(path)).unwrap().to_string()
+}
+
+#[test]
+fn a_file_written_through_a_burst_is_named_and_nothing_else() {
+    let e = env();
+    let dir = e.dir("watched");
+    for i in 0..200 {
+        fs::write(dir.join(format!("still{i}")), "x").unwrap();
     }
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    let mut file = fs::File::create(dir.join("download.part")).unwrap();
+    for _ in 0..20 {
+        std::io::Write::write_all(&mut file, &[0u8; 4096]).unwrap();
+        std::thread::sleep(Duration::from_millis(DEBOUNCE_MS / 4));
+    }
+    drop(file);
+
+    let events = changes_until_quiet(&e);
+    assert!(!events.is_empty());
+    for payload in &events {
+        assert_eq!(
+            payload,
+            &serde_json::json!({"key": "k", "changed": [w(&dir.join("download.part"))]})
+        );
+    }
+}
+
+#[test]
+fn a_change_of_the_folder_itself_asks_for_a_new_listing() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let dir = e.dir("watched");
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o750)).unwrap();
+
+    let events = changes_until_quiet(&e);
+    assert_eq!(events, [serde_json::json!({"key": "k", "relist": true})]);
+}
+
+#[test]
+fn names_past_the_cap_ask_for_a_new_listing() {
+    let e = env();
+    let dir = e.dir("watched");
+    e.kk.watch_dir("k".into(), w(&dir), None).unwrap();
+    for i in 0..=MAX_CHANGED {
+        fs::write(dir.join(format!("f{i}")), "").unwrap();
+    }
+
+    let events = changes_until_quiet(&e);
+    assert!(events.iter().any(|p| p["relist"] == true));
+    let named = events
+        .iter()
+        .filter_map(|p| p.get("changed"))
+        .map(|c| c.as_array().unwrap().len());
+    assert!(named.into_iter().all(|n| n <= MAX_CHANGED));
 }
 
 #[test]

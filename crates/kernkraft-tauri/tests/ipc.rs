@@ -383,7 +383,10 @@ fn ipc_watch_dir_and_unwatch_dir() {
     );
     fs::write(dir.join("x"), "").unwrap();
     let ev = e.next_event();
-    assert_eq!(ev.payload, json!({"key": "k"}));
+    assert_eq!(
+        ev.payload,
+        json!({"key": "k", "changed": [wp(&dir.join("x"))]})
+    );
     assert_eq!(
         invoke(&v, "unwatch_dir", json!({"key": "k"})).unwrap(),
         Value::Null

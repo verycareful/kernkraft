@@ -12,14 +12,17 @@
 //! gave, matched on the name and flags in its descriptor, and fitted to the
 //! font's widths, weight and slant (see [`fit`](super::fit)); with no list,
 //! or no face that fits, its text is not drawn and a diagnostic says so.
-//! `Symbol` and `ZapfDingbats` take the face with the most of their
-//! characters when the list has none of their families.
+//! `Symbol` and `ZapfDingbats` take the face the crate carries for them
+//! (see [`shipped`](super::shipped)) when the list has none of their
+//! families; another font named like a symbol font takes the face of the
+//! list with the most of its characters.
 //!
 //! A substitute's glyph is found by the character the code stands for: through
 //! its `cmap`, or, for a Type 1 or bare CFF program, which has none, through
 //! the characters its glyph names stand for and then through the name the
 //! font's encoding gives the code.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -33,7 +36,7 @@ use crate::diagnostic::{DiagnosticKind, Diagnostics};
 use crate::doc::Document;
 use crate::font::{text_for_glyph, text_for_name, BaseEncoding, Font, FontKind, ProgramKind};
 use crate::render::fit::Fit;
-use crate::render::shape;
+use crate::render::{shape, shipped};
 use crate::syntax::Name;
 
 /// The `cmap` subtables 9.6.6.4 names: (platform, encoding).
@@ -101,11 +104,11 @@ pub(crate) const TEXT_FAMILIES: [&[&str]; 3] = [SANS, SERIF, MONO];
 enum Origin {
     /// The font's own embedded program.
     Embedded(Vec<u8>),
-    /// A face of the application's list: a font of it, opened at the named
-    /// instance of a variable font when the face is one, and how its glyphs
-    /// are fitted to the font.
+    /// A face of the application's list or one the crate carries: its font,
+    /// opened at the named instance of a variable font when the face is one,
+    /// and how its glyphs are fitted to the font.
     Substitute {
-        data: Vec<u8>,
+        data: Cow<'static, [u8]>,
         index: u32,
         variations: Variations,
         fit: Fit,
@@ -266,8 +269,18 @@ impl<'d> Glyphs<'d> {
         }
     }
 
-    /// The list's face for `font`.
+    /// The face that stands in for `font`: the list's, else the one the
+    /// crate carries for it.
     fn substitute(&self, font: &Font) -> Option<Substitute> {
+        let shipped = shipped::face_for(font);
+        self.listed(font, shipped.is_some())
+            .and_then(|source| Substitute::open(font, source))
+            .or_else(|| Substitute::open(font, Source::shipped(shipped?)))
+    }
+
+    /// The list's face for `font`. A font the crate carries a face for takes
+    /// one of the list only by the name of its family.
+    fn listed(&self, font: &Font, has_shipped: bool) -> Option<Source> {
         let list = self.list?;
         let wanted = wanted_style(font);
         let query = Query {
@@ -279,8 +292,7 @@ impl<'d> Glyphs<'d> {
         let face: &FaceInfo = list.best(&query).or_else(|| {
             // A symbol face is found by what it draws as well as by name:
             // its glyphs are reached by character (`substitute_glyph`).
-            wanted
-                .symbols
+            (wanted.symbols && !has_shipped)
                 .then(|| list.covering_most(&encoded_characters(font), &query))
                 .flatten()
         })?;
@@ -290,28 +302,47 @@ impl<'d> Glyphs<'d> {
             .as_ref()
             .map(kernkraft_font::Instance::variations)
             .unwrap_or_default();
-        let program = Program::parse(&data, face.index)
-            .ok()?
-            .with_variations(&variations)
-            .ok()?;
-        let names_of = (wanted.families == DINGBATS).then_some(ZAPF_DINGBATS);
-        let characters = Characters::of(&program, names_of);
-        let fit = Fit::new(font, face, &program, &characters);
-        let family = face.families.first().cloned().unwrap_or_default();
-        Some(Substitute {
-            data,
+        Some(Source {
+            data: Cow::Owned(data),
             index: face.index,
             variations,
-            fit,
-            characters,
-            family,
+            weight: face.weight,
+            italic: face.italic,
+            family: face.families.first().cloned().unwrap_or_default(),
         })
     }
 }
 
-/// A face of the list chosen for a font.
+/// A face chosen for a font, not yet read as a program.
+struct Source {
+    data: Cow<'static, [u8]>,
+    /// The font's number in a collection.
+    index: u32,
+    variations: Variations,
+    /// OpenType `usWeightClass`.
+    weight: u16,
+    italic: bool,
+    /// The face's first family name.
+    family: String,
+}
+
+impl Source {
+    /// An upright face of regular weight, as the carried ones are.
+    fn shipped(face: shipped::Shipped) -> Source {
+        Source {
+            data: Cow::Borrowed(face.data),
+            index: 0,
+            variations: Variations::new(),
+            weight: REGULAR,
+            italic: false,
+            family: face.family.to_owned(),
+        }
+    }
+}
+
+/// A face that stands in for a font.
 struct Substitute {
-    data: Vec<u8>,
+    data: Cow<'static, [u8]>,
     /// The font's number in a collection.
     index: u32,
     variations: Variations,
@@ -319,6 +350,28 @@ struct Substitute {
     characters: Characters,
     /// The face's first family name.
     family: String,
+}
+
+impl Substitute {
+    /// `source` read and fitted to `font`; `None` when its program cannot be
+    /// read.
+    fn open(font: &Font, source: Source) -> Option<Substitute> {
+        let program = Program::parse(&source.data, source.index)
+            .ok()?
+            .with_variations(&source.variations)
+            .ok()?;
+        let names_of = (wanted_style(font).families == DINGBATS).then_some(ZAPF_DINGBATS);
+        let characters = Characters::of(&program, names_of);
+        let fit = Fit::new(font, source.weight, source.italic, &program, &characters);
+        Some(Substitute {
+            data: source.data,
+            index: source.index,
+            variations: source.variations,
+            fit,
+            characters,
+            family: source.family,
+        })
+    }
 }
 
 /// How the glyphs of a substitute face are reached by character.
@@ -383,7 +436,7 @@ enum Drawn {
 }
 
 fn draw(entry: &Entry, glyph: &PlacedGlyph) -> Drawn {
-    let (data, index, substitute) = match &entry.origin {
+    let (data, index, substitute): (&[u8], _, _) = match &entry.origin {
         Origin::Embedded(data) => (data, 0, None),
         Origin::Substitute {
             data,

@@ -14,7 +14,7 @@
 //! font is slanted by its `ItalicAngle`. Every change is made to the outline
 //! itself, so filling, stroking and clipping all use the same shape.
 
-use kernkraft_font::{FaceInfo, Outline, Point, Program, Segment};
+use kernkraft_font::{Outline, Point, Program, Segment};
 
 use crate::content::{DEFAULT_MITER_LIMIT, GLYPH_UNITS_PER_EM};
 use crate::font::embed::{glyph_of, stem_width};
@@ -33,11 +33,12 @@ pub(super) struct Fit {
 }
 
 impl Fit {
-    /// The fit of `face`, read as `program` with its glyphs reached as
-    /// `characters` gives, to `font`.
+    /// The fit to `font` of a face of `weight`, italic or not, read as
+    /// `program` with its glyphs reached as `characters` gives.
     pub(super) fn new(
         font: &Font,
-        face: &FaceInfo,
+        weight: u16,
+        italic: bool,
         program: &Program<'_>,
         characters: &Characters,
     ) -> Fit {
@@ -49,7 +50,7 @@ impl Fit {
             .filter(|angle| *angle != 0.0)
             .or_else(|| standard.map(|s| s.italic_angle))
             .unwrap_or(0.0);
-        let shear = if wanted.italic && !face.italic {
+        let shear = if wanted.italic && !italic {
             -angle.to_radians().tan() as f32
         } else {
             0.0
@@ -58,7 +59,7 @@ impl Fit {
             .map(|d| d.stem_v)
             .filter(|stem| *stem > 0.0)
             .or_else(|| standard.map(|s| f64::from(s.std_vw)));
-        let stems = if wanted.bold && face.weight < BOLD {
+        let stems = if wanted.bold && weight < BOLD {
             let own = match characters {
                 Characters::Cmap => stem_width(program, |c| glyph_of(program, c)),
                 Characters::Names(found) => stem_width(program, |c| found.get(&c).copied()),

@@ -370,7 +370,8 @@ pub enum DiagnosticKind {
     /// would have made is left out.
     ColourUnusable,
     /// Text shown in a font that has no embedded program, drawn with a
-    /// font from the application's list (`family` is the one used).
+    /// font from the application's list or, for `Symbol` and
+    /// `ZapfDingbats`, one the crate carries (`family` is the one used).
     ///
     /// `resource` is the name the page's resources give the font (the
     /// operand of `Tf`, such as `F1`), which another page may give to
@@ -382,8 +383,8 @@ pub enum DiagnosticKind {
         family: String,
     },
     /// Text shown in a font that has no embedded program, when the
-    /// application gave no font list or the list holds no usable face. The
-    /// text is not drawn. `resource` and `base_font` name the font as for
+    /// application gave no font list or the list holds no usable face, and
+    /// the crate carries none for it. The text is not drawn. `resource` and `base_font` name the font as for
     /// `FontSubstituted`.
     FontUnavailable {
         resource: Name,

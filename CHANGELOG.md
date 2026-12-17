@@ -2,6 +2,26 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.0] - 2026-12-17 11:43 (IST)
+
+`Symbol` and `ZapfDingbats` that are not embedded are drawn whole on every platform, from two fonts the library now carries ([#63](https://github.com/verycareful/kernkraft/issues/63)). Still alpha.
+
+### Added
+- **URW's "Standard Symbols PS" and "Dingbats" fonts**, compiled into `kernkraft-pdf` (about 41 KB, SIL Open Font License 1.1, listed in `NOTICE`). They draw all 188 characters of `Symbol` and all 187 of `ZapfDingbats`, with no font list from the application as well as with one, and are reported as `FontSubstituted` under those two family names.
+
+### Changed
+- A `Symbol` (or `SymbolMT`) or `ZapfDingbats` that is not embedded takes a face of the application's list only when the list has one of its families (`Symbol`, `Standard Symbols PS`, `Standard Symbols L`; `ZapfDingbats`, `Dingbats`, `D050000L`), and the carried font otherwise. It was drawn from the face of the list with the most of its characters. Another font named like a symbol font still is.
+- With no font list, the text of these two fonts is drawn, where it was reported as `FontUnavailable`.
+
+### Fixed
+- **Characters of `Symbol` and `ZapfDingbats` were left out on Android** ([#63](https://github.com/verycareful/kernkraft/issues/63)): no single face of a phone has them all, so 49 of `Symbol`, the card suits among them, and 8 of `ZapfDingbats` were not drawn. With the fonts of a phone, rendered on a desktop, none is left out.
+
+### Tests
+- `kernkraft-pdf`: every character of both fonts drawn with no font list; the carried font before a face of another family, after a face of its own, and in place of a face that cannot be read; a carried glyph fitted to the stated width; the choice by coverage kept for other symbol fonts, which have no carried face.
+
+### Results
+- 3054 tests across 116 suites, all passed (279s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.11.10] - 2026-12-17 11:16 (IST)
 
 A Type 1 font taken in place of a font that is not embedded draws its text ([#62](https://github.com/verycareful/kernkraft/issues/62)). Still alpha.

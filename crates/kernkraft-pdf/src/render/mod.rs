@@ -45,6 +45,7 @@ mod fit;
 pub(crate) mod glyphs;
 mod shading;
 mod shape;
+mod shipped;
 
 use kernkraft_font::FontList;
 use kernkraft_fs::Progress;
@@ -78,7 +79,8 @@ pub struct RenderOptions<'f> {
     /// scale, rounded up to whole pixels.
     pub region: Option<Rect>,
     /// The application's fonts, for text in a font with no program of its
-    /// own. With none, such text is not drawn and is reported.
+    /// own. With none, such text is not drawn and is reported, except that
+    /// of `Symbol` and `ZapfDingbats`, which the crate carries faces for.
     pub fonts: Option<&'f FontList>,
     /// The most pixels the picture may have ([`Limit::RenderPixels`]).
     pub max_pixels: u64,

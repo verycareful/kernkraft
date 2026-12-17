@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.13] - 2026-12-17 18:30 (IST)
+
+Drawing a page again, or the next one with the same fonts, does not read its fonts again ([#13](https://github.com/verycareful/kernkraft/issues/13)). Still alpha.
+
+### Added
+- `kernkraft-font`: `SharedProgram`, a font program parsed once and kept with its bytes, and `FontList::id`.
+
+### Changed
+- The fonts of a document are kept between renders with the glyphs drawn from them, up to 64 MiB of font programs, the one used longest ago dropped first ([#13](https://github.com/verycareful/kernkraft/issues/13)). A font that could not be read because a file read failed is read again on the next render.
+- `yoke` is a direct dependency. `getrandom` is 0.4.4 and `unicode-script` 0.5.9.
+
+### Tests
+- `kernkraft-font`: a shared program against `Program` at three weights and from another thread; the ids of lists.
+- `kernkraft-pdf`: the store's bound and order; a page drawn twice; a font changed by an edit; a font drawn with a list, without it and with it again; a face file that is missing for one render.
+
+### Results
+- 3121 tests across 118 suites, all passed (296s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.12] - 2026-12-17 18:24 (IST)
 
 A photo's thumbnail is made without decoding the photo at full size ([#16](https://github.com/verycareful/kernkraft/issues/16)). Still alpha.

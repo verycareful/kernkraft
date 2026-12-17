@@ -8,6 +8,11 @@
 //! the class is not enlarged. An image carrying an EXIF orientation is
 //! rotated to display upright, since the thumbnail has no orientation tag.
 //!
+//! A JPEG is decoded at the smallest reduced size that still covers the
+//! thumbnail: ITU-T T.81 codes an image in blocks of 8 by 8 samples, so a
+//! reduced inverse DCT gives `n/8` of each side straight from the
+//! coefficients, without making the full-size picture first.
+//!
 //! SVG 1.1 (W3C Recommendation) `<image>` elements may reference other files
 //! and URLs. A thumbnailer opens files a user merely browsed past, so nothing
 //! outside the SVG's own directory is ever read and no URL is ever followed;
@@ -18,11 +23,16 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
-use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits, Pixel};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb, ImageHrefResolver};
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions;
+use zune_jpeg::{JpegDecoder, JpegScale};
 
 use crate::cache::{store_failure, store_thumbnail, Source};
 use crate::{ThumbError, ThumbSize};
@@ -35,6 +45,20 @@ const MAX_SIDE: u32 = 16384;
 /// Allocation cap for one decode, 512 MiB: room for a 100 megapixel RGBA8
 /// image (400 MB) and nothing like the gigabytes a forged header can ask for.
 const MAX_ALLOC: u64 = 512 * 1024 * 1024;
+
+/// Bytes the raster decodes running at once may hold between them: the
+/// most one decode may hold. Thumbnails are made on several threads, and
+/// a folder of camera photos would otherwise decode several of them at
+/// once at up to [`MAX_ALLOC`] each.
+const MAX_IN_FLIGHT: u64 = MAX_ALLOC;
+
+/// Samples to a side of a JPEG block (ITU-T T.81): the reduced decode
+/// gives `n` of every [`JPEG_BLOCK`] samples, for `n` from 1 to 7.
+const JPEG_BLOCK: usize = 8;
+
+/// Bytes a progressive JPEG keeps for each sample of the whole image while
+/// it decodes: its DCT coefficients, 16 bits each.
+const COEFFICIENT_BYTES: u64 = 2;
 
 /// Largest SVG or embedded file read, in bytes. A hand-made or exported SVG
 /// is far below this; the cap bounds memory and parse time.
@@ -165,6 +189,7 @@ fn render_raster(path: &Path, fit: u32) -> Result<Rendered, ThumbError> {
         .with_guessed_format()
         .map_err(|e| ThumbError::io(path, e))?;
     match reader.format() {
+        Some(ImageFormat::Jpeg) => return render_jpeg(path, reader.into_inner(), fit),
         Some(format) if is_supported_raster(format) => {}
         Some(format) => {
             return Err(ThumbError::decode(path, format!("unsupported {format:?}")));
@@ -179,8 +204,126 @@ fn render_raster(path: &Path, fit: u32) -> Result<Rendered, ThumbError> {
         .map_err(|e| ThumbError::decode(path, e))?;
     // Orientation metadata that cannot be read leaves the image as stored.
     let orientation = decoder.orientation().ok();
-    let mut img =
-        image::DynamicImage::from_decoder(decoder).map_err(|e| ThumbError::decode(path, e))?;
+    let _held = DECODES.hold(decoder.total_bytes());
+    let img = DynamicImage::from_decoder(decoder).map_err(|e| ThumbError::decode(path, e))?;
+    Ok(fit_upright(img, fit, orientation))
+}
+
+/// Decodes the JPEG read from `input` at the smallest reduced size that
+/// covers `fit`. The limits are those of the other formats: no side over
+/// [`MAX_SIDE`], and no image whose full-size pixels would pass
+/// [`MAX_ALLOC`], whatever size it is decoded at.
+fn render_jpeg(path: &Path, mut input: impl Read, fit: u32) -> Result<Rendered, ThumbError> {
+    let mut bytes = Vec::new();
+    input
+        .read_to_end(&mut bytes)
+        .map_err(|e| ThumbError::io(path, e))?;
+    let side = usize::try_from(MAX_SIDE).unwrap_or(usize::MAX);
+    let options = DecoderOptions::default()
+        .set_strict_mode(false)
+        .set_max_width(side)
+        .set_max_height(side);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes.as_slice()), options);
+    let headers = |e| ThumbError::decode(path, format!("{e:?}"));
+    decoder.decode_headers().map_err(headers)?;
+    let no_headers = || ThumbError::decode(path, "the JPEG headers were not read");
+    let info = decoder.info().ok_or_else(no_headers)?;
+    let colorspace = output_colorspace(decoder.input_colorspace().ok_or_else(no_headers)?);
+    let samples = u64::from(info.width) * u64::from(info.height);
+    let full = samples.saturating_mul(colorspace.num_components() as u64);
+    if full > MAX_ALLOC {
+        return Err(ThumbError::decode(
+            path,
+            format!(
+                "{} by {} pixels is over the decode limit",
+                info.width, info.height
+            ),
+        ));
+    }
+    let longer = usize::from(info.width.max(info.height));
+    // A lossless JPEG has no DCT to reduce, and one whose height comes
+    // after its first scan has no reduced size yet: both decode in full.
+    let scale = jpeg_scale(longer, fit).filter(|&scale| decoder.scaled_dimensions(scale).is_some());
+    decoder.set_options(
+        decoder
+            .options()
+            .jpeg_set_out_colorspace(colorspace)
+            .jpeg_set_scale(scale),
+    );
+    let (width, height) = decoder.output_dimensions().ok_or_else(no_headers)?;
+    let out = decoder.output_buffer_size().ok_or_else(no_headers)? as u64;
+    let coefficients = if info.sof.is_progressive() {
+        samples
+            .saturating_mul(u64::from(info.components))
+            .saturating_mul(COEFFICIENT_BYTES)
+    } else {
+        0
+    };
+    let _held = DECODES.hold(out.saturating_add(coefficients));
+    let pixels = decoder.decode().map_err(headers)?;
+    let orientation = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif));
+    let img = jpeg_image(colorspace, width, height, pixels)
+        .ok_or_else(|| ThumbError::decode(path, "the JPEG decoded to the wrong size"))?;
+    Ok(fit_upright(img, fit, orientation))
+}
+
+/// The colour space a JPEG decodes to: its own where `image` has a pixel
+/// type for it, RGB for the rest (YCbCr, CMYK, YCCK).
+fn output_colorspace(input: ColorSpace) -> ColorSpace {
+    match input {
+        ColorSpace::RGB | ColorSpace::RGBA | ColorSpace::Luma | ColorSpace::LumaA => input,
+        _ => ColorSpace::RGB,
+    }
+}
+
+/// The smallest reduced JPEG size, `n/8` of each side, whose longer side
+/// still covers the thumbnail of an image `longer` pixels on its longer
+/// side; `None` when only the full size does.
+fn jpeg_scale(longer: usize, fit: u32) -> Option<JpegScale> {
+    let wanted = longer.min(usize::try_from(fit).unwrap_or(usize::MAX));
+    (1..JPEG_BLOCK)
+        .find(|&eighths| (longer * eighths).div_ceil(JPEG_BLOCK) >= wanted)
+        .and_then(|eighths| match eighths {
+            1 => Some(JpegScale::Eighth),
+            2 => Some(JpegScale::Quarter),
+            3 => Some(JpegScale::ThreeEighths),
+            4 => Some(JpegScale::Half),
+            5 => Some(JpegScale::FiveEighths),
+            6 => Some(JpegScale::ThreeQuarters),
+            7 => Some(JpegScale::SevenEighths),
+            _ => None,
+        })
+}
+
+fn jpeg_image(
+    colorspace: ColorSpace,
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+) -> Option<DynamicImage> {
+    fn buffer<P: Pixel<Subpixel = u8>>(
+        width: usize,
+        height: usize,
+        pixels: Vec<u8>,
+    ) -> Option<ImageBuffer<P, Vec<u8>>> {
+        ImageBuffer::from_raw(
+            u32::try_from(width).ok()?,
+            u32::try_from(height).ok()?,
+            pixels,
+        )
+    }
+    Some(match colorspace {
+        ColorSpace::Luma => DynamicImage::ImageLuma8(buffer(width, height, pixels)?),
+        ColorSpace::LumaA => DynamicImage::ImageLumaA8(buffer(width, height, pixels)?),
+        ColorSpace::RGBA => DynamicImage::ImageRgba8(buffer(width, height, pixels)?),
+        _ => DynamicImage::ImageRgb8(buffer(width, height, pixels)?),
+    })
+}
+
+/// `img` scaled down to fit `fit`, turned upright, as RGBA8.
+fn fit_upright(mut img: DynamicImage, fit: u32, orientation: Option<Orientation>) -> Rendered {
     if img.width() > fit || img.height() > fit {
         img = img.thumbnail(fit, fit);
     }
@@ -188,11 +331,67 @@ fn render_raster(path: &Path, fit: u32) -> Result<Rendered, ThumbError> {
         img.apply_orientation(orientation);
     }
     let rgba = img.to_rgba8();
-    Ok(Rendered {
+    Rendered {
         width: rgba.width(),
         height: rgba.height(),
         rgba: rgba.into_raw(),
-    })
+    }
+}
+
+/// What the raster decodes running at once hold between them.
+static DECODES: Budget = Budget::new(MAX_IN_FLIGHT);
+
+/// Bytes shared by the decodes that run at once: a decode waits until what
+/// it will hold fits beside what the others hold. One that holds more than
+/// the whole limit runs when it is alone.
+struct Budget {
+    limit: u64,
+    used: Mutex<u64>,
+    freed: Condvar,
+}
+
+impl Budget {
+    const fn new(limit: u64) -> Budget {
+        Budget {
+            limit,
+            used: Mutex::new(0),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Waits until `bytes` fit, then holds them until the answer is dropped.
+    fn hold(&self, bytes: u64) -> Held<'_> {
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        while *used > 0 && used.saturating_add(bytes) > self.limit {
+            used = self
+                .freed
+                .wait(used)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *used += bytes;
+        Held {
+            budget: self,
+            bytes,
+        }
+    }
+}
+
+/// Bytes held in a [`Budget`], given back when dropped.
+struct Held<'a> {
+    budget: &'a Budget,
+    bytes: u64,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut used = self
+            .budget
+            .used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *used -= self.bytes;
+        self.budget.freed.notify_all();
+    }
 }
 
 /// System fonts, loaded once: reading the font directories is the slow part
@@ -919,4 +1118,60 @@ fn draw_svg(path: &Path, data: &[u8], fit: u32) -> Result<Rendered, ThumbError> 
         height: out_h,
         rgba,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_smallest_reduced_size_that_covers_the_thumbnail_is_chosen() {
+        // A 6000 pixel photo: an eighth is 750, past 256 and 128.
+        assert_eq!(jpeg_scale(6000, 256), Some(JpegScale::Eighth));
+        // 1500 pixels: an eighth is 188, under 256; a quarter is 375.
+        assert_eq!(jpeg_scale(1500, 128), Some(JpegScale::Eighth));
+        assert_eq!(jpeg_scale(1500, 256), Some(JpegScale::Quarter));
+        // 300 pixels for 256: seven eighths is 263, six eighths 225.
+        assert_eq!(jpeg_scale(300, 256), Some(JpegScale::SevenEighths));
+        // At or under the thumbnail size, and just over it, only the full
+        // size covers it.
+        assert_eq!(jpeg_scale(256, 256), None);
+        assert_eq!(jpeg_scale(100, 256), None);
+        assert_eq!(jpeg_scale(258, 256), None);
+        // The side rounds up, as the decoder rounds it.
+        assert_eq!(jpeg_scale(1017, 128), Some(JpegScale::Eighth));
+    }
+
+    #[test]
+    fn a_hold_waits_until_it_fits_beside_the_others() {
+        let budget: &'static Budget = Box::leak(Box::new(Budget::new(100)));
+        let first = budget.hold(60);
+        let (sent, got) = mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let _second = budget.hold(60);
+            sent.send(()).unwrap();
+        });
+        assert!(got.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(first);
+        got.recv_timeout(Duration::from_secs(5)).unwrap();
+        waiter.join().unwrap();
+        assert_eq!(*budget.used.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_hold_over_the_limit_runs_alone() {
+        let budget = Budget::new(100);
+        let big = budget.hold(500);
+        assert_eq!(*budget.used.lock().unwrap(), 500);
+        drop(big);
+        let small = budget.hold(40);
+        let other = budget.hold(60);
+        assert_eq!(*budget.used.lock().unwrap(), 100);
+        drop((small, other));
+    }
 }

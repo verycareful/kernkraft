@@ -748,3 +748,100 @@ fn duplicate_id_self_reference_renders() {
     let img = render_svg(&cache, dir.path(), "dup.svg", &doc);
     assert_eq!(img.get_pixel(5, 5).0, [255, 0, 0, 255]);
 }
+
+/// A picture with detail in both directions, so a wrong scale or a turned
+/// picture shows in its pixels.
+fn gradient(w: u32, h: u32) -> image::RgbImage {
+    image::RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb([
+            (x * 255 / w) as u8,
+            (y * 255 / h) as u8,
+            ((x + y) * 255 / (w + h)) as u8,
+        ])
+    })
+}
+
+/// Mean difference per channel between two pictures of the same size.
+fn mean_difference(a: &RgbaImage, b: &RgbaImage) -> f64 {
+    assert_eq!(a.dimensions(), b.dimensions());
+    let total: u64 = a
+        .as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .map(|(x, y)| u64::from(x.abs_diff(*y)))
+        .sum();
+    total as f64 / a.as_raw().len() as f64
+}
+
+#[test]
+fn a_large_jpeg_gives_the_thumbnail_of_its_full_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path());
+    let src = dir.path().join("photo.jpg");
+    gradient(2400, 1600).save(&src).unwrap();
+    for size in [ThumbSize::Normal, ThumbSize::Large] {
+        let made = generate(&cache, &src, "image/jpeg", size).unwrap();
+        let fit = size.pixels();
+        let full = image::open(&src).unwrap().thumbnail(fit, fit).to_rgba8();
+        let thumb = pixels(&made);
+        assert_eq!(thumb.dimensions(), full.dimensions(), "{fit}");
+        let difference = mean_difference(&thumb, &full);
+        assert!(difference < 2.0, "{fit}: {difference}");
+    }
+}
+
+#[test]
+fn a_grey_jpeg_stays_grey() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path());
+    let src = dir.path().join("grey.jpg");
+    image::GrayImage::from_fn(1200, 900, |x, _| image::Luma([(x * 255 / 1200) as u8]))
+        .save(&src)
+        .unwrap();
+    let made = generate(&cache, &src, "image/jpeg", ThumbSize::Normal).unwrap();
+    assert_eq!(dims(&made), (128, 96));
+    assert!(pixels(&made)
+        .pixels()
+        .all(|p| p.0[0] == p.0[1] && p.0[1] == p.0[2] && p.0[3] == 255));
+}
+
+/// A big-endian Exif block whose one entry is the orientation `value`.
+fn exif_orientation(value: u16) -> Vec<u8> {
+    let mut exif = b"MM\0\x2a\0\0\0\x08".to_vec();
+    exif.extend_from_slice(&1u16.to_be_bytes());
+    exif.extend_from_slice(&0x0112u16.to_be_bytes());
+    exif.extend_from_slice(&3u16.to_be_bytes());
+    exif.extend_from_slice(&1u32.to_be_bytes());
+    exif.extend_from_slice(&value.to_be_bytes());
+    exif.extend_from_slice(&[0, 0]);
+    exif.extend_from_slice(&0u32.to_be_bytes());
+    exif
+}
+
+#[test]
+fn a_scaled_jpeg_is_turned_upright() {
+    use image::ImageEncoder;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path());
+    let src = dir.path().join("turned.jpg");
+    let stored = gradient(1600, 800);
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(File::create(&src).unwrap());
+    // 6: the stored picture is shown turned a quarter clockwise.
+    encoder.set_exif_metadata(exif_orientation(6)).unwrap();
+    encoder
+        .write_image(stored.as_raw(), 1600, 800, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let made = generate(&cache, &src, "image/jpeg", ThumbSize::Normal).unwrap();
+    let thumb = pixels(&made);
+    assert_eq!(thumb.dimensions(), (64, 128));
+    // Turned clockwise, the stored top left corner (black in red and
+    // green) is at the top right, and the stored top right (full red) at
+    // the bottom right.
+    let top_right = thumb.get_pixel(63, 0).0;
+    let bottom_right = thumb.get_pixel(63, 127).0;
+    assert!(top_right[0] < 40 && top_right[1] < 40, "{top_right:?}");
+    assert!(
+        bottom_right[0] > 200 && bottom_right[1] < 40,
+        "{bottom_right:?}"
+    );
+}

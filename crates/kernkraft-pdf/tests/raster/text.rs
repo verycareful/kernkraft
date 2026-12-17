@@ -761,3 +761,26 @@ fn a_font_drawn_with_one_list_is_drawn_again_without_it_as_unavailable() {
     ));
     assert_box(&render_with(&doc, &options).unwrap(), 2, 4, 12, 18, BLACK);
 }
+
+#[test]
+fn a_face_file_that_could_not_be_read_is_read_again_on_the_next_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("helvetica.ttf");
+    let away = dir.path().join("away");
+    std::fs::write(&path, truetype("Helvetica")).unwrap();
+    let list = FontList::index(std::slice::from_ref(&path), &NoProgress).unwrap();
+    let doc = unembedded_helvetica_page();
+    let options = RenderOptions {
+        fonts: Some(&list),
+        ..Default::default()
+    };
+    std::fs::rename(&path, &away).unwrap();
+    let missing = render_with(&doc, &options).unwrap();
+    assert_eq!(missing.left_out.len(), 1);
+
+    std::fs::rename(&away, &path).unwrap();
+    let raster = render_with(&doc, &options).unwrap();
+
+    assert_box(&raster, 2, 4, 12, 18, BLACK);
+    assert!(raster.left_out.is_empty(), "{:?}", raster.left_out);
+}

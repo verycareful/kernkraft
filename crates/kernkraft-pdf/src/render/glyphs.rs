@@ -38,6 +38,7 @@ use crate::font::{text_for_glyph, text_for_name, BaseEncoding, Font, FontKind, P
 use crate::render::fit::Fit;
 use crate::render::{shape, shipped};
 use crate::syntax::Name;
+use crate::PdfError;
 
 /// The `cmap` subtables 9.6.6.4 names: (platform, encoding).
 const WINDOWS_SYMBOL: CmapSelector = CmapSelector {
@@ -271,22 +272,33 @@ impl<'d> Glyphs<'d> {
     }
 
     /// The document's face for `font`, read now when it has none. A font
-    /// that is not an indirect object is read for this render alone.
+    /// that is not an indirect object is read for this render alone, and so
+    /// is one that met a failed read, which may succeed the next time.
     fn kept_face(&self, font: &Font) -> Arc<Face> {
         let Some(id) = font.id() else {
-            return Arc::new(self.open(font));
+            return Arc::new(self.open(font).0);
         };
         let key = (self.doc.serial(), id, self.list.map(FontList::id));
         if let Some(face) = lock(self.doc.font_faces()).get(&key) {
             return face;
         }
         // Read without the lock: renders of other pages go on meanwhile.
-        let face = Arc::new(self.open(font));
+        let (face, read_failed) = self.open(font);
+        let face = Arc::new(face);
+        if read_failed {
+            return face;
+        }
         lock(self.doc.font_faces()).insert(key, face)
     }
 
-    fn open(&self, font: &Font) -> Face {
-        let cid_to_gid = font.cid_to_gid(self.doc).ok().flatten();
+    /// The face for `font`, and whether a file could not be read for it: the
+    /// document's own or a substitute's.
+    fn open(&self, font: &Font) -> (Face, bool) {
+        let mut read_failed = false;
+        let cid_to_gid = font.cid_to_gid(self.doc).unwrap_or_else(|e| {
+            read_failed |= matches!(e, PdfError::Fs(_));
+            None
+        });
         let (embedded, unreadable) = match font.embedded_program(self.doc) {
             Ok(Some(program)) => {
                 match SharedProgram::parse(program.data.into(), 0, &Variations::new()) {
@@ -295,11 +307,14 @@ impl<'d> Glyphs<'d> {
                 }
             }
             Ok(None) => (None, false),
-            Err(_) => (None, true),
+            Err(e) => {
+                read_failed |= matches!(e, PdfError::Fs(_));
+                (None, true)
+            }
         };
         let origin = match embedded {
             Some(program) => Origin::Embedded(program),
-            None => match self.substitute(font) {
+            None => match self.substitute(font, &mut read_failed) {
                 Some(Substitute {
                     program,
                     fit,
@@ -314,26 +329,28 @@ impl<'d> Glyphs<'d> {
                 None => Origin::Unavailable,
             },
         };
-        Face {
+        let face = Face {
             origin,
             unreadable,
             cid_to_gid,
             glyphs: Mutex::new(HashMap::new()),
-        }
+        };
+        (face, read_failed)
     }
 
     /// The face that stands in for `font`: the list's, else the one the
-    /// crate carries for it.
-    fn substitute(&self, font: &Font) -> Option<Substitute> {
+    /// crate carries for it. `read_failed` is set when the list's could not
+    /// be read.
+    fn substitute(&self, font: &Font, read_failed: &mut bool) -> Option<Substitute> {
         let shipped = shipped::face_for(font);
-        self.listed(font, shipped.is_some())
+        self.listed(font, shipped.is_some(), read_failed)
             .and_then(|source| Substitute::open(font, source))
             .or_else(|| Substitute::open(font, Source::shipped(shipped?)))
     }
 
     /// The list's face for `font`. A font the crate carries a face for takes
     /// one of the list only by the name of its family.
-    fn listed(&self, font: &Font, has_shipped: bool) -> Option<Source> {
+    fn listed(&self, font: &Font, has_shipped: bool, read_failed: &mut bool) -> Option<Source> {
         let list = self.list?;
         let wanted = wanted_style(font);
         let query = Query {
@@ -349,7 +366,10 @@ impl<'d> Glyphs<'d> {
                 .then(|| list.covering_most(&encoded_characters(font), &query))
                 .flatten()
         })?;
-        let data = self.face_file(&face.path)?;
+        let Ok(data) = self.face_file(&face.path) else {
+            *read_failed = true;
+            return None;
+        };
         let variations = face
             .instance
             .as_ref()
@@ -367,13 +387,13 @@ impl<'d> Glyphs<'d> {
 
     /// The bytes of the face file at `path`: those a font of the document
     /// already holds, else read now.
-    fn face_file(&self, path: &FilePath) -> Option<Arc<[u8]>> {
+    fn face_file(&self, path: &FilePath) -> std::io::Result<Arc<[u8]>> {
         if let Some(bytes) = lock(self.doc.font_faces()).file(path) {
-            return Some(bytes);
+            return Ok(bytes);
         }
-        let bytes: Arc<[u8]> = std::fs::read(path).ok()?.into();
+        let bytes: Arc<[u8]> = std::fs::read(path)?.into();
         lock(self.doc.font_faces()).keep_file(path, &bytes);
-        Some(bytes)
+        Ok(bytes)
     }
 }
 

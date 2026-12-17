@@ -40,7 +40,7 @@ use tauri::{Emitter, Runtime};
 
 use crate::error::{PluginError, WireError};
 use crate::ops::check_dest;
-use crate::state::Kernkraft;
+use crate::state::{lock, Kernkraft};
 use crate::wire::WirePath;
 
 /// An installed application. `id` is its desktop file ID, what
@@ -228,8 +228,16 @@ fn decode(paths: Vec<WirePath>) -> Result<Vec<PathBuf>, WireError> {
 }
 
 impl<R: Runtime> Kernkraft<R> {
-    fn registry(&self) -> Result<AppRegistry, WireError> {
-        Ok(AppRegistry::load(self.base()?)?)
+    /// The installed applications: the registry read before, unless
+    /// something it was read from has changed since.
+    fn registry(&self) -> Result<Arc<AppRegistry>, WireError> {
+        let mut cached = lock(&self.0.apps);
+        if let Some(registry) = cached.as_ref().filter(|r| r.is_current()) {
+            return Ok(registry.clone());
+        }
+        let registry = Arc::new(AppRegistry::load(self.base()?)?);
+        *cached = Some(registry.clone());
+        Ok(registry)
     }
 
     /// What a launch reports a failing program to: [`EVENT_LAUNCH_FAILED`].
@@ -406,7 +414,11 @@ impl<R: Runtime> Kernkraft<R> {
         if registry.get(&id).is_none() {
             return Err(WireError::from(PluginError::UnknownApp(id)));
         }
-        Ok(set_default(&id, &mime)?)
+        let set = set_default(&id, &mime);
+        // The registry is read again on its next use, whether or not
+        // `xdg-mime` wrote anything.
+        *lock(&self.0.apps) = None;
+        Ok(set?)
     }
 
     /// Opens a terminal in folder `dir`; `setting` is the user's terminal

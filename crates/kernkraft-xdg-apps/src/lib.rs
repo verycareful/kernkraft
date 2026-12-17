@@ -23,6 +23,7 @@ mod mime;
 mod mimeapps;
 mod open;
 mod own_env;
+mod stamp;
 mod terminal;
 mod terminal_spec;
 

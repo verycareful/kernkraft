@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use kernkraft_fs::{base_dirs, BaseDirs, Trash};
-use kernkraft_xdg_apps::MimeDb;
+use kernkraft_xdg_apps::{AppRegistry, MimeDb};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::{PluginError, WireError};
@@ -62,6 +62,9 @@ pub(crate) struct Inner<R: Runtime> {
     /// Loaded once at start. A database that fails to load is reported by
     /// every listing, never replaced by a guess.
     pub mime: Result<MimeDb, WireError>,
+    /// The installed applications, read on first use and again whenever
+    /// what they were read from has changed (`AppRegistry::is_current`).
+    pub apps: Mutex<Option<Arc<AppRegistry>>>,
     pub trash: Result<Trash, WireError>,
     pub journal: SharedJournal,
     pub registry: Mutex<Registry>,
@@ -95,6 +98,7 @@ impl<R: Runtime> Kernkraft<R> {
             app,
             base,
             mime,
+            apps: Mutex::new(None),
             trash,
             journal: SharedJournal::new(),
             registry: Mutex::new(Registry::default()),

@@ -216,8 +216,10 @@ impl<'a> Transfer<'a> {
             Conflict::Skip => Placed::Skipped,
             Conflict::KeepBoth => {
                 let name = name.to_string_lossy();
-                let free = dest_dir.join(unique_name_for(dest_dir, &name, meta.is_dir()));
-                self.transfer(mode, src, &meta, &free, false)
+                match unique_name_for(dest_dir, &name, meta.is_dir()) {
+                    Ok(free) => self.transfer(mode, src, &meta, &dest_dir.join(free), false),
+                    Err(e) => self.fail(src, e),
+                }
             }
             Conflict::Replace => match (meta.is_dir(), existing.is_dir()) {
                 (true, true) => self.merge(mode, src, &target),

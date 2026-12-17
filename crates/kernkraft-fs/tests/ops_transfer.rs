@@ -872,3 +872,86 @@ fn a_copy_into_an_unwritable_folder_names_the_target() {
     assert_eq!(named, [dest.join("file"), dest.join("link")]);
     assert_eq!(names(&s.dest), ["link"]);
 }
+
+/// A name and the name keep-both gives its second copy, when `name (2)`
+/// would pass `NAME_MAX` (255 bytes).
+fn past_name_max() -> [(String, String); 4] {
+    let a = |n| "a".repeat(n);
+    let han = |n| "\u{4e2d}".repeat(n);
+    [
+        // No extension: 251 bytes and the 4 of ` (2)`.
+        (a(255), format!("{} (2)", a(251))),
+        // The extension stays: 247 bytes, ` (2)` and `.txt`.
+        (format!("{}.txt", a(251)), format!("{} (2).txt", a(247))),
+        // 247 bytes are left for 3-byte characters: 82 of them, 246.
+        (format!("{}.txt", han(83)), format!("{} (2).txt", han(82))),
+        // An extension too long to keep is cut as part of the name.
+        (
+            format!("a.{}", "b".repeat(253)),
+            format!("a.{} (2)", "b".repeat(249)),
+        ),
+    ]
+}
+
+#[test]
+fn keep_both_copy_cuts_a_name_to_fit_name_max() {
+    for (name, second) in past_name_max() {
+        let s = setup();
+        fs::write(s.src.join(&name), "new").unwrap();
+        fs::write(s.dest.join(&name), "old").unwrap();
+        let report = copy(
+            &[s.src.join(&name)],
+            &s.dest,
+            &always(Conflict::KeepBoth),
+            &NoProgress,
+        )
+        .unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.done[0].1, Some(s.dest.join(&second)));
+        assert_eq!(fs::read_to_string(s.dest.join(&name)).unwrap(), "old");
+        assert_eq!(fs::read_to_string(s.dest.join(&second)).unwrap(), "new");
+    }
+}
+
+#[test]
+fn keep_both_move_cuts_a_name_to_fit_name_max() {
+    for (name, second) in past_name_max() {
+        let s = setup();
+        fs::write(s.src.join(&name), "new").unwrap();
+        fs::write(s.dest.join(&name), "old").unwrap();
+        let report = move_items(
+            &[s.src.join(&name)],
+            &s.dest,
+            &always(Conflict::KeepBoth),
+            &NoProgress,
+        )
+        .unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(fs::read_to_string(s.dest.join(&name)).unwrap(), "old");
+        assert_eq!(fs::read_to_string(s.dest.join(&second)).unwrap(), "new");
+        assert!(names(&s.src).is_empty());
+    }
+}
+
+#[test]
+fn duplicating_in_place_cuts_a_name_to_fit_name_max() {
+    // A folder's dot is not an extension: the whole name is cut.
+    let folder = format!("{}.dir", "d".repeat(251));
+    let s = setup();
+    fs::create_dir(s.src.join(&folder)).unwrap();
+    let report = copy(&[s.src.join(&folder)], &s.src, &never, &NoProgress).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    // 255 - 4 is 251 bytes, the `d`s. Taking `.dir` as an extension would
+    // give `d (2).dir`, 247 of them.
+    let second = format!("{} (2)", "d".repeat(251));
+    assert_eq!(report.done[0].1, Some(s.src.join(second)));
+
+    let file = format!("{}.txt", "a".repeat(248));
+    fs::write(s.src.join(&file), "x").unwrap();
+    for n in [2, 3] {
+        let report = copy(&[s.src.join(&file)], &s.src, &never, &NoProgress).unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        let numbered = format!("{} ({n}).txt", "a".repeat(247));
+        assert_eq!(report.done[0].1, Some(s.src.join(numbered)));
+    }
+}

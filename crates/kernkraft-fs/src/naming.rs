@@ -34,18 +34,38 @@ pub(crate) fn fitting(name: &OsStr, fixed: usize) -> &OsStr {
     OsStr::from_bytes(&bytes[..end])
 }
 
-/// `name` with ` (n)` inserted before its extension: `a.txt` becomes
-/// `a (2).txt`. With `keep_extension = false` (directories) or when the only
-/// dot leads the name (`.bashrc`), the suffix goes at the very end.
-pub(crate) fn numbered(name: &str, n: u32, keep_extension: bool) -> String {
+/// `name`, or `name (n)` when a number is given, cut to fit in one file name
+/// beside `reserved` more bytes.
+///
+/// The number goes before the extension (`a.txt` becomes `a (2).txt`), and at
+/// the very end with `keep_extension = false` (directories) or when the only
+/// dot leads the name (`.bashrc`). The cut takes the end of the part before
+/// the number, so the number and the extension stay whole. An extension that
+/// leaves no character of that part is cut as part of the name.
+pub(crate) fn numbered(
+    name: &str,
+    n: Option<u32>,
+    keep_extension: bool,
+    reserved: usize,
+) -> String {
+    let number = n.map(|n| format!(" ({n})")).unwrap_or_default();
     let split = keep_extension
         .then(|| name.rfind('.'))
         .flatten()
-        .filter(|&dot| dot > 0);
-    match split {
-        Some(dot) => format!("{} ({n}){}", &name[..dot], &name[dot..]),
-        None => format!("{name} ({n})"),
+        .filter(|&dot| dot > 0)
+        .unwrap_or(name.len());
+    let (stem, extension) = name.split_at(split);
+    // A cut at a character boundary of text is text, so nothing is replaced.
+    let cut = |part: &str, fixed| {
+        fitting(OsStr::new(part), fixed)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let kept = cut(stem, reserved + number.len() + extension.len());
+    if kept.is_empty() && !extension.is_empty() {
+        return cut(name, reserved + number.len()) + &number;
     }
+    format!("{kept}{number}{extension}")
 }
 
 #[cfg(test)]
@@ -92,14 +112,47 @@ mod tests {
 
     #[test]
     fn suffix_goes_before_last_extension() {
-        assert_eq!(numbered("a.txt", 2, true), "a (2).txt");
-        assert_eq!(numbered("a.tar.gz", 3, true), "a.tar (3).gz");
+        assert_eq!(numbered("a.txt", Some(2), true, 0), "a (2).txt");
+        assert_eq!(numbered("a.tar.gz", Some(3), true, 0), "a.tar (3).gz");
     }
 
     #[test]
     fn suffix_goes_last_for_dotfiles_and_directories() {
-        assert_eq!(numbered(".bashrc", 2, true), ".bashrc (2)");
-        assert_eq!(numbered("v1.2", 2, false), "v1.2 (2)");
-        assert_eq!(numbered("plain", 2, true), "plain (2)");
+        assert_eq!(numbered(".bashrc", Some(2), true, 0), ".bashrc (2)");
+        assert_eq!(numbered("v1.2", Some(2), false, 0), "v1.2 (2)");
+        assert_eq!(numbered("plain", Some(2), true, 0), "plain (2)");
+    }
+
+    #[test]
+    fn a_name_with_no_number_is_cut_only_past_the_bytes_reserved() {
+        assert_eq!(numbered("a.txt", None, true, 10), "a.txt");
+        let name = format!("{}.txt", "a".repeat(NAME_MAX - 4));
+        assert_eq!(numbered(&name, None, true, 0), name);
+        assert_eq!(
+            numbered(&name, None, true, 10),
+            format!("{}.txt", "a".repeat(NAME_MAX - 14))
+        );
+    }
+
+    #[test]
+    fn a_longer_number_takes_more_of_the_stem() {
+        let name = format!("{}.txt", "a".repeat(NAME_MAX - 4));
+        for (n, stem) in [(9, NAME_MAX - 8), (10, NAME_MAX - 9)] {
+            assert_eq!(
+                numbered(&name, Some(n), true, 0),
+                format!("{} ({n}).txt", "a".repeat(stem))
+            );
+        }
+    }
+
+    #[test]
+    fn an_extension_leaving_no_character_of_the_stem_is_cut_with_it() {
+        // ` (2)` and the 249 bytes of extension leave 2 bytes, less than the
+        // one 3-byte character of the stem.
+        let name = format!("\u{4e2d}.{}", "x".repeat(248));
+        assert_eq!(
+            numbered(&name, Some(2), true, 0),
+            format!("\u{4e2d}.{} (2)", "x".repeat(247))
+        );
     }
 }

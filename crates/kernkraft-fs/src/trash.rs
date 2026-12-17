@@ -65,7 +65,8 @@ pub enum TrashTarget {
 /// One item in a trash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrashedItem {
-    /// Name under `files/` (and `info/<name>.trashinfo`).
+    /// Name under `files/` (and `info/<name>.trashinfo`): the original one,
+    /// numbered or cut when it has to be.
     pub name: String,
     /// Absolute path the item was trashed from.
     pub original: PathBuf,
@@ -434,6 +435,10 @@ pub fn parse_trashinfo(contents: &str) -> Option<(String, String)> {
 /// `contents` to it. Creating the info file first is what reserves the name
 /// against other programs trashing at the same moment (spec, "Contents of a
 /// trash directory").
+///
+/// A name too long to take `.trashinfo` within `NAME_MAX` is cut; the
+/// specification leaves the trash name to the implementation, and `Path=` in
+/// `contents` holds the whole original one.
 fn reserve_info(
     files: &Path,
     info: &Path,
@@ -441,13 +446,9 @@ fn reserve_info(
     is_dir: bool,
     contents: &str,
 ) -> Result<(String, PathBuf), FsError> {
-    let mut n = 1;
+    let mut n = None;
     loop {
-        let candidate = if n == 1 {
-            name.to_string()
-        } else {
-            numbered(name, n, !is_dir)
-        };
+        let candidate = numbered(name, n, !is_dir, INFO_EXT.len());
         let info_path = info.join(format!("{candidate}{INFO_EXT}"));
         let opened = OpenOptions::new()
             .write(true)
@@ -474,7 +475,7 @@ fn reserve_info(
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(FsError::io(&info_path, e)),
         }
-        n += 1;
+        n = Some(n.map_or(2, |n| n + 1));
     }
 }
 

@@ -29,7 +29,7 @@ fn validate_rejects_slash_dot_dotdot_empty_nul() {
 #[test]
 fn unique_name_returns_free_name_unchanged() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(unique_name(dir.path(), "a.txt"), "a.txt");
+    assert_eq!(unique_name(dir.path(), "a.txt").unwrap(), "a.txt");
 }
 
 #[test]
@@ -37,28 +37,59 @@ fn unique_name_counts_up() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("a.txt"), "").unwrap();
     fs::write(dir.path().join("a (2).txt"), "").unwrap();
-    assert_eq!(unique_name(dir.path(), "a.txt"), "a (3).txt");
+    assert_eq!(unique_name(dir.path(), "a.txt").unwrap(), "a (3).txt");
 }
 
 #[test]
 fn unique_name_dotfile_keeps_whole_name() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join(".bashrc"), "").unwrap();
-    assert_eq!(unique_name(dir.path(), ".bashrc"), ".bashrc (2)");
+    assert_eq!(unique_name(dir.path(), ".bashrc").unwrap(), ".bashrc (2)");
 }
 
 #[test]
 fn unique_name_directory_keeps_dotted_name_whole() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("v1.2")).unwrap();
-    assert_eq!(unique_name(dir.path(), "v1.2"), "v1.2 (2)");
+    assert_eq!(unique_name(dir.path(), "v1.2").unwrap(), "v1.2 (2)");
 }
 
 #[test]
 fn unique_name_counts_dangling_symlink_as_taken() {
     let dir = tempfile::tempdir().unwrap();
     symlink("nowhere", dir.path().join("a")).unwrap();
-    assert_eq!(unique_name(dir.path(), "a"), "a (2)");
+    assert_eq!(unique_name(dir.path(), "a").unwrap(), "a (2)");
+}
+
+#[test]
+fn unique_name_cuts_a_taken_name_to_fit_name_max() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "a".repeat(255);
+    fs::write(dir.path().join(&name), "").unwrap();
+    // 251 bytes and the 4 of ` (2)`: 255, `NAME_MAX`.
+    assert_eq!(
+        unique_name(dir.path(), &name).unwrap(),
+        format!("{} (2)", "a".repeat(251))
+    );
+}
+
+#[test]
+fn unique_name_returns_the_error_of_a_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    fs::write(&file, "").unwrap();
+    // Nothing can be looked up inside a file, and no name over `NAME_MAX`
+    // can be looked up at all. Neither says the name is taken or free.
+    for (folder, name) in [
+        (file.as_path(), "a".to_string()),
+        (dir.path(), "a".repeat(256)),
+    ] {
+        let result = unique_name(folder, &name);
+        assert!(
+            matches!(&result, Err(FsError::Io { path, .. }) if *path == folder.join(&name)),
+            "{result:?}"
+        );
+    }
 }
 
 #[test]

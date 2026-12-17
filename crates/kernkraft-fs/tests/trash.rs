@@ -498,3 +498,83 @@ fn parse_trashinfo_stops_at_next_group() {
         parse_trashinfo("[Trash Info]\nPath=/x\n[Other]\nDeletionDate=2026-10-18T12:00:00\n");
     assert_eq!(parsed, None);
 }
+
+/// A name whose `.trashinfo` would pass `NAME_MAX` (255 bytes), and the name
+/// the trash holds it under: at most 245 bytes, so that the 10 of
+/// `.trashinfo` still fit.
+fn past_name_max() -> [(String, String); 5] {
+    let a = |n| "a".repeat(n);
+    let han = |n| "\u{4e2d}".repeat(n);
+    [
+        (a(245), a(245)),
+        (a(246), a(245)),
+        (format!("{}.txt", a(251)), format!("{}.txt", a(241))),
+        // 245 bytes hold 81 characters of 3 bytes, 243.
+        (han(85), han(81)),
+        (
+            format!("a.{}", "b".repeat(253)),
+            format!("a.{}", "b".repeat(243)),
+        ),
+    ]
+}
+
+#[test]
+fn put_cuts_the_trash_name_to_fit_name_max_and_restores_the_whole_one() {
+    for (name, held) in past_name_max() {
+        let f = fixture();
+        let file = f.src.join(&name);
+        fs::write(&file, "data").unwrap();
+        let item = f.trash.put(&file).unwrap();
+        assert_eq!(item.name, held);
+        assert_eq!(item.original, file);
+        assert_eq!(
+            names(&f.trash_dir.join("files")),
+            std::slice::from_ref(&held)
+        );
+        assert_eq!(
+            names(&f.trash_dir.join("info")),
+            [format!("{held}.trashinfo")]
+        );
+        let listing = f.trash.list().unwrap();
+        assert!(listing.unreadable.is_empty(), "{:?}", listing.unreadable);
+        assert_eq!(f.trash.restore(&listing.items[0]).unwrap(), file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "data");
+    }
+}
+
+#[test]
+fn put_numbers_a_second_name_cut_to_fit_name_max() {
+    let f = fixture();
+    let file = f.src.join(format!("{}.txt", "a".repeat(251)));
+    fs::write(&file, "one").unwrap();
+    let first = f.trash.put(&file).unwrap();
+    fs::write(&file, "two").unwrap();
+    let second = f.trash.put(&file).unwrap();
+    // 237 bytes, ` (2)` and `.txt`: 245.
+    assert_eq!(second.name, format!("{} (2).txt", "a".repeat(237)));
+    f.trash.restore(&second).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+    assert_eq!(first.original, second.original);
+}
+
+#[test]
+fn put_takes_a_folder_and_a_non_utf8_name_at_name_max() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = fixture();
+    let folder = f.src.join("d".repeat(255));
+    fs::create_dir(&folder).unwrap();
+    let item = f.trash.put(&folder).unwrap();
+    assert_eq!(item.name, "d".repeat(245));
+    assert!(item.is_dir);
+    f.trash.restore(&item).unwrap();
+    assert!(folder.is_dir());
+
+    // The trash name is text: each unreadable byte becomes the 3 bytes of
+    // U+FFFD, and the cut comes after that.
+    let file = f.src.join(std::ffi::OsStr::from_bytes(&[0xff; 255]));
+    fs::write(&file, "v").unwrap();
+    let item = f.trash.put(&file).unwrap();
+    assert_eq!(item.name, "\u{fffd}".repeat(81));
+    f.trash.restore(&item).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "v");
+}

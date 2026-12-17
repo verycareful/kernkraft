@@ -2,6 +2,28 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.1] - 2026-12-17 12:03 (IST)
+
+A file whose name is close to 255 bytes long can be trashed, and copied or moved with both files kept ([#64](https://github.com/verycareful/kernkraft/issues/64)). Still alpha.
+
+### Changed
+- `unique_name` returns `Result<String, FsError>`, where it returned `String`. This breaks a caller of it.
+- A numbered name that would pass 255 bytes has the part before the number cut to fit, at a UTF-8 boundary: `name (2).txt` keeps the number and the extension. An extension too long to keep so is cut with the rest of the name. Keep-both gives such a name to the new entry.
+- An item whose name is 246 bytes or more is held in the trash under a name cut to 245 bytes, so that its `.trashinfo` file can be named. `Path=` holds the whole name, and a restore gives it back.
+
+### Fixed
+- **Keep-both never returned for a name of 252 bytes or more** ([#64](https://github.com/verycareful/kernkraft/issues/64)): every numbered name was too long to look up, and each was counted as taken. Copying such a file into its own folder was enough.
+- **A name of 246 bytes or more could not be trashed** ([#64](https://github.com/verycareful/kernkraft/issues/64)): the call failed with `ENAMETOOLONG` on the info file.
+- **The search for a free name could go on without end**: any lookup that failed, other than on a name that is not there, counted the name as taken. It is now `FsError::Io`, reported for that item of a copy or move.
+
+Keep-both on a name that is not UTF-8 still replaces the bytes it cannot read ([#65](https://github.com/verycareful/kernkraft/issues/65)).
+
+### Tests
+- `kernkraft-fs`: keep-both copy, move and duplicate of names at 255 bytes (one-byte and three-byte characters, a long extension, a folder); trashing and restoring such names, a second item of the same name and a name that is not UTF-8; `unique_name` cutting a taken name and returning a lookup's error; the cut of a numbered name.
+
+### Results
+- 3065 tests across 116 suites, all passed (277s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.0] - 2026-12-17 11:43 (IST)
 
 `Symbol` and `ZapfDingbats` that are not embedded are drawn whole on every platform, from two fonts the library now carries ([#63](https://github.com/verycareful/kernkraft/issues/63)). Still alpha.

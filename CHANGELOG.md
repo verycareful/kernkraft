@@ -2,6 +2,24 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.15] - 2026-12-18 08:52 (IST)
+
+A program launched from an application list is no longer killed when the process that launched it exits ([#78](https://github.com/verycareful/kernkraft/issues/78)). Still alpha.
+
+### Fixed
+- A launched program's standard error was a pipe that only the launching process read. Once that process exited, the program's next write to standard error ended it with `SIGPIPE` (exit status 141), at any time after the launch and not only within `LAUNCH_FAILURE_WINDOW`: a command line that opens a file and exits, or an application closed after it opened a file in an editor, could take the program down with it ([#78](https://github.com/verycareful/kernkraft/issues/78)).
+
+### Changed
+- A launched program's standard error is an anonymous memory file (`memfd_create(2)`, Linux 3.17), which needs no reader, so the program can write to it after the launcher has exited and never blocks on it. It is not sealed and has no size set, so the program can open it again by path (`> /dev/stderr`, `>> /dev/stderr`) as it can a pipe. A failure within `LAUNCH_FAILURE_WINDOW` is reported as before, with the first `LAUNCH_STDERR_KEPT` bytes; `LaunchFailure`, `LaunchReport` and the two public constants are unchanged.
+- The thread that reaps a launched program only waits for it to exit. The poll loop and the pidfd (Linux 5.3) are gone.
+- A program that writes to standard error without end holds that much memory until it exits, and a program that opens its standard error again with `>` empties the file, so what it wrote before is not in a failure report.
+
+### Tests
+- `kernkraft-xdg-apps`: a program started by a launcher that has already exited writes to standard error and ends with exit status 0, not 141; a program opens its standard error again with `>` and `>>`, and the report holds both lines; the file read back at its kept length, and after it was opened again by path with `>` and with `>>`.
+
+### Results
+- 3126 tests across 118 suites, all passed (278s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.14] - 2026-12-18 08:46 (IST)
 
 A project that already holds an older `zune-jpeg` in its `Cargo.lock` gets the version `kernkraft-thumb` needs ([#79](https://github.com/verycareful/kernkraft/issues/79)). Still alpha.

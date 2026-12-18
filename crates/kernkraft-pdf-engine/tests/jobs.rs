@@ -40,6 +40,7 @@ const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 64,
     cached_object_streams: 4,
     max_diagnostics: 100,
+    memory_open_limit: 0,
 };
 
 const DATE: &str = "D:20261121103000Z";

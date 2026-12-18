@@ -35,6 +35,7 @@ const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 64,
     cached_object_streams: 4,
     max_diagnostics: 100,
+    memory_open_limit: 0,
 };
 
 /// A time to stamp the saves with: a PDF date.

@@ -36,6 +36,7 @@ const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 64,
     cached_object_streams: 4,
     max_diagnostics: 1000,
+    memory_open_limit: 0,
 };
 const SEED: WriteOptions = WriteOptions { seed: [0x5A; 32] };
 const MISSING_GLYPH: u8 = 3;

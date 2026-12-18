@@ -31,6 +31,7 @@ const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 4096,
     cached_object_streams: 16,
     max_diagnostics: 10_000,
+    memory_open_limit: 0,
 };
 const POINTS_PER_INCH: f64 = 72.0;
 const FONT_EXTENSIONS: [&str; 3] = ["ttf", "otf", "ttc"];

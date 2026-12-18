@@ -25,6 +25,7 @@ pub const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 64,
     cached_object_streams: 4,
     max_diagnostics: 1000,
+    memory_open_limit: 0,
 };
 
 pub const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";

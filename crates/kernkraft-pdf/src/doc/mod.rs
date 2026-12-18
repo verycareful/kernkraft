@@ -70,6 +70,12 @@ pub struct OpenOptions {
     /// The most diagnostics kept. Past it they are counted
     /// ([`Document::dropped_diagnostics`]).
     pub max_diagnostics: usize,
+    /// The most bytes of a file that [`Document::open`] reads into memory
+    /// in one read. A larger file is read by offset as it is used, and so
+    /// is every file when this is 0. A file held in memory is one
+    /// consistent copy: a change to the file on disk after it was opened
+    /// does not reach the document.
+    pub memory_open_limit: u64,
 }
 
 /// An indirect object of a document.
@@ -286,10 +292,17 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Document {
-    /// Opens the PDF at `path`, reading it by offset as it is used. See
-    /// [`Self::from_source`].
+    /// Opens the PDF at `path`. A file no larger than
+    /// [`OpenOptions::memory_open_limit`] is read into memory once; a larger
+    /// one is read by offset as it is used. See [`Self::from_source`].
     pub fn open(path: &Path, options: &OpenOptions, password: &str) -> Result<Self, PdfError> {
-        Self::from_source(Arc::new(FileSource::open(path)?), options, password)
+        let file = FileSource::open(path)?;
+        let source: Arc<dyn Source> = if file.len() <= options.memory_open_limit {
+            Arc::new(file.read_all()?)
+        } else {
+            Arc::new(file)
+        };
+        Self::from_source(source, options, password)
     }
 
     /// Opens a PDF held in memory. See [`Self::from_source`].

@@ -11,7 +11,6 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::Seek;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -19,7 +18,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rustix::fs::{fcntl_add_seals, ftruncate, memfd_create, MemfdFlags, SealFlags};
+use rustix::fs::{memfd_create, MemfdFlags};
 
 use crate::bundle_env::child_env;
 use crate::desktop_entry::DesktopEntry;
@@ -125,22 +124,21 @@ pub fn launch_in_terminal(
     Ok(())
 }
 
-/// How much a launched program can write to standard error over its whole
-/// run: the size of the anonymous memory file it writes to (see
-/// [`spawn_detached`]). The file's pages are allocated only as they are
-/// written, so a quiet program costs next to nothing. A write past the end
-/// fails with `EPERM`.
-const STDERR_FILE_SIZE: u64 = 64 * 1024 * 1024;
-
 /// Starts `cmd` in its own session with stdin and stdout on `/dev/null`, so
 /// it outlives this process and a closing terminal. The program gets the
 /// environment without the bundle, when this process runs from one, and
 /// without the application's own variables (see [`crate::bundle_env`]).
 ///
-/// Its standard error is an anonymous memory file (memfd_create(2)) of
-/// [`STDERR_FILE_SIZE`] bytes, sealed at that size. A file needs no reader:
-/// the program can write to it after this process has exited, where a pipe
-/// with no reader left would end it with `SIGPIPE`, and never blocks on it.
+/// Its standard error is an anonymous memory file (memfd_create(2)), not
+/// sealed and with no size set. A file needs no reader: the program can
+/// write to it after this process has exited, where a pipe with no reader
+/// left would end it with `SIGPIPE`, and never blocks on it. Because it is
+/// an ordinary file, the program can also open it again by path
+/// (`/dev/stderr`, with `>` or `>>`), as it can a pipe. Its pages are
+/// allocated only as they are written, so a quiet program costs next to
+/// nothing; one that writes without end holds that much memory until it
+/// exits. A program that opens it again with `>` empties it, and what it
+/// had written before is not in a failure report.
 ///
 /// A thread watches the child (see [`Watch::run`]): it reaps it, so the
 /// exited child does not stay a zombie for as long as this process runs,
@@ -212,28 +210,32 @@ pub(crate) fn spawn_detached(
     Ok(())
 }
 
-/// A new anonymous memory file of [`STDERR_FILE_SIZE`] bytes, its size
-/// sealed (memfd_create(2), "File sealing"): the program cannot make it
-/// larger, so what it can hold is bounded however long the program runs.
+/// A new, empty anonymous memory file (memfd_create(2)).
 fn stderr_file() -> std::io::Result<File> {
-    let fd = memfd_create(
-        "kernkraft-launch-stderr",
-        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-    )?;
-    ftruncate(&fd, STDERR_FILE_SIZE)?;
-    fcntl_add_seals(&fd, SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL)?;
+    let fd = memfd_create("kernkraft-launch-stderr", MemfdFlags::CLOEXEC)?;
     Ok(File::from(fd))
 }
 
-/// The first [`LAUNCH_STDERR_KEPT`] bytes the program has written to
-/// `stderr`. The program's descriptor and this one share one file offset,
-/// so the offset is how much it has written; reads go by position and leave
-/// that offset alone.
+/// The first [`LAUNCH_STDERR_KEPT`] bytes of `stderr`. What the program has
+/// written is the file's size: its own descriptor and this one share an
+/// offset, but a descriptor it opened again by path has an offset of its
+/// own. Reads go by position, so no offset moves.
 fn stderr_written(stderr: &File) -> std::io::Result<Vec<u8>> {
-    let written = (&*stderr).stream_position()?;
-    let wanted = usize::try_from(written).map_or(LAUNCH_STDERR_KEPT, |w| w.min(LAUNCH_STDERR_KEPT));
+    let size = stderr.metadata()?.len();
+    let wanted = usize::try_from(size).map_or(LAUNCH_STDERR_KEPT, |n| n.min(LAUNCH_STDERR_KEPT));
     let mut kept = vec![0; wanted];
-    stderr.read_exact_at(&mut kept, 0)?;
+    let mut filled = 0;
+    while filled < wanted {
+        // The program may empty the file while this reads it: the end of the
+        // file ends the read.
+        match stderr.read_at(&mut kept[filled..], filled as u64) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    kept.truncate(filled);
     Ok(kept)
 }
 
@@ -470,37 +472,41 @@ mod tests {
     }
 
     #[test]
-    fn the_stderr_file_holds_its_size_and_no_more() {
-        use std::io::Write;
-        let mut file = stderr_file().unwrap();
-        let size = usize::try_from(STDERR_FILE_SIZE).unwrap();
-        let chunk = vec![b'x'; 1024 * 1024];
-        let mut written = 0;
-        while written < size {
-            let n = chunk.len().min(size - written);
-            file.write_all(&chunk[..n]).unwrap();
-            written += n;
-        }
-        let err = file.write(b"y").unwrap_err();
-        assert_eq!(
-            err.raw_os_error(),
-            Some(rustix::io::Errno::PERM.raw_os_error())
-        );
-        assert_eq!(
-            stderr_written(&file).unwrap(),
-            vec![b'x'; LAUNCH_STDERR_KEPT]
-        );
-    }
-
-    #[test]
     fn what_is_read_back_is_what_was_written_up_to_the_kept_length() {
         use std::io::Write;
         let mut file = stderr_file().unwrap();
         assert!(stderr_written(&file).unwrap().is_empty());
         file.write_all(b"boom\n").unwrap();
         assert_eq!(stderr_written(&file).unwrap(), b"boom\n");
-        // Reading back leaves the shared offset where the writer left it.
         file.write_all(b"again\n").unwrap();
         assert_eq!(stderr_written(&file).unwrap(), b"boom\nagain\n");
+        file.write_all(&vec![b'x'; 4 * LAUNCH_STDERR_KEPT]).unwrap();
+        let kept = stderr_written(&file).unwrap();
+        assert_eq!(kept.len(), LAUNCH_STDERR_KEPT);
+        assert!(kept.starts_with(b"boom\nagain\nxxx"));
+    }
+
+    #[test]
+    fn a_file_opened_again_by_path_is_read_back_by_its_size() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let mut file = stderr_file().unwrap();
+        file.write_all(b"before\n").unwrap();
+        // What `> /dev/stderr` does: a new open file, at offset 0, emptied.
+        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        let mut again = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        again.write_all(b"after\n").unwrap();
+        assert_eq!(stderr_written(&file).unwrap(), b"after\n");
+        // And `>> /dev/stderr`: a new open file that appends.
+        let mut appended = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        appended.write_all(b"more\n").unwrap();
+        assert_eq!(stderr_written(&file).unwrap(), b"after\nmore\n");
     }
 }

@@ -180,6 +180,21 @@ fn a_flood_of_stderr_neither_blocks_nor_kills_and_the_report_keeps_its_start() {
     assert_eq!(f.stderr, "x".repeat(LAUNCH_STDERR_KEPT));
 }
 
+/// A shell wrapper or script may write to its standard error by opening
+/// `/dev/stderr` again, with `>` (truncate) or `>>` (append). That opens the
+/// file anew, at its own offset, and must work as it does on a pipe.
+#[test]
+fn a_program_can_open_its_stderr_again_by_path() {
+    let work = tempfile::tempdir().unwrap();
+    let failures = run(
+        work.path(),
+        "echo first > /dev/stderr; echo second >> /dev/stderr; exit 4",
+    );
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    assert_eq!(f.status.code(), Some(4));
+    assert_eq!(f.stderr, "first\nsecond\n");
+}
+
 #[test]
 fn a_program_killed_by_a_signal_at_once_reports_the_signal() {
     let work = tempfile::tempdir().unwrap();

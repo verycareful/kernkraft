@@ -181,6 +181,18 @@ fn a_save_as_does_not_replace_a_file_and_leaves_the_opened_one() {
 }
 
 #[test]
+fn same_file_follows_an_open_pdf_renamed_by_another_program() {
+    let e = env();
+    let path = work_copy(&e);
+    let opened = e.kk.pdf_open(source(&path), None).unwrap();
+    let moved = path.with_file_name("renamed.pdf");
+    fs::rename(&path, &moved).unwrap();
+    assert!(e.kk.same_file(w(&moved), stamp_of(&opened)).unwrap());
+    assert!(!e.kk.same_file(w(&path), stamp_of(&opened)).unwrap());
+    e.kk.pdf_close(handle_of(&opened)).unwrap();
+}
+
+#[test]
 fn a_stamp_that_does_not_decode_is_refused_before_anything_is_written() {
     let e = env();
     let path = work_copy(&e);

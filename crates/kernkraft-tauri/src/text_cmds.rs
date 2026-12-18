@@ -265,6 +265,32 @@ impl<R: Runtime> Kernkraft<R> {
         let now = FileStamp::from_metadata(&path, &meta)?;
         Ok(if now == expected { "same" } else { "changed" }.to_owned())
     }
+
+    /// Whether the file at `path` (symlinks followed) is the file `stamp`
+    /// was taken of: the same device and inode, whatever its contents and
+    /// name are now. `false` when nothing is there (no entry, or a parent
+    /// that is no longer a folder). A rename keeps the file and changes its
+    /// ctime, so [`Kernkraft::text_check`] answers `"changed"` for a file
+    /// that was only renamed; this tells such a file from another one put in
+    /// its place, as an editor that saves by writing a new file and renaming
+    /// it over the old one does. An inode number freed by a deleted file can
+    /// be given to a new one, so a `true` for a file that was deleted and
+    /// then replaced is possible; the caller asks only about a path it has
+    /// reason to think the file moved to, such as a rename the folder watch
+    /// reported (`DirEvent::renamed`).
+    pub fn same_file(&self, path: WirePath, stamp: WireStamp) -> Result<bool, WireError> {
+        let path = PathBuf::try_from(path)?;
+        let expected = stamp.decode()?;
+        let meta = match std::fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Ok(false)
+            }
+            Err(source) => return Err(WireError::from(FsError::Io { path, source })),
+        };
+        let now = FileStamp::from_metadata(&path, &meta)?;
+        Ok(now.dev == expected.dev && now.ino == expected.ino)
+    }
 }
 
 #[cfg(test)]

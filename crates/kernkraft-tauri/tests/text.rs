@@ -46,6 +46,60 @@ fn text_open_save_round_trip_crlf() {
 }
 
 #[test]
+fn same_file_follows_a_file_renamed_by_another_program() {
+    let e = env();
+    let dir = e.dir("t");
+    let old = dir.join("notes.txt");
+    fs::write(&old, "mine\n").unwrap();
+    let opened = e.kk.text_open(w(&old)).unwrap();
+    let new = dir.join("ideas.txt");
+    fs::rename(&old, &new).unwrap();
+    assert!(e.kk.same_file(w(&new), opened.stamp.clone()).unwrap());
+    // Nothing is at the old path: it holds no file, let alone the same one.
+    assert!(!e.kk.same_file(w(&old), opened.stamp).unwrap());
+}
+
+#[test]
+fn same_file_tells_a_save_by_rename_from_a_rename() {
+    let e = env();
+    let dir = e.dir("t");
+    let path = dir.join("notes.txt");
+    fs::write(&path, "mine\n").unwrap();
+    let opened = e.kk.text_open(w(&path)).unwrap();
+    // An editor that saves by moving the file aside and writing a new one.
+    let backup = dir.join("notes.txt~");
+    fs::rename(&path, &backup).unwrap();
+    fs::write(&path, "mine\n").unwrap();
+    assert!(!e.kk.same_file(w(&path), opened.stamp.clone()).unwrap());
+    assert!(e.kk.same_file(w(&backup), opened.stamp).unwrap());
+}
+
+#[test]
+fn same_file_holds_for_a_file_written_in_place() {
+    let e = env();
+    let path = e.dir("t").join("notes.txt");
+    fs::write(&path, "mine\n").unwrap();
+    let opened = e.kk.text_open(w(&path)).unwrap();
+    // Written in place by another program: changed, and still the same file.
+    fs::write(&path, "theirs, longer\n").unwrap();
+    assert_eq!(
+        e.kk.text_check(w(&path), opened.stamp.clone()).unwrap(),
+        "changed"
+    );
+    assert!(e.kk.same_file(w(&path), opened.stamp).unwrap());
+}
+
+#[test]
+fn same_file_refuses_a_stamp_it_cannot_read() {
+    let e = env();
+    let path = e.dir("t").join("notes.txt");
+    fs::write(&path, "mine\n").unwrap();
+    let stamp: kernkraft_tauri::WireStamp = serde_json::from_str("\"1:2:3\"").unwrap();
+    let err = e.kk.same_file(w(&path), stamp).unwrap_err();
+    assert_eq!(err.kind, "InvalidArgument");
+}
+
+#[test]
 fn text_open_keeps_bom_and_marks_read_only_reasons() {
     let e = env();
     let dir = e.dir("t");

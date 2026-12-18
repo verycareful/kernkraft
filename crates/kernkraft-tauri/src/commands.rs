@@ -242,6 +242,16 @@ pub(crate) async fn text_check<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn same_file<R: Runtime>(
+    app: AppHandle<R>,
+    path: WirePath,
+    stamp: WireStamp,
+) -> Result<bool, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.same_file(path, stamp)).await
+}
+
+#[tauri::command]
 pub(crate) async fn thumb_request<R: Runtime>(
     window: Window<R>,
     key: String,

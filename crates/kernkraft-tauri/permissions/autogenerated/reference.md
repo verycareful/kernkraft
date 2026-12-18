@@ -26,6 +26,7 @@ Allows every kernkraft command
 - `allow-text-open`
 - `allow-text-save`
 - `allow-text-check`
+- `allow-same-file`
 - `allow-pdf-open`
 - `allow-pdf-close`
 - `allow-pdf-page-info`
@@ -1141,6 +1142,32 @@ Enables the rename command without any pre-configured scope.
 <td>
 
 Denies the rename command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-same-file`
+
+</td>
+<td>
+
+Enables the same_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-same-file`
+
+</td>
+<td>
+
+Denies the same_file command without any pre-configured scope.
 
 </td>
 </tr>

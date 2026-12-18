@@ -2,6 +2,16 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.14] - 2026-12-18 08:46 (IST)
+
+A project that already holds an older `zune-jpeg` in its `Cargo.lock` gets the version `kernkraft-thumb` needs ([#79](https://github.com/verycareful/kernkraft/issues/79)). Still alpha.
+
+### Fixed
+- The workspace requires `zune-jpeg` 0.5.17, the first version with `JpegScale`, `jpeg_set_scale`, `scaled_dimensions` and `output_dimensions`, which `kernkraft-thumb` uses to decode a JPEG at a reduced size. It accepted any 0.5 before, so a lock entry older than 0.5.17 was kept when a project moved to a newer kernkraft, and `kernkraft-thumb` did not compile ([#79](https://github.com/verycareful/kernkraft/issues/79)). Cargo now moves such an entry up to 0.5.17 on the next build.
+
+### Results
+- 3121 tests across 118 suites, all passed (278s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.13] - 2026-12-17 18:30 (IST)
 
 Drawing a page again, or the next one with the same fonts, does not read its fonts again ([#13](https://github.com/verycareful/kernkraft/issues/13)). Still alpha.

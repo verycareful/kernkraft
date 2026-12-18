@@ -7,8 +7,8 @@
 # Local only: never published
 # Claude working memory, loaded each session but not shipped.
 CLAUDE.md
-# dev-workflow working-memory file, cleared after every push.
-changes_version.md
+# dev-workflow record of the version in progress.
+CV.md
 # Maintainer-local plans, audits, runs and scratch.
 /local/
 # Release scripts (set_version.py, stamp_release.py) are maintainer-local.

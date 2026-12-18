@@ -10,6 +10,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -167,7 +168,7 @@ fn a_failure_after_the_window_is_not_reported() {
 fn a_flood_of_stderr_neither_blocks_nor_kills_and_the_report_keeps_its_start() {
     let work = tempfile::tempdir().unwrap();
     // 1 MiB, far past a pipe's capacity (pipe(7): 65536 bytes by default):
-    // the stub gets to `written` only if the pipe is read as it writes.
+    // the stub gets to `written` only if its standard error never fills up.
     let failures = run(
         work.path(),
         "head -c 1048576 /dev/zero | tr '\\0' x >&2; : > written; sleep 1; exit 5",
@@ -177,6 +178,21 @@ fn a_flood_of_stderr_neither_blocks_nor_kills_and_the_report_keeps_its_start() {
     // Its own exit, not SIGPIPE.
     assert_eq!(f.status.code(), Some(5));
     assert_eq!(f.stderr, "x".repeat(LAUNCH_STDERR_KEPT));
+}
+
+/// A shell wrapper or script may write to its standard error by opening
+/// `/dev/stderr` again, with `>` (truncate) or `>>` (append). That opens the
+/// file anew, at its own offset, and must work as it does on a pipe.
+#[test]
+fn a_program_can_open_its_stderr_again_by_path() {
+    let work = tempfile::tempdir().unwrap();
+    let failures = run(
+        work.path(),
+        "echo first > /dev/stderr; echo second >> /dev/stderr; exit 4",
+    );
+    let f = failures.recv_timeout(PROMPT).unwrap();
+    assert_eq!(f.status.code(), Some(4));
+    assert_eq!(f.stderr, "first\nsecond\n");
 }
 
 #[test]
@@ -195,8 +211,9 @@ fn a_program_killed_by_a_signal_at_once_reports_the_signal() {
 #[test]
 fn a_child_left_holding_stderr_does_not_delay_the_report() {
     let work = tempfile::tempdir().unwrap();
-    // The background child keeps the pipe open well past the window; the
-    // report must come when the stub exits, not when the pipe closes.
+    // The background child keeps standard error open well past the window;
+    // the report must come when the stub exits, not when the last holder
+    // closes it.
     let hold = LAUNCH_FAILURE_WINDOW.as_secs() * 2;
     let failures = run(
         work.path(),
@@ -251,4 +268,66 @@ fn a_terminal_opened_on_its_own_reports_as_terminal() {
     assert_eq!(f.id, "terminal");
     assert_eq!(f.status.code(), Some(2));
     assert_eq!(f.stderr, "no display\n");
+}
+
+/// Set to a stub's path, this makes [`launcher_role`] a launcher that starts
+/// the stub and exits at once.
+const LAUNCHER_STUB: &str = "KERNKRAFT_TEST_LAUNCHER_STUB";
+
+/// The launching process of
+/// [`a_program_outlives_a_launcher_that_has_exited`], run as a process of
+/// its own from this test binary. Without [`LAUNCHER_STUB`] it does nothing.
+#[test]
+fn launcher_role() {
+    let Some(stub) = std::env::var_os(LAUNCHER_STUB) else {
+        return;
+    };
+    let (report, _failures) = reporter();
+    launch(
+        &entry(Path::new(&stub).display().to_string()),
+        Targets::Files(&[]),
+        None,
+        &report,
+    )
+    .unwrap();
+    // Ends the process with the reap thread still waiting on the stub.
+    std::process::exit(0);
+}
+
+/// Issue #78: the program writes to standard error after the process that
+/// launched it has exited, and must not be killed for it (`SIGPIPE` gives
+/// the exit status 141).
+#[test]
+fn a_program_outlives_a_launcher_that_has_exited() {
+    let work = tempfile::tempdir().unwrap();
+    let status = work.path().join("status");
+    let stub = script(
+        work.path(),
+        "stub.sh",
+        &format!(
+            "sh -c 'sleep 1; echo warning >&2; echo survived'\necho \"exit status $?\" > {}",
+            status.display()
+        ),
+    );
+    let launcher = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "launcher_role", "--test-threads=1"])
+        .env(LAUNCHER_STUB, &stub)
+        .output()
+        .unwrap();
+    assert!(launcher.status.success(), "{launcher:?}");
+    assert!(
+        !status.exists(),
+        "the stub wrote before the launcher had exited"
+    );
+    wait_for(&status, PROMPT);
+    // The stub writes the line in one go; wait for it to be whole.
+    let deadline = Instant::now() + PROMPT;
+    let text = loop {
+        let text = fs::read_to_string(&status).unwrap();
+        if text.ends_with('\n') || Instant::now() >= deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(text, "exit status 0\n");
 }

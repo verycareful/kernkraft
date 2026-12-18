@@ -10,17 +10,15 @@
 //! write to the user's `mimeapps.list`).
 
 use std::ffi::OsString;
-use std::io::{ErrorKind, Read};
-use std::os::fd::OwnedFd;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rustix::event::{poll, PollFd, PollFlags};
-use rustix::io::{ioctl_fionbio, Errno};
-use rustix::process::{pidfd_open, PidfdFlags};
+use rustix::fs::{memfd_create, MemfdFlags};
 
 use crate::bundle_env::child_env;
 use crate::desktop_entry::DesktopEntry;
@@ -36,8 +34,7 @@ use crate::terminal::{terminal_command_for, TerminalPrefs};
 pub const LAUNCH_FAILURE_WINDOW: Duration = Duration::from_secs(3);
 
 /// How much of a launched program's standard error a [`LaunchFailure`]
-/// carries: the first this many bytes. The rest is read and discarded, so
-/// the program never blocks on a full pipe.
+/// carries: the first this many bytes.
 pub const LAUNCH_STDERR_KEPT: usize = 8 * 1024;
 
 /// A launched program that exited with a failure within
@@ -55,8 +52,7 @@ pub struct LaunchFailure {
 }
 
 /// Called with each [`LaunchFailure`], on the thread that reaps the program,
-/// some time after the launch call has returned. It should return promptly:
-/// the program's standard error is not read while it runs.
+/// some time after the launch call has returned.
 pub type LaunchReport = Arc<dyn Fn(LaunchFailure) + Send + Sync>;
 
 /// Starts `entry` for `targets` (files, or one URL), detached from this
@@ -128,31 +124,46 @@ pub fn launch_in_terminal(
     Ok(())
 }
 
-/// Starts `cmd` in its own session with stdin and stdout on `/dev/null` and
-/// stderr on a pipe, so it outlives this process and a closing terminal. The
-/// program gets the environment without the bundle, when this process runs
-/// from one, and without the application's own variables (see
-/// [`crate::bundle_env`]).
+/// Starts `cmd` in its own session with stdin and stdout on `/dev/null`, so
+/// it outlives this process and a closing terminal. The program gets the
+/// environment without the bundle, when this process runs from one, and
+/// without the application's own variables (see [`crate::bundle_env`]).
+///
+/// Its standard error is an anonymous memory file (memfd_create(2)), not
+/// sealed and with no size set. A file needs no reader: the program can
+/// write to it after this process has exited, where a pipe with no reader
+/// left would end it with `SIGPIPE`, and never blocks on it. Because it is
+/// an ordinary file, the program can also open it again by path
+/// (`/dev/stderr`, with `>` or `>>`), as it can a pipe. Its pages are
+/// allocated only as they are written, so a quiet program costs next to
+/// nothing; one that writes without end holds that much memory until it
+/// exits. A program that opens it again with `>` empties it, and what it
+/// had written before is not in a failure report.
 ///
 /// A thread watches the child (see [`Watch::run`]): it reaps it, so the
 /// exited child does not stay a zombie for as long as this process runs,
-/// reads its standard error for as long as anyone holds the pipe open, and
-/// tells `report` of a failing exit within [`LAUNCH_FAILURE_WINDOW`]. A
-/// double fork would avoid the zombie too, but needs an intermediate process
-/// and `fork` in a multithreaded program, and hides the exit status.
+/// and tells `report` of a failing exit within [`LAUNCH_FAILURE_WINDOW`],
+/// with the start of the memory file. A double fork would avoid the zombie
+/// too, but needs an intermediate process and `fork` in a multithreaded
+/// program, and hides the exit status.
 ///
-/// If the child cannot be watched (no pidfd, no thread), it is killed and
-/// reaped and the launch fails: a program started unwatched would leave a
-/// zombie and an unread pipe.
+/// If no thread can be created to watch the child, it is killed and reaped
+/// and the launch fails: a program started unwatched would leave a zombie.
 pub(crate) fn spawn_detached(
     mut cmd: Command,
     id: &str,
     report: &LaunchReport,
 ) -> Result<(), AppsError> {
+    let launch_error = |source| AppsError::Launch {
+        id: id.to_string(),
+        source,
+    };
+    let stderr = stderr_file().map_err(launch_error)?;
+    let theirs = stderr.try_clone().map_err(launch_error)?;
     child_env(&mut cmd);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::from(theirs));
     // SAFETY: the closure runs between fork and exec and calls only
     // `setsid`, a plain system call that neither allocates nor takes locks.
     unsafe {
@@ -162,20 +173,14 @@ pub(crate) fn spawn_detached(
                 .map_err(std::io::Error::from)
         });
     }
-    let mut child = cmd.spawn().map_err(|source| AppsError::Launch {
-        id: id.to_string(),
-        source,
-    })?;
+    let child = cmd.spawn().map_err(launch_error)?;
+    // `cmd` holds the program's copy of the memory file until it is dropped.
+    drop(cmd);
     let started = Instant::now();
-    let (stderr, pidfd) = match watch_handles(&mut child) {
-        Ok(handles) => handles,
-        Err(source) => return Err(abandon(child, id, "it could not be watched", source)),
-    };
     let slot = Arc::new(Mutex::new(Some(Watch {
         id: id.to_string(),
         child,
         stderr,
-        pidfd,
         started,
         report: Arc::clone(report),
     })));
@@ -199,27 +204,39 @@ pub(crate) fn spawn_detached(
                 "no thread to reap it could be created",
                 source,
             ),
-            None => AppsError::Launch {
-                id: id.to_string(),
-                source,
-            },
+            None => launch_error(source),
         });
     }
     Ok(())
 }
 
-/// The read end of `child`'s stderr pipe, made non-blocking, and a pidfd
-/// that becomes readable when `child` exits (pidfd_open(2), Linux 5.3).
-fn watch_handles(child: &mut Child) -> std::io::Result<(ChildStderr, OwnedFd)> {
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| std::io::Error::other("the program has no standard error pipe"))?;
-    // Only this end's open file description: the program's write end stays
-    // blocking.
-    ioctl_fionbio(&stderr, true)?;
-    let pidfd = pidfd_open(rustix::process::Pid::from_child(child), PidfdFlags::empty())?;
-    Ok((stderr, pidfd))
+/// A new, empty anonymous memory file (memfd_create(2)).
+fn stderr_file() -> std::io::Result<File> {
+    let fd = memfd_create("kernkraft-launch-stderr", MemfdFlags::CLOEXEC)?;
+    Ok(File::from(fd))
+}
+
+/// The first [`LAUNCH_STDERR_KEPT`] bytes of `stderr`. What the program has
+/// written is the file's size: its own descriptor and this one share an
+/// offset, but a descriptor it opened again by path has an offset of its
+/// own. Reads go by position, so no offset moves.
+fn stderr_written(stderr: &File) -> std::io::Result<Vec<u8>> {
+    let size = stderr.metadata()?.len();
+    let wanted = usize::try_from(size).map_or(LAUNCH_STDERR_KEPT, |n| n.min(LAUNCH_STDERR_KEPT));
+    let mut kept = vec![0; wanted];
+    let mut filled = 0;
+    while filled < wanted {
+        // The program may empty the file while this reads it: the end of the
+        // file ends the read.
+        match stderr.read_at(&mut kept[filled..], filled as u64) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    kept.truncate(filled);
+    Ok(kept)
 }
 
 /// Kills and reaps `child`, which cannot be watched, and gives the launch
@@ -241,127 +258,34 @@ fn abandon(mut child: Child, id: &str, why: &str, source: std::io::Error) -> App
 struct Watch {
     id: String,
     child: Child,
-    stderr: ChildStderr,
-    pidfd: OwnedFd,
+    stderr: File,
     started: Instant,
     report: LaunchReport,
 }
 
-/// What reading the stderr pipe found.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pipe {
-    /// Someone still holds the write end.
-    Open,
-    /// End of file: every holder of the write end has closed it.
-    Closed,
-}
-
 impl Watch {
-    /// Waits on the stderr pipe and the pidfd together until the child has
-    /// exited and the pipe is closed. A child that forks leaves the pipe open
-    /// in its own children (a launcher handing off), so both are watched to
-    /// the end: the pipe is drained the whole time, and the program never
-    /// blocks on it or gets `SIGPIPE`.
-    fn run(mut self) {
-        let mut kept = Vec::new();
-        let mut pipe = Pipe::Open;
-        let mut exited = false;
-        while pipe == Pipe::Open || !exited {
-            let polled = {
-                let mut fds = Vec::with_capacity(2);
-                if pipe == Pipe::Open {
-                    fds.push(PollFd::new(&self.stderr, PollFlags::IN));
-                }
-                if !exited {
-                    fds.push(PollFd::new(&self.pidfd, PollFlags::IN));
-                }
-                poll(&mut fds, None).map(|_| {
-                    let mut ready = fds.iter().map(|fd| !fd.revents().is_empty());
-                    let pipe_ready = pipe == Pipe::Open && ready.next().unwrap_or(false);
-                    let child_ready = !exited && ready.next().unwrap_or(false);
-                    (pipe_ready, child_ready)
-                })
-            };
-            let (pipe_ready, child_ready) = match polled {
-                Ok(ready) => ready,
-                Err(Errno::INTR) => continue,
-                // poll(2) on two descriptors fails otherwise only for a bad
-                // pointer or more descriptors than RLIMIT_NOFILE, neither of
-                // which this call can give. Should it fail all the same, the
-                // watch ends without poll rather than spin.
-                Err(_) => return self.finish_blocking(kept, pipe, exited),
-            };
-            if pipe_ready {
-                pipe = self.drain(&mut kept);
-            }
-            if child_ready {
-                exited = true;
-                let at = Instant::now();
-                // What the child wrote before it exited is in the pipe now.
-                if pipe == Pipe::Open {
-                    pipe = self.drain(&mut kept);
-                }
-                self.reap_and_report(at, &kept);
-            }
-        }
-    }
-
-    /// Reads all the pipe holds now, keeping the first
-    /// [`LAUNCH_STDERR_KEPT`] bytes in `kept`.
-    fn drain(&mut self, kept: &mut Vec<u8>) -> Pipe {
-        let mut buf = [0u8; LAUNCH_STDERR_KEPT];
-        loop {
-            match self.stderr.read(&mut buf) {
-                Ok(0) => return Pipe::Closed,
-                Ok(n) => {
-                    let room = LAUNCH_STDERR_KEPT.saturating_sub(kept.len());
-                    kept.extend_from_slice(&buf[..n.min(room)]);
-                }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return Pipe::Open,
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                // read(2) on a pipe fails otherwise only for a bad buffer;
-                // the pipe can no longer be read, so the watch is done with it.
-                Err(_) => return Pipe::Closed,
-            }
-        }
-    }
-
-    /// Reaps the child, which exited at `at`, and reports it when it failed
+    /// Waits for the child to exit, reaps it and reports it when it failed
     /// within [`LAUNCH_FAILURE_WINDOW`] of its start. The wait fails only
     /// when the child was reaped elsewhere (this process ignoring
     /// `SIGCHLD`); its status is then unknown and nothing is reported.
-    fn reap_and_report(&mut self, at: Instant, kept: &[u8]) {
-        if let Ok(status) = self.child.wait() {
-            self.report_failure(status, at, kept);
+    ///
+    /// Children the program left running may go on writing to the memory
+    /// file; it is freed once the last of them has closed it.
+    fn run(mut self) {
+        let Ok(status) = self.child.wait() else {
+            return;
+        };
+        let at = Instant::now();
+        if status.success() || at.duration_since(self.started) > LAUNCH_FAILURE_WINDOW {
+            return;
         }
-    }
-
-    fn report_failure(&self, status: ExitStatus, at: Instant, kept: &[u8]) {
-        if !status.success() && at.duration_since(self.started) <= LAUNCH_FAILURE_WINDOW {
-            (self.report)(LaunchFailure {
-                id: self.id.clone(),
-                status,
-                stderr: String::from_utf8_lossy(kept).into_owned(),
-            });
-        }
-    }
-
-    /// Ends the watch with blocking reads and a blocking wait, for when poll
-    /// cannot be used: the pipe is drained to its end, then the child is
-    /// reaped and reported by the same rule, its exit taken as the moment
-    /// the wait returns.
-    fn finish_blocking(mut self, mut kept: Vec<u8>, mut pipe: Pipe, exited: bool) {
-        if ioctl_fionbio(&self.stderr, false).is_err() {
-            pipe = Pipe::Closed;
-        }
-        while pipe == Pipe::Open {
-            pipe = self.drain(&mut kept);
-        }
-        if !exited {
-            if let Ok(status) = self.child.wait() {
-                self.report_failure(status, Instant::now(), &kept);
-            }
-        }
+        // A file that cannot be read back still leaves the exit to report.
+        let kept = stderr_written(&self.stderr).unwrap_or_default();
+        (self.report)(LaunchFailure {
+            id: self.id,
+            status,
+            stderr: String::from_utf8_lossy(&kept).into_owned(),
+        });
     }
 }
 
@@ -545,5 +469,44 @@ mod tests {
     #[test]
     fn zero_exit_is_ok() {
         run_xdg_mime(stub("exit 0")).unwrap();
+    }
+
+    #[test]
+    fn what_is_read_back_is_what_was_written_up_to_the_kept_length() {
+        use std::io::Write;
+        let mut file = stderr_file().unwrap();
+        assert!(stderr_written(&file).unwrap().is_empty());
+        file.write_all(b"boom\n").unwrap();
+        assert_eq!(stderr_written(&file).unwrap(), b"boom\n");
+        file.write_all(b"again\n").unwrap();
+        assert_eq!(stderr_written(&file).unwrap(), b"boom\nagain\n");
+        file.write_all(&vec![b'x'; 4 * LAUNCH_STDERR_KEPT]).unwrap();
+        let kept = stderr_written(&file).unwrap();
+        assert_eq!(kept.len(), LAUNCH_STDERR_KEPT);
+        assert!(kept.starts_with(b"boom\nagain\nxxx"));
+    }
+
+    #[test]
+    fn a_file_opened_again_by_path_is_read_back_by_its_size() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let mut file = stderr_file().unwrap();
+        file.write_all(b"before\n").unwrap();
+        // What `> /dev/stderr` does: a new open file, at offset 0, emptied.
+        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        let mut again = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        again.write_all(b"after\n").unwrap();
+        assert_eq!(stderr_written(&file).unwrap(), b"after\n");
+        // And `>> /dev/stderr`: a new open file that appends.
+        let mut appended = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        appended.write_all(b"more\n").unwrap();
+        assert_eq!(stderr_written(&file).unwrap(), b"after\nmore\n");
     }
 }

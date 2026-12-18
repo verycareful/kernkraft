@@ -72,6 +72,11 @@ const CACHED_OBJECTS: usize = 2048;
 const CACHED_OBJECT_STREAMS: usize = 8;
 /// Diagnostics kept; past it they are counted.
 const MAX_DIAGNOSTICS: usize = 10_000;
+/// A file up to this size is read into memory once when it is opened, so
+/// that every object is a slice and not several reads of the file; a larger
+/// one is read by offset as it is used. An open document of this size holds
+/// that many bytes of memory until it is closed.
+const MEMORY_OPEN_LIMIT: u64 = 64 << 20;
 
 /// What opening a document may cost on a desktop; a file past a limit is
 /// refused with `LimitExceeded`.
@@ -84,6 +89,7 @@ pub(crate) const OPEN_OPTIONS: OpenOptions = OpenOptions {
     cached_objects: CACHED_OBJECTS,
     cached_object_streams: CACHED_OBJECT_STREAMS,
     max_diagnostics: MAX_DIAGNOSTICS,
+    memory_open_limit: MEMORY_OPEN_LIMIT,
 };
 
 /// How deep the font folders are searched. Folders that are links are not

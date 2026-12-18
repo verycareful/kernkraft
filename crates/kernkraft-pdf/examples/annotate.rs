@@ -34,6 +34,7 @@ const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 4096,
     cached_object_streams: 16,
     max_diagnostics: 10_000,
+    memory_open_limit: 0,
 };
 const WHEN: Date = Date {
     year: 2026,

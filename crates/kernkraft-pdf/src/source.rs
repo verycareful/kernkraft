@@ -4,8 +4,8 @@
 //! Random access to the bytes of one PDF file.
 //!
 //! A source has a size, fixed when it is created, and hands out any range of
-//! its bytes. A reader asks for the ranges it needs, so a file is never held
-//! in memory whole unless the caller chose [`MemorySource`].
+//! its bytes. A reader asks for the ranges it needs, so a file is held in
+//! memory whole only as a [`MemorySource`].
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -52,13 +52,14 @@ fn range_end(offset: u64, len: usize, size: u64) -> Result<u64, PdfError> {
 /// A source whose bytes are held in memory. Clones share the bytes.
 #[derive(Clone, Debug)]
 pub struct MemorySource {
-    bytes: Arc<[u8]>,
+    // The vector is shared as it is, so bytes read from a file are held once.
+    bytes: Arc<Vec<u8>>,
 }
 
 impl MemorySource {
     pub fn new(bytes: Vec<u8>) -> Self {
         Self {
-            bytes: bytes.into(),
+            bytes: Arc::new(bytes),
         }
     }
 }
@@ -137,6 +138,19 @@ impl FileSource {
     /// The path the source was opened from.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The first [`len`](Source::len) bytes of the file, read in one read
+    /// into a [`MemorySource`]. Bytes the file gained since it was opened are
+    /// not part of it. A file that has become shorter is
+    /// [`FsError::ExternalModification`], as a read of it is; one too large
+    /// for the address space is [`FsError::Io`] of kind `OutOfMemory`.
+    pub fn read_all(&self) -> Result<MemorySource, PdfError> {
+        let len = usize::try_from(self.size).map_err(|_| FsError::Io {
+            path: self.path.clone(),
+            source: ErrorKind::OutOfMemory.into(),
+        })?;
+        Ok(MemorySource::new(self.read(0, len)?.into_owned()))
     }
 }
 

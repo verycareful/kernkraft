@@ -24,6 +24,7 @@ const OPTIONS: OpenOptions = OpenOptions {
     cached_objects: 64,
     cached_object_streams: 4,
     max_diagnostics: 1000,
+    memory_open_limit: 0,
 };
 const SEED: WriteOptions = WriteOptions { seed: [3; 32] };
 

@@ -208,6 +208,53 @@ fn a_file_that_shrank_is_reported() {
 }
 
 #[test]
+fn read_all_holds_every_byte_of_the_file() {
+    let sources = both(SIZE);
+    let memory = FileSource::open(&sources.path).unwrap().read_all().unwrap();
+    assert_eq!(memory.len(), SIZE_U64);
+    assert_eq!(&memory.read(0, SIZE).unwrap()[..], &pattern(SIZE)[..]);
+}
+
+#[test]
+fn read_all_of_an_empty_file_is_empty() {
+    let sources = both(0);
+    let memory = FileSource::open(&sources.path).unwrap().read_all().unwrap();
+    assert!(memory.is_empty());
+    assert!(memory.read(0, 0).unwrap().is_empty());
+}
+
+/// The source's size is fixed when it is opened, so bytes added to the file
+/// after that are not part of what `read_all` gives.
+#[test]
+fn read_all_stops_at_the_size_the_file_had_when_opened() {
+    const ADDED: usize = 50;
+    let sources = both(SIZE);
+    let source = FileSource::open(&sources.path).unwrap();
+    std::fs::write(&sources.path, pattern(SIZE + ADDED)).unwrap();
+    let memory = source.read_all().unwrap();
+    assert_eq!(memory.len(), SIZE_U64);
+    assert_eq!(&memory.read(0, SIZE).unwrap()[..], &pattern(SIZE)[..]);
+}
+
+#[test]
+fn read_all_of_a_file_that_shrank_is_reported() {
+    let sources = both(SIZE);
+    let source = FileSource::open(&sources.path).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&sources.path)
+        .unwrap()
+        .set_len(100)
+        .unwrap();
+    match source.read_all() {
+        Err(PdfError::Fs(FsError::ExternalModification { path })) => {
+            assert_eq!(path, sources.path)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn threads_read_their_own_ranges() {
     const THREADS: usize = 8;
     const CHUNK: usize = 100;

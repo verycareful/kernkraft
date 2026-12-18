@@ -131,6 +131,7 @@ fn a_save_over_a_file_changed_since_it_was_opened_names_the_file() {
         cached_objects: 64,
         cached_object_streams: 4,
         max_diagnostics: 100,
+        memory_open_limit: 0,
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("work.pdf");

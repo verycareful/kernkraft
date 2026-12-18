@@ -21,6 +21,11 @@ const CACHED_OBJECTS: usize = 2048;
 const CACHED_OBJECT_STREAMS: usize = 8;
 /// Diagnostics kept; past it they are counted.
 const MAX_DIAGNOSTICS: usize = 10_000;
+/// A file up to this size is read into memory once when it is opened, so
+/// that every object is a slice and not several reads of the file; a larger
+/// one is read by offset as it is used. An open document of this size holds
+/// that many bytes of the phone's memory until it is closed.
+const MEMORY_OPEN_LIMIT: u64 = 32 << 20;
 
 pub const OPEN_OPTIONS: OpenOptions = OpenOptions {
     limits: ReadLimits {
@@ -31,4 +36,5 @@ pub const OPEN_OPTIONS: OpenOptions = OpenOptions {
     cached_objects: CACHED_OBJECTS,
     cached_object_streams: CACHED_OBJECT_STREAMS,
     max_diagnostics: MAX_DIAGNOSTICS,
+    memory_open_limit: MEMORY_OPEN_LIMIT,
 };

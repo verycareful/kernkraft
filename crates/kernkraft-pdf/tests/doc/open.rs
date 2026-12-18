@@ -4,6 +4,7 @@
 //! Opening a document and reading its objects (`doc/mod.rs`).
 
 use super::*;
+use kernkraft_fs::FsError;
 use kernkraft_pdf::doc::{Content, Document, OpenOptions, Origin, StreamData};
 use kernkraft_pdf::file::Location;
 use kernkraft_pdf::{DiagnosticKind, PdfError};
@@ -126,6 +127,7 @@ fn diagnostics_past_the_bound_are_counted() {
     let fixture = table_file(&borrowed(&bodies), "/Root 1 0 R");
     let options = OpenOptions {
         max_diagnostics: 2,
+        memory_open_limit: 0,
         ..OPTIONS
     };
     let document = Document::from_bytes(fixture.bytes.clone(), &options, "").unwrap();
@@ -226,4 +228,114 @@ fn rebuilt_reads_the_objects_again() {
         stream.content,
         Content::Stream(ref s) if matches!(s.data, StreamData::File(_))
     ));
+}
+
+/// The object of `pages_document` that nothing refers to, so no open or
+/// page count reads it: an object in the document's cache was read
+/// already, and says nothing about where its bytes come from.
+const UNREAD_OBJECT: u32 = 50;
+
+/// The numbers of the objects of `pages_document(2)`.
+const OBJECT_NUMBERS: [u32; 8] = [1, 2, 3, 10, 11, 12, 13, UNREAD_OBJECT];
+
+/// A file written to a new folder, and the options that read it into memory
+/// when it is no larger than `limit` bytes.
+fn written_file(limit: u64) -> (tempfile::TempDir, std::path::PathBuf, u64, OpenOptions) {
+    let objects = pages_document(2);
+    let fixture = table_file(&borrowed(&objects), "/Root 1 0 R");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.pdf");
+    std::fs::write(&path, &fixture.bytes).unwrap();
+    let size = fixture.bytes.len() as u64;
+    let options = OpenOptions {
+        memory_open_limit: limit,
+        ..OPTIONS
+    };
+    (dir, path, size, options)
+}
+
+fn truncate(path: &std::path::Path, length: u64) {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+}
+
+/// A file no larger than the limit is read once when it is opened, so a
+/// change to the file afterwards does not reach the document. The limit
+/// itself is within it.
+#[test]
+fn a_file_at_the_limit_is_read_into_memory() {
+    let (_dir, path, size, options) = written_file(0);
+    let options = OpenOptions {
+        memory_open_limit: size,
+        ..options
+    };
+    let document = Document::open(&path, &options, "").unwrap();
+    truncate(&path, 0);
+    assert_eq!(
+        document.required(id(UNREAD_OBJECT)).unwrap().id,
+        id(UNREAD_OBJECT)
+    );
+    assert_eq!(document.page_count().unwrap(), 2);
+}
+
+/// A file one byte over the limit is read by offset, so a file that
+/// becomes shorter is an error naming it, and not a panic.
+#[test]
+fn a_file_over_the_limit_is_read_by_offset() {
+    let (_dir, path, size, options) = written_file(0);
+    let options = OpenOptions {
+        memory_open_limit: size - 1,
+        ..options
+    };
+    let document = Document::open(&path, &options, "").unwrap();
+    truncate(&path, 0);
+    match document.required(id(UNREAD_OBJECT)) {
+        Err(PdfError::Fs(FsError::ExternalModification { path: named })) => {
+            assert_eq!(named, path)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A limit of 0 reads every file by offset.
+#[test]
+fn a_limit_of_zero_reads_by_offset() {
+    let (_dir, path, _size, options) = written_file(0);
+    let document = Document::open(&path, &options, "").unwrap();
+    truncate(&path, 0);
+    assert!(matches!(
+        document.required(id(UNREAD_OBJECT)),
+        Err(PdfError::Fs(FsError::ExternalModification { .. }))
+    ));
+}
+
+/// What a document reads does not depend on how its file was read.
+#[test]
+fn a_file_read_into_memory_gives_the_same_objects() {
+    let (_dir, path, size, options) = written_file(0);
+    let by_offset = Document::open(&path, &options, "").unwrap();
+    let in_memory = Document::open(
+        &path,
+        &OpenOptions {
+            memory_open_limit: size,
+            ..options
+        },
+        "",
+    )
+    .unwrap();
+    assert_eq!(
+        by_offset.page_count().unwrap(),
+        in_memory.page_count().unwrap()
+    );
+    for number in OBJECT_NUMBERS {
+        assert_eq!(
+            by_offset.object(id(number)).unwrap(),
+            in_memory.object(id(number)).unwrap(),
+            "object {number}"
+        );
+    }
 }

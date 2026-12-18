@@ -599,6 +599,34 @@ fn ipc_text_check() {
 }
 
 #[test]
+fn ipc_same_file() {
+    let (e, v) = setup();
+    let dir = e.dir("d");
+    let path = dir.join("a.txt");
+    fs::write(&path, "x").unwrap();
+    let opened = invoke(&v, "text_open", json!({"path": wp(&path)})).unwrap();
+    let moved = dir.join("b.txt");
+    fs::rename(&path, &moved).unwrap();
+    let same = |p: &std::path::Path| {
+        invoke(
+            &v,
+            "same_file",
+            json!({"path": wp(p), "stamp": opened["stamp"]}),
+        )
+    };
+    assert_eq!(same(&moved).unwrap(), true);
+    assert_eq!(same(&path).unwrap(), false);
+    assert_wire_error(
+        invoke(
+            &v,
+            "same_file",
+            json!({"path": wp(&moved), "stamp": "1:2:3"}),
+        ),
+        "InvalidArgument",
+    );
+}
+
+#[test]
 fn ipc_thumb_request() {
     let (e, v) = setup();
     let svg = e.dir("d").join("a.svg");

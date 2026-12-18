@@ -31,6 +31,7 @@ pub const COMMANDS: &[&str] = &[
     "text_open",
     "text_save",
     "text_check",
+    "same_file",
     "pdf_open",
     "pdf_close",
     "pdf_page_info",

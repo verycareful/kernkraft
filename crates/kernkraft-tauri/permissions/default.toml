@@ -26,6 +26,7 @@ permissions = [
     "allow-text-open",
     "allow-text-save",
     "allow-text-check",
+    "allow-same-file",
     "allow-pdf-open",
     "allow-pdf-close",
     "allow-pdf-page-info",

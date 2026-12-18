@@ -2,6 +2,30 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.12.16] - 2026-12-18 11:42 (IST)
+
+A PDF file that fits a size the application sets is read into memory once when it is opened, instead of by offset as it is used ([#55](https://github.com/verycareful/kernkraft/issues/55)).
+
+### Added
+- `kernkraft-pdf`: `OpenOptions::memory_open_limit`, in bytes. `Document::open` reads a file no larger than it into memory in one read; a larger file is read by offset as before, and so is every file when the limit is 0.
+- `kernkraft-pdf`: `FileSource::read_all`, the first `len` bytes of an opened file as a `MemorySource`. A file that became shorter is `ExternalModification`.
+
+### Changed
+- `OpenOptions` has a new field, so a caller that builds it with a struct literal sets `memory_open_limit` (0 reads by offset as before). `kernkraft-tauri` sets 64 MiB, the limit of one decoded object stream there, and `kernkraft-jni` sets 32 MiB. A document of that size holds its bytes until it is closed.
+- A file read into memory is one copy taken at open: a change to the file on disk afterwards does not reach the document, and a save still refuses a file whose stamp changed.
+- `MemorySource` shares the vector it is given, so a file read whole is not held twice.
+
+### Fixed
+- Where each read is slow, opening a file and reading its text took seconds, because the structure walk makes about 13,000 reads of 4 KiB for a 2,541-element tagged document ([#55](https://github.com/verycareful/kernkraft/issues/55)). On a path with 2.9 ms a read, 200 object loads took 1.3 s by offset and 3 ms from memory. On an Android phone (aarch64), `TextExtractor::new` of a 3.8 MB tagged document took 50 to 96 ms by offset on app storage and 33 to 36 ms from memory; on the desktop, 15.5 ms and 6.0 ms. A 4 KiB read on that phone cost 11 to 235 µs on app storage and about 5 µs on shared storage, so the gain on fast storage is tens of milliseconds.
+
+### Tests
+- `kernkraft-pdf`: a file of exactly the limit is read into memory and still reads after it is emptied; a file one byte over is read by offset and gives `ExternalModification` once emptied; a limit of 0 reads by offset; both ways give the same objects.
+- `kernkraft-pdf`: `read_all` holds every byte, gives an empty source for an empty file, stops at the size the file had when opened, and reports a file that shrank.
+- `kernkraft-pdf-engine`: text, a rendered picture and a save are the same under and over the limit; an emptied file still reads after a memory open and is `ExternalModification` after an offset open; a file changed after a memory open is refused at save.
+
+### Results
+3138 tests across 119 suites, all passed (282s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.15] - 2026-12-18 08:52 (IST)
 
 A program launched from an application list is no longer killed when the process that launched it exits ([#78](https://github.com/verycareful/kernkraft/issues/78)). Still alpha.

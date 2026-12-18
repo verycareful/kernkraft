@@ -2,6 +2,23 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.2.13.0] - 2026-12-18 17:18 (IST)
+
+An application can ask whether the file at a path is the file a stamp was taken of, so it can follow a document that another program renamed ([kern-desktop#49](https://github.com/verycareful/kern-desktop/issues/49)).
+
+### Added
+- `kernkraft-tauri`: the command `same_file(path, stamp)`. It answers `true` when the file at `path` (symlinks followed) has the device and inode the stamp was taken of, whatever its name and contents are now, and `false` when nothing is there (no entry, or a parent that is no longer a folder). A stamp that does not decode is `InvalidArgument`, as for `text_check`. It takes the stamp of a text file or of a PDF, and the stamp stays opaque to the application. It is listed in `COMMANDS`, registered with the plugin and granted by `kernkraft-tauri:default`; the permissions `allow-same-file` and `deny-same-file` are new.
+- A rename keeps the file and changes its ctime, so `text_check` answers `changed` for a file that was only renamed. With `same_file`, a file renamed by another program is the same file at its new name, and an editor's save by rename (the old file moved to `notes.txt~`, a new `notes.txt` written) is told apart: `false` for `notes.txt`, `true` for `notes.txt~`.
+- An inode number freed by a deleted file can be given to a new one, so `true` is possible for a file that was deleted and then replaced. Ask only about a path the file has reason to have moved to, such as one a folder watch reported as a rename.
+
+### Tests
+- `kernkraft-tauri` (`tests/text.rs`): a file renamed by another program is the same file at its new name and there is nothing at the old name; a save by rename is told apart from a rename, and the moved file is still the same one; a file written in place is `changed` for `text_check` and still the same file; a stamp that does not decode is refused.
+- `kernkraft-tauri` (`tests/pdf.rs`): the stamp of an open PDF finds its file after another program renames it.
+- `kernkraft-tauri` (`tests/ipc.rs`): the command through the IPC answers `true`, `false` and `InvalidArgument`.
+
+### Results
+3144 tests across 119 suites, all passed (280s, CachyOS Linux x86-64, rustc 1.99.1).
+
 ## [0.2.12.16] - 2026-12-18 11:42 (IST)
 
 A PDF file that fits a size the application sets is read into memory once when it is opened, instead of by offset as it is used ([#55](https://github.com/verycareful/kernkraft/issues/55)).

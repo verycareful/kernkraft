@@ -129,9 +129,9 @@ fn deep_nesting_is_kept() {
 }
 
 /// A Markdown file of about 5 MB with every construct the preview uses,
-/// for a timing in release: `cargo test --release -p kernkraft-markdown
-/// --lib five_megabytes -- --ignored --nocapture`. It must take well under
-/// a second.
+/// rendered whole (images and links checked too), for a timing in release:
+/// `cargo test --release -p kernkraft-markdown --lib five_megabytes --
+/// --ignored --nocapture`. It must take well under a second.
 #[test]
 #[ignore = "timing, run by hand in release"]
 fn five_megabytes() {
@@ -150,14 +150,10 @@ fn five_megabytes() {
     }
     source.push_str("[^n]: The note.\n");
     let start = Instant::now();
-    let html = write_html(
-        &parse(&source, Extensions::all()),
-        WriteOptions {
-            sourcepos: true,
-            heading_ids: true,
-            direction: true,
-        },
-    );
+    let html = match crate::render(&source, None, &crate::Limits::default()) {
+        Ok(rendered) => rendered.body,
+        Err(err) => panic!("{err}"),
+    };
     let took = start.elapsed();
     println!(
         "{} bytes in, {} bytes out, {took:?}",

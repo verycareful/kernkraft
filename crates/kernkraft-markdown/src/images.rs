@@ -23,7 +23,7 @@ use crate::{Limits, Problem, ProblemKind};
 const REJECTED: &str = "data:,";
 
 /// Rewrites the `src` of every image in `tree` and returns the problems,
-/// in source order.
+/// in document order.
 pub(crate) fn inline_images(
     tree: &mut Tree,
     base_dir: Option<&Path>,
@@ -47,7 +47,6 @@ pub(crate) fn inline_images(
             *url = src;
         }
     }
-    problems.sort_by_key(|p| p.lines);
     problems
 }
 
@@ -118,7 +117,7 @@ fn resolve(
 }
 
 /// The URL scheme of `src` (`https`, `mailto`, ...), if it has one.
-fn scheme(src: &str) -> Option<&str> {
+pub(crate) fn scheme(src: &str) -> Option<&str> {
     let colon = src.find(':')?;
     let name = &src[..colon];
     let mut chars = name.chars();
@@ -134,9 +133,14 @@ fn has_scheme(src: &str, name: &str) -> bool {
 /// The file path of a relative `src`: without its query and fragment, with
 /// `%` escapes decoded (a `+` stays a `+`). `None` when the escapes do not
 /// make UTF-8 text.
-fn decode_path(src: &str) -> Option<String> {
-    let path = src.split(['?', '#']).next().unwrap_or(src);
-    let bytes = path.as_bytes();
+pub(crate) fn decode_path(src: &str) -> Option<String> {
+    percent_decode(src.split(['?', '#']).next().unwrap_or(src))
+}
+
+/// `text` with its `%` escapes decoded; `None` when they do not make UTF-8
+/// text.
+pub(crate) fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {

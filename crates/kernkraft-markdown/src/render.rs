@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::front_matter::{front_matter, split_front_matter};
 use crate::images::inline_images;
+use crate::links::check_links;
 use crate::parse::{parse, Extensions, Kind, Tree};
 use crate::write::{write_html, WriteOptions};
 use crate::{Limits, MarkdownError, Rendered};
@@ -57,7 +58,11 @@ pub fn render(
     };
     let mut tree = parse(markdown, Extensions::all());
     tree.shift_lines(lines_before);
-    problems.extend(inline_images(&mut tree, base_dir, limits));
+    let mut found = inline_images(&mut tree, base_dir, limits);
+    found.extend(check_links(&tree, base_dir));
+    // In source order, after the front matter's.
+    found.sort_by_key(|p| p.lines);
+    problems.extend(found);
     let flags = Flags::of(&tree);
     body.push_str(&write_html(
         &tree,

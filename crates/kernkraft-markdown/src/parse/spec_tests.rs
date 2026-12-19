@@ -146,5 +146,5 @@ fn gfm_extension_examples() {
     check("GFM 0.29", &gfm, Extensions::all(), GFM_PENDING);
 }
 
-/// GFM examples the parser does not reach yet: the autolink extension.
-const GFM_PENDING: &[u32] = &[621, 622, 623, 624, 625, 626, 627, 628, 629, 630, 631];
+/// GFM examples the parser does not reach yet: none.
+const GFM_PENDING: &[u32] = &[];

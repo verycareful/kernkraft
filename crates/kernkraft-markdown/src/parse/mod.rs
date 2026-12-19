@@ -9,6 +9,7 @@
 //! inlines ([`inline`]). The tree lives in one `Vec`; nodes refer to each
 //! other by index.
 
+mod autolink;
 mod block;
 pub(crate) mod entity;
 pub(crate) mod gfm;
@@ -279,6 +280,7 @@ pub(crate) struct Extensions {
     pub table: bool,
     pub strikethrough: bool,
     pub tasklist: bool,
+    pub autolink: bool,
 }
 
 impl Extensions {
@@ -288,6 +290,7 @@ impl Extensions {
             table: true,
             strikethrough: true,
             tasklist: true,
+            autolink: true,
         }
     }
 }
@@ -296,6 +299,9 @@ impl Extensions {
 pub(crate) fn parse(source: &str, ext: Extensions) -> Tree {
     let mut tree = block::parse_blocks(source, ext);
     inline::parse_inlines(&mut tree, ext);
+    if ext.autolink {
+        autolink::autolink(&mut tree);
+    }
     tree
 }
 

@@ -236,6 +236,52 @@ test("a_frame_refuses_a_method_the_page_does_not_offer", async () => {
   assert.ok(errors.every((m) => typeof m.error === "string" && !("result" in m)), JSON.stringify(errors));
 });
 
+// A keydown in the page, as a browser fires it.
+function press(window, document, key, mods = {}) {
+  const event = new window.Event("keydown", { bubbles: true });
+  for (const [k, v] of Object.entries({ key, code: mods.code ?? "", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods })) {
+    Object.defineProperty(event, k, { value: v });
+  }
+  document.body.dispatchEvent(event);
+}
+
+test("a_frame_passes_the_apps_keys_on_and_keeps_its_own", () => {
+  const { window, document, posted } = framed();
+  press(window, document, "f", { ctrlKey: true, code: "KeyF" });
+  press(window, document, "1", { ctrlKey: true, altKey: true, code: "Digit1" });
+  press(window, document, "F8", { shiftKey: true, code: "F8" });
+  press(window, document, "ArrowLeft", { altKey: true });
+  // With Shift, C is no longer copy, so it is the app's.
+  press(window, document, "C", { ctrlKey: true, shiftKey: true });
+  // Copy, cut, paste and select all stay with the page, and plain typing is not the app's.
+  press(window, document, "c", { ctrlKey: true });
+  press(window, document, "a", { ctrlKey: true });
+  press(window, document, "v", { metaKey: true });
+  press(window, document, "Insert", { ctrlKey: true });
+  press(window, document, "x");
+  press(window, document, "PageDown");
+  press(window, document, "F13");
+  const keys = posted.map((m) => m.data.event).filter((e) => e && e.type === "key");
+  assert.deepEqual(
+    keys.map((k) => [k.key, k.ctrlKey, k.altKey, k.shiftKey, k.metaKey]),
+    [
+      ["f", true, false, false, false],
+      ["1", true, true, false, false],
+      ["F8", false, false, true, false],
+      ["ArrowLeft", false, true, false, false],
+      ["C", true, false, true, false],
+    ]
+  );
+  assert.equal(keys[1].code, "Digit1");
+  assert.ok(posted.every((m) => m.target === "*" && m.data.kernPreview === 1));
+});
+
+test("a_page_that_is_not_in_a_frame_passes_no_key_on", () => {
+  const { window, document, events } = page();
+  press(window, document, "f", { ctrlKey: true });
+  assert.deepEqual(events, []);
+});
+
 test("a_page_that_is_not_in_a_frame_listens_to_no_message", async () => {
   const { window, document } = parseHTML(read("preview.html"));
   topLevel(window);

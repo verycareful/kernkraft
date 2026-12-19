@@ -382,8 +382,39 @@
     }
   }
 
+  // A key pressed in the page reaches the page alone: the parent window hears
+  // nothing of it. The keys that can be the app's own (any with Ctrl, Alt or
+  // Meta, and F1 to F12) are passed on as a "key" event, for the app to take as
+  // if pressed there. Copy, cut, paste and select all (Ctrl or Meta with C, X,
+  // V, A or Insert, and no Shift or Alt) act on the page's text, so they stay
+  // with it and are not passed on. The page keeps every key's own effect: it
+  // has none of the app's shortcuts to clash with.
+  var PAGE_KEYS = ["a", "c", "v", "x", "insert"];
+
+  function passedOn(event) {
+    if (/^F([1-9]|1[0-2])$/.test(event.key)) return true;
+    if (!event.ctrlKey && !event.altKey && !event.metaKey) return false;
+    var key = String(event.key).toLowerCase();
+    var pageOwn = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    return !(pageOwn && PAGE_KEYS.indexOf(key) !== -1);
+  }
+
   if (parentWindow && parentWindow !== window && typeof parentWindow.postMessage === "function") {
     listeners.push(function (event) { tell({ event: event }); });
+    document.addEventListener("keydown", function (event) {
+      if (!passedOn(event)) return;
+      tell({
+        event: {
+          type: "key",
+          key: event.key,
+          code: event.code,
+          ctrlKey: !!event.ctrlKey,
+          altKey: !!event.altKey,
+          shiftKey: !!event.shiftKey,
+          metaKey: !!event.metaKey
+        }
+      });
+    });
     window.addEventListener("message", function (message) {
       if (message.source !== parentWindow) return;
       var call = message.data;

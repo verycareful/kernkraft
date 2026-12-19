@@ -52,8 +52,13 @@ Desktop): `{ kernPreview: 1, id, method, args }`, where `method` is one of
 result }` or `{ kernPreview: 1, id, error }`, and every event is sent as
 `{ kernPreview: 1, event }`. The page listens only to its parent window, and
 posts with the target origin `*`, since a sandboxed page cannot know its
-parent's; the parent checks that a message comes from the frame. A page that
-is not in a frame (Kern Android's WebView) listens to no message.
+parent's; the parent checks that a message comes from the frame. A key
+pressed in the page does not reach the parent window, so the page also sends
+the keys that can be the app's (any with Ctrl, Alt or Meta, and F1 to F12) as
+`{ type: "key", key, code, ctrlKey, altKey, shiftKey, metaKey }`; copy, cut,
+paste and select all (Ctrl or Meta with C, X, V, A or Insert, no Shift or Alt)
+stay with the page. A page that is not in a frame (Kern Android's WebView)
+listens to no message and sends no key.
 
 The page has no inline script or style, so the app's content security policy
 can forbid both, and should: Markdown may carry raw HTML. Kern Android's

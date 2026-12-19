@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.2.13+0.13"
+version = "0.2.13+0.14"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -85,9 +85,6 @@ hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"]
 hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"] }
 hayro-ccitt = "0.5"
 thiserror = "2"
-# Markdown to HTML (CommonMark and GFM, BSD-2-Clause). No default features: no
-# syntect, no command-line tool; shortcodes gives the `:smile:` emoji.
-comrak = { version = "1.2", default-features = false, features = ["shortcodes"] }
 # The HTML5 named character references (2,231 entries, data only, no
 # dependencies; MIT), for `&copy;` and the like in Markdown.
 entities = "1"

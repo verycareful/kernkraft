@@ -3,22 +3,82 @@
 
 //! Front matter as a table, the way GitHub and Kern Android show it.
 
-use comrak::nodes::Sourcepos;
 use saphyr::{LoadableYamlNode, Scalar, Yaml, YamlEmitter};
 
 use crate::html::escape;
 use crate::{Problem, ProblemKind};
 
-/// The HTML for the front matter `block` (as comrak keeps it: the opening
-/// `---` line, the YAML, the closing `---` line and perhaps one blank line),
-/// written before the body, and the problem it has if it is not a mapping.
+/// Front matter at the very start of `source`: a `---` line, any lines,
+/// and the next `---` line (each `---` may have spaces or tabs after it),
+/// with one blank line after it if there is one, as comrak and GitHub read
+/// it. Returns the block and the Markdown after it.
+pub(crate) fn split_front_matter(source: &str) -> Option<(&str, &str)> {
+    let mut lines = source.split_inclusive('\n');
+    let first = lines.next()?;
+    if !first.ends_with('\n') || !is_delimiter(first) {
+        return None;
+    }
+    let mut end = first.len();
+    loop {
+        let line = lines.next()?;
+        end += line.len();
+        if is_delimiter(line) {
+            break;
+        }
+    }
+    if let Some(next) = lines.next() {
+        if next.trim_end_matches(['\n', '\r']).is_empty() {
+            end += next.len();
+        }
+    }
+    Some(source.split_at(end))
+}
+
+/// A `---` line, with nothing after it but spaces, tabs and its line end.
+fn is_delimiter(line: &str) -> bool {
+    line.trim_end_matches(['\n', '\r'])
+        .strip_prefix("---")
+        .is_some_and(|rest| rest.bytes().all(|b| b == b' ' || b == b'\t'))
+}
+
+/// Where the front matter `block` is: from line 1, column 1 to the end of
+/// its closing `---` line, in `data-sourcepos` form.
+struct Span {
+    end_line: usize,
+    end_col: usize,
+}
+
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "1:1-{}:{}", self.end_line, self.end_col)
+    }
+}
+
+fn span(block: &str) -> Span {
+    let mut lines: Vec<&str> = block.lines().collect();
+    if lines
+        .last()
+        .is_some_and(|line| line.trim_end_matches('\r').is_empty())
+    {
+        lines.pop();
+    }
+    Span {
+        end_line: lines.len(),
+        end_col: lines.last().map_or(0, |l| l.trim_end_matches('\r').len()),
+    }
+}
+
+/// The HTML for the front matter `block` (the opening `---` line, the
+/// YAML, the closing `---` line and perhaps one blank line), written before
+/// the body, and the problem it has if it is not a mapping.
 ///
 /// A mapping becomes a table, keys across the header and their values in one
 /// row; a value that is a list or a mapping is its YAML text. Front matter
 /// that is not valid YAML, or is valid YAML but not a mapping, is shown as
 /// written in a code block and reported. Empty front matter shows nothing.
-pub(crate) fn front_matter(block: &str, pos: Sourcepos) -> (String, Option<Problem>) {
-    let lines = (to_u32(pos.start.line), to_u32(pos.end.line));
+pub(crate) fn front_matter(block: &str) -> (String, Option<Problem>) {
+    let pos = span(block);
+    let lines = (1, to_u32(pos.end_line));
     let yaml = inner_yaml(block);
     let problem = |message: String| Problem {
         lines,
@@ -28,9 +88,9 @@ pub(crate) fn front_matter(block: &str, pos: Sourcepos) -> (String, Option<Probl
     match Yaml::load_from_str(&yaml) {
         Ok(documents) => match documents.first() {
             None | Some(Yaml::Value(Scalar::Null)) => (String::new(), None),
-            Some(Yaml::Mapping(mapping)) => (table(mapping, pos), None),
+            Some(Yaml::Mapping(mapping)) => (table(mapping, &pos), None),
             Some(_) => (
-                code_block(block, pos),
+                code_block(block, &pos),
                 Some(problem(
                     "Front matter is not a list of keys and values".to_owned(),
                 )),
@@ -40,7 +100,7 @@ pub(crate) fn front_matter(block: &str, pos: Sourcepos) -> (String, Option<Probl
             // The YAML starts on the line after the opening `---`.
             let line = lines.0.saturating_add(to_u32(err.marker().line()));
             (
-                code_block(block, pos),
+                code_block(block, &pos),
                 Some(problem(format!(
                     "Front matter is not valid YAML: {} (line {line})",
                     err.info()
@@ -65,7 +125,7 @@ fn inner_yaml(block: &str) -> String {
     yaml
 }
 
-fn table(mapping: &saphyr::Mapping<'_>, pos: Sourcepos) -> String {
+fn table(mapping: &saphyr::Mapping<'_>, pos: &Span) -> String {
     let mut out =
         format!("<table class=\"front-matter\" data-sourcepos=\"{pos}\">\n<thead>\n<tr>\n");
     for key in mapping.keys() {
@@ -83,7 +143,7 @@ fn table(mapping: &saphyr::Mapping<'_>, pos: Sourcepos) -> String {
     out
 }
 
-fn code_block(block: &str, pos: Sourcepos) -> String {
+fn code_block(block: &str, pos: &Span) -> String {
     format!(
         "<pre class=\"front-matter\" data-sourcepos=\"{pos}\"><code>{}</code></pre>\n",
         escape(block)

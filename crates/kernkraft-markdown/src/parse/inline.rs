@@ -207,14 +207,14 @@ impl Inlines<'_, '_> {
     fn source_pos(&self, at: usize) -> Pos {
         let at = self.base + at;
         let start = self.tree.nodes[self.parent].start;
-        let before = &self.full[..at];
-        match before.rfind('\n') {
+        let before = &self.full.as_bytes()[..at];
+        match before.iter().rposition(|&b| b == b'\n') {
             None => Pos {
                 line: start.line,
                 col: start.col + at,
             },
             Some(nl) => Pos {
-                line: start.line + before.matches('\n').count(),
+                line: start.line + before.iter().filter(|&&b| b == b'\n').count(),
                 col: start.col + at - nl - 1,
             },
         }
@@ -493,7 +493,11 @@ impl Inlines<'_, '_> {
         let para = self
             .tree
             .append(def, Kind::Paragraph, self.source_pos(self.pos + 2));
-        self.tree.nodes[para].end = self.source_pos(end - 1);
+        // The text ends on the byte before `]`, whatever character it is in.
+        self.tree.nodes[para].end = Pos {
+            line: close.line,
+            col: close.col.saturating_sub(1),
+        };
         self.tree.append(para, Kind::Text(inner), open);
         let key = normalize_label(&format!("[{label}]"));
         self.tree.footnotes.insert(key.clone(), def);

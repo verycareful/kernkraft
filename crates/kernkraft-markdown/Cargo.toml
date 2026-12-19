@@ -13,7 +13,6 @@ publish.workspace = true
 
 [dependencies]
 thiserror.workspace = true
-comrak.workspace = true
 entities.workspace = true
 saphyr.workspace = true
 

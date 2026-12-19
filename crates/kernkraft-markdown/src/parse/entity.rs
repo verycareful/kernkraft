@@ -91,9 +91,8 @@ pub(crate) fn unescape(s: &str) -> String {
                 }
             },
             _ => {
-                let next = s[i + 1..]
-                    .find(['\\', '&'])
-                    .map_or(s.len(), |at| i + 1 + at);
+                let from = i + s[i..].chars().next().map_or(1, char::len_utf8);
+                let next = s[from..].find(['\\', '&']).map_or(s.len(), |at| from + at);
                 out.push_str(&s[i..next]);
                 i = next;
             }
@@ -105,6 +104,15 @@ pub(crate) fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{reference, unescape};
+
+    /// Text that is not ASCII is copied a character at a time.
+    #[test]
+    fn unescapes_text_that_is_not_ascii() {
+        assert_eq!(
+            unescape("\u{fffd}\u{e9}\\*&amp;\u{1f600}"),
+            "\u{fffd}\u{e9}*&\u{1f600}"
+        );
+    }
 
     /// Section 2.5, examples 25 to 31.
     #[test]

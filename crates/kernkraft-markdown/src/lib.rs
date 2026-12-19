@@ -7,7 +7,9 @@
 //! [`render`] parses CommonMark with GitHub's additions (tables,
 //! strikethrough, task lists, autolinks, footnotes and inline footnotes,
 //! alerts, heading ids, front matter), maths written as `$...$`, `$$...$$` or
-//! a `math` fence, `mermaid` fences and `:shortcode:` emoji, with comrak.
+//! a `math` fence, `mermaid` fences and `:shortcode:` emoji, with a parser
+//! of its own (CommonMark 0.31.2 and GFM 0.29, every example of both
+//! specifications passing) that reads any input in linear time.
 //! Every block carries `data-sourcepos` with its source lines, for scroll
 //! sync and for marking the lines a [`Problem`] is about. Maths, diagrams
 //! and code colouring are finished in the page by the bundled scripts;
@@ -18,18 +20,12 @@
 //!
 //! Rendering never panics on malformed input and never touches the network.
 
-#[cfg_attr(not(test), allow(dead_code))]
 mod anchor;
 mod error;
 mod front_matter;
 mod html;
-mod options;
-// kernkraft's own parser and its writer, which `render` moves onto once
-// they cover what comrak gives it today.
-#[cfg_attr(not(test), allow(dead_code))]
 mod parse;
 mod render;
-#[cfg_attr(not(test), allow(dead_code))]
 mod write;
 
 pub use error::MarkdownError;

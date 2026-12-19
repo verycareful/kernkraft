@@ -751,6 +751,9 @@ mod tests {
             "{html}"
         );
         assert_eq!(plain("a ^[] ^[open\n"), "<p>a ^[] ^[open</p>\n");
+        // The note may end in a character of more than one byte.
+        assert!(with_sourcepos("a^[x\n\u{fffd}]\n")
+            .contains("<p data-sourcepos=\"1:4-2:3\">x\n\u{fffd} "));
     }
 
     /// GitHub's alerts: a quote whose first line names the kind, with an

@@ -330,6 +330,18 @@ impl Tree {
         }
     }
 
+    /// Moves every node `lines` lines down, for text that started after
+    /// that many lines of the document.
+    pub(crate) fn shift_lines(&mut self, lines: usize) {
+        if lines == 0 {
+            return;
+        }
+        for node in &mut self.nodes {
+            node.start.line += lines;
+            node.end.line += lines;
+        }
+    }
+
     /// The children of `id`, in order.
     pub(crate) fn children(&self, id: NodeId) -> Children<'_> {
         Children {

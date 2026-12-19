@@ -5,11 +5,10 @@
 
 use std::path::Path;
 
-use comrak::nodes::{AstNode, NodeValue};
-use comrak::{format_html, parse_document, Arena};
-
-use crate::front_matter::front_matter;
-use crate::{options::options, Limits, MarkdownError, Rendered};
+use crate::front_matter::{front_matter, split_front_matter};
+use crate::parse::{parse, Extensions, Kind, Tree};
+use crate::write::{write_html, WriteOptions};
+use crate::{Limits, MarkdownError, Rendered};
 
 /// Renders Markdown `source` to the HTML body of the preview.
 ///
@@ -25,24 +24,31 @@ pub fn render(
     limits: &Limits,
 ) -> Result<Rendered, MarkdownError> {
     let _ = (base_dir, limits);
-    let options = options();
-    let arena = Arena::new();
-    let root = parse_document(&arena, source, &options);
-    let flags = Flags::of(root);
+    // A byte order mark is not part of the text.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut problems = Vec::new();
     let mut body = String::new();
-    // comrak writes no HTML for front matter; it is always the first child of
-    // the document, so its table goes first.
-    if let Some(node) = root.first_child() {
-        let ast = node.data();
-        if let NodeValue::FrontMatter(block) = &ast.value {
-            let (html, problem) = front_matter(block, ast.sourcepos);
+    // Front matter is read apart and goes first, as a table; the Markdown
+    // after it keeps its own line numbers.
+    let (markdown, lines_before) = match split_front_matter(source) {
+        Some((block, rest)) => {
+            let (html, problem) = front_matter(block);
             body.push_str(&html);
             problems.extend(problem);
+            (rest, block.lines().count())
         }
-    }
-    // Writing to a String cannot fail.
-    let _ = format_html(root, &options, &mut body);
+        None => (source, 0),
+    };
+    let mut tree = parse(markdown, Extensions::all());
+    tree.shift_lines(lines_before);
+    let flags = Flags::of(&tree);
+    body.push_str(&write_html(
+        &tree,
+        WriteOptions {
+            sourcepos: true,
+            heading_ids: true,
+        },
+    ));
     Ok(Rendered {
         body,
         has_math: flags.math,
@@ -61,21 +67,21 @@ struct Flags {
 }
 
 impl Flags {
-    fn of<'a>(root: &'a AstNode<'a>) -> Self {
+    fn of(tree: &Tree) -> Self {
         let mut flags = Self::default();
-        for node in root.descendants() {
-            match &node.data().value {
-                NodeValue::Math(_) | NodeValue::MathBlock(_) => flags.math = true,
-                NodeValue::CodeBlock(block) => {
-                    // The language is the info string's first word, as comrak
-                    // writes it into the `language-` class.
-                    match block.info.split_whitespace().next() {
-                        Some("math") => flags.math = true,
-                        Some("mermaid") => flags.mermaid = true,
-                        Some(_) => flags.code = true,
-                        None => {}
-                    }
-                }
+        for node in &tree.nodes {
+            if node.parent.is_none() {
+                continue;
+            }
+            match &node.kind {
+                Kind::Math { .. } | Kind::MathBlock { .. } => flags.math = true,
+                // The language is the info string's first word, as the
+                // writer puts it in the `language-` class.
+                Kind::CodeBlock { info, .. } => match info.split_whitespace().next() {
+                    Some("mermaid") => flags.mermaid = true,
+                    Some(_) => flags.code = true,
+                    None => {}
+                },
                 _ => {}
             }
         }

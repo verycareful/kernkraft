@@ -19,6 +19,8 @@
 //! Rendering never panics on malformed input and never touches the network.
 
 mod error;
+mod front_matter;
+mod html;
 mod options;
 mod render;
 

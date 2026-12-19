@@ -8,6 +8,7 @@ use std::path::Path;
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{format_html, parse_document, Arena};
 
+use crate::front_matter::front_matter;
 use crate::{options::options, Limits, MarkdownError, Rendered};
 
 /// Renders Markdown `source` to the HTML body of the preview.
@@ -28,7 +29,18 @@ pub fn render(
     let arena = Arena::new();
     let root = parse_document(&arena, source, &options);
     let flags = Flags::of(root);
+    let mut problems = Vec::new();
     let mut body = String::new();
+    // comrak writes no HTML for front matter; it is always the first child of
+    // the document, so its table goes first.
+    if let Some(node) = root.first_child() {
+        let ast = node.data();
+        if let NodeValue::FrontMatter(block) = &ast.value {
+            let (html, problem) = front_matter(block, ast.sourcepos);
+            body.push_str(&html);
+            problems.extend(problem);
+        }
+    }
     // Writing to a String cannot fail.
     let _ = format_html(root, &options, &mut body);
     Ok(Rendered {
@@ -36,7 +48,7 @@ pub fn render(
         has_math: flags.math,
         has_code: flags.code,
         has_mermaid: flags.mermaid,
-        problems: Vec::new(),
+        problems,
     })
 }
 

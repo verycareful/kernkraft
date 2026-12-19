@@ -47,6 +47,7 @@ pub fn render(
         WriteOptions {
             sourcepos: true,
             heading_ids: true,
+            direction: true,
         },
     ));
     Ok(Rendered {

@@ -60,6 +60,8 @@ pub(crate) struct WriteOptions {
     pub sourcepos: bool,
     /// GitHub's ids on headings, with a link to each.
     pub heading_ids: bool,
+    /// `dir` on lists, quotes and alerts, from their first strong letter.
+    pub direction: bool,
 }
 
 /// The HTML of the whole tree.
@@ -74,6 +76,11 @@ pub(crate) fn write_html(tree: &Tree, options: WriteOptions) -> String {
         backrefs_in: None,
         in_body: false,
         cell: 0,
+        directions: if options.direction {
+            directions(tree)
+        } else {
+            Vec::new()
+        },
         anchors: if options.heading_ids {
             heading_anchors(tree)
         } else {
@@ -97,6 +104,9 @@ struct Writer<'t> {
     note_refs: HashMap<String, usize>,
     /// Each heading's id and text, when ids are written.
     anchors: HashMap<NodeId, Anchor>,
+    /// Whether the first strong letter under each node is right to left,
+    /// when directions are written.
+    directions: Vec<Option<bool>>,
     /// The last paragraph of the note being written, which ends with the
     /// links back to the note's references: the note's label and number.
     backrefs_in: Option<(NodeId, String, usize)>,
@@ -256,6 +266,16 @@ impl Writer<'_> {
         out
     }
 
+    /// ` dir="rtl"` or ` dir="ltr"` from the first strong letter under `id`,
+    /// when directions are written and there is one.
+    fn dir(&mut self, id: NodeId) {
+        match self.directions.get(id).copied().flatten() {
+            Some(true) => self.out.push_str(" dir=\"rtl\""),
+            Some(false) => self.out.push_str(" dir=\"ltr\""),
+            None => {}
+        }
+    }
+
     /// Starts a new line unless the output is at the start of one.
     fn cr(&mut self) {
         if !self.out.is_empty() && !self.out.ends_with('\n') {
@@ -285,6 +305,7 @@ impl Writer<'_> {
             Kind::BlockQuote => {
                 self.cr();
                 self.open("blockquote", id);
+                self.dir(id);
                 self.out.push_str(">\n");
                 true
             }
@@ -292,6 +313,7 @@ impl Writer<'_> {
                 let tag = if *ordered { "ol" } else { "ul" };
                 self.cr();
                 self.open(tag, id);
+                self.dir(id);
                 if *ordered && *start != 1 {
                     let _ = write!(self.out, " start=\"{start}\"");
                 }
@@ -479,6 +501,7 @@ impl Writer<'_> {
                     kind.class()
                 );
                 self.sourcepos(id);
+                self.dir(id);
                 let title = title.as_deref().unwrap_or(kind.default_title());
                 let _ = writeln!(
                     self.out,
@@ -570,6 +593,39 @@ impl Writer<'_> {
             _ => {}
         }
     }
+}
+
+/// For every node, whether the first strong letter of the text and code
+/// spans under it is right to left (bidi class R or AL), left to right (L),
+/// or neither when it has none. Code blocks, raw HTML and maths do not
+/// count, nor footnotes, which are written elsewhere. Worked out from the
+/// leaves up, once, with a stack of its own.
+fn directions(tree: &Tree) -> Vec<Option<bool>> {
+    use unicode_bidi::{bidi_class, BidiClass};
+    let first_strong = |text: &str| {
+        text.chars().find_map(|c| match bidi_class(c) {
+            BidiClass::L => Some(false),
+            BidiClass::R | BidiClass::AL => Some(true),
+            _ => None,
+        })
+    };
+    let mut out = vec![None; tree.nodes.len()];
+    let mut stack = vec![(ROOT, false)];
+    while let Some((id, done)) = stack.pop() {
+        let kind = &tree.nodes[id].kind;
+        if done {
+            out[id] = match kind {
+                Kind::Text(text) | Kind::Code(text) => first_strong(text),
+                _ => tree.children(id).find_map(|child| out[child]),
+            };
+            continue;
+        }
+        stack.push((id, true));
+        if !matches!(kind, Kind::FootnoteDefinition { .. }) {
+            stack.extend(tree.children(id).map(|child| (child, false)));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -155,6 +155,7 @@ fn five_megabytes() {
         WriteOptions {
             sourcepos: true,
             heading_ids: true,
+            direction: true,
         },
     );
     let took = start.elapsed();

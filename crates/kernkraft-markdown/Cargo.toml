@@ -15,6 +15,7 @@ publish.workspace = true
 thiserror.workspace = true
 entities.workspace = true
 saphyr.workspace = true
+unicode-bidi.workspace = true
 
 [lints]
 workspace = true

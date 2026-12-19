@@ -109,3 +109,81 @@ fn syntax_check_refuses_an_unknown_format() {
             .unwrap_err();
     assert_eq!(err.kind, "InvalidArgument");
 }
+
+fn get(uri: &str) -> tauri::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let request = tauri::http::Request::get(uri).body(Vec::new()).unwrap();
+    kernkraft_tauri::preview_response(&request)
+}
+
+fn header<'a>(
+    response: &'a tauri::http::Response<std::borrow::Cow<'static, [u8]>>,
+    name: &str,
+) -> &'a str {
+    response.headers()[name].to_str().unwrap()
+}
+
+#[test]
+fn scheme_serves_bundle_with_csp() {
+    assert_eq!(kernkraft_tauri::PREVIEW_SCHEME, "kern-preview");
+    let page = get("kern-preview://localhost/preview.html");
+    assert_eq!(page.status(), 200);
+    assert_eq!(header(&page, "content-type"), "text/html; charset=utf-8");
+    assert_eq!(
+        header(&page, "content-security-policy"),
+        "default-src 'none'; script-src kern-preview:; style-src kern-preview: 'unsafe-inline'; \
+         font-src kern-preview:; img-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'"
+    );
+    assert_eq!(header(&page, "x-content-type-options"), "nosniff");
+    let (bytes, _) = kernkraft_markdown::bundle_file("preview.html").unwrap();
+    assert_eq!(page.body().as_ref(), bytes);
+
+    // Every bundle file is reachable by its name.
+    for name in kernkraft_markdown::bundle_files() {
+        let response = get(&format!("kern-preview://localhost/{name}"));
+        assert_eq!(response.status(), 200, "{name}");
+        assert!(!response.body().is_empty(), "{name}");
+    }
+    let font = kernkraft_markdown::bundle_files()
+        .find(|n| n.ends_with(".woff2"))
+        .unwrap();
+    let response = get(&format!("kern-preview://localhost/{font}"));
+    assert_eq!(header(&response, "content-type"), "font/woff2");
+}
+
+#[test]
+fn scheme_refuses_traversal() {
+    for uri in [
+        "kern-preview://localhost/../Cargo.toml",
+        "kern-preview://localhost/katex/../../Cargo.toml",
+        "kern-preview://localhost/%2e%2e/Cargo.toml",
+        "kern-preview://localhost/%2E%2E%2FCargo.toml",
+        "kern-preview://localhost//etc/passwd",
+        "kern-preview://localhost/etc/passwd",
+        "kern-preview://localhost/",
+        "kern-preview://localhost/README.md",
+        "kern-preview://localhost/preview.test.mjs",
+    ] {
+        let response = get(uri);
+        assert_eq!(response.status(), 404, "{uri}");
+        assert!(response.body().is_empty(), "{uri}");
+        assert!(
+            response.headers().contains_key("content-security-policy"),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn scheme_answers_only_its_host_and_reads() {
+    assert_eq!(get("kern-preview://example.com/preview.html").status(), 404);
+    let post = tauri::http::Request::post("kern-preview://localhost/preview.html")
+        .body(Vec::new())
+        .unwrap();
+    assert_eq!(kernkraft_tauri::preview_response(&post).status(), 405);
+    let head = tauri::http::Request::head("kern-preview://localhost/preview.html")
+        .body(Vec::new())
+        .unwrap();
+    let response = kernkraft_tauri::preview_response(&head);
+    assert_eq!(response.status(), 200);
+    assert!(response.body().is_empty());
+}

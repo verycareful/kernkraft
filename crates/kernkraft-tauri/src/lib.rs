@@ -21,6 +21,8 @@
 //! commands; see `pdf_cmds`), which go with the window that opened them.
 //! Markdown renders to the preview page's body (`markdown_render`), and
 //! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
+//! The preview page and its scripts are served from memory under the
+//! [`PREVIEW_SCHEME`] URI scheme, with the page's content policy.
 //! The same operations are methods of [`Kernkraft`], reached from Rust with
 //! [`KernkraftExt::kernkraft`].
 //!
@@ -35,6 +37,7 @@ mod journal;
 mod markdown_cmds;
 mod ops;
 mod pdf_cmds;
+mod preview_scheme;
 mod search_cmds;
 mod state;
 mod text_cmds;
@@ -58,6 +61,7 @@ pub use ops::{
     EVENT_OP_CONFLICT, EVENT_OP_DONE, EVENT_OP_PROGRESS, PROGRESS_INTERVAL_MS,
 };
 pub use pdf_cmds::WirePdfSource;
+pub use preview_scheme::{preview_response, PREVIEW_CSP, PREVIEW_SCHEME};
 pub use search_cmds::{SearchHitEvent, WireScanDone, EVENT_SEARCH_HIT, SEARCH_BATCH, SEARCH_FLUSH};
 pub use state::{Config, Kernkraft, KernkraftExt};
 pub use text_cmds::{WireExpect, WireReadOnly, WireStamp, WireText};
@@ -157,6 +161,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::markdown_render,
             commands::syntax_check,
         ])
+        .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {
             app.manage(Kernkraft::new(app.clone(), config));
             Ok(())

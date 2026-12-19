@@ -9,7 +9,8 @@
 // fails stays as its source with the error under it, and is reported to the
 // app with its source lines. A click on a link is never followed by the page:
 // it is sent to the app. The app also finds text, scrolls to a source line
-// and hears which line is at the top, all through data-sourcepos.
+// and hears which line is at the top, all through data-sourcepos. An app that
+// shows the page in a frame makes the same calls by message (see the end).
 (function (window, document) {
   "use strict";
 
@@ -338,6 +339,17 @@
     }
   });
 
+  var api = {
+    show: show,
+    setStrings: setStrings,
+    setTheme: setTheme,
+    find: find,
+    findStep: findStep,
+    findClear: findClear,
+    scrollToLine: scrollToLine,
+    topLine: topLine
+  };
+
   window.kernPreview = {
     show: show,
     setStrings: setStrings,
@@ -349,4 +361,46 @@
     topLine: topLine,
     onEvent: function (fn) { if (typeof fn === "function") listeners.push(fn); }
   };
+
+  // In a frame, the same calls arrive as messages from the parent window, for
+  // an app that shows the page in a sandboxed iframe it cannot reach directly
+  // (Kern Desktop). A call is { kernPreview: 1, id, method, args }; its answer
+  // goes back as { kernPreview: 1, id, result } or { kernPreview: 1, id, error },
+  // and every event as { kernPreview: 1, event }. Only the parent window is
+  // listened to; the document's own HTML runs no script, so it cannot send one.
+  // The answers name no origin: a sandboxed page cannot know its parent's, and
+  // a message to the parent window reaches that window alone.
+  var PROTOCOL = 1;
+  var parentWindow = window.parent;
+
+  function tell(message) {
+    message.kernPreview = PROTOCOL;
+    try {
+      parentWindow.postMessage(message, "*");
+    } catch (e) {
+      // A parent that is gone hears nothing.
+    }
+  }
+
+  if (parentWindow && parentWindow !== window && typeof parentWindow.postMessage === "function") {
+    listeners.push(function (event) { tell({ event: event }); });
+    window.addEventListener("message", function (message) {
+      if (message.source !== parentWindow) return;
+      var call = message.data;
+      if (!call || typeof call !== "object" || call.kernPreview !== PROTOCOL) return;
+      var id = call.id;
+      var fn = Object.prototype.hasOwnProperty.call(api, call.method) ? api[call.method] : null;
+      if (!fn) {
+        tell({ id: id, error: "no method " + String(call.method) });
+        return;
+      }
+      var args = Array.isArray(call.args) ? call.args : [];
+      Promise.resolve()
+        .then(function () { return fn.apply(null, args); })
+        .then(
+          function (result) { tell({ id: id, result: result === undefined ? null : result }); },
+          function (error) { tell({ id: id, error: String((error && error.message) || error) }); }
+        );
+    });
+  }
 })(window, document);

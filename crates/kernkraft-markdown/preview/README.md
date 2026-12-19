@@ -44,6 +44,17 @@ it through `window.kernPreview`:
   "math" | "diagram", message }] }`, `{ type: "link", href }` for every click
   on a link (the page never follows one) and `{ type: "scroll", line }`.
 
+In a frame, the page takes the same calls as messages from its parent window,
+for an app that shows it in a sandboxed iframe it cannot call into (Kern
+Desktop): `{ kernPreview: 1, id, method, args }`, where `method` is one of
+`show`, `setStrings`, `setTheme`, `find`, `findStep`, `findClear`,
+`scrollToLine` and `topLine`. Each call is answered with `{ kernPreview: 1, id,
+result }` or `{ kernPreview: 1, id, error }`, and every event is sent as
+`{ kernPreview: 1, event }`. The page listens only to its parent window, and
+posts with the target origin `*`, since a sandboxed page cannot know its
+parent's; the parent checks that a message comes from the frame. A page that
+is not in a frame (Kern Android's WebView) listens to no message.
+
 The page has no inline script or style, so the app's content security policy
 can forbid both, and should: Markdown may carry raw HTML. Kern Android's
 policy is `default-src 'none'; script-src` (the bundle's origin)`;

@@ -16,11 +16,18 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 // The page with its script run, the libraries in `globals` already loaded.
 function page(globals = {}) {
   const { window, document } = parseHTML(read("preview.html"));
+  // A page that is not in a frame is its own parent, as in a browser. linkedom's windows share
+  // one object underneath, so every page here says which parent it has.
+  topLevel(window);
   Object.assign(window, globals);
   new Function("window", "document", read("preview.js"))(window, document);
   const events = [];
   window.kernPreview.onEvent((event) => events.push(event));
   return { window, document, preview: window.kernPreview, events };
+}
+
+function topLevel(window) {
+  Object.defineProperty(window, "parent", { value: window, configurable: true });
 }
 
 const problemsOf = (events) => events.filter((e) => e.type === "problems").flatMap((e) => e.problems);
@@ -161,4 +168,82 @@ test("page_has_no_inline_script_or_style", () => {
   assert.equal(document.querySelectorAll("style, [style]").length, 0);
   assert.ok(document.querySelector("link[href='preview.css']"));
   assert.ok(document.getElementById("content"));
+});
+
+// The page in a frame: a parent window that keeps what the page posts to it, and a way to send a
+// message to the page as if from `source`.
+function framed() {
+  const posted = [];
+  const parent = { postMessage: (data, target) => posted.push({ data, target }) };
+  const { window, document } = parseHTML(read("preview.html"));
+  Object.defineProperty(window, "parent", { value: parent, configurable: true });
+  new Function("window", "document", read("preview.js"))(window, document);
+  const send = (data, source = parent) => {
+    const message = new window.Event("message");
+    Object.defineProperty(message, "data", { value: data });
+    Object.defineProperty(message, "source", { value: source });
+    window.dispatchEvent(message);
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  return { window, document, parent, posted, send, settle };
+}
+
+test("a_frame_takes_calls_from_its_parent_and_answers_them", async () => {
+  const { document, posted, send, settle } = framed();
+  send({ kernPreview: 1, id: 1, method: "show", args: [{ body: '<p data-sourcepos="1:1-1:9">a b a a</p>' }] });
+  await settle();
+  assert.equal(document.querySelector("p").textContent, "a b a a");
+  send({ kernPreview: 1, id: 2, method: "find", args: ["a", { wholeWord: true }] });
+  await settle();
+  const answers = posted.filter((m) => "id" in m.data).map((m) => m.data);
+  assert.deepEqual(answers, [
+    { id: 1, result: null, kernPreview: 1 },
+    { id: 2, result: { total: 3 }, kernPreview: 1 },
+  ]);
+  assert.ok(posted.every((m) => m.target === "*"));
+});
+
+test("a_frame_sends_its_events_to_the_parent", async () => {
+  const { document, posted, send, settle } = framed();
+  send({ kernPreview: 1, id: 1, method: "show", args: [{ body: '<p><a href="https://example.org/">x</a></p>' }] });
+  await settle();
+  document.querySelector("a").click();
+  const events = posted.filter((m) => "event" in m.data).map((m) => m.data.event);
+  assert.deepEqual(events.find((e) => e.type === "link"), { type: "link", href: "https://example.org/" });
+  assert.ok(events.some((e) => e.type === "problems"));
+});
+
+test("a_frame_ignores_messages_not_from_its_parent_or_not_calls", async () => {
+  const { document, posted, send, settle } = framed();
+  const show = { kernPreview: 1, id: 1, method: "show", args: [{ body: "<p>x</p>" }] };
+  send(show, { postMessage() {} });
+  send({ id: 2, method: "show", args: [{ body: "<p>y</p>" }] });
+  send("show");
+  send(null);
+  await settle();
+  assert.equal(document.querySelector("p"), null);
+  assert.deepEqual(posted, []);
+});
+
+test("a_frame_refuses_a_method_the_page_does_not_offer", async () => {
+  const { posted, send, settle } = framed();
+  for (const method of ["onEvent", "constructor", "__proto__", "toString"]) {
+    send({ kernPreview: 1, id: method, method, args: [] });
+  }
+  await settle();
+  const errors = posted.map((m) => m.data);
+  assert.equal(errors.length, 4);
+  assert.ok(errors.every((m) => typeof m.error === "string" && !("result" in m)), JSON.stringify(errors));
+});
+
+test("a_page_that_is_not_in_a_frame_listens_to_no_message", async () => {
+  const { window, document } = parseHTML(read("preview.html"));
+  topLevel(window);
+  new Function("window", "document", read("preview.js"))(window, document);
+  const message = new window.Event("message");
+  Object.defineProperty(message, "data", { value: { kernPreview: 1, id: 1, method: "show", args: [{ body: "<p>x</p>" }] } });
+  Object.defineProperty(message, "source", { value: window });
+  window.dispatchEvent(message);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(document.querySelector("p"), null);
 });

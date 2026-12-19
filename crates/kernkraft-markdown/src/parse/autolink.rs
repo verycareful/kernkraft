@@ -90,7 +90,10 @@ fn split_text(tree: &mut Tree, id: NodeId) {
         };
         // An email address starts where its local part does, not inside it.
         let email_allowed = !prev.is_some_and(is_local_char);
-        let found = address_at(&text[i..], url_allowed, email_allowed);
+        // A scheme starts where letters do, after any other character, as
+        // cmark-gfm finds it.
+        let scheme_allowed = !prev.is_some_and(|c| c.is_ascii_alphabetic());
+        let found = address_at(&text[i..], url_allowed, scheme_allowed, email_allowed);
         match found {
             Some((len, url)) => {
                 if plain_from < i {
@@ -138,14 +141,23 @@ fn is_local_char(c: char) -> bool {
 }
 
 /// An address at the start of `s`: its length and the URL it links to.
-fn address_at(s: &str, url_allowed: bool, email_allowed: bool) -> Option<(usize, String)> {
-    let lower = |p: &str| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
+fn address_at(
+    s: &str,
+    url_allowed: bool,
+    scheme_allowed: bool,
+    email_allowed: bool,
+) -> Option<(usize, String)> {
+    let lower = |p: &str| {
+        s.as_bytes()
+            .get(..p.len())
+            .is_some_and(|b| b.eq_ignore_ascii_case(p.as_bytes()))
+    };
     if url_allowed && lower("www.") {
         let len = url_len(s, 0)?;
         return Some((len, format!("http://{}", &s[..len])));
     }
     for scheme in ["http://", "https://", "ftp://"] {
-        if url_allowed && lower(scheme) {
+        if scheme_allowed && lower(scheme) {
             let len = url_len(s, scheme.len())?;
             return Some((len, s[..len].to_owned()));
         }
@@ -273,5 +285,25 @@ mod tests {
             "<p><a href=\"/a\">www.example.org</a></p>\n"
         );
         assert_eq!(html("http://localhost\n"), "<p>http://localhost</p>\n");
+    }
+
+    /// A URL with a scheme links after any character but a letter, as
+    /// cmark-gfm finds it: here after `<`, where `www.` would not.
+    #[test]
+    fn scheme_after_punctuation() {
+        assert_eq!(
+            html("<https://foo.bar/baz bim>\n"),
+            "<p>&lt;<a href=\"https://foo.bar/baz\">https://foo.bar/baz</a> bim&gt;</p>\n"
+        );
+        assert_eq!(html("xhttps://foo.bar\n"), "<p>xhttps://foo.bar</p>\n");
+    }
+
+    /// Text that is not ASCII is looked through a character at a time.
+    #[test]
+    fn text_that_is_not_ascii() {
+        assert_eq!(
+            html("a\u{3c6}\u{3c6}\u{3c6}\n"),
+            "<p>a\u{3c6}\u{3c6}\u{3c6}</p>\n"
+        );
     }
 }

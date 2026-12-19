@@ -5,6 +5,7 @@
 //! specification's examples show, plus `data-sourcepos` on every block when
 //! asked.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::html::escape;
@@ -64,8 +65,12 @@ pub(crate) fn write_html(tree: &Tree, options: WriteOptions) -> String {
         tree,
         options,
         out: String::new(),
+        notes: Vec::new(),
+        note_numbers: HashMap::new(),
+        note_refs: HashMap::new(),
     };
     writer.children(ROOT);
+    writer.footnotes();
     writer.out
 }
 
@@ -73,6 +78,12 @@ struct Writer<'t> {
     tree: &'t Tree,
     options: WriteOptions,
     out: String,
+    /// The labels of the footnotes referred to, in the order of their first
+    /// reference, which numbers them.
+    notes: Vec<String>,
+    note_numbers: HashMap<String, usize>,
+    /// How many references to each footnote have been written.
+    note_refs: HashMap<String, usize>,
 }
 
 impl Writer<'_> {
@@ -87,6 +98,11 @@ impl Writer<'_> {
     fn open(&mut self, tag: &str, id: NodeId) {
         self.out.push('<');
         self.out.push_str(tag);
+        self.sourcepos(id);
+    }
+
+    /// The `data-sourcepos` attribute of `id`, when asked for.
+    fn sourcepos(&mut self, id: NodeId) {
         if self.options.sourcepos {
             let node = &self.tree.nodes[id];
             let _ = write!(
@@ -95,6 +111,99 @@ impl Writer<'_> {
                 node.start.line, node.start.col, node.end.line, node.end.col
             );
         }
+    }
+
+    /// A reference to the footnote `label`: its number, linked to the note,
+    /// with an id the note links back to. The first reference numbers the
+    /// footnote.
+    fn footnote_reference(&mut self, label: &str) {
+        let next = self.notes.len() + 1;
+        let number = *self.note_numbers.entry(label.to_owned()).or_insert(next);
+        if number == next {
+            self.notes.push(label.to_owned());
+        }
+        let refs = self.note_refs.entry(label.to_owned()).or_insert(0);
+        *refs += 1;
+        let label = escape(label);
+        let _ = write!(
+            self.out,
+            "<sup class=\"footnote-ref\"><a href=\"#fn-{label}\" id=\"fnref-{label}"
+        );
+        if *refs > 1 {
+            let _ = write!(self.out, "-{refs}");
+        }
+        let _ = write!(self.out, "\" data-footnote-ref>{number}</a></sup>");
+    }
+
+    /// The links from note `number` back to each reference to it.
+    fn backrefs(&mut self, label: &str, number: usize) {
+        let refs = self.note_refs.get(label).copied().unwrap_or(1);
+        let label = escape(label);
+        for n in 1..=refs {
+            if n > 1 {
+                self.out.push(' ');
+            }
+            let (suffix, idx) = if n == 1 {
+                (String::new(), number.to_string())
+            } else {
+                (format!("-{n}"), format!("{number}-{n}"))
+            };
+            let _ = write!(
+                self.out,
+                "<a href=\"#fnref-{label}{suffix}\" class=\"footnote-backref\" \
+                 data-footnote-backref data-footnote-backref-idx=\"{idx}\" \
+                 aria-label=\"Back to reference {idx}\">\u{21a9}"
+            );
+            if n > 1 {
+                let _ = write!(self.out, "<sup class=\"footnote-ref\">{n}</sup>");
+            }
+            self.out.push_str("</a>");
+        }
+    }
+
+    /// The footnotes referred to, after the body, in the order they were
+    /// first referred to. A note's own references can number further notes,
+    /// which follow it.
+    fn footnotes(&mut self) {
+        let Some(first) = self.notes.first().and_then(|l| self.tree.footnotes.get(l)) else {
+            return;
+        };
+        self.cr();
+        self.open("section", *first);
+        self.out
+            .push_str(" class=\"footnotes\" data-footnotes>\n<ol>\n");
+        let mut i = 0;
+        while i < self.notes.len() {
+            let label = self.notes[i].clone();
+            i += 1;
+            let Some(&def) = self.tree.footnotes.get(&label) else {
+                continue;
+            };
+            self.open("li", def);
+            let _ = writeln!(self.out, " id=\"fn-{}\">", escape(&label));
+            let last = self.tree.nodes[def].last_child;
+            for child in self.tree.children(def) {
+                if Some(child) == last && matches!(self.tree.nodes[child].kind, Kind::Paragraph) {
+                    // The links back go at the end of the last paragraph.
+                    self.cr();
+                    self.open("p", child);
+                    self.out.push('>');
+                    self.children(child);
+                    self.out.push(' ');
+                    self.backrefs(&label, i);
+                    self.out.push_str("</p>\n");
+                } else {
+                    self.node(child);
+                }
+            }
+            if !last.is_some_and(|l| matches!(self.tree.nodes[l].kind, Kind::Paragraph)) {
+                self.cr();
+                self.backrefs(&label, i);
+                self.out.push('\n');
+            }
+            self.out.push_str("</li>\n");
+        }
+        self.out.push_str("</ol>\n</section>\n");
     }
 
     /// A table row: each cell in `<th>` or `<td>`, with its column's
@@ -110,6 +219,7 @@ impl Writer<'_> {
         for (cell, align) in self.tree.children(row).zip(aligns) {
             self.out.push('<');
             self.out.push_str(tag);
+            self.sourcepos(cell);
             match align {
                 Align::Left => self.out.push_str(" align=\"left\""),
                 Align::Center => self.out.push_str(" align=\"center\""),
@@ -295,6 +405,27 @@ impl Writer<'_> {
                 }
                 self.out.push_str(" />");
             }
+            // A note is written with the footnotes, after the body.
+            Kind::FootnoteDefinition { .. } => {}
+            Kind::FootnoteReference { label } => self.footnote_reference(label),
+            Kind::Alert { kind, title } => {
+                self.cr();
+                let _ = write!(
+                    self.out,
+                    "<div class=\"markdown-alert markdown-alert-{}\"",
+                    kind.class()
+                );
+                self.sourcepos(id);
+                let title = title.as_deref().unwrap_or(kind.default_title());
+                let _ = writeln!(
+                    self.out,
+                    ">\n<p class=\"markdown-alert-title\">{}</p>",
+                    escape(title)
+                );
+                self.children(id);
+                self.cr();
+                self.out.push_str("</div>\n");
+            }
             Kind::Link { url, title } => {
                 self.out.push_str("<a href=\"");
                 self.out.push_str(&escape_href(url));
@@ -380,6 +511,13 @@ mod tests {
             "{html}"
         );
 
+        // A quote ends on its last `>` line, even one with nothing after it.
+        let html = with_sourcepos("> bar\n>\nbaz\n");
+        assert!(
+            html.contains("<blockquote data-sourcepos=\"1:1-2:1\">"),
+            "{html}"
+        );
+
         let html = with_sourcepos("> q\n> r\n\n  > s\n");
         assert!(
             html.contains("<blockquote data-sourcepos=\"1:1-2:3\">"),
@@ -392,6 +530,118 @@ mod tests {
         assert!(
             html.contains("<blockquote data-sourcepos=\"4:3-4:5\">"),
             "{html}"
+        );
+    }
+
+    fn plain(source: &str) -> String {
+        write_html(&parse(source, Extensions::all()), WriteOptions::default())
+    }
+
+    /// The backlink from a note to a reference, as GitHub writes it.
+    fn backref(label: &str, idx: &str) -> String {
+        format!(
+            "<a href=\"#fnref-{label}\" class=\"footnote-backref\" data-footnote-backref \
+             data-footnote-backref-idx=\"{idx}\" aria-label=\"Back to reference {idx}\">\u{21a9}"
+        )
+    }
+
+    /// Footnotes as GitHub writes them: numbered by first reference, a
+    /// second reference with its own id and backlink, unused notes left
+    /// out, the backlinks at the end of the last paragraph.
+    #[test]
+    fn footnotes() {
+        let html = with_sourcepos(
+            "A[^note] and B[^note] and C[^2].\n\n[^note]: First.\n\n    More.\n\n\
+             [^2]: Two.\n[^unused]: Never.\n",
+        );
+        let expected = format!(
+            "<p data-sourcepos=\"1:1-1:32\">A<sup class=\"footnote-ref\"><a href=\"#fn-note\" \
+             id=\"fnref-note\" data-footnote-ref>1</a></sup> and B<sup class=\"footnote-ref\">\
+             <a href=\"#fn-note\" id=\"fnref-note-2\" data-footnote-ref>1</a></sup> and C\
+             <sup class=\"footnote-ref\"><a href=\"#fn-2\" id=\"fnref-2\" data-footnote-ref>2</a>\
+             </sup>.</p>\n\
+             <section data-sourcepos=\"3:1-5:9\" class=\"footnotes\" data-footnotes>\n<ol>\n\
+             <li data-sourcepos=\"3:1-5:9\" id=\"fn-note\">\n\
+             <p data-sourcepos=\"3:10-3:15\">First.</p>\n\
+             <p data-sourcepos=\"5:5-5:9\">More. {}</a> {}<sup class=\"footnote-ref\">2</sup></a></p>\n\
+             </li>\n<li data-sourcepos=\"7:1-7:10\" id=\"fn-2\">\n\
+             <p data-sourcepos=\"7:7-7:10\">Two. {}</a></p>\n</li>\n</ol>\n</section>\n",
+            backref("note", "1"),
+            backref("note-2", "1-2"),
+            backref("2", "2"),
+        );
+        assert_eq!(html, expected);
+    }
+
+    /// A note's own reference numbers the note it refers to; labels match
+    /// in any case; a note with no text, or ending in a block other than a
+    /// paragraph, has its backlink on a line of its own.
+    #[test]
+    fn footnotes_in_notes() {
+        let html = plain("[^a]: see [^b]\n\n[^b]: inner\n\nx[^A]\n");
+        assert!(
+            html.starts_with("<p>x<sup class=\"footnote-ref\"><a href=\"#fn-a\""),
+            "{html}"
+        );
+        assert!(html.contains("see <sup class=\"footnote-ref\"><a href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>2</a></sup> "), "{html}");
+
+        let html = plain("x[^1]\n\n[^1]:\n");
+        assert!(
+            html.contains(&format!(
+                "<li id=\"fn-1\">\n{}</a>\n</li>",
+                backref("1", "1")
+            )),
+            "{html}"
+        );
+
+        let html = plain("x[^1]\n\n[^1]: one\n    - a\n");
+        assert!(
+            html.contains(&format!("</ul>\n{}</a>\n</li>", backref("1", "1"))),
+            "{html}"
+        );
+
+        // With no note of that label, the reference is text.
+        assert_eq!(plain("x[^nope]\n"), "<p>x[^nope]</p>\n");
+    }
+
+    /// An inline footnote `^[...]` is a note of its own, numbered in turn;
+    /// its text spans the source inside the brackets.
+    #[test]
+    fn inline_footnotes() {
+        let html = with_sourcepos("Text^[inline *one*] and ^[two].\n");
+        assert!(html.contains("<li data-sourcepos=\"1:5-1:19\" id=\"fn-__inline_1\">\n<p data-sourcepos=\"1:7-1:18\">inline <em>one</em> "), "{html}");
+        assert!(
+            html.contains("<li data-sourcepos=\"1:25-1:30\" id=\"fn-__inline_2\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<section data-sourcepos=\"1:5-1:19\" class=\"footnotes\""),
+            "{html}"
+        );
+        assert_eq!(plain("a ^[] ^[open\n"), "<p>a ^[] ^[open</p>\n");
+    }
+
+    /// GitHub's alerts: a quote whose first line names the kind, with an
+    /// optional title; an unknown kind stays a quote.
+    #[test]
+    fn alerts() {
+        assert_eq!(
+            with_sourcepos("> [!TIP]\n> Body\n"),
+            "<div class=\"markdown-alert markdown-alert-tip\" data-sourcepos=\"1:1-2:6\">\n\
+             <p class=\"markdown-alert-title\">Tip</p>\n<p data-sourcepos=\"2:3-2:6\">Body</p>\n</div>\n"
+        );
+        assert!(plain("> [!CAUTION] Mind <it>\n")
+            .contains("<p class=\"markdown-alert-title\">Mind &lt;it&gt;</p>"));
+        assert!(plain(">  [!note]  \n").contains("markdown-alert-note"));
+        assert!(plain("- > [!WARNING]\n  > x\n")
+            .contains("<li>\n<div class=\"markdown-alert markdown-alert-warning\">"));
+        assert_eq!(
+            plain("> [!FOO]\n> x\n"),
+            "<blockquote>\n<p>[!FOO]\nx</p>\n</blockquote>\n"
+        );
+        assert_eq!(
+            plain("> x\n> [!NOTE]\n"),
+            "<blockquote>\n<p>x\n[!NOTE]</p>\n</blockquote>\n"
         );
     }
 
@@ -418,6 +668,21 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<tr data-sourcepos=\"3:1-3:9\">"), "{html}");
+        // A cell spans the bytes between its pipes; a missing cell is empty
+        // and sits after the last one.
+        assert!(
+            html.contains("<td data-sourcepos=\"3:2-3:4\">c</td>"),
+            "{html}"
+        );
+        let html = with_sourcepos("| a | b |\n| - | - |\nc\n");
+        assert!(
+            html.contains("<td data-sourcepos=\"3:1-3:1\">c</td>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<td data-sourcepos=\"3:2-3:1\"></td>"),
+            "{html}"
+        );
 
         let html = with_sourcepos("text\n| a |\n| - |\n");
         assert!(

@@ -24,6 +24,52 @@ pub(crate) type NodeId = usize;
 /// The document node is always the first.
 pub(crate) const ROOT: NodeId = 0;
 
+/// The five kinds of GitHub alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl AlertKind {
+    /// The kind named in `[!NAME]`, in any case.
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "note" => Self::Note,
+            "tip" => Self::Tip,
+            "important" => Self::Important,
+            "warning" => Self::Warning,
+            "caution" => Self::Caution,
+            _ => return None,
+        })
+    }
+
+    /// The name in the alert's class, `markdown-alert-<name>`.
+    pub(crate) fn class(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Tip => "tip",
+            Self::Important => "important",
+            Self::Warning => "warning",
+            Self::Caution => "caution",
+        }
+    }
+
+    /// The title shown when the alert gives none.
+    pub(crate) fn default_title(self) -> &'static str {
+        match self {
+            Self::Note => "Note",
+            Self::Tip => "Tip",
+            Self::Important => "Important",
+            Self::Warning => "Warning",
+            Self::Caution => "Caution",
+        }
+    }
+}
+
 /// A position in the source: 1-based line and 1-based byte column.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Pos {
@@ -92,6 +138,20 @@ pub(crate) enum Kind {
     TaskMarker {
         checked: bool,
     },
+    /// A footnote's definition (`[^label]: text`, or an inline footnote);
+    /// written in the footnote section, not where it stands.
+    FootnoteDefinition {
+        label: String,
+    },
+    /// A reference to the footnote whose normalised label is `label`.
+    FootnoteReference {
+        label: String,
+    },
+    /// A GitHub alert: a quote whose first line is `[!NOTE]` and the like.
+    Alert {
+        kind: AlertKind,
+        title: Option<String>,
+    },
     /// An image; its children are the description, written as `alt`.
     Image {
         url: String,
@@ -120,6 +180,10 @@ pub(crate) struct Tree {
     pub nodes: Vec<Node>,
     /// The link reference definitions.
     pub refs: refs::RefMap,
+    /// The footnote definitions by normalised label; the first one wins.
+    pub footnotes: std::collections::HashMap<String, NodeId>,
+    /// How many inline footnotes there are, for their labels.
+    pub inline_footnotes: usize,
 }
 
 impl Tree {
@@ -136,6 +200,8 @@ impl Tree {
                 end: Pos::default(),
             }],
             refs: refs::RefMap::new(),
+            footnotes: std::collections::HashMap::new(),
+            inline_footnotes: 0,
         }
     }
 
@@ -281,6 +347,8 @@ pub(crate) struct Extensions {
     pub strikethrough: bool,
     pub tasklist: bool,
     pub autolink: bool,
+    pub footnotes: bool,
+    pub alerts: bool,
 }
 
 impl Extensions {
@@ -291,6 +359,8 @@ impl Extensions {
             strikethrough: true,
             tasklist: true,
             autolink: true,
+            footnotes: true,
+            alerts: true,
         }
     }
 }

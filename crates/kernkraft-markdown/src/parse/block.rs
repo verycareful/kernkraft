@@ -10,10 +10,11 @@
 //! indentation is measured (section 2.2), and a tab may be consumed in part.
 
 use super::entity::unescape;
-use super::gfm::{delimiter_row, split_row};
+use super::gfm::{delimiter_row, split_row, Cell};
+use super::refs::normalize_label;
 use super::refs::take_definitions;
 use super::scan::{html_block_end, html_block_start};
-use super::{Extensions, Kind, NodeId, Pos, Tree, ROOT};
+use super::{AlertKind, Extensions, Kind, NodeId, Pos, Tree, ROOT};
 
 const TAB_STOP: usize = 4;
 const CODE_INDENT: usize = 4;
@@ -272,6 +273,15 @@ impl<'s> Parser<'s> {
                     self.advance_offset(1, true);
                 }
                 container = self.add_child(container, Kind::BlockQuote, col);
+                if self.ext.alerts && self.try_alert(container) {
+                    leaf_started = true;
+                    break;
+                }
+            } else if !indented
+                && self.ext.footnotes
+                && self.try_footnote_definition(&mut container)
+            {
+                // Goes on: the definition holds blocks.
             } else if !indented && self.try_atx_heading(&mut container)
                 || !indented && self.try_fenced_code(&mut container)
                 || !indented
@@ -340,7 +350,10 @@ impl<'s> Parser<'s> {
         // starts on this line with nothing in it yet.
         let last_line_blank = self.blank
             && match self.kind(container) {
-                Kind::BlockQuote | Kind::Heading { .. } | Kind::ThematicBreak => false,
+                Kind::BlockQuote
+                | Kind::Alert { .. }
+                | Kind::Heading { .. }
+                | Kind::ThematicBreak => false,
                 Kind::CodeBlock { fenced, .. } => !fenced,
                 Kind::Item => {
                     !(self.tree.nodes[container].first_child.is_none()
@@ -477,12 +490,23 @@ impl<'s> Parser<'s> {
                     Continue::Yes
                 }
             }
-            Kind::BlockQuote => {
+            Kind::BlockQuote | Kind::Alert { .. } => {
                 if self.indent < CODE_INDENT && self.byte(self.first_nonspace) == Some(b'>') {
                     self.advance_offset(self.indent + 1, true);
                     if self.byte(self.offset).is_some_and(is_space_or_tab) {
                         self.advance_offset(1, true);
                     }
+                    Continue::Yes
+                } else {
+                    Continue::No
+                }
+            }
+            Kind::FootnoteDefinition { .. } => {
+                if self.indent >= CODE_INDENT {
+                    self.advance_offset(CODE_INDENT, true);
+                    Continue::Yes
+                } else if self.blank && self.tree.nodes[id].first_child.is_some() {
+                    self.advance_to_first_nonspace();
                     Continue::Yes
                 } else {
                     Continue::No
@@ -651,6 +675,59 @@ impl<'s> Parser<'s> {
         true
     }
 
+    /// A GitHub alert: the first line of a new quote is `[!NOTE]` (or
+    /// `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`, in any case), with an
+    /// optional title after it, as comrak reads it. The line is the alert's and holds no text.
+    fn try_alert(&mut self, quote: NodeId) -> bool {
+        let rest = self.line[self.offset.min(self.line.len())..].trim_matches([' ', '\t']);
+        let Some(inner) = rest.strip_prefix("[!") else {
+            return false;
+        };
+        let Some(close) = inner.find(']') else {
+            return false;
+        };
+        let Some(kind) = AlertKind::from_name(&inner[..close]) else {
+            return false;
+        };
+        let title = inner[close + 1..].trim_matches([' ', '\t']);
+        self.tree.nodes[quote].kind = Kind::Alert {
+            kind,
+            title: (!title.is_empty()).then(|| title.to_owned()),
+        };
+        self.offset = self.line.len();
+        true
+    }
+
+    /// A footnote definition starts here: `[^label]:` and then the first
+    /// line of its text; the lines after it belong to it when indented by
+    /// four columns, as GitHub reads them.
+    fn try_footnote_definition(&mut self, container: &mut NodeId) -> bool {
+        let start = self.first_nonspace;
+        let rest = &self.line[start..];
+        let Some(inner) = rest.strip_prefix("[^") else {
+            return false;
+        };
+        let Some(close) = inner.find("]:") else {
+            return false;
+        };
+        let label = &inner[..close];
+        if label.is_empty() || label.contains(|c: char| c.is_whitespace() || c == '[' || c == ']') {
+            return false;
+        }
+        let label = label.to_owned();
+        let col = start + 1;
+        let after = start + 2 + close + 2;
+        self.advance_offset(after - self.offset, false);
+        while self.byte(self.offset).is_some_and(is_space_or_tab) {
+            self.advance_offset(1, true);
+        }
+        let key = normalize_label(&format!("[{label}]"));
+        let id = self.add_child(*container, Kind::FootnoteDefinition { label }, col);
+        self.tree.footnotes.entry(key).or_insert(id);
+        *container = id;
+        true
+    }
+
     /// A list item starts here (section 5.2): a bullet (`-`, `+`, `*`) or one
     /// to nine digits and `.` or `)`, then a space, a tab or the end of the
     /// line. Starts a list too unless the item continues the open one.
@@ -760,6 +837,9 @@ impl<'s> Parser<'s> {
             return false;
         }
         let header_line = self.line_number - 1;
+        // The header's line lost its indentation with the paragraph; it
+        // starts in the paragraph's column.
+        let header_base = self.tree.nodes[para].start.col - 1;
         let columns = aligns.len();
         let table = if lines.is_empty() {
             // The paragraph was only the header: it becomes the table.
@@ -784,7 +864,8 @@ impl<'s> Parser<'s> {
             line: header_line,
             col: self.tree.nodes[table].start.col,
         };
-        self.append_row(table, cells, true, header_line, header.len(), columns);
+        let row = (header_line, header_base, header_base + header.len());
+        self.append_row(table, cells, true, row, columns);
         self.tree.nodes[table].end = Pos {
             line: self.line_number,
             col: self.line.len(),
@@ -801,31 +882,47 @@ impl<'s> Parser<'s> {
             _ => return,
         };
         let cells = split_row(&self.line[self.first_nonspace..]);
-        let len = self.line.len();
-        self.append_row(table, cells, false, self.line_number, len, columns);
+        let row = (self.line_number, self.first_nonspace, self.line.len());
+        self.append_row(table, cells, false, row, columns);
         self.tip = table;
     }
 
     /// Adds a row of `columns` cells: extra cells are dropped, missing ones
-    /// are empty.
+    /// are empty. `row` is the row's line, the byte its cells are counted
+    /// from and where it ends.
     fn append_row(
         &mut self,
         table: NodeId,
-        mut cells: Vec<String>,
+        mut cells: Vec<Cell>,
         header: bool,
-        line: usize,
-        len: usize,
+        (line, base, len): (usize, usize, usize),
         columns: usize,
     ) {
-        cells.resize(columns, String::new());
         let start = Pos { line, col: 1 };
+        let end = Pos { line, col: len };
+        // A missing cell sits after the last one, with nothing in it.
+        let after = cells.last().map_or(0, |c| c.to);
+        let padding = Cell {
+            text: String::new(),
+            from: after,
+            to: after,
+        };
+        cells.resize(columns, padding);
         let row = self.tree.append(table, Kind::TableRow { header }, start);
-        self.tree.nodes[row].end = Pos { line, col: len };
+        self.tree.nodes[row].end = end;
         self.state.push(State::default());
         for cell in cells {
-            let id = self.tree.append(row, Kind::TableCell, start);
+            let cell_start = Pos {
+                line,
+                col: base + cell.from + 1,
+            };
+            let id = self.tree.append(row, Kind::TableCell, cell_start);
+            self.tree.nodes[id].end = Pos {
+                line,
+                col: base + cell.to,
+            };
             self.state.push(State::default());
-            self.tree.append(id, Kind::Text(cell), start);
+            self.tree.append(id, Kind::Text(cell.text), cell_start);
             self.state.push(State::default());
         }
     }
@@ -981,7 +1078,10 @@ impl<'s> Parser<'s> {
                     _ => own,
                 }
             }
-            Kind::BlockQuote | Kind::List { .. } | Kind::Item => {
+            // A quote ends on the last line that continued it, even when
+            // that line holds only `>`, as cmark reports it.
+            Kind::BlockQuote | Kind::Alert { .. } => line_before,
+            Kind::FootnoteDefinition { .. } | Kind::List { .. } | Kind::Item => {
                 match self.tree.nodes[id].last_child {
                     Some(last) => {
                         if self.state[last].open {
@@ -1030,7 +1130,11 @@ enum Continue {
 
 fn can_contain(parent: &Kind, child: &Kind) -> bool {
     match parent {
-        Kind::Document | Kind::BlockQuote | Kind::Item => !matches!(
+        Kind::Document
+        | Kind::BlockQuote
+        | Kind::Alert { .. }
+        | Kind::FootnoteDefinition { .. }
+        | Kind::Item => !matches!(
             child,
             Kind::Item | Kind::TableRow { .. } | Kind::TableCell | Kind::Text(_) | Kind::SoftBreak
         ),

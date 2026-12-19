@@ -12,15 +12,34 @@ pub(crate) enum Align {
     Right,
 }
 
+/// A cell of a table row: its text, and the bytes it spans in the row
+/// between its pipes, spaces included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cell {
+    pub text: String,
+    pub from: usize,
+    pub to: usize,
+}
+
 /// The cells of a table row: split at the pipes that are not escaped, the
 /// pipes at the row's ends dropped, each cell trimmed, and `\|` as `|`.
-pub(crate) fn split_row(line: &str) -> Vec<String> {
+pub(crate) fn split_row(line: &str) -> Vec<Cell> {
+    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
     let line = line.trim_matches([' ', '\t']);
     let bytes = line.as_bytes();
     let mut cells = Vec::new();
     let mut cell = String::new();
     let mut i = usize::from(bytes.first() == Some(&b'|'));
+    let mut from = i;
     let mut last_was_pipe = i == 1;
+    let mut push = |cell: &mut String, from: usize, to: usize| {
+        cells.push(Cell {
+            text: cell.trim_matches([' ', '\t']).to_owned(),
+            from: lead + from,
+            to: lead + to,
+        });
+        cell.clear();
+    };
     while i < bytes.len() {
         match bytes[i] {
             b'\\' if bytes.get(i + 1) == Some(&b'|') => {
@@ -30,10 +49,10 @@ pub(crate) fn split_row(line: &str) -> Vec<String> {
                 continue;
             }
             b'|' => {
-                cells.push(cell.trim_matches([' ', '\t']).to_owned());
-                cell.clear();
+                push(&mut cell, from, i);
                 last_was_pipe = true;
                 i += 1;
+                from = i;
                 continue;
             }
             _ => {}
@@ -44,8 +63,8 @@ pub(crate) fn split_row(line: &str) -> Vec<String> {
         last_was_pipe = false;
     }
     // A final pipe ends the last cell; text after the last pipe is a cell.
-    if !last_was_pipe || cells.is_empty() {
-        cells.push(cell.trim_matches([' ', '\t']).to_owned());
+    if !last_was_pipe || from == usize::from(bytes.first() == Some(&b'|')) {
+        push(&mut cell, from, bytes.len());
     }
     cells
 }
@@ -60,6 +79,7 @@ pub(crate) fn delimiter_row(line: &str) -> Option<Vec<Align>> {
     split_row(line)
         .iter()
         .map(|cell| {
+            let cell = cell.text.as_str();
             let left = cell.starts_with(':');
             let right = cell.len() > 1 && cell.ends_with(':');
             let dashes = cell.trim_start_matches(':').trim_end_matches(':');
@@ -82,11 +102,12 @@ mod tests {
 
     #[test]
     fn rows() {
-        assert_eq!(split_row("| a | b |"), ["a", "b"]);
-        assert_eq!(split_row("a | b"), ["a", "b"]);
-        assert_eq!(split_row("| f\\|oo  |"), ["f|oo"]);
-        assert_eq!(split_row("| a |  |"), ["a", ""]);
-        assert_eq!(split_row("bar"), ["bar"]);
+        let texts = |line| -> Vec<String> { split_row(line).into_iter().map(|c| c.text).collect() };
+        assert_eq!(texts("| a | b |"), ["a", "b"]);
+        assert_eq!(texts("a | b"), ["a", "b"]);
+        assert_eq!(texts("| f\\|oo  |"), ["f|oo"]);
+        assert_eq!(texts("| a |  |"), ["a", ""]);
+        assert_eq!(texts("bar"), ["bar"]);
     }
 
     #[test]

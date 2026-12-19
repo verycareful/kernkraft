@@ -12,12 +12,17 @@ use super::entity::{reference, unescape};
 use super::refs::normalize_label;
 use super::scan::{closing_tag, link_destination, link_label, link_title, open_tag};
 use super::unicode::{is_punctuation, is_whitespace};
-use super::{Extensions, Kind, NodeId, Tree};
+use super::{Extensions, Kind, NodeId, Pos, Tree};
 
 /// Replaces the one text child of each paragraph and heading with its
 /// inlines.
 pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
-    for id in 0..tree.nodes.len() {
+    // Inline footnotes add paragraphs while this runs, so the end is read
+    // again each time.
+    let mut next = 0;
+    while next < tree.nodes.len() {
+        let id = next;
+        next += 1;
         if tree.nodes[id].parent.is_none()
             || !matches!(
                 tree.nodes[id].kind,
@@ -29,7 +34,7 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
         let Some(child) = tree.nodes[id].first_child else {
             continue;
         };
-        let Kind::Text(text) = std::mem::replace(&mut tree.nodes[child].kind, Kind::SoftBreak)
+        let Kind::Text(full) = std::mem::replace(&mut tree.nodes[child].kind, Kind::SoftBreak)
         else {
             continue;
         };
@@ -37,12 +42,16 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
         tree.nodes[id].last_child = None;
         // Spaces and tabs at the end of the block are not part of it; a
         // heading's at its start neither.
-        let text = text.trim_end_matches(['\n', ' ', '\t']);
+        let text = full.trim_end_matches(['\n', ' ', '\t']);
         let text = if matches!(tree.nodes[id].kind, Kind::Heading { .. }) {
             text.trim_start_matches([' ', '\t'])
         } else {
             text
         };
+        let mut base = full.len() - full.trim_start_matches([' ', '\t']).len();
+        if !matches!(tree.nodes[id].kind, Kind::Heading { .. }) {
+            base = 0;
+        }
         // A task list item (GFM 0.29, section 5.3): `[ ]` or `[x]` and a
         // space or tab at the start of the item's first paragraph.
         let mut text = text;
@@ -63,6 +72,7 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
                     start,
                 );
                 text = &text[3..];
+                base += 3;
             }
         }
         let mut parser = Inlines {
@@ -70,6 +80,8 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
             tree,
             parent: id,
             text,
+            base,
+            full: &full,
             pos: 0,
             pending_text: String::new(),
             delims: Vec::new(),
@@ -95,6 +107,10 @@ struct Inlines<'t, 's> {
     tree: &'t mut Tree,
     parent: NodeId,
     text: &'s str,
+    /// Where `text` starts in `full`, the block's whole text, which maps
+    /// an offset to its line and column in the source.
+    base: usize,
+    full: &'s str,
     pos: usize,
     /// Text read but not yet added as a node.
     pending_text: String,
@@ -139,7 +155,7 @@ struct Delim {
 fn is_special(b: u8) -> bool {
     matches!(
         b,
-        b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!' | b'~'
+        b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!' | b'~' | b'^'
     )
 }
 
@@ -150,6 +166,25 @@ impl Inlines<'_, '_> {
 
     fn rest(&self) -> &str {
         &self.text[self.pos..]
+    }
+
+    /// The line and column in the source of byte `at` of the text. A line
+    /// after the first is taken to start in the block's first column, which
+    /// holds unless a line is lazy or indented further.
+    fn source_pos(&self, at: usize) -> Pos {
+        let at = self.base + at;
+        let start = self.tree.nodes[self.parent].start;
+        let before = &self.full[..at];
+        match before.rfind('\n') {
+            None => Pos {
+                line: start.line,
+                col: start.col + at,
+            },
+            Some(nl) => Pos {
+                line: start.line + before.matches('\n').count(),
+                col: start.col + at - nl - 1,
+            },
+        }
     }
 
     fn flush_text(&mut self) {
@@ -177,6 +212,12 @@ impl Inlines<'_, '_> {
                 b'~' if self.ext.strikethrough => self.delimiter_run(b),
                 b'~' => {
                     self.pending_text.push('~');
+                    self.pos += 1;
+                }
+                b'[' if self.ext.footnotes && self.footnote_reference() => {}
+                b'^' if self.ext.footnotes && self.inline_footnote() => {}
+                b'^' => {
+                    self.pending_text.push('^');
                     self.pos += 1;
                 }
                 b'[' => self.open_bracket(false, 1),
@@ -241,6 +282,87 @@ impl Inlines<'_, '_> {
             self.delims[last].next = Some(id);
         }
         self.last_delim = Some(id);
+    }
+
+    /// `[^label]` where a footnote of that label is defined: a reference to
+    /// it.
+    fn footnote_reference(&mut self) -> bool {
+        let rest = &self.text[self.pos..];
+        let Some(inner) = rest.strip_prefix("[^") else {
+            return false;
+        };
+        let Some(close) = inner.find(']') else {
+            return false;
+        };
+        let label = &inner[..close];
+        if label.is_empty() || label.contains(|c: char| c.is_whitespace() || c == '[') {
+            return false;
+        }
+        let key = normalize_label(&format!("[{label}]"));
+        if !self.tree.footnotes.contains_key(&key) {
+            return false;
+        }
+        self.flush_text();
+        self.append(Kind::FootnoteReference { label: key });
+        self.pos += 2 + close + 1;
+        true
+    }
+
+    /// `^[text]`: an inline footnote, whose text becomes a definition of its
+    /// own (read as a paragraph like any other) and a reference to it.
+    fn inline_footnote(&mut self) -> bool {
+        let bytes = self.bytes();
+        if bytes.get(self.pos + 1) != Some(&b'[') {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut i = self.pos + 1;
+        let mut end = None;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 1,
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let Some(end) = end else {
+            return false;
+        };
+        let inner = self.text[self.pos + 2..end].to_owned();
+        if inner.trim().is_empty() {
+            return false;
+        }
+        self.tree.inline_footnotes += 1;
+        let label = format!("__inline_{}", self.tree.inline_footnotes);
+        // The note spans `^[` to `]`; its paragraph is what is inside.
+        let (open, close) = (self.source_pos(self.pos), self.source_pos(end));
+        let def = self.tree.append(
+            super::ROOT,
+            Kind::FootnoteDefinition {
+                label: label.clone(),
+            },
+            open,
+        );
+        self.tree.nodes[def].end = close;
+        let para = self
+            .tree
+            .append(def, Kind::Paragraph, self.source_pos(self.pos + 2));
+        self.tree.nodes[para].end = self.source_pos(end - 1);
+        self.tree.append(para, Kind::Text(inner), open);
+        let key = normalize_label(&format!("[{label}]"));
+        self.tree.footnotes.insert(key.clone(), def);
+        self.flush_text();
+        self.append(Kind::FootnoteReference { label: key });
+        self.pos = end + 1;
+        true
     }
 
     fn open_bracket(&mut self, image: bool, len: usize) {

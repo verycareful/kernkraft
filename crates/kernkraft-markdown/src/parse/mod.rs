@@ -14,6 +14,7 @@ pub(crate) mod entity;
 mod inline;
 pub(crate) mod refs;
 pub(crate) mod scan;
+pub(crate) mod unicode;
 
 /// A node's place in [`Tree::nodes`].
 pub(crate) type NodeId = usize;
@@ -67,6 +68,8 @@ pub(crate) enum Kind {
     Code(String),
     /// Raw inline HTML, written as it is.
     HtmlInline(String),
+    Emph,
+    Strong,
     /// A link; `url` and `title` are as the link's text gives them (escapes
     /// and references resolved), not yet escaped for HTML.
     Link {
@@ -82,6 +85,7 @@ pub(crate) struct Node {
     pub parent: Option<NodeId>,
     pub first_child: Option<NodeId>,
     pub last_child: Option<NodeId>,
+    pub prev: Option<NodeId>,
     pub next: Option<NodeId>,
     /// The first and last character of the block in the source; inlines
     /// carry their paragraph's.
@@ -105,6 +109,7 @@ impl Tree {
                 parent: None,
                 first_child: None,
                 last_child: None,
+                prev: None,
                 next: None,
                 start: Pos { line: 1, col: 1 },
                 end: Pos::default(),
@@ -115,36 +120,113 @@ impl Tree {
 
     /// Unlinks the last child of `parent` from the tree (its slot stays).
     pub(crate) fn remove_last_child(&mut self, parent: NodeId) {
-        let Some(last) = self.nodes[parent].last_child else {
-            return;
-        };
-        let before = self.children(parent).take_while(|&c| c != last).last();
-        match before {
-            Some(prev) => self.nodes[prev].next = None,
-            None => self.nodes[parent].first_child = None,
+        if let Some(last) = self.nodes[parent].last_child {
+            self.unlink(last);
         }
-        self.nodes[parent].last_child = before;
-        self.nodes[last].parent = None;
+    }
+
+    /// Takes `id` out of the tree; its slot stays, unreachable.
+    pub(crate) fn unlink(&mut self, id: NodeId) {
+        let (parent, prev, next) = {
+            let n = &self.nodes[id];
+            (n.parent, n.prev, n.next)
+        };
+        match prev {
+            Some(p) => self.nodes[p].next = next,
+            None => {
+                if let Some(par) = parent {
+                    self.nodes[par].first_child = next;
+                }
+            }
+        }
+        match next {
+            Some(n) => self.nodes[n].prev = prev,
+            None => {
+                if let Some(par) = parent {
+                    self.nodes[par].last_child = prev;
+                }
+            }
+        }
+        let node = &mut self.nodes[id];
+        node.parent = None;
+        node.prev = None;
+        node.next = None;
     }
 
     /// Adds a node of `kind` as the last child of `parent`.
     pub(crate) fn append(&mut self, parent: NodeId, kind: Kind, start: Pos) -> NodeId {
+        let id = self.new_node(kind, start);
+        self.append_node(parent, id);
+        id
+    }
+
+    fn new_node(&mut self, kind: Kind, start: Pos) -> NodeId {
         let id = self.nodes.len();
         self.nodes.push(Node {
             kind,
-            parent: Some(parent),
+            parent: None,
             first_child: None,
             last_child: None,
+            prev: None,
             next: None,
             start,
             end: start,
         });
-        match self.nodes[parent].last_child {
+        id
+    }
+
+    /// Makes the free node `id` the last child of `parent`.
+    fn append_node(&mut self, parent: NodeId, id: NodeId) {
+        let last = self.nodes[parent].last_child;
+        self.nodes[id].parent = Some(parent);
+        self.nodes[id].prev = last;
+        self.nodes[id].next = None;
+        match last {
             Some(last) => self.nodes[last].next = Some(id),
             None => self.nodes[parent].first_child = Some(id),
         }
         self.nodes[parent].last_child = Some(id);
+    }
+
+    /// Adds a node of `kind` right after `prev`, under the same parent.
+    pub(crate) fn insert_after(&mut self, prev: NodeId, kind: Kind) -> NodeId {
+        let start = self.nodes[prev].start;
+        let id = self.new_node(kind, start);
+        let parent = self.nodes[prev].parent;
+        let next = self.nodes[prev].next;
+        self.nodes[id].parent = parent;
+        self.nodes[id].prev = Some(prev);
+        self.nodes[id].next = next;
+        self.nodes[prev].next = Some(id);
+        match next {
+            Some(n) => self.nodes[n].prev = Some(id),
+            None => {
+                if let Some(par) = parent {
+                    self.nodes[par].last_child = Some(id);
+                }
+            }
+        }
         id
+    }
+
+    /// Moves the siblings after `after`, up to but not including `until`
+    /// (or to the end when `until` is `None`), to the end of `new_parent`'s
+    /// children.
+    pub(crate) fn move_siblings_into(
+        &mut self,
+        after: NodeId,
+        until: Option<NodeId>,
+        new_parent: NodeId,
+    ) {
+        let mut cur = self.nodes[after].next;
+        while let Some(id) = cur {
+            if Some(id) == until {
+                break;
+            }
+            cur = self.nodes[id].next;
+            self.unlink(id);
+            self.append_node(new_parent, id);
+        }
     }
 
     /// The children of `id`, in order.

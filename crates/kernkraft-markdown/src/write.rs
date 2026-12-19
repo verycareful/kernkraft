@@ -195,6 +195,16 @@ impl Writer<'_> {
                 self.out.push_str("</code>");
             }
             Kind::HtmlInline(html) => self.out.push_str(html),
+            Kind::Emph => {
+                self.out.push_str("<em>");
+                self.children(id);
+                self.out.push_str("</em>");
+            }
+            Kind::Strong => {
+                self.out.push_str("<strong>");
+                self.children(id);
+                self.out.push_str("</strong>");
+            }
             Kind::Link { url, title } => {
                 self.out.push_str("<a href=\"");
                 self.out.push_str(&escape_href(url));

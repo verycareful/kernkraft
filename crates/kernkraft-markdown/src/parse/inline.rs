@@ -4,10 +4,13 @@
 //! Phase 2: inlines (CommonMark 0.31.2, section 6).
 //!
 //! The text of each paragraph and heading is read left to right into
-//! inline nodes: text, code spans, raw HTML, autolinks and line breaks.
+//! inline nodes: text, code spans, raw HTML, autolinks and line breaks. Runs
+//! of `*` and `_` go on a delimiter stack as text, and become emphasis when
+//! the text is read (the specification's appendix, "Phase 2").
 
 use super::entity::reference;
 use super::scan::{closing_tag, open_tag};
+use super::unicode::{is_punctuation, is_whitespace};
 use super::{Kind, NodeId, Tree};
 
 /// Replaces the one text child of each paragraph and heading with its
@@ -40,6 +43,8 @@ pub(super) fn parse_inlines(tree: &mut Tree) {
             text,
             pos: 0,
             pending_text: String::new(),
+            delims: Vec::new(),
+            last_delim: None,
         };
         parser.run();
     }
@@ -52,11 +57,29 @@ struct Inlines<'t, 's> {
     pos: usize,
     /// Text read but not yet added as a node.
     pending_text: String,
+    /// The delimiter stack, a doubly linked list in a `Vec`.
+    delims: Vec<Delim>,
+    last_delim: Option<usize>,
+}
+
+/// A run of `*` or `_` that may open or close emphasis.
+#[derive(Debug, Clone)]
+struct Delim {
+    /// The text node holding the run.
+    node: NodeId,
+    ch: u8,
+    /// Delimiters left in the run, and the run's length as read.
+    count: usize,
+    orig: usize,
+    can_open: bool,
+    can_close: bool,
+    prev: Option<usize>,
+    next: Option<usize>,
 }
 
 /// The bytes that may start something other than text.
 fn is_special(b: u8) -> bool {
-    matches!(b, b'\n' | b'\\' | b'`' | b'&' | b'<')
+    matches!(b, b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_')
 }
 
 impl Inlines<'_, '_> {
@@ -89,6 +112,7 @@ impl Inlines<'_, '_> {
                 b'`' => self.code_span(),
                 b'&' => self.entity(),
                 b'<' => self.angle(),
+                b'*' | b'_' => self.delimiter_run(b),
                 _ => {
                     let len = self.bytes()[self.pos..]
                         .iter()
@@ -101,6 +125,162 @@ impl Inlines<'_, '_> {
             }
         }
         self.flush_text();
+        self.process_emphasis(None);
+    }
+
+    /// A run of `*` or `_` (section 6.2): whether it can open or close
+    /// emphasis depends on what is on each side of it.
+    fn delimiter_run(&mut self, ch: u8) {
+        let count = self.bytes()[self.pos..]
+            .iter()
+            .take_while(|&&b| b == ch)
+            .count();
+        let before = self.text[..self.pos].chars().next_back().unwrap_or('\n');
+        let after = self.text[self.pos + count..].chars().next().unwrap_or('\n');
+        let left_flanking = !is_whitespace(after)
+            && (!is_punctuation(after) || is_whitespace(before) || is_punctuation(before));
+        let right_flanking = !is_whitespace(before)
+            && (!is_punctuation(before) || is_whitespace(after) || is_punctuation(after));
+        let (can_open, can_close) = if ch == b'*' {
+            (left_flanking, right_flanking)
+        } else {
+            (
+                left_flanking && (!right_flanking || is_punctuation(before)),
+                right_flanking && (!left_flanking || is_punctuation(after)),
+            )
+        };
+        self.flush_text();
+        let run = self.text[self.pos..self.pos + count].to_owned();
+        let node = self.append(Kind::Text(run));
+        self.pos += count;
+        let id = self.delims.len();
+        self.delims.push(Delim {
+            node,
+            ch,
+            count,
+            orig: count,
+            can_open,
+            can_close,
+            prev: self.last_delim,
+            next: None,
+        });
+        if let Some(last) = self.last_delim {
+            self.delims[last].next = Some(id);
+        }
+        self.last_delim = Some(id);
+    }
+
+    fn remove_delim(&mut self, id: usize) {
+        let (prev, next) = (self.delims[id].prev, self.delims[id].next);
+        if let Some(p) = prev {
+            self.delims[p].next = next;
+        }
+        match next {
+            Some(n) => self.delims[n].prev = prev,
+            None => self.last_delim = prev,
+        }
+    }
+
+    /// The delimiter after `bottom` (the first of all when `bottom` is
+    /// `None`).
+    fn first_above(&self, bottom: Option<usize>) -> Option<usize> {
+        let mut cur = self.last_delim;
+        let mut first = None;
+        while let Some(id) = cur {
+            if Some(id) == bottom {
+                break;
+            }
+            first = Some(id);
+            cur = self.delims[id].prev;
+        }
+        first
+    }
+
+    /// Matches closers with openers above `bottom`, from the first closer
+    /// on, and turns each pair into emphasis or strong emphasis (the
+    /// specification's "process emphasis" procedure, rules 9 and 10 of
+    /// section 6.2 included).
+    fn process_emphasis(&mut self, bottom: Option<usize>) {
+        // The lowest opener worth looking at again, by delimiter, closer
+        // length modulo 3 and whether the closer can also open.
+        let mut openers_bottom = [bottom; 12];
+        let mut closer = self.first_above(bottom);
+        while let Some(c) = closer {
+            let d = self.delims[c].clone();
+            if !d.can_close {
+                closer = d.next;
+                continue;
+            }
+            let key = usize::from(d.ch == b'_') * 6 + (d.orig % 3) * 2 + usize::from(d.can_open);
+            let mut opener = d.prev;
+            let mut found = None;
+            while let Some(o) = opener {
+                if Some(o) == bottom || Some(o) == openers_bottom[key] {
+                    break;
+                }
+                let od = &self.delims[o];
+                let odd_match = (od.can_close || d.can_open)
+                    && (od.orig + d.orig).is_multiple_of(3)
+                    && !(od.orig.is_multiple_of(3) && d.orig.is_multiple_of(3));
+                if od.ch == d.ch && od.can_open && !odd_match {
+                    found = Some(o);
+                    break;
+                }
+                opener = od.prev;
+            }
+            let Some(o) = found else {
+                openers_bottom[key] = d.prev;
+                let next = d.next;
+                if !d.can_open {
+                    self.remove_delim(c);
+                }
+                closer = next;
+                continue;
+            };
+            let used = if self.delims[o].count >= 2 && d.count >= 2 {
+                2
+            } else {
+                1
+            };
+            self.delims[o].count -= used;
+            self.delims[c].count -= used;
+            let (open_node, close_node) = (self.delims[o].node, d.node);
+            self.set_run(open_node, self.delims[o].count, d.ch);
+            self.set_run(close_node, self.delims[c].count, d.ch);
+            let kind = if used == 2 { Kind::Strong } else { Kind::Emph };
+            let emph = self.tree.insert_after(open_node, kind);
+            self.tree.move_siblings_into(emph, Some(close_node), emph);
+            // The delimiters between the two are text now.
+            let mut between = self.delims[o].next;
+            while let Some(b) = between {
+                if b == c {
+                    break;
+                }
+                between = self.delims[b].next;
+                self.remove_delim(b);
+            }
+            if self.delims[o].count == 0 {
+                self.tree.unlink(open_node);
+                self.remove_delim(o);
+            }
+            if self.delims[c].count == 0 {
+                let next = self.delims[c].next;
+                self.tree.unlink(close_node);
+                self.remove_delim(c);
+                closer = next;
+            }
+        }
+        // Whatever is left above `bottom` is text.
+        while let Some(last) = self.last_delim {
+            if Some(last) == bottom {
+                break;
+            }
+            self.remove_delim(last);
+        }
+    }
+
+    fn set_run(&mut self, node: NodeId, count: usize, ch: u8) {
+        self.tree.nodes[node].kind = Kind::Text(char::from(ch).to_string().repeat(count));
     }
 
     /// A line ending: a hard break after two or more spaces, else a soft

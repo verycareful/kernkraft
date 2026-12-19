@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::scan::{link_destination, link_label, link_title};
+use super::unicode::fold_case;
 
 /// A definition's destination and title, as written (escapes and character
 /// references are resolved when the link is written).
@@ -36,11 +37,6 @@ pub(crate) fn normalize_label(label: &str) -> String {
         out.push_str(word);
     }
     fold_case(&out)
-}
-
-/// Unicode case folding of `s`, as far as matching labels needs it.
-fn fold_case(s: &str) -> String {
-    s.chars().flat_map(char::to_lowercase).collect()
 }
 
 fn spaces_and_one_newline(s: &[u8]) -> (usize, bool) {

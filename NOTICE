@@ -161,6 +161,8 @@ deny.toml):
   unicode-linebreak 0.1  Apache-2.0                 Axel Forsman
   saphyr           0.0   MIT OR Apache-2.0           Ethiraric
   entities         1     MIT                         Philip Jackson
+  serde_json       1     MIT OR Apache-2.0           Erick Tryzelaar, David Tolnay
+  toml             1     MIT OR Apache-2.0           Alex Crichton and contributors
 
 9. Markdown specifications (test data)
 

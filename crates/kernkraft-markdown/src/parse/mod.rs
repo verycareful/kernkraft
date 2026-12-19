@@ -29,6 +29,16 @@ pub(crate) struct Pos {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     Document,
+    BlockQuote,
+    /// `start` is an ordered list's first number; `delim` is `.` or `)` for
+    /// an ordered list and the bullet (`-`, `+`, `*`) for a bullet list.
+    List {
+        ordered: bool,
+        start: u32,
+        delim: u8,
+        tight: bool,
+    },
+    Item,
     Paragraph,
     /// `level` is 1 to 6.
     Heading {

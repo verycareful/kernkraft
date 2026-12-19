@@ -24,6 +24,12 @@ struct State {
     fence_len: usize,
     fence_offset: usize,
     last_line_blank: bool,
+    /// A list item's marker column and the width of marker and padding.
+    marker_offset: usize,
+    padding: usize,
+    /// The last line of an indented code block that is not blank, and its
+    /// length, for the block's end.
+    last_code_line: (usize, usize),
 }
 
 struct Parser<'s> {
@@ -238,13 +244,21 @@ impl<'s> Parser<'s> {
         let last_matched = container;
         self.last_matched = container;
 
-        // Step 2: a new block starts (none inside a code block).
+        // Step 2: new blocks start. A container block (quote, list item)
+        // goes on looking inside itself; a leaf block ends the search.
         let maybe_lazy = matches!(self.kind(self.tip), Kind::Paragraph);
         let mut leaf_started = false;
-        if !matches!(self.kind(container), Kind::CodeBlock { .. }) {
+        while !matches!(self.kind(container), Kind::CodeBlock { .. }) {
             self.find_first_nonspace();
             let indented = self.indent >= CODE_INDENT;
-            if !indented && self.try_atx_heading(&mut container)
+            if !indented && self.byte(self.first_nonspace) == Some(b'>') {
+                let col = self.first_nonspace + 1;
+                self.advance_offset(self.indent + 1, true);
+                if self.byte(self.offset).is_some_and(is_space_or_tab) {
+                    self.advance_offset(1, true);
+                }
+                container = self.add_child(container, Kind::BlockQuote, col);
+            } else if !indented && self.try_atx_heading(&mut container)
                 || !indented && self.try_fenced_code(&mut container)
                 || !indented
                     && matches!(self.kind(container), Kind::Paragraph)
@@ -252,6 +266,9 @@ impl<'s> Parser<'s> {
                 || !indented && self.try_thematic_break(&mut container)
             {
                 leaf_started = true;
+                break;
+            } else if !indented && self.try_list_item(&mut container) {
+                // Goes on: the item may start with another block.
             } else if indented && !maybe_lazy && !self.blank {
                 self.advance_offset(CODE_INDENT, true);
                 let col = self.offset + 1;
@@ -264,6 +281,9 @@ impl<'s> Parser<'s> {
                     },
                     col,
                 );
+                break;
+            } else {
+                break;
             }
         }
 
@@ -274,6 +294,31 @@ impl<'s> Parser<'s> {
             return;
         }
         self.find_first_nonspace();
+        if self.blank {
+            if let Some(last) = self.tree.nodes[container].last_child {
+                self.state[last].last_line_blank = true;
+            }
+        }
+        // A blank line counts against a list's tightness, except in a quote
+        // (whose lines start with `>`), a fenced code block, or an item that
+        // starts on this line with nothing in it yet.
+        let last_line_blank = self.blank
+            && match self.kind(container) {
+                Kind::BlockQuote | Kind::Heading { .. } | Kind::ThematicBreak => false,
+                Kind::CodeBlock { fenced, .. } => !fenced,
+                Kind::Item => {
+                    !(self.tree.nodes[container].first_child.is_none()
+                        && self.tree.nodes[container].start.line == self.line_number)
+                }
+                _ => true,
+            };
+        self.state[container].last_line_blank = last_line_blank;
+        let mut up = self.tree.nodes[container].parent;
+        while let Some(p) = up {
+            self.state[p].last_line_blank = false;
+            up = self.tree.nodes[p].parent;
+        }
+
         let tip_is_paragraph = matches!(self.kind(self.tip), Kind::Paragraph);
         if !all_matched && !self.blank && tip_is_paragraph && container == last_matched {
             // A lazy continuation line of the open paragraph.
@@ -281,22 +326,29 @@ impl<'s> Parser<'s> {
             self.add_line(tip);
         } else {
             self.close_unmatched();
-            if self.blank {
-                if let Some(last) = self.tree.nodes[container].last_child {
-                    self.state[last].last_line_blank = true;
-                }
-            }
             match self.kind(container) {
-                Kind::CodeBlock { fenced: true, .. } => self.add_fenced_line(container),
-                Kind::CodeBlock { fenced: false, .. } => self.add_line(container),
+                Kind::CodeBlock { .. } => self.add_line(container),
                 Kind::Heading { .. } | Kind::ThematicBreak => {}
-                Kind::Paragraph if !self.blank => self.add_line(container),
                 _ if self.blank => {}
+                Kind::Paragraph => self.add_line(container),
                 _ => {
                     let col = self.first_nonspace + 1;
                     self.advance_to_first_nonspace();
                     let para = self.add_child(container, Kind::Paragraph, col);
                     self.add_line(para);
+                }
+            }
+            self.tip = container;
+            if !matches!(
+                self.kind(container),
+                Kind::CodeBlock { .. } | Kind::Paragraph
+            ) {
+                // The deepest open block is the last open one below.
+                while let Some(last) = self.tree.nodes[self.tip].last_child {
+                    if !self.state[last].open {
+                        break;
+                    }
+                    self.tip = last;
                 }
             }
         }
@@ -360,6 +412,29 @@ impl<'s> Parser<'s> {
                     self.advance_offset(CODE_INDENT, true);
                     Continue::Yes
                 } else if self.blank {
+                    self.advance_to_first_nonspace();
+                    Continue::Yes
+                } else {
+                    Continue::No
+                }
+            }
+            Kind::BlockQuote => {
+                if self.indent < CODE_INDENT && self.byte(self.first_nonspace) == Some(b'>') {
+                    self.advance_offset(self.indent + 1, true);
+                    if self.byte(self.offset).is_some_and(is_space_or_tab) {
+                        self.advance_offset(1, true);
+                    }
+                    Continue::Yes
+                } else {
+                    Continue::No
+                }
+            }
+            Kind::Item => {
+                let width = self.state[id].marker_offset + self.state[id].padding;
+                if self.indent >= width {
+                    self.advance_offset(width, true);
+                    Continue::Yes
+                } else if self.blank && self.tree.nodes[id].first_child.is_some() {
                     self.advance_to_first_nonspace();
                     Continue::Yes
                 } else {
@@ -499,6 +574,93 @@ impl<'s> Parser<'s> {
         true
     }
 
+    /// A list item starts here (section 5.2): a bullet (`-`, `+`, `*`) or one
+    /// to nine digits and `.` or `)`, then a space, a tab or the end of the
+    /// line. Starts a list too unless the item continues the open one.
+    fn try_list_item(&mut self, container: &mut NodeId) -> bool {
+        let start = self.first_nonspace;
+        let interrupts_paragraph = matches!(self.kind(*container), Kind::Paragraph);
+        let bytes = self.line.as_bytes();
+        let (ordered, number, delim, width) = match bytes.get(start) {
+            Some(&c @ (b'-' | b'+' | b'*')) => (false, 0, c, 1),
+            Some(c) if c.is_ascii_digit() => {
+                let digits = bytes[start..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+                if digits > 9 {
+                    return false;
+                }
+                let Some(&d @ (b'.' | b')')) = bytes.get(start + digits) else {
+                    return false;
+                };
+                let number: u32 = self.line[start..start + digits].parse().unwrap_or(0);
+                (true, number, d, digits + 1)
+            }
+            _ => return false,
+        };
+        let after = start + width;
+        if after < bytes.len() && !is_space_or_tab(bytes[after]) {
+            return false;
+        }
+        if interrupts_paragraph {
+            // Only a non-empty item, and of an ordered list only one starting
+            // at 1, may interrupt a paragraph.
+            let rest_blank = bytes[after..].iter().all(|&b| is_space_or_tab(b));
+            if rest_blank || (ordered && number != 1) {
+                return false;
+            }
+        }
+        let marker_offset = self.indent;
+        let item_col = self.first_nonspace + 1;
+        self.advance_offset(after - self.offset, false);
+        let (saved_offset, saved_column, saved_partial) =
+            (self.offset, self.column, self.partially_consumed_tab);
+        while self.column - saved_column <= 5 && self.byte(self.offset).is_some_and(is_space_or_tab)
+        {
+            self.advance_offset(1, true);
+        }
+        let spaces = self.column - saved_column;
+        let padding = if !(1..5).contains(&spaces) || self.offset >= self.line.len() {
+            // Too much space (the item starts with indented code), none, or
+            // nothing else on the line: one space belongs to the marker.
+            self.offset = saved_offset;
+            self.column = saved_column;
+            self.partially_consumed_tab = saved_partial;
+            if spaces > 0 {
+                self.advance_offset(1, true);
+            }
+            width + 1
+        } else {
+            width + spaces
+        };
+        let continues_list = match self.kind(*container) {
+            Kind::List {
+                ordered: o,
+                delim: d,
+                ..
+            } => *o == ordered && *d == delim,
+            _ => false,
+        };
+        if !continues_list {
+            *container = self.add_child(
+                *container,
+                Kind::List {
+                    ordered,
+                    start: number,
+                    delim,
+                    tight: true,
+                },
+                item_col,
+            );
+        }
+        let item = self.add_child(*container, Kind::Item, item_col);
+        self.state[item].marker_offset = marker_offset;
+        self.state[item].padding = padding;
+        *container = item;
+        true
+    }
+
     /// Adds the rest of the line to `id`'s content.
     fn add_line(&mut self, id: NodeId) {
         let mut text = String::new();
@@ -516,12 +678,11 @@ impl<'s> Parser<'s> {
         };
         text.push_str(&self.line[from.min(self.line.len())..]);
         text.push('\n');
+        if !self.blank {
+            self.state[id].last_code_line = (self.line_number, self.line.len());
+        }
         self.state[id].content.push_str(&text);
         self.tip = id;
-    }
-
-    fn add_fenced_line(&mut self, id: NodeId) {
-        self.add_line(id);
     }
 
     fn close(&mut self, id: NodeId) {
@@ -538,14 +699,7 @@ impl<'s> Parser<'s> {
             return parent;
         }
         self.state[id].open = false;
-        let ends_here = matches!(
-            self.kind(id),
-            Kind::Paragraph | Kind::CodeBlock { fenced: false, .. }
-        ) || (matches!(self.kind(id), Kind::CodeBlock { fenced: true, .. })
-            && self.tree.nodes[id].end == self.tree.nodes[id].start);
-        if ends_here {
-            self.set_end_before_this_line(id);
-        }
+        self.set_end(id);
         let content = std::mem::take(&mut self.state[id].content);
         match &mut self.tree.nodes[id].kind {
             Kind::CodeBlock {
@@ -575,24 +729,82 @@ impl<'s> Parser<'s> {
             }
             _ => {}
         }
+        if matches!(self.kind(id), Kind::List { .. }) {
+            let tight = self.list_is_tight(id);
+            if let Kind::List { tight: t, .. } = &mut self.tree.nodes[id].kind {
+                *t = tight;
+            }
+        }
         parent
     }
 
-    /// A block closed by a line that is not its own ends at the end of the
-    /// previous line, or of its own last line of content.
-    fn set_end_before_this_line(&mut self, id: NodeId) {
-        let node = &mut self.tree.nodes[id];
-        if node.end.line < self.line_number || node.end == node.start {
-            let line = if self.state[id].open || node.start.line < self.line_number {
-                self.line_number - 1
-            } else {
-                self.line_number
-            };
-            node.end = Pos {
-                line: line.max(node.start.line),
-                col: self.last_line_length,
+    /// A list is loose if an item but the last ends with a blank line, or
+    /// two blocks inside an item are separated by one (section 5.3).
+    fn list_is_tight(&self, list: NodeId) -> bool {
+        for item in self.tree.children(list) {
+            let next_item = self.tree.nodes[item].next.is_some();
+            if self.state[item].last_line_blank && next_item {
+                return false;
+            }
+            for sub in self.tree.children(item) {
+                let more = next_item || self.tree.nodes[sub].next.is_some();
+                if more && self.ends_with_blank_line(sub) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn ends_with_blank_line(&self, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        while let Some(node) = cur {
+            if self.state[node].last_line_blank {
+                return true;
+            }
+            cur = match self.kind(node) {
+                Kind::List { .. } | Kind::Item => self.tree.nodes[node].last_child,
+                _ => None,
             };
         }
+        false
+    }
+
+    /// Where a block ends: a heading, break or fenced block that was closed
+    /// on its own line keeps the end set then; an indented code block ends
+    /// with its last line that is not blank; a container ends with its last
+    /// child; anything else at the end of the line before the one that closed
+    /// it (or of the last line, at the end of the input).
+    fn set_end(&mut self, id: NodeId) {
+        let line_before = Pos {
+            line: (self.line_number - 1).max(self.tree.nodes[id].start.line),
+            col: self.last_line_length,
+        };
+        let end = match self.kind(id) {
+            Kind::Heading { .. } | Kind::ThematicBreak => return,
+            Kind::CodeBlock { fenced: true, .. }
+                if self.tree.nodes[id].end != self.tree.nodes[id].start =>
+            {
+                return
+            }
+            Kind::CodeBlock { fenced: false, .. } => {
+                let (line, col) = self.state[id].last_code_line;
+                Pos { line, col }
+            }
+            Kind::BlockQuote | Kind::List { .. } | Kind::Item => {
+                match self.tree.nodes[id].last_child {
+                    Some(last) => {
+                        if self.state[last].open {
+                            self.finalize(last);
+                        }
+                        self.tree.nodes[last].end
+                    }
+                    None => line_before,
+                }
+            }
+            _ => line_before,
+        };
+        self.tree.nodes[id].end = end;
     }
 
     fn finish(mut self) -> Tree {
@@ -628,7 +840,10 @@ enum Continue {
 
 fn can_contain(parent: &Kind, child: &Kind) -> bool {
     match parent {
-        Kind::Document => !matches!(child, Kind::Text(_) | Kind::SoftBreak),
+        Kind::Document | Kind::BlockQuote | Kind::Item => {
+            !matches!(child, Kind::Item | Kind::Text(_) | Kind::SoftBreak)
+        }
+        Kind::List { .. } => matches!(child, Kind::Item),
         _ => false,
     }
 }

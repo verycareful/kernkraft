@@ -16,6 +16,10 @@ thiserror.workspace = true
 entities.workspace = true
 saphyr.workspace = true
 unicode-bidi.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

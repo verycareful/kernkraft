@@ -24,6 +24,7 @@ mod anchor;
 mod error;
 mod front_matter;
 mod html;
+mod images;
 mod parse;
 mod render;
 mod write;

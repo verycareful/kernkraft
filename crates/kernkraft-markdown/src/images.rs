@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Local images inlined as `data:` URIs, the one kind of image the preview
+//! page loads, with Kern Android's rules: a relative `src` is read from the
+//! document's folder (`../` as on disk, a leading `/` from the folder
+//! itself), the extension decides the type, and an image is at most
+//! [`Limits::max_image_bytes`]. Nothing on the network is fetched. A
+//! rejected image is reported on its line and gets `src="data:,"`, which
+//! fails to load, so the page puts its labelled placeholder there.
+
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+
+use crate::parse::{Kind, NodeId, Tree, ROOT};
+use crate::{Limits, Problem, ProblemKind};
+
+/// What a rejected image's `src` becomes.
+const REJECTED: &str = "data:,";
+
+/// Rewrites the `src` of every image in `tree` and returns the problems,
+/// in source order.
+pub(crate) fn inline_images(
+    tree: &mut Tree,
+    base_dir: Option<&Path>,
+    limits: &Limits,
+) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for id in images(tree) {
+        let Kind::Image { url, .. } = &tree.nodes[id].kind else {
+            continue;
+        };
+        let line = u32::try_from(tree.nodes[id].start.line).unwrap_or(u32::MAX);
+        let (src, problem) = resolve(url, base_dir, limits);
+        if let Some((kind, message)) = problem {
+            problems.push(Problem {
+                lines: (line, line),
+                kind,
+                message,
+            });
+        }
+        if let (Some(src), Kind::Image { url, .. }) = (src, &mut tree.nodes[id].kind) {
+            *url = src;
+        }
+    }
+    problems.sort_by_key(|p| p.lines);
+    problems
+}
+
+/// The images of `tree`, in document order.
+fn images(tree: &Tree) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut stack = vec![ROOT];
+    while let Some(id) = stack.pop() {
+        if matches!(tree.nodes[id].kind, Kind::Image { .. }) {
+            out.push(id);
+        }
+        let from = stack.len();
+        stack.extend(tree.children(id));
+        stack[from..].reverse();
+    }
+    out
+}
+
+/// The new `src` for an image written as `src` (none to keep it), and the
+/// problem with it.
+fn resolve(
+    src: &str,
+    base_dir: Option<&Path>,
+    limits: &Limits,
+) -> (Option<String>, Option<(ProblemKind, String)>) {
+    let reject = |kind, message| (Some(REJECTED.to_owned()), Some((kind, message)));
+    if src.is_empty() || src.starts_with('#') || has_scheme(src, "data") {
+        return (None, None);
+    }
+    if src.starts_with("//") || scheme(src).is_some() {
+        return reject(
+            ProblemKind::ImageRemote,
+            format!("The preview does not load images from the network: {src}"),
+        );
+    }
+    let Some(base_dir) = base_dir else {
+        return (
+            None,
+            Some((
+                ProblemKind::ImageMissing,
+                format!("Image not found, the document has no folder: {src}"),
+            )),
+        );
+    };
+    let Some(path) = decode_path(src) else {
+        return reject(ProblemKind::ImageMissing, format!("Image not found: {src}"));
+    };
+    let Some(mime) = mime_for(&path) else {
+        return reject(
+            ProblemKind::ImageType,
+            format!("Not an image type the preview shows: {src}"),
+        );
+    };
+    let file = base_dir.join(path.trim_start_matches('/'));
+    match read_image(&file, limits.max_image_bytes) {
+        Ok(bytes) => (Some(format!("data:{mime};base64,{}", base64(&bytes))), None),
+        Err(Unread::Missing) => {
+            reject(ProblemKind::ImageMissing, format!("Image not found: {src}"))
+        }
+        Err(Unread::TooLarge) => reject(
+            ProblemKind::ImageTooLarge,
+            format!(
+                "Image larger than {} bytes, the most the preview shows: {src}",
+                limits.max_image_bytes
+            ),
+        ),
+    }
+}
+
+/// The URL scheme of `src` (`https`, `mailto`, ...), if it has one.
+fn scheme(src: &str) -> Option<&str> {
+    let colon = src.find(':')?;
+    let name = &src[..colon];
+    let mut chars = name.chars();
+    (chars.next()?.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+    .then_some(name)
+}
+
+fn has_scheme(src: &str, name: &str) -> bool {
+    scheme(src).is_some_and(|s| s.eq_ignore_ascii_case(name))
+}
+
+/// The file path of a relative `src`: without its query and fragment, with
+/// `%` escapes decoded (a `+` stays a `+`). `None` when the escapes do not
+/// make UTF-8 text.
+fn decode_path(src: &str) -> Option<String> {
+    let path = src.split(['?', '#']).next().unwrap_or(src);
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            let hex = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The type the extension of `path` names, among those the preview shows.
+fn mime_for(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (_, extension) = name.rsplit_once('.')?;
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}
+
+enum Unread {
+    Missing,
+    TooLarge,
+}
+
+/// The bytes of the regular file at `path`, at most `max`. Opened without
+/// blocking, so a FIFO or a device is refused at once rather than waited
+/// on, and checked on the handle before it is read.
+fn read_image(path: &Path, max: u64) -> Result<Vec<u8>, Unread> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
+        .open(path)
+        .map_err(|_| Unread::Missing)?;
+    let meta = file.metadata().map_err(|_| Unread::Missing)?;
+    if !meta.is_file() {
+        return Err(Unread::Missing);
+    }
+    if meta.len() > max {
+        return Err(Unread::TooLarge);
+    }
+    let flags = fcntl_getfl(&file).map_err(|_| Unread::Missing)?;
+    fcntl_setfl(&file, flags - OFlags::NONBLOCK).map_err(|_| Unread::Missing)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0) + 1);
+    (&file)
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Unread::Missing)?;
+    // The file grew after it was measured.
+    if bytes.len() as u64 > max {
+        return Err(Unread::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Standard base64 (RFC 4648, with `=` padding).
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[(n >> shift) as usize & 63]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{base64, decode_path, mime_for, scheme};
+
+    /// RFC 4648, section 10.
+    #[test]
+    fn base64_test_vectors() {
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(plain.as_bytes()), encoded);
+        }
+    }
+
+    #[test]
+    fn paths_and_types() {
+        assert_eq!(
+            decode_path("my%20pic.png?x=1#y").as_deref(),
+            Some("my pic.png")
+        );
+        assert_eq!(decode_path("a+b.png").as_deref(), Some("a+b.png"));
+        assert_eq!(decode_path("bad%zz.png"), None);
+        assert_eq!(decode_path("bad%ff.png"), None);
+        assert_eq!(mime_for("x/Photo.JPG"), Some("image/jpeg"));
+        assert_eq!(mime_for("dir.png/file"), None);
+        assert_eq!(mime_for("x.tiff"), None);
+        assert_eq!(scheme("https://x"), Some("https"));
+        assert_eq!(scheme("C:/x"), Some("C"));
+        assert_eq!(scheme("a/b:c"), None);
+    }
+}

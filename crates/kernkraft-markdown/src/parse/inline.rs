@@ -89,6 +89,7 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
             html_ends: [None; 4],
             backtick_runs: None,
             bracket_matches: None,
+            line_starts: None,
             pending_text: String::new(),
             delims: Vec::new(),
             last_delim: None,
@@ -119,6 +120,9 @@ struct Inlines<'t, 's> {
     base: usize,
     full: &'s str,
     pos: usize,
+    /// Where each line of the block's text starts, once a position in it is
+    /// looked for.
+    line_starts: Option<Vec<usize>>,
     /// The `]` that closes each `[`, once an inline footnote is looked for.
     bracket_matches: Option<HashMap<usize, usize>>,
     /// Where each run of backticks starts, by its length, once a code span
@@ -204,18 +208,29 @@ impl Inlines<'_, '_> {
     /// The line and column in the source of byte `at` of the text. A line
     /// after the first is taken to start in the block's first column, which
     /// holds unless a line is lazy or indented further.
-    fn source_pos(&self, at: usize) -> Pos {
+    fn source_pos(&mut self, at: usize) -> Pos {
         let at = self.base + at;
         let start = self.tree.nodes[self.parent].start;
-        let before = &self.full.as_bytes()[..at];
-        match before.iter().rposition(|&b| b == b'\n') {
-            None => Pos {
-                line: start.line,
-                col: start.col + at,
-            },
-            Some(nl) => Pos {
-                line: start.line + before.iter().filter(|&&b| b == b'\n').count(),
-                col: start.col + at - nl - 1,
+        // Where each line of the block starts, found once for the block.
+        let full = self.full;
+        let lines = self.line_starts.get_or_insert_with(|| {
+            std::iter::once(0)
+                .chain(
+                    full.bytes()
+                        .enumerate()
+                        .filter(|&(_, b)| b == b'\n')
+                        .map(|(i, _)| i + 1),
+                )
+                .collect()
+        });
+        let line = lines.partition_point(|&from| from <= at).saturating_sub(1);
+        let from = lines.get(line).copied().unwrap_or(0);
+        Pos {
+            line: start.line + line,
+            col: if line == 0 {
+                start.col + at
+            } else {
+                start.col + at - from
             },
         }
     }
@@ -490,9 +505,8 @@ impl Inlines<'_, '_> {
             open,
         );
         self.tree.nodes[def].end = close;
-        let para = self
-            .tree
-            .append(def, Kind::Paragraph, self.source_pos(self.pos + 2));
+        let text_start = self.source_pos(self.pos + 2);
+        let para = self.tree.append(def, Kind::Paragraph, text_start);
         // The text ends on the byte before `]`, whatever character it is in.
         self.tree.nodes[para].end = Pos {
             line: close.line,
@@ -554,6 +568,10 @@ impl Inlines<'_, '_> {
             Kind::Link { url, title }
         };
         let link = self.tree.insert_after(opener.node, kind);
+        // A link or image knows its own place in the source, for the
+        // problems found in it.
+        self.tree.nodes[link].start = self.source_pos(opener.at);
+        self.tree.nodes[link].end = self.source_pos(end - 1);
         self.tree.move_siblings_into(link, None, link);
         self.process_emphasis(opener.delim_bottom);
         self.tree.unlink(opener.node);

@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use crate::front_matter::{front_matter, split_front_matter};
+use crate::images::inline_images;
 use crate::parse::{parse, Extensions, Kind, Tree};
 use crate::write::{write_html, WriteOptions};
 use crate::{Limits, MarkdownError, Rendered};
@@ -23,7 +24,22 @@ pub fn render(
     base_dir: Option<&Path>,
     limits: &Limits,
 ) -> Result<Rendered, MarkdownError> {
-    let _ = (base_dir, limits);
+    if let Some(dir) = base_dir {
+        let readable = std::fs::metadata(dir).and_then(|meta| {
+            if meta.is_dir() {
+                Ok(())
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotADirectory,
+                    "not a folder",
+                ))
+            }
+        });
+        readable.map_err(|source| MarkdownError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+    }
     // A byte order mark is not part of the text.
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut problems = Vec::new();
@@ -41,6 +57,7 @@ pub fn render(
     };
     let mut tree = parse(markdown, Extensions::all());
     tree.shift_lines(lines_before);
+    problems.extend(inline_images(&mut tree, base_dir, limits));
     let flags = Flags::of(&tree);
     body.push_str(&write_html(
         &tree,

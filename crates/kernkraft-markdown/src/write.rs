@@ -10,6 +10,46 @@ use std::fmt::Write as _;
 use crate::html::escape;
 use crate::parse::{Kind, NodeId, Tree, ROOT};
 
+/// A URL for an `href` or `src`: characters that are safe in a URL are
+/// kept (so are `%` escapes already there), `&` and `'` are written as
+/// character references, and every other byte is percent-encoded, as cmark
+/// writes it.
+pub(crate) fn escape_href(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for &b in url.as_bytes() {
+        match b {
+            b'&' => out.push_str("&amp;"),
+            b'\'' => out.push_str("&#x27;"),
+            b'0'..=b'9'
+            | b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'!'
+            | b'#'
+            | b'$'
+            | b'%'
+            | b'('
+            | b')'
+            | b'*'
+            | b'+'
+            | b','
+            | b'-'
+            | b'.'
+            | b'/'
+            | b':'
+            | b';'
+            | b'='
+            | b'?'
+            | b'@'
+            | b'_'
+            | b'~' => out.push(char::from(b)),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
 /// How the body is written.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct WriteOptions {
@@ -148,6 +188,26 @@ impl Writer<'_> {
             }
             Kind::Text(text) => self.out.push_str(&escape(text)),
             Kind::SoftBreak => self.out.push('\n'),
+            Kind::LineBreak => self.out.push_str("<br />\n"),
+            Kind::Code(code) => {
+                self.out.push_str("<code>");
+                self.out.push_str(&escape(code));
+                self.out.push_str("</code>");
+            }
+            Kind::HtmlInline(html) => self.out.push_str(html),
+            Kind::Link { url, title } => {
+                self.out.push_str("<a href=\"");
+                self.out.push_str(&escape_href(url));
+                self.out.push('"');
+                if !title.is_empty() {
+                    self.out.push_str(" title=\"");
+                    self.out.push_str(&escape(title));
+                    self.out.push('"');
+                }
+                self.out.push('>');
+                self.children(id);
+                self.out.push_str("</a>");
+            }
         }
     }
 }
@@ -230,5 +290,18 @@ mod tests {
             html.contains("<blockquote data-sourcepos=\"4:3-4:5\">"),
             "{html}"
         );
+    }
+
+    /// cmark's URL escaping: safe characters and `%` escapes stay, `&` and
+    /// `'` become references, any other byte is percent-encoded.
+    #[test]
+    fn hrefs() {
+        use super::escape_href;
+        assert_eq!(escape_href("foo%20b\u{e4}"), "foo%20b%C3%A4");
+        assert_eq!(
+            escape_href("a&b'c d\"e<f>[g]"),
+            "a&amp;b&#x27;c%20d%22e%3Cf%3E%5Bg%5D"
+        );
+        assert_eq!(escape_href("http://x.y/p?q=1#f~"), "http://x.y/p?q=1#f~");
     }
 }

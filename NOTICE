@@ -148,6 +148,7 @@ deny.toml):
   unicode-linebreak 0.1  Apache-2.0                 Axel Forsman
   comrak           1     BSD-2-Clause                Asherah Connor
   saphyr           0.0   MIT OR Apache-2.0           Ethiraric
+  entities         1     MIT                         Philip Jackson
 
 9. Markdown specifications (test data)
 

@@ -9,6 +9,7 @@
 //! text. Tabs are expanded to the next multiple of four columns only where
 //! indentation is measured (section 2.2), and a tab may be consumed in part.
 
+use super::entity::unescape;
 use super::refs::take_definitions;
 use super::scan::{html_block_end, html_block_start};
 use super::{Kind, NodeId, Pos, Tree, ROOT};
@@ -554,7 +555,7 @@ impl<'s> Parser<'s> {
         if c == b'`' && info.contains('`') {
             return false;
         }
-        let info = info.to_owned();
+        let info = unescape(info);
         let col = start + 1;
         let id = self.add_child(
             *container,

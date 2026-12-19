@@ -10,6 +10,7 @@
 //! other by index.
 
 mod block;
+pub(crate) mod entity;
 mod inline;
 pub(crate) mod refs;
 pub(crate) mod scan;
@@ -61,6 +62,17 @@ pub(crate) enum Kind {
     },
     Text(String),
     SoftBreak,
+    LineBreak,
+    /// A code span's code.
+    Code(String),
+    /// Raw inline HTML, written as it is.
+    HtmlInline(String),
+    /// A link; `url` and `title` are as the link's text gives them (escapes
+    /// and references resolved), not yet escaped for HTML.
+    Link {
+        url: String,
+        title: String,
+    },
 }
 
 /// One node of the tree.

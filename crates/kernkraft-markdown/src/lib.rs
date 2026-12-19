@@ -22,7 +22,13 @@ mod error;
 mod front_matter;
 mod html;
 mod options;
+// kernkraft's own parser and its writer, which `render` moves onto once
+// they cover what comrak gives it today.
+#[cfg_attr(not(test), allow(dead_code))]
+mod parse;
 mod render;
+#[cfg_attr(not(test), allow(dead_code))]
+mod write;
 
 pub use error::MarkdownError;
 pub use render::render;

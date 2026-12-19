@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! kernkraft's own Markdown parser.
+//!
+//! It follows the CommonMark 0.31.2 specification and its "parsing
+//! strategy" appendix: the blocks of a document are found line by line
+//! ([`block`]), then the text of each paragraph and heading is parsed into
+//! inlines ([`inline`]). The tree lives in one `Vec`; nodes refer to each
+//! other by index.
+
+mod block;
+mod inline;
+
+/// A node's place in [`Tree::nodes`].
+pub(crate) type NodeId = usize;
+
+/// The document node is always the first.
+pub(crate) const ROOT: NodeId = 0;
+
+/// A position in the source: 1-based line and 1-based byte column.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Pos {
+    pub line: usize,
+    pub col: usize,
+}
+
+/// What a node is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Document,
+    Paragraph,
+    /// `level` is 1 to 6.
+    Heading {
+        level: u8,
+        setext: bool,
+    },
+    ThematicBreak,
+    /// `info` is the fence's info string, as written (empty for an indented
+    /// block); `literal` is the code.
+    CodeBlock {
+        fenced: bool,
+        info: String,
+        literal: String,
+    },
+    Text(String),
+    SoftBreak,
+}
+
+/// One node of the tree.
+#[derive(Debug, Clone)]
+pub(crate) struct Node {
+    pub kind: Kind,
+    pub parent: Option<NodeId>,
+    pub first_child: Option<NodeId>,
+    pub last_child: Option<NodeId>,
+    pub next: Option<NodeId>,
+    /// The first and last character of the block in the source; inlines
+    /// carry their paragraph's.
+    pub start: Pos,
+    pub end: Pos,
+}
+
+/// A parsed document.
+#[derive(Debug, Clone)]
+pub(crate) struct Tree {
+    pub nodes: Vec<Node>,
+}
+
+impl Tree {
+    fn new() -> Self {
+        Self {
+            nodes: vec![Node {
+                kind: Kind::Document,
+                parent: None,
+                first_child: None,
+                last_child: None,
+                next: None,
+                start: Pos { line: 1, col: 1 },
+                end: Pos::default(),
+            }],
+        }
+    }
+
+    /// Adds a node of `kind` as the last child of `parent`.
+    pub(crate) fn append(&mut self, parent: NodeId, kind: Kind, start: Pos) -> NodeId {
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            kind,
+            parent: Some(parent),
+            first_child: None,
+            last_child: None,
+            next: None,
+            start,
+            end: start,
+        });
+        match self.nodes[parent].last_child {
+            Some(last) => self.nodes[last].next = Some(id),
+            None => self.nodes[parent].first_child = Some(id),
+        }
+        self.nodes[parent].last_child = Some(id);
+        id
+    }
+
+    /// The children of `id`, in order.
+    pub(crate) fn children(&self, id: NodeId) -> Children<'_> {
+        Children {
+            tree: self,
+            next: self.nodes[id].first_child,
+        }
+    }
+}
+
+/// Iterator over a node's children.
+pub(crate) struct Children<'t> {
+    tree: &'t Tree,
+    next: Option<NodeId>,
+}
+
+impl Iterator for Children<'_> {
+    type Item = NodeId;
+    fn next(&mut self) -> Option<NodeId> {
+        let id = self.next?;
+        self.next = self.tree.nodes[id].next;
+        Some(id)
+    }
+}
+
+/// Parses `source` into a tree.
+pub(crate) fn parse(source: &str) -> Tree {
+    let mut tree = block::parse_blocks(source);
+    inline::parse_inlines(&mut tree);
+    tree
+}
+
+#[cfg(test)]
+mod spec_tests;

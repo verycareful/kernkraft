@@ -146,6 +146,30 @@ deny.toml):
   hayro-ccitt      0.5   Apache-2.0 OR MIT          Laurenz Stampfl
   unicode-bidi     0.3   MIT OR Apache-2.0          The Servo Project Developers
   unicode-linebreak 0.1  Apache-2.0                 Axel Forsman
+  comrak           1     BSD-2-Clause                Asherah Connor
+  saphyr           0.0   MIT OR Apache-2.0           Ethiraric
+
+9. Markdown specifications (test data)
+
+crates/kernkraft-markdown/tests/spec/ holds two specifications, unchanged,
+whose examples the kernkraft-markdown tests run. They are test data and are
+not built into kernkraft.
+
+  commonmark-0.31.2-spec.txt
+  Source:  CommonMark Spec 0.31.2, spec.txt of
+           https://github.com/commonmark/commonmark-spec at tag 0.31.2
+           (commit 9103e341a973013013bb1a80e13567007c5cef6f)
+  Holder:  Copyright (C) 2014-16 John MacFarlane
+  Licence: Creative Commons Attribution-ShareAlike 4.0 International
+           (CC-BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/
+
+  gfm-0.29-spec.txt
+  Source:  GitHub Flavored Markdown Spec 0.29, test/spec.txt of
+           https://github.com/github/cmark-gfm
+           (commit 7fe8904ee31fa24b772ae565c4908b1394850de6)
+  Holder:  the CommonMark Spec by John MacFarlane, with GitHub's
+           extensions; the file names no other holder
+  Licence: CC-BY-SA 4.0, as its header states
 
 
 Appendix A. Unicode License v3

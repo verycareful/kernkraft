@@ -76,6 +76,11 @@ pub(crate) enum Kind {
         url: String,
         title: String,
     },
+    /// An image; its children are the description, written as `alt`.
+    Image {
+        url: String,
+        title: String,
+    },
 }
 
 /// One node of the tree.

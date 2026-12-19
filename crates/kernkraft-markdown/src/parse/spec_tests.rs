@@ -17,16 +17,8 @@ use crate::write::{write_html, WriteOptions};
 const COMMONMARK: &str = include_str!("../../tests/spec/commonmark-0.31.2-spec.txt");
 
 /// Examples (by their number in the specification) that need a construct
-/// the parser does not have yet.
-#[rustfmt::skip]
-const PENDING: &[u32] = &[
-    22, 23, 32, 33, 192, 193, 194, 195, 196, 198, 200, 202, 203, 204, 205, 206, 214, 215, 216, 217,
-    218, 404, 419, 422, 433, 473, 474, 482, 483, 484, 485, 486, 487, 489, 492, 495, 496, 498, 499,
-    500, 501, 502, 503, 504, 505, 506, 507, 509, 510, 512, 514, 515, 516, 517, 518, 519, 520, 521,
-    522, 527, 528, 529, 530, 531, 532, 533, 534, 535, 539, 540, 541, 542, 543, 544, 549, 550, 553,
-    554, 555, 556, 557, 558, 559, 560, 561, 562, 564, 565, 566, 567, 568, 569, 570, 571, 572, 573,
-    574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589, 591, 593,
-];
+/// the parser does not have yet: none.
+const PENDING: &[u32] = &[];
 
 /// One example of a specification file.
 #[derive(Debug)]

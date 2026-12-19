@@ -96,6 +96,17 @@ impl Writer<'_> {
         }
     }
 
+    /// The text of `id`'s descendants without markup, as an image's `alt`.
+    fn plain_text(&self, id: NodeId, out: &mut String) {
+        for child in self.tree.children(id) {
+            match &self.tree.nodes[child].kind {
+                Kind::Text(text) | Kind::Code(text) | Kind::HtmlInline(text) => out.push_str(text),
+                Kind::SoftBreak | Kind::LineBreak => out.push('\n'),
+                _ => self.plain_text(child, out),
+            }
+        }
+    }
+
     /// Starts a new line unless the output is at the start of one.
     fn cr(&mut self) {
         if !self.out.is_empty() && !self.out.ends_with('\n') {
@@ -204,6 +215,21 @@ impl Writer<'_> {
                 self.out.push_str("<strong>");
                 self.children(id);
                 self.out.push_str("</strong>");
+            }
+            Kind::Image { url, title } => {
+                self.out.push_str("<img src=\"");
+                self.out.push_str(&escape_href(url));
+                self.out.push_str("\" alt=\"");
+                let mut alt = String::new();
+                self.plain_text(id, &mut alt);
+                self.out.push_str(&escape(&alt));
+                self.out.push('"');
+                if !title.is_empty() {
+                    self.out.push_str(" title=\"");
+                    self.out.push_str(&escape(title));
+                    self.out.push('"');
+                }
+                self.out.push_str(" />");
             }
             Kind::Link { url, title } => {
                 self.out.push_str("<a href=\"");

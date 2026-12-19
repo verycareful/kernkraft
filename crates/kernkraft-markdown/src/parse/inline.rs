@@ -8,8 +8,9 @@
 //! of `*` and `_` go on a delimiter stack as text, and become emphasis when
 //! the text is read (the specification's appendix, "Phase 2").
 
-use super::entity::reference;
-use super::scan::{closing_tag, open_tag};
+use super::entity::{reference, unescape};
+use super::refs::normalize_label;
+use super::scan::{closing_tag, link_destination, link_label, link_title, open_tag};
 use super::unicode::{is_punctuation, is_whitespace};
 use super::{Kind, NodeId, Tree};
 
@@ -45,6 +46,7 @@ pub(super) fn parse_inlines(tree: &mut Tree) {
             pending_text: String::new(),
             delims: Vec::new(),
             last_delim: None,
+            brackets: Vec::new(),
         };
         parser.run();
     }
@@ -60,6 +62,23 @@ struct Inlines<'t, 's> {
     /// The delimiter stack, a doubly linked list in a `Vec`.
     delims: Vec<Delim>,
     last_delim: Option<usize>,
+    /// Open `[` and `![`, innermost last.
+    brackets: Vec<Bracket>,
+}
+
+/// A `[` or `![` that may start a link or an image.
+#[derive(Debug, Clone)]
+struct Bracket {
+    /// The text node holding `[` or `![`.
+    node: NodeId,
+    image: bool,
+    /// A link inside a link is not a link: once a link closes, the openers
+    /// before it can no longer start one.
+    active: bool,
+    /// The last delimiter before the bracket.
+    delim_bottom: Option<usize>,
+    /// Where the bracket is in the text.
+    at: usize,
 }
 
 /// A run of `*` or `_` that may open or close emphasis.
@@ -79,7 +98,10 @@ struct Delim {
 
 /// The bytes that may start something other than text.
 fn is_special(b: u8) -> bool {
-    matches!(b, b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_')
+    matches!(
+        b,
+        b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!'
+    )
 }
 
 impl Inlines<'_, '_> {
@@ -113,6 +135,13 @@ impl Inlines<'_, '_> {
                 b'&' => self.entity(),
                 b'<' => self.angle(),
                 b'*' | b'_' => self.delimiter_run(b),
+                b'[' => self.open_bracket(false, 1),
+                b'!' if self.bytes().get(self.pos + 1) == Some(&b'[') => self.open_bracket(true, 2),
+                b'!' => {
+                    self.pending_text.push('!');
+                    self.pos += 1;
+                }
+                b']' => self.close_bracket(),
                 _ => {
                     let len = self.bytes()[self.pos..]
                         .iter()
@@ -168,6 +197,83 @@ impl Inlines<'_, '_> {
             self.delims[last].next = Some(id);
         }
         self.last_delim = Some(id);
+    }
+
+    fn open_bracket(&mut self, image: bool, len: usize) {
+        self.flush_text();
+        let text = self.text[self.pos..self.pos + len].to_owned();
+        let node = self.append(Kind::Text(text));
+        self.brackets.push(Bracket {
+            node,
+            image,
+            active: true,
+            delim_bottom: self.last_delim,
+            at: self.pos,
+        });
+        self.pos += len;
+    }
+
+    /// `]` (section 6.3, 6.4): with the innermost open bracket, an inline
+    /// link (`(destination "title")`), a full reference (`[label]`), a
+    /// collapsed one (`[]`) or a shortcut (the text itself as the label)
+    /// makes a link or an image; otherwise the brackets are text.
+    fn close_bracket(&mut self) {
+        let close_at = self.pos;
+        self.pos += 1;
+        let Some(opener) = self.brackets.pop() else {
+            self.pending_text.push(']');
+            return;
+        };
+        if !opener.active {
+            self.pending_text.push(']');
+            return;
+        }
+        let Some((url, title, end)) = self.link_target(&opener, close_at) else {
+            self.pending_text.push(']');
+            return;
+        };
+        self.flush_text();
+        self.pos = end;
+        let kind = if opener.image {
+            Kind::Image { url, title }
+        } else {
+            Kind::Link { url, title }
+        };
+        let link = self.tree.insert_after(opener.node, kind);
+        self.tree.move_siblings_into(link, None, link);
+        self.process_emphasis(opener.delim_bottom);
+        self.tree.unlink(opener.node);
+        if !opener.image {
+            for earlier in &mut self.brackets {
+                if !earlier.image {
+                    earlier.active = false;
+                }
+            }
+        }
+    }
+
+    /// What follows `]` at `close_at`: the destination, the title and where
+    /// the link ends, or `None` when it is no link.
+    fn link_target(&self, opener: &Bracket, close_at: usize) -> Option<(String, String, usize)> {
+        let bytes = self.bytes();
+        let after = close_at + 1;
+        if bytes.get(after) == Some(&b'(') {
+            if let Some(found) = inline_target(&bytes[after..]) {
+                let (len, dest, title) = found;
+                return Some((unescape(&dest), unescape(&title), after + len));
+            }
+        }
+        // A reference: `[label]`, `[]`, or the link text alone.
+        let text_from = opener.at + if opener.image { 1 } else { 0 };
+        let own_label = &self.text[text_from..=close_at];
+        let (label, end) = match link_label(&bytes[after..]) {
+            Some(len) => (&self.text[after..after + len], after + len),
+            None if bytes[after..].starts_with(b"[]") => (own_label, after + 2),
+            None => (own_label, after),
+        };
+        link_label(label.as_bytes()).filter(|&len| len == label.len())?;
+        let def = self.tree.refs.get(&normalize_label(label))?;
+        Some((unescape(&def.url), unescape(&def.title), end))
     }
 
     fn remove_delim(&mut self, id: usize) {
@@ -499,4 +605,38 @@ fn raw_html(s: &[u8]) -> Option<usize> {
         return find(2, b">");
     }
     open_tag(s).or_else(|| closing_tag(s))
+}
+
+/// An inline link's target at `s`, which starts with `(` (section 6.3):
+/// whitespace, an optional destination, whitespace, an optional title
+/// after whitespace, whitespace, `)`. Returns the length, the destination
+/// and the title as written.
+fn inline_target(s: &[u8]) -> Option<(usize, String, String)> {
+    let ws = |i: usize| {
+        s[i..]
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+            .count()
+    };
+    let mut i = 1;
+    i += ws(i);
+    if s.get(i) == Some(&b')') {
+        return Some((i + 1, String::new(), String::new()));
+    }
+    let mut dest = String::new();
+    if let Some((len, d)) = link_destination(&s[i..]) {
+        dest = String::from_utf8_lossy(d).into_owned();
+        i += len;
+    }
+    let gap = ws(i);
+    i += gap;
+    let mut title = String::new();
+    if gap > 0 {
+        if let Some((len, t)) = link_title(&s[i..]) {
+            title = String::from_utf8_lossy(t).into_owned();
+            i += len;
+            i += ws(i);
+        }
+    }
+    (s.get(i) == Some(&b')')).then(|| (i + 1, dest, title))
 }

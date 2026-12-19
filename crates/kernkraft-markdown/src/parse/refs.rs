@@ -30,7 +30,10 @@ pub(crate) fn normalize_label(label: &str) -> String {
         .and_then(|l| l.strip_suffix(']'))
         .unwrap_or(label);
     let mut out = String::with_capacity(inner.len());
-    for word in inner.split_whitespace() {
+    for word in inner
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|w| !w.is_empty())
+    {
         if !out.is_empty() {
             out.push(' ');
         }

@@ -17,6 +17,7 @@ use crate::bridge::bridge;
 use crate::guard::respond;
 use crate::markdown;
 use crate::stateless;
+use crate::syntax;
 
 /// Reads `request` and gives the answer of `operation` to it. A request
 /// string the JVM cannot give is answered as `BadRequest`. An answer the JVM
@@ -187,4 +188,11 @@ fn direct(env: &Env<'_>, buffer: &JByteBuffer<'_>) -> Result<(*mut u8, usize), W
 export!(
     Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeRender,
     markdown::render
+);
+
+// Syntax errors in JSON, TOML, YAML and XML for the text editor; see the
+// syntax module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeSyntaxCheck,
+    syntax::check
 );

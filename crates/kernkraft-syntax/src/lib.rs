@@ -5,7 +5,9 @@
 //! marks: each a range of the text and a message, as the format's own
 //! parser reports it.
 //!
-//! The ranges are UTF-8 byte offsets on character boundaries. An error the
+//! The ranges are UTF-8 byte offsets on character boundaries;
+//! [`utf16_offsets`] gives them in UTF-16 code units, as the apps' editors
+//! count. An error the
 //! parser places at one point is widened to the character there, so it can
 //! be marked; at the end of the text it stays empty. Nothing is read from
 //! disk or the network: an XML document's external entities are refused.
@@ -14,8 +16,11 @@
 mod json;
 mod offsets;
 mod toml;
+mod utf16;
 mod xml;
 mod yaml;
+
+pub use utf16::utf16_offsets;
 
 /// A format [`check`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

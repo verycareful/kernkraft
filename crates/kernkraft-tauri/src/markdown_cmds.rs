@@ -135,26 +135,15 @@ fn kind_name(kind: ProblemKind) -> &'static str {
     }
 }
 
-/// `d`'s byte range in `text` as UTF-16 code units. The range is on char
-/// boundaries (kernkraft-syntax guarantees it); a bound past the end, or
-/// inside a char all the same, counts the whole chars before it.
+/// `d`'s byte range in `text` as UTF-16 code units (kernkraft-syntax's
+/// conversion, which Kern Android's gets too).
 fn wire_diagnostic(text: &str, d: Diagnostic) -> WireDiagnostic {
-    let from = utf16_len(text, 0, d.from);
-    let to = from.saturating_add(utf16_len(text, d.from, d.to));
+    let units = kernkraft_syntax::utf16_offsets(text, &[d.from, d.to]);
     WireDiagnostic {
-        from: u32::try_from(from).unwrap_or(u32::MAX),
-        to: u32::try_from(to).unwrap_or(u32::MAX),
+        from: u32::try_from(units[0]).unwrap_or(u32::MAX),
+        to: u32::try_from(units[1]).unwrap_or(u32::MAX),
         message: d.message,
     }
-}
-
-/// UTF-16 code units of the chars that start in `text[start..end]`.
-fn utf16_len(text: &str, start: usize, end: usize) -> usize {
-    text.char_indices()
-        .skip_while(|(i, _)| *i < start)
-        .take_while(|(i, _)| *i < end)
-        .map(|(_, c)| c.len_utf16())
-        .sum()
 }
 
 #[cfg(test)]

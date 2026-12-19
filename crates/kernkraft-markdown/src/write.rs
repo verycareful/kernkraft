@@ -8,6 +8,7 @@
 use std::fmt::Write as _;
 
 use crate::html::escape;
+use crate::parse::gfm::Align;
 use crate::parse::{Kind, NodeId, Tree, ROOT};
 
 /// A URL for an `href` or `src`: characters that are safe in a URL are
@@ -94,6 +95,32 @@ impl Writer<'_> {
                 node.start.line, node.start.col, node.end.line, node.end.col
             );
         }
+    }
+
+    /// A table row: each cell in `<th>` or `<td>`, with its column's
+    /// alignment.
+    fn row(&mut self, table: NodeId, row: NodeId, header: bool) {
+        let Kind::Table { aligns } = &self.tree.nodes[table].kind else {
+            return;
+        };
+        let aligns = aligns.clone();
+        self.open("tr", row);
+        self.out.push_str(">\n");
+        let tag = if header { "th" } else { "td" };
+        for (cell, align) in self.tree.children(row).zip(aligns) {
+            self.out.push('<');
+            self.out.push_str(tag);
+            match align {
+                Align::Left => self.out.push_str(" align=\"left\""),
+                Align::Center => self.out.push_str(" align=\"center\""),
+                Align::Right => self.out.push_str(" align=\"right\""),
+                Align::None => {}
+            }
+            self.out.push('>');
+            self.children(cell);
+            let _ = writeln!(self.out, "</{tag}>");
+        }
+        self.out.push_str("</tr>\n");
     }
 
     /// The text of `id`'s descendants without markup, as an image's `alt`.
@@ -206,6 +233,43 @@ impl Writer<'_> {
                 self.out.push_str("</code>");
             }
             Kind::HtmlInline(html) => self.out.push_str(html),
+            Kind::Table { .. } => {
+                self.cr();
+                self.open("table", id);
+                self.out.push_str(">\n");
+                let mut in_body = false;
+                for row in self.tree.children(id) {
+                    let header =
+                        matches!(self.tree.nodes[row].kind, Kind::TableRow { header: true });
+                    if header {
+                        self.out.push_str("<thead>\n");
+                    } else if !in_body {
+                        self.out.push_str("<tbody>\n");
+                        in_body = true;
+                    }
+                    self.row(id, row, header);
+                    if header {
+                        self.out.push_str("</thead>\n");
+                    }
+                }
+                if in_body {
+                    self.out.push_str("</tbody>\n");
+                }
+                self.out.push_str("</table>\n");
+            }
+            Kind::TableRow { .. } | Kind::TableCell => self.children(id),
+            Kind::Strikethrough => {
+                self.out.push_str("<del>");
+                self.children(id);
+                self.out.push_str("</del>");
+            }
+            Kind::TaskMarker { checked } => {
+                self.out.push_str(if *checked {
+                    "<input checked=\"\" disabled=\"\" type=\"checkbox\">"
+                } else {
+                    "<input disabled=\"\" type=\"checkbox\">"
+                });
+            }
             Kind::Emph => {
                 self.out.push_str("<em>");
                 self.children(id);
@@ -251,10 +315,13 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::{write_html, WriteOptions};
-    use crate::parse::parse;
+    use crate::parse::{parse, Extensions};
 
     fn with_sourcepos(source: &str) -> String {
-        write_html(&parse(source), WriteOptions { sourcepos: true })
+        write_html(
+            &parse(source, Extensions::all()),
+            WriteOptions { sourcepos: true },
+        )
     }
 
     /// A block spans from its first character (after any indentation) to
@@ -339,5 +406,27 @@ mod tests {
             "a&amp;b&#x27;c%20d%22e%3Cf%3E%5Bg%5D"
         );
         assert_eq!(escape_href("http://x.y/p?q=1#f~"), "http://x.y/p?q=1#f~");
+    }
+
+    /// A table spans from its header row to its last row; each row has its
+    /// own line.
+    #[test]
+    fn sourcepos_of_tables() {
+        let html = with_sourcepos("| a | b |\n| - | - |\n| c | d |\n");
+        assert!(
+            html.contains("<table data-sourcepos=\"1:1-3:9\">"),
+            "{html}"
+        );
+        assert!(html.contains("<tr data-sourcepos=\"3:1-3:9\">"), "{html}");
+
+        let html = with_sourcepos("text\n| a |\n| - |\n");
+        assert!(
+            html.contains("<p data-sourcepos=\"1:1-1:4\">text</p>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<table data-sourcepos=\"2:1-3:5\">"),
+            "{html}"
+        );
     }
 }

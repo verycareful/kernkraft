@@ -12,13 +12,18 @@ use super::entity::{reference, unescape};
 use super::refs::normalize_label;
 use super::scan::{closing_tag, link_destination, link_label, link_title, open_tag};
 use super::unicode::{is_punctuation, is_whitespace};
-use super::{Kind, NodeId, Tree};
+use super::{Extensions, Kind, NodeId, Tree};
 
 /// Replaces the one text child of each paragraph and heading with its
 /// inlines.
-pub(super) fn parse_inlines(tree: &mut Tree) {
+pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
     for id in 0..tree.nodes.len() {
-        if !matches!(tree.nodes[id].kind, Kind::Paragraph | Kind::Heading { .. }) {
+        if tree.nodes[id].parent.is_none()
+            || !matches!(
+                tree.nodes[id].kind,
+                Kind::Paragraph | Kind::Heading { .. } | Kind::TableCell
+            )
+        {
             continue;
         }
         let Some(child) = tree.nodes[id].first_child else {
@@ -38,7 +43,30 @@ pub(super) fn parse_inlines(tree: &mut Tree) {
         } else {
             text
         };
+        // A task list item (GFM 0.29, section 5.3): `[ ]` or `[x]` and a
+        // space or tab at the start of the item's first paragraph.
+        let mut text = text;
+        if ext.tasklist && is_first_in_item(tree, id) {
+            let b = text.as_bytes();
+            if b.len() >= 4
+                && b[0] == b'['
+                && matches!(b[1], b' ' | b'x' | b'X')
+                && b[2] == b']'
+                && matches!(b[3], b' ' | b'\t')
+            {
+                let start = tree.nodes[id].start;
+                tree.append(
+                    id,
+                    Kind::TaskMarker {
+                        checked: b[1] != b' ',
+                    },
+                    start,
+                );
+                text = &text[3..];
+            }
+        }
         let mut parser = Inlines {
+            ext,
             tree,
             parent: id,
             text,
@@ -52,7 +80,18 @@ pub(super) fn parse_inlines(tree: &mut Tree) {
     }
 }
 
+/// Whether `id` is the first paragraph of a list item.
+fn is_first_in_item(tree: &Tree, id: NodeId) -> bool {
+    let Some(parent) = tree.nodes[id].parent else {
+        return false;
+    };
+    matches!(tree.nodes[id].kind, Kind::Paragraph)
+        && matches!(tree.nodes[parent].kind, Kind::Item)
+        && tree.nodes[parent].first_child == Some(id)
+}
+
 struct Inlines<'t, 's> {
+    ext: Extensions,
     tree: &'t mut Tree,
     parent: NodeId,
     text: &'s str,
@@ -100,7 +139,7 @@ struct Delim {
 fn is_special(b: u8) -> bool {
     matches!(
         b,
-        b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!'
+        b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!' | b'~'
     )
 }
 
@@ -135,6 +174,11 @@ impl Inlines<'_, '_> {
                 b'&' => self.entity(),
                 b'<' => self.angle(),
                 b'*' | b'_' => self.delimiter_run(b),
+                b'~' if self.ext.strikethrough => self.delimiter_run(b),
+                b'~' => {
+                    self.pending_text.push('~');
+                    self.pos += 1;
+                }
                 b'[' => self.open_bracket(false, 1),
                 b'!' if self.bytes().get(self.pos + 1) == Some(&b'[') => self.open_bracket(true, 2),
                 b'!' => {
@@ -170,7 +214,7 @@ impl Inlines<'_, '_> {
             && (!is_punctuation(after) || is_whitespace(before) || is_punctuation(before));
         let right_flanking = !is_whitespace(before)
             && (!is_punctuation(before) || is_whitespace(after) || is_punctuation(after));
-        let (can_open, can_close) = if ch == b'*' {
+        let (can_open, can_close) = if ch != b'_' {
             (left_flanking, right_flanking)
         } else {
             (
@@ -325,10 +369,15 @@ impl Inlines<'_, '_> {
                     break;
                 }
                 let od = &self.delims[o];
-                let odd_match = (od.can_close || d.can_open)
-                    && (od.orig + d.orig).is_multiple_of(3)
-                    && !(od.orig.is_multiple_of(3) && d.orig.is_multiple_of(3));
-                if od.ch == d.ch && od.can_open && !odd_match {
+                let pairs = if d.ch == b'~' {
+                    // Strikethrough: one or two tildes, the same on each side.
+                    od.count == d.count && d.count <= 2
+                } else {
+                    !((od.can_close || d.can_open)
+                        && (od.orig + d.orig).is_multiple_of(3)
+                        && !(od.orig.is_multiple_of(3) && d.orig.is_multiple_of(3)))
+                };
+                if od.ch == d.ch && od.can_open && pairs {
                     found = Some(o);
                     break;
                 }
@@ -343,7 +392,9 @@ impl Inlines<'_, '_> {
                 closer = next;
                 continue;
             };
-            let used = if self.delims[o].count >= 2 && d.count >= 2 {
+            let used = if d.ch == b'~' {
+                d.count
+            } else if self.delims[o].count >= 2 && d.count >= 2 {
                 2
             } else {
                 1
@@ -353,7 +404,11 @@ impl Inlines<'_, '_> {
             let (open_node, close_node) = (self.delims[o].node, d.node);
             self.set_run(open_node, self.delims[o].count, d.ch);
             self.set_run(close_node, self.delims[c].count, d.ch);
-            let kind = if used == 2 { Kind::Strong } else { Kind::Emph };
+            let kind = match (d.ch, used) {
+                (b'~', _) => Kind::Strikethrough,
+                (_, 2) => Kind::Strong,
+                _ => Kind::Emph,
+            };
             let emph = self.tree.insert_after(open_node, kind);
             self.tree.move_siblings_into(emph, Some(close_node), emph);
             // The delimiters between the two are text now.

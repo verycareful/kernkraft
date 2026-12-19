@@ -11,6 +11,7 @@
 
 mod block;
 pub(crate) mod entity;
+pub(crate) mod gfm;
 mod inline;
 pub(crate) mod refs;
 pub(crate) mod scan;
@@ -75,6 +76,20 @@ pub(crate) enum Kind {
     Link {
         url: String,
         title: String,
+    },
+    /// A table (GFM); `aligns` has one entry for each column.
+    Table {
+        aligns: Vec<gfm::Align>,
+    },
+    TableRow {
+        header: bool,
+    },
+    TableCell,
+    /// `~text~` or `~~text~~` (GFM).
+    Strikethrough,
+    /// The `[ ]` or `[x]` that starts a task list item (GFM).
+    TaskMarker {
+        checked: bool,
     },
     /// An image; its children are the description, written as `alt`.
     Image {
@@ -258,10 +273,29 @@ impl Iterator for Children<'_> {
     }
 }
 
+/// Which of GitHub's extensions to CommonMark the parser reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Extensions {
+    pub table: bool,
+    pub strikethrough: bool,
+    pub tasklist: bool,
+}
+
+impl Extensions {
+    /// Every extension the preview uses.
+    pub(crate) fn all() -> Self {
+        Self {
+            table: true,
+            strikethrough: true,
+            tasklist: true,
+        }
+    }
+}
+
 /// Parses `source` into a tree.
-pub(crate) fn parse(source: &str) -> Tree {
-    let mut tree = block::parse_blocks(source);
-    inline::parse_inlines(&mut tree);
+pub(crate) fn parse(source: &str, ext: Extensions) -> Tree {
+    let mut tree = block::parse_blocks(source, ext);
+    inline::parse_inlines(&mut tree, ext);
     tree
 }
 

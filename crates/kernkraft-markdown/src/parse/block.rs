@@ -10,9 +10,10 @@
 //! indentation is measured (section 2.2), and a tab may be consumed in part.
 
 use super::entity::unescape;
+use super::gfm::{delimiter_row, split_row};
 use super::refs::take_definitions;
 use super::scan::{html_block_end, html_block_start};
-use super::{Kind, NodeId, Pos, Tree, ROOT};
+use super::{Extensions, Kind, NodeId, Pos, Tree, ROOT};
 
 const TAB_STOP: usize = 4;
 const CODE_INDENT: usize = 4;
@@ -41,6 +42,7 @@ struct State {
 }
 
 struct Parser<'s> {
+    ext: Extensions,
     tree: Tree,
     state: Vec<State>,
     /// The deepest open block.
@@ -66,8 +68,9 @@ struct Parser<'s> {
 
 /// Parses the block structure of `source`; paragraph and heading text is left
 /// as one [`Kind::Text`] child each, for the inline phase.
-pub(super) fn parse_blocks(source: &str) -> Tree {
+pub(super) fn parse_blocks(source: &str, ext: Extensions) -> Tree {
     let mut parser = Parser {
+        ext,
         tree: Tree::new(),
         state: vec![State {
             open: true,
@@ -274,6 +277,10 @@ impl<'s> Parser<'s> {
                 || !indented
                     && matches!(self.kind(container), Kind::Paragraph)
                     && self.try_setext_heading(container)
+                || !indented
+                    && self.ext.table
+                    && matches!(self.kind(container), Kind::Paragraph)
+                    && self.try_table(&mut container)
                 || !indented && self.try_thematic_break(&mut container)
             {
                 leaf_started = true;
@@ -374,6 +381,7 @@ impl<'s> Parser<'s> {
                 Kind::Heading { .. } | Kind::ThematicBreak => {}
                 _ if self.blank => {}
                 Kind::Paragraph => self.add_line(container),
+                Kind::Table { .. } => self.add_table_row(container),
                 _ => {
                     let col = self.first_nonspace + 1;
                     self.advance_to_first_nonspace();
@@ -493,6 +501,13 @@ impl<'s> Parser<'s> {
                 }
             }
             Kind::Heading { .. } | Kind::ThematicBreak => Continue::No,
+            Kind::Table { .. } => {
+                if self.blank {
+                    Continue::No
+                } else {
+                    Continue::Yes
+                }
+            }
             Kind::Paragraph => {
                 if self.blank {
                     Continue::No
@@ -723,6 +738,98 @@ impl<'s> Parser<'s> {
         true
     }
 
+    /// A GFM table starts at a delimiter row under a paragraph whose last
+    /// line has as many cells: that line is the header row, the lines
+    /// before it stay a paragraph (GFM 0.29, section 4.10).
+    fn try_table(&mut self, container: &mut NodeId) -> bool {
+        let Some(aligns) = delimiter_row(&self.line[self.first_nonspace..]) else {
+            return false;
+        };
+        let para = *container;
+        let content = std::mem::take(&mut self.state[para].content);
+        let used = take_definitions(&content, &mut self.tree.refs);
+        let rest = &content[used..];
+        let mut lines: Vec<&str> = rest.lines().collect();
+        let Some(header) = lines.pop() else {
+            self.state[para].content = content;
+            return false;
+        };
+        let cells = split_row(header);
+        if cells.len() != aligns.len() {
+            self.state[para].content = content;
+            return false;
+        }
+        let header_line = self.line_number - 1;
+        let columns = aligns.len();
+        let table = if lines.is_empty() {
+            // The paragraph was only the header: it becomes the table.
+            self.tree.nodes[para].kind = Kind::Table { aligns };
+            self.tree.nodes[para].start.line = header_line;
+            para
+        } else {
+            let mut before = lines.join("\n");
+            before.push('\n');
+            // The paragraph ends with the line before the header row.
+            let last_len = lines.last().map_or(0, |l| l.len());
+            let col = self.tree.nodes[para].start.col + last_len - 1;
+            self.tree.nodes[para].end = Pos {
+                line: header_line - 1,
+                col: col.max(1),
+            };
+            self.state[para].end_set = true;
+            self.state[para].content = before;
+            self.add_child(para, Kind::Table { aligns }, 1)
+        };
+        self.tree.nodes[table].start = Pos {
+            line: header_line,
+            col: self.tree.nodes[table].start.col,
+        };
+        self.append_row(table, cells, true, header_line, header.len(), columns);
+        self.tree.nodes[table].end = Pos {
+            line: self.line_number,
+            col: self.line.len(),
+        };
+        self.tip = table;
+        self.offset = self.line.len();
+        *container = table;
+        true
+    }
+
+    fn add_table_row(&mut self, table: NodeId) {
+        let columns = match self.kind(table) {
+            Kind::Table { aligns } => aligns.len(),
+            _ => return,
+        };
+        let cells = split_row(&self.line[self.first_nonspace..]);
+        let len = self.line.len();
+        self.append_row(table, cells, false, self.line_number, len, columns);
+        self.tip = table;
+    }
+
+    /// Adds a row of `columns` cells: extra cells are dropped, missing ones
+    /// are empty.
+    fn append_row(
+        &mut self,
+        table: NodeId,
+        mut cells: Vec<String>,
+        header: bool,
+        line: usize,
+        len: usize,
+        columns: usize,
+    ) {
+        cells.resize(columns, String::new());
+        let start = Pos { line, col: 1 };
+        let row = self.tree.append(table, Kind::TableRow { header }, start);
+        self.tree.nodes[row].end = Pos { line, col: len };
+        self.state.push(State::default());
+        for cell in cells {
+            let id = self.tree.append(row, Kind::TableCell, start);
+            self.state.push(State::default());
+            self.tree.append(id, Kind::Text(cell), start);
+            self.state.push(State::default());
+        }
+    }
+
     /// Adds the rest of the line to `id`'s content.
     fn add_line(&mut self, id: NodeId) {
         let mut text = String::new();
@@ -863,6 +970,17 @@ impl<'s> Parser<'s> {
                 let (line, col) = self.state[id].last_code_line;
                 Pos { line, col }
             }
+            _ if self.state[id].end_set => return,
+            Kind::Table { .. } => {
+                // The delimiter row, or the last body row.
+                let own = self.tree.nodes[id].end;
+                match self.tree.nodes[id].last_child {
+                    Some(last) if self.tree.nodes[last].end.line > own.line => {
+                        self.tree.nodes[last].end
+                    }
+                    _ => own,
+                }
+            }
             Kind::BlockQuote | Kind::List { .. } | Kind::Item => {
                 match self.tree.nodes[id].last_child {
                     Some(last) => {
@@ -912,9 +1030,11 @@ enum Continue {
 
 fn can_contain(parent: &Kind, child: &Kind) -> bool {
     match parent {
-        Kind::Document | Kind::BlockQuote | Kind::Item => {
-            !matches!(child, Kind::Item | Kind::Text(_) | Kind::SoftBreak)
-        }
+        Kind::Document | Kind::BlockQuote | Kind::Item => !matches!(
+            child,
+            Kind::Item | Kind::TableRow { .. } | Kind::TableCell | Kind::Text(_) | Kind::SoftBreak
+        ),
+        Kind::Table { .. } => matches!(child, Kind::TableRow { .. }),
         Kind::List { .. } => matches!(child, Kind::Item),
         _ => false,
     }

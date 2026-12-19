@@ -27,6 +27,7 @@ use tauri::{AppHandle, Runtime, Window};
 use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened};
 use crate::error::WireError;
 use crate::fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDirs};
+use crate::markdown_cmds::{WireDiagnostic, WireRendered};
 use crate::ops::{OpId, WireReport};
 use crate::pdf_cmds::WirePdfSource;
 use crate::state::{blocking, Kernkraft, KernkraftExt};
@@ -715,4 +716,24 @@ pub(crate) async fn pdf_split<R: Runtime>(
     let kk = app.kernkraft();
     let origin = origin(&window);
     blocking(move || kk.pdf_split(source, ranges, out_dir, job, origin)).await
+}
+
+#[tauri::command]
+pub(crate) async fn markdown_render<R: Runtime>(
+    app: AppHandle<R>,
+    path: WirePath,
+    source: String,
+) -> Result<WireRendered, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.markdown_render(path, source)).await
+}
+
+#[tauri::command]
+pub(crate) async fn syntax_check<R: Runtime>(
+    app: AppHandle<R>,
+    format: String,
+    text: String,
+) -> Result<Vec<WireDiagnostic>, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.syntax_check(format, text)).await
 }

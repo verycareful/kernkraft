@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-markdown-render"
+description = "Enables the markdown_render command without any pre-configured scope."
+commands.allow = ["markdown_render"]
+
+[[permission]]
+identifier = "deny-markdown-render"
+description = "Denies the markdown_render command without any pre-configured scope."
+commands.deny = ["markdown_render"]

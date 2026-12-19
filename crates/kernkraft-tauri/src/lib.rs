@@ -19,6 +19,8 @@
 //! after it started `kernkraft://launch-failed`.
 //! PDF documents are opened into sessions the plugin holds (the `pdf_*`
 //! commands; see `pdf_cmds`), which go with the window that opened them.
+//! Markdown renders to the preview page's body (`markdown_render`), and
+//! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
 //! The same operations are methods of [`Kernkraft`], reached from Rust with
 //! [`KernkraftExt::kernkraft`].
 //!
@@ -30,6 +32,7 @@ mod commands;
 mod error;
 mod fs_cmds;
 mod journal;
+mod markdown_cmds;
 mod ops;
 mod pdf_cmds;
 mod search_cmds;
@@ -49,6 +52,7 @@ pub use apps_cmds::{
 };
 pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
+pub use markdown_cmds::{WireDiagnostic, WireProblem, WireRendered};
 pub use ops::{
     OpConflictEvent, OpDoneEvent, OpId, OpProgressEvent, WireDone, WireProperties, WireReport,
     EVENT_OP_CONFLICT, EVENT_OP_DONE, EVENT_OP_PROGRESS, PROGRESS_INTERVAL_MS,
@@ -150,6 +154,8 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::volume_eject,
             commands::search,
             commands::documents,
+            commands::markdown_render,
+            commands::syntax_check,
         ])
         .setup(move |app, _api| {
             app.manage(Kernkraft::new(app.clone(), config));

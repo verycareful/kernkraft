@@ -75,4 +75,6 @@ pub const COMMANDS: &[&str] = &[
     "volume_eject",
     "search",
     "documents",
+    "markdown_render",
+    "syntax_check",
 ];

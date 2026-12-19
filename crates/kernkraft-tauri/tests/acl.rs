@@ -71,3 +71,65 @@ fn the_default_permission_allows_the_fonts_of_a_pdf_page() {
 
     assert_eq!(answer["kind"], "UnknownHandle");
 }
+
+#[test]
+fn the_default_permission_allows_markdown_and_syntax_commands() {
+    let e = env();
+    let v = e.webview("main");
+    let path = e.dir("d").join("a.md");
+    invoke(
+        &v,
+        "markdown_render",
+        json!({"path": common::w(&path), "source": "# A\n"}),
+    )
+    .unwrap();
+    let found = invoke(&v, "syntax_check", json!({"format": "json", "text": "[]"})).unwrap();
+    assert_eq!(found, json!([]));
+}
+
+#[test]
+fn markdown_and_syntax_commands_are_granted_by_their_own_permissions() {
+    let e = env_with_permissions(&[
+        "kernkraft-tauri:allow-markdown-render",
+        "kernkraft-tauri:allow-syntax-check",
+    ]);
+    let v = e.webview("main");
+    let path = e.dir("d").join("a.md");
+    invoke(
+        &v,
+        "markdown_render",
+        json!({"path": common::w(&path), "source": "# A\n"}),
+    )
+    .unwrap();
+    invoke(
+        &v,
+        "syntax_check",
+        json!({"format": "yaml", "text": "a: 1\n"}),
+    )
+    .unwrap();
+    let refused = invoke(&v, "user_dirs", json!({})).unwrap_err();
+    assert!(
+        refused.as_str().unwrap().contains("not allowed"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn markdown_and_syntax_commands_are_refused_without_their_permissions() {
+    let e = env_with_permissions(&["kernkraft-tauri:allow-user-dirs"]);
+    let v = e.webview("main");
+    let path = e.dir("d").join("a.md");
+    for (cmd, args) in [
+        (
+            "markdown_render",
+            json!({"path": common::w(&path), "source": ""}),
+        ),
+        ("syntax_check", json!({"format": "json", "text": "[]"})),
+    ] {
+        let refused = invoke(&v, cmd, args).unwrap_err();
+        assert!(
+            refused.as_str().unwrap().contains("not allowed"),
+            "{cmd}: {refused}"
+        );
+    }
+}

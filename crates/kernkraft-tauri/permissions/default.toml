@@ -70,4 +70,6 @@ permissions = [
     "allow-volume-eject",
     "allow-search",
     "allow-documents",
+    "allow-markdown-render",
+    "allow-syntax-check",
 ]

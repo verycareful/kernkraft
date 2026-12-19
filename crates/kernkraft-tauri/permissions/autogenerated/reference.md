@@ -70,6 +70,8 @@ Allows every kernkraft command
 - `allow-volume-eject`
 - `allow-search`
 - `allow-documents`
+- `allow-markdown-render`
+- `allow-syntax-check`
 
 ## Permission Table
 
@@ -362,6 +364,32 @@ Enables the list_dir command without any pre-configured scope.
 <td>
 
 Denies the list_dir command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-markdown-render`
+
+</td>
+<td>
+
+Enables the markdown_render command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-markdown-render`
+
+</td>
+<td>
+
+Denies the markdown_render command without any pre-configured scope.
 
 </td>
 </tr>
@@ -1272,6 +1300,32 @@ Enables the start_op command without any pre-configured scope.
 <td>
 
 Denies the start_op command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-syntax-check`
+
+</td>
+<td>
+
+Enables the syntax_check command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-syntax-check`
+
+</td>
+<td>
+
+Denies the syntax_check command without any pre-configured scope.
 
 </td>
 </tr>

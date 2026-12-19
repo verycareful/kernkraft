@@ -11,6 +11,7 @@
 
 mod autolink;
 mod block;
+mod emoji_table;
 pub(crate) mod entity;
 pub(crate) mod gfm;
 mod inline;
@@ -151,6 +152,19 @@ pub(crate) enum Kind {
     Alert {
         kind: AlertKind,
         title: Option<String>,
+    },
+    /// Maths in `$...$` (inline) or `$$...$$` (display), as written.
+    Math {
+        display: bool,
+        literal: String,
+    },
+    /// A fenced code block whose language is `math`: display maths.
+    MathBlock {
+        literal: String,
+    },
+    /// The emoji of a `:shortcode:`.
+    ShortCode {
+        emoji: &'static str,
     },
     /// An image; its children are the description, written as `alt`.
     Image {
@@ -349,6 +363,10 @@ pub(crate) struct Extensions {
     pub autolink: bool,
     pub footnotes: bool,
     pub alerts: bool,
+    /// `$...$` and `$$...$$` maths, and `math` code blocks.
+    pub math: bool,
+    /// `:shortcode:` emoji.
+    pub shortcodes: bool,
 }
 
 impl Extensions {
@@ -361,6 +379,8 @@ impl Extensions {
             autolink: true,
             footnotes: true,
             alerts: true,
+            math: true,
+            shortcodes: true,
         }
     }
 }
@@ -368,11 +388,40 @@ impl Extensions {
 /// Parses `source` into a tree.
 pub(crate) fn parse(source: &str, ext: Extensions) -> Tree {
     let mut tree = block::parse_blocks(source, ext);
+    if ext.math {
+        math_blocks(&mut tree);
+    }
     inline::parse_inlines(&mut tree, ext);
     if ext.autolink {
         autolink::autolink(&mut tree);
     }
     tree
+}
+
+/// A fenced code block whose language is `math` holds display maths.
+fn math_blocks(tree: &mut Tree) {
+    for node in &mut tree.nodes {
+        if let Kind::CodeBlock {
+            fenced: true,
+            info,
+            literal,
+        } = &mut node.kind
+        {
+            if info.split([' ', '\t']).next() == Some("math") {
+                node.kind = Kind::MathBlock {
+                    literal: std::mem::take(literal),
+                };
+            }
+        }
+    }
+}
+
+/// The emoji of the `:shortcode:` `name`, if it is one.
+pub(crate) fn emoji(name: &str) -> Option<&'static str> {
+    emoji_table::EMOJI
+        .binary_search_by(|&(n, _)| n.cmp(name))
+        .ok()
+        .map(|at| emoji_table::EMOJI[at].1)
 }
 
 #[cfg(test)]

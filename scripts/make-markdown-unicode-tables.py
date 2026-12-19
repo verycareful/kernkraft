@@ -12,6 +12,8 @@ its general category is P (punctuation) or S (symbol), and Unicode
 whitespace when its general category is Zs or it is a tab, line feed, form
 feed or carriage return. Link labels are matched after Unicode case folding
 (section 4.7), the full folding of CaseFolding.txt (statuses C and F).
+A heading's id keeps the characters of general category L (letter), M
+(mark), N (number) and Pc (connector punctuation), as GitHub's does.
 
 Both files are those of the Unicode Character Database 16.0.0, the version
 of the other Unicode tables in kernkraft. The punctuation is written as
@@ -31,9 +33,10 @@ def version_of(path):
     return first
 
 
-def punctuation(path):
-    """The ranges of code points of general category P* or S*. A range in
-    UnicodeData.txt (`<..., First>` and `<..., Last>`) is taken whole."""
+def categories(path, keep):
+    """The ranges of code points whose general category `keep` accepts. A
+    range in UnicodeData.txt (`<..., First>` and `<..., Last>`) is taken
+    whole."""
     codes = []
     first = None
     with open(path, encoding="utf-8") as f:
@@ -45,7 +48,7 @@ def punctuation(path):
                 continue
             start = first if name.endswith(", Last>") else code
             first = None
-            if category[0] in "PS":
+            if keep(category):
                 codes.append((start, code))
     out = []
     for start, end in sorted(codes):
@@ -54,6 +57,16 @@ def punctuation(path):
         else:
             out.append([start, end])
     return out
+
+
+def punctuation(path):
+    """The ranges of code points of general category P* or S*."""
+    return categories(path, lambda c: c[0] in "PS")
+
+
+def word(path):
+    """The ranges of code points of general category L*, M*, N* or Pc."""
+    return categories(path, lambda c: c[0] in "LMN" or c == "Pc")
 
 
 def folding(path):
@@ -82,6 +95,7 @@ def main():
     if UNICODE_VERSION not in header:
         sys.exit(f"{case_folding} is not version {UNICODE_VERSION}: {header.strip()}")
     ranges = punctuation(unicode_data)
+    words = word(unicode_data)
     folds = folding(case_folding)
     lines = [
         "// SPDX-License-Identifier: AGPL-3.0-or-later",
@@ -98,6 +112,17 @@ def main():
     ]
     for i in range(0, len(ranges), RANGES_PER_LINE):
         chunk = ranges[i : i + RANGES_PER_LINE]
+        lines.append("    " + " ".join(f"(0x{a:04X}, 0x{b:04X})," for a, b in chunk))
+    lines += [
+        "];",
+        "",
+        "/// Code points of general category L, M, N or Pc, as sorted inclusive",
+        "/// ranges.",
+        "#[rustfmt::skip]",
+        f"pub(crate) static WORD: [(u32, u32); {len(words)}] = [",
+    ]
+    for i in range(0, len(words), RANGES_PER_LINE):
+        chunk = words[i : i + RANGES_PER_LINE]
         lines.append("    " + " ".join(f"(0x{a:04X}, 0x{b:04X})," for a, b in chunk))
     lines += [
         "];",

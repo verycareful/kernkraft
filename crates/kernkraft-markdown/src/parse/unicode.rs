@@ -13,7 +13,21 @@ pub(crate) fn is_punctuation(c: char) -> bool {
     if code < 0x80 {
         return c.is_ascii_punctuation();
     }
-    tables::PUNCTUATION
+    in_ranges(&tables::PUNCTUATION, code)
+}
+
+/// Whether `c` is a letter, mark, number or connector punctuation (general
+/// category L, M, N or Pc): the characters a heading's id keeps.
+pub(crate) fn is_word(c: char) -> bool {
+    let code = u32::from(c);
+    if code < 0x80 {
+        return c.is_ascii_alphanumeric() || c == '_';
+    }
+    in_ranges(&tables::WORD, code)
+}
+
+fn in_ranges(ranges: &[(u32, u32)], code: u32) -> bool {
+    ranges
         .binary_search_by(|&(start, end)| {
             if end < code {
                 std::cmp::Ordering::Less

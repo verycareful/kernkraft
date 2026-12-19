@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use crate::anchor::{heading_anchors, Anchor};
 use crate::html::escape;
 use crate::parse::gfm::Align;
 use crate::parse::{Kind, NodeId, Tree, ROOT};
@@ -57,6 +58,8 @@ pub(crate) fn escape_href(url: &str) -> String {
 pub(crate) struct WriteOptions {
     /// `data-sourcepos="l:c-l:c"` on every block.
     pub sourcepos: bool,
+    /// GitHub's ids on headings, with a link to each.
+    pub heading_ids: bool,
 }
 
 /// The HTML of the whole tree.
@@ -68,6 +71,11 @@ pub(crate) fn write_html(tree: &Tree, options: WriteOptions) -> String {
         notes: Vec::new(),
         note_numbers: HashMap::new(),
         note_refs: HashMap::new(),
+        anchors: if options.heading_ids {
+            heading_anchors(tree)
+        } else {
+            HashMap::new()
+        },
     };
     writer.children(ROOT);
     writer.footnotes();
@@ -84,6 +92,8 @@ struct Writer<'t> {
     note_numbers: HashMap<String, usize>,
     /// How many references to each footnote have been written.
     note_refs: HashMap<String, usize>,
+    /// Each heading's id and text, when ids are written.
+    anchors: HashMap<NodeId, Anchor>,
 }
 
 impl Writer<'_> {
@@ -238,6 +248,8 @@ impl Writer<'_> {
         for child in self.tree.children(id) {
             match &self.tree.nodes[child].kind {
                 Kind::Text(text) | Kind::Code(text) | Kind::HtmlInline(text) => out.push_str(text),
+                Kind::Math { literal, .. } => out.push_str(literal),
+                Kind::ShortCode { emoji } => out.push_str(emoji),
                 Kind::SoftBreak | Kind::LineBreak => out.push('\n'),
                 _ => self.plain_text(child, out),
             }
@@ -307,11 +319,43 @@ impl Writer<'_> {
             Kind::Heading { level, .. } => {
                 self.cr();
                 let tag = format!("h{level}");
-                self.open(&tag, id);
+                let _ = write!(self.out, "<{tag}");
+                let anchor = self
+                    .anchors
+                    .get(&id)
+                    .map(|a| (escape(&a.id), escape(&a.text)));
+                if let Some((anchor, _)) = &anchor {
+                    let _ = write!(self.out, " id=\"{anchor}\"");
+                }
+                self.sourcepos(id);
                 self.out.push('>');
                 self.children(id);
+                if let Some((anchor, text)) = anchor {
+                    let _ = write!(
+                        self.out,
+                        "<a href=\"#{anchor}\" aria-label=\"Link to heading '{text}'\" \
+                         data-heading-content=\"{text}\" class=\"anchor\"></a>"
+                    );
+                }
                 let _ = writeln!(self.out, "</{tag}>");
             }
+            Kind::MathBlock { literal } => {
+                self.cr();
+                self.open("pre", id);
+                self.out
+                    .push_str("><code class=\"language-math\" data-math-style=\"display\">");
+                self.out.push_str(&escape(literal));
+                self.out.push_str("</code></pre>\n");
+            }
+            Kind::Math { display, literal } => {
+                let style = if *display { "display" } else { "inline" };
+                let _ = write!(
+                    self.out,
+                    "<span data-math-style=\"{style}\">{}</span>",
+                    escape(literal)
+                );
+            }
+            Kind::ShortCode { emoji } => self.out.push_str(emoji),
             Kind::ThematicBreak => {
                 self.cr();
                 self.open("hr", id);
@@ -451,7 +495,10 @@ mod tests {
     fn with_sourcepos(source: &str) -> String {
         write_html(
             &parse(source, Extensions::all()),
-            WriteOptions { sourcepos: true },
+            WriteOptions {
+                sourcepos: true,
+                ..WriteOptions::default()
+            },
         )
     }
 
@@ -643,6 +690,112 @@ mod tests {
             plain("> x\n> [!NOTE]\n"),
             "<blockquote>\n<p>x\n[!NOTE]</p>\n</blockquote>\n"
         );
+    }
+
+    fn with_ids(source: &str) -> String {
+        write_html(
+            &parse(source, Extensions::all()),
+            WriteOptions {
+                heading_ids: true,
+                ..WriteOptions::default()
+            },
+        )
+    }
+
+    /// Maths as comrak reads it: `$...$` with no space inside its ends and
+    /// no digit after it, `$$...$$` as written, a `math` code block; the
+    /// text inside is kept as written.
+    #[test]
+    fn maths() {
+        assert_eq!(
+            plain("$a+b$ and $$x^2$$ text\n"),
+            "<p><span data-math-style=\"inline\">a+b</span> and \
+             <span data-math-style=\"display\">x^2</span> text</p>\n"
+        );
+        assert_eq!(
+            plain("$$\nx = 1\n$$\n"),
+            "<p><span data-math-style=\"display\">\nx = 1\n</span></p>\n"
+        );
+        assert_eq!(
+            with_sourcepos("```math\nx < 2\n```\n"),
+            "<pre data-sourcepos=\"1:1-3:3\"><code class=\"language-math\" \
+             data-math-style=\"display\">x &lt; 2\n</code></pre>\n"
+        );
+        // Prices and spaced dollars stay text.
+        assert_eq!(
+            plain("$ a$ $a $ $1 and $2\n"),
+            "<p>$ a$ $a $ $1 and $2</p>\n"
+        );
+        assert_eq!(
+            plain("a$b$c and 5$ and $5\n"),
+            "<p>a<span data-math-style=\"inline\">b</span>c and 5$ and $5</p>\n"
+        );
+        // Code and escapes come first; inside maths nothing is markup.
+        assert_eq!(
+            plain("`$x$` \\$x$ $x\\$y$ $*a*<b>$\n"),
+            "<p><code>$x$</code> $x$ <span data-math-style=\"inline\">x\\$y</span> \
+             <span data-math-style=\"inline\">*a*&lt;b&gt;</span></p>\n"
+        );
+        assert_eq!(plain("$$$x$$$\n"), "<p>$$$x$$$</p>\n");
+        assert_eq!(
+            plain("$$a$$$ $x$$y$\n"),
+            "<p><span data-math-style=\"display\">a</span>$ \
+             <span data-math-style=\"inline\">x</span><span data-math-style=\"inline\">y</span></p>\n"
+        );
+    }
+
+    /// `:name:` is the emoji of the name in Kern Android's list, also inside
+    /// a word; an unknown name, other case, code or an escaped colon is text.
+    #[test]
+    fn shortcodes() {
+        assert_eq!(
+            plain(":smile: :+1::-1: :fr: :not_an_emoji: :thumbsup:smile:\n"),
+            "<p>\u{1f604} \u{1f44d}\u{1f44e} \u{1f1eb}\u{1f1f7} :not_an_emoji: \u{1f44d}smile:</p>\n"
+        );
+        assert_eq!(
+            plain("a:smile:b :SMILE: `:smile:` \\:smile: ::\n"),
+            "<p>a\u{1f604}b :SMILE: <code>:smile:</code> :smile: ::</p>\n"
+        );
+    }
+
+    /// GitHub's heading ids: the text in lower case with only letters,
+    /// marks, numbers, `_`, `-` and spaces kept, spaces as hyphens, a number
+    /// added for a repeat; raw HTML and emoji are not part of the text.
+    #[test]
+    fn heading_ids() {
+        assert_eq!(
+            with_ids("# Head\n## Head\n# Head 1\n"),
+            "<h1 id=\"head\">Head<a href=\"#head\" aria-label=\"Link to heading 'Head'\" \
+             data-heading-content=\"Head\" class=\"anchor\"></a></h1>\n\
+             <h2 id=\"head-1\">Head<a href=\"#head-1\" aria-label=\"Link to heading 'Head'\" \
+             data-heading-content=\"Head\" class=\"anchor\"></a></h2>\n\
+             <h1 id=\"head-1-1\">Head 1<a href=\"#head-1-1\" aria-label=\"Link to heading 'Head 1'\" \
+             data-heading-content=\"Head 1\" class=\"anchor\"></a></h1>\n"
+        );
+        let id = |source: &str| {
+            let html = with_ids(source);
+            let start = html.find("id=\"").map(|at| at + 4).unwrap_or(0);
+            let end = html[start..].find('"').map_or(start, |at| start + at);
+            html[start..end].to_owned()
+        };
+        assert_eq!(
+            id("# Getting *Started* `code` & <b>x</b>!\n"),
+            "getting-started-code--x"
+        );
+        assert_eq!(
+            id("# \u{dc}n\u{ef}code H\u{e9}ading\u{2014}dash\n"),
+            "\u{fc}n\u{ef}code-h\u{e9}adingdash"
+        );
+        assert_eq!(
+            id("# \u{24b6} e\u{301} \u{661}\u{662} \u{203f}x\n"),
+            "-e\u{301}-\u{661}\u{662}-\u{203f}x"
+        );
+        assert_eq!(id("# 1.2 Hello_world-x $y^2$\n"), "12-hello_world-x-y2");
+        assert_eq!(id("# Heading :smile:\n"), "heading-");
+        assert_eq!(id("Two\nlines\n===\n"), "two-lines");
+        assert_eq!(id("#\n"), "-1");
+        assert!(with_ids("# A\n").contains("<h1 id=\"a\">"));
+        assert!(plain("# A\n").starts_with("<h1>A</h1>"));
     }
 
     /// cmark's URL escaping: safe characters and `%` escapes stay, `&` and

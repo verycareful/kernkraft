@@ -83,6 +83,7 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
             base,
             full: &full,
             pos: 0,
+            no_display_end_after: usize::MAX,
             pending_text: String::new(),
             delims: Vec::new(),
             last_delim: None,
@@ -112,6 +113,8 @@ struct Inlines<'t, 's> {
     base: usize,
     full: &'s str,
     pos: usize,
+    /// A search for the end of display maths from here on finds none.
+    no_display_end_after: usize,
     /// Text read but not yet added as a node.
     pending_text: String,
     /// The delimiter stack, a doubly linked list in a `Vec`.
@@ -155,7 +158,20 @@ struct Delim {
 fn is_special(b: u8) -> bool {
     matches!(
         b,
-        b'\n' | b'\\' | b'`' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!' | b'~' | b'^'
+        b'\n'
+            | b'\\'
+            | b'`'
+            | b'&'
+            | b'<'
+            | b'*'
+            | b'_'
+            | b'['
+            | b']'
+            | b'!'
+            | b'~'
+            | b'^'
+            | b'$'
+            | b':'
     )
 }
 
@@ -212,6 +228,12 @@ impl Inlines<'_, '_> {
                 b'~' if self.ext.strikethrough => self.delimiter_run(b),
                 b'~' => {
                     self.pending_text.push('~');
+                    self.pos += 1;
+                }
+                b'$' if self.ext.math => self.math(),
+                b':' if self.ext.shortcodes && self.shortcode() => {}
+                b'$' | b':' => {
+                    self.pending_text.push(char::from(b));
                     self.pos += 1;
                 }
                 b'[' if self.ext.footnotes && self.footnote_reference() => {}
@@ -282,6 +304,101 @@ impl Inlines<'_, '_> {
             self.delims[last].next = Some(id);
         }
         self.last_delim = Some(id);
+    }
+
+    /// `$...$` or `$$...$$`: maths, kept as written, as comrak reads it.
+    /// Inline maths may not start or end with a space, and its closing `$`
+    /// may not be followed by a digit, so prices stay text; a `$` after a
+    /// backslash closes neither. A run of three or more `$` is text.
+    fn math(&mut self) {
+        let open = self.bytes()[self.pos..]
+            .iter()
+            .take_while(|&&b| b == b'$')
+            .count();
+        let after = self.pos + open;
+        let close = match open {
+            1 => self.inline_math_end(after),
+            2 => self.display_math_end(after),
+            _ => None,
+        };
+        match close {
+            Some(end) => {
+                let literal = self.text[after..end].to_owned();
+                self.flush_text();
+                self.append(Kind::Math {
+                    display: open == 2,
+                    literal,
+                });
+                self.pos = end + open;
+            }
+            None => {
+                self.pending_text.push_str(&self.text[self.pos..after]);
+                self.pos = after;
+            }
+        }
+    }
+
+    /// Where inline maths whose text starts at `from` ends.
+    fn inline_math_end(&self, from: usize) -> Option<usize> {
+        let bytes = self.bytes();
+        if bytes.get(from).is_none_or(u8::is_ascii_whitespace) {
+            return None;
+        }
+        let mut i = from;
+        loop {
+            let at = i + bytes[i..].iter().position(|&b| b == b'$')?;
+            let before = bytes[at - 1];
+            if before.is_ascii_whitespace() {
+                return None;
+            }
+            if before == b'\\' {
+                i = at + 1;
+                continue;
+            }
+            if bytes.get(at + 1).is_some_and(u8::is_ascii_digit) {
+                return None;
+            }
+            return Some(at);
+        }
+    }
+
+    /// Where display maths whose text starts at `from` ends. Once a search finds
+    /// no end, none from later in the text can, so the text is read once.
+    fn display_math_end(&mut self, from: usize) -> Option<usize> {
+        if from >= self.no_display_end_after {
+            return None;
+        }
+        let bytes = self.text.as_bytes();
+        let mut i = from;
+        while let Some(found) = bytes[i..].iter().position(|&b| b == b'$') {
+            let at = i + found;
+            if bytes[at - 1] != b'\\' && bytes.get(at + 1) == Some(&b'$') {
+                return Some(at);
+            }
+            i = at + 1;
+        }
+        self.no_display_end_after = from;
+        None
+    }
+
+    /// `:name:` where the name is a shortcode: its emoji.
+    fn shortcode(&mut self) -> bool {
+        let bytes = self.bytes();
+        let from = self.pos + 1;
+        let len = bytes[from..]
+            .iter()
+            .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
+            .count();
+        if len == 0 || bytes.get(from + len) != Some(&b':') {
+            return false;
+        }
+        let Some(emoji) = super::emoji(&self.text[from..from + len]) else {
+            return false;
+        };
+        self.flush_text();
+        self.append(Kind::ShortCode { emoji });
+        self.pos = from + len + 1;
+        true
     }
 
     /// `[^label]` where a footnote of that label is defined: a reference to

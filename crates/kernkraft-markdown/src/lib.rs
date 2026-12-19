@@ -18,6 +18,8 @@
 //!
 //! Rendering never panics on malformed input and never touches the network.
 
+#[cfg_attr(not(test), allow(dead_code))]
+mod anchor;
 mod error;
 mod front_matter;
 mod html;

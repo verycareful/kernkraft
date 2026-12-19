@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.2.13.0.0-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.2.13.0.1-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -66,6 +66,7 @@ kernkraft is in alpha: its public API will change.
 | `kernkraft-bus` | core | D-Bus session and system connections that resolve the bus address themselves and only ever use a Unix socket |
 | `kernkraft-theme` | core | system theme sources (Hyprland `hyprtoolkit.conf`, portal appearance, GTK, fontconfig), Kern's design tokens and the token resolver that emits CSS custom properties |
 | `kernkraft-volumes` | core | mounted volumes from `/proc/self/mountinfo` (labels from udev), UDisks2 mount, unmount and eject over the system bus, and a watcher that reports mounts, unmounts and devices appearing or going away (mountinfo `poll(2)` and UDisks2 signals) |
+| `kernkraft-markdown` | core | Markdown (CommonMark with GitHub's tables, strikethrough, task lists, autolinks, footnotes, alerts and heading ids, plus maths, `mermaid` fences and `:shortcode:` emoji) to the HTML body of the preview, with source lines on every block for scroll sync |
 | `kernkraft-tauri` | adapter | Tauri 2 plugin `kernkraft`: wire types for paths (`WirePath`, lossless for non-UTF-8 names) and errors (`WireError`); file manager commands (listing, create, rename, background copy, move, trash and delete with progress and conflict prompts, trash view, undo and redo, folder watching through inotify, properties); text open, check and save; a thumbnail queue; the system theme with live updates; applications, default apps and the terminal, with a launched program that fails at once reported through `kernkraft://launch-failed`; volumes, listed with an identity the commands check, and updated live through `kernkraft://volumes-changed` (once-only watcher problems held until `volumes_problems_take`); user folders; the same-filesystem query for drops; streamed name search and the Documents walk; PDF open, edit, undo, save, render, merge, extract and split with cancel and progress by job number |
 | `kernkraft-jni` | adapter | JNI library `libkernkraft_jni.so` for Kern Android: the PDF session as JSON requests and answers over `dev.kern.pdfbridge.KernkraftPdf`, built for the three Android ABIs |
 

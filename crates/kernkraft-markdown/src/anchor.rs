@@ -19,6 +19,9 @@ pub(crate) struct Anchor {
 /// The id and text of every heading, given in the order of the document.
 pub(crate) fn heading_anchors(tree: &Tree) -> HashMap<NodeId, Anchor> {
     let mut taken = HashSet::from([String::new()]);
+    // The last number tried for each id: every lower one is taken, and
+    // stays taken, so the next search starts there.
+    let mut tried: HashMap<String, usize> = HashMap::new();
     let mut out = HashMap::new();
     let mut stack = vec![ROOT];
     while let Some(id) = stack.pop() {
@@ -31,12 +34,17 @@ pub(crate) fn heading_anchors(tree: &Tree) -> HashMap<NodeId, Anchor> {
                 .filter(|&c| is_word(c) || c == ' ' || c == '-')
                 .map(|c| if c == ' ' { '-' } else { c })
                 .collect();
-            let mut anchor = base.clone();
-            let mut n = 0;
+            let mut n = tried.get(&base).copied().unwrap_or(0);
+            let mut anchor = if n == 0 {
+                base.clone()
+            } else {
+                format!("{base}-{n}")
+            };
             while taken.contains(&anchor) {
                 n += 1;
                 anchor = format!("{base}-{n}");
             }
+            tried.insert(base, n);
             taken.insert(anchor.clone());
             out.insert(id, Anchor { id: anchor, text });
             continue;

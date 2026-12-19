@@ -8,6 +8,8 @@
 //! of `*` and `_` go on a delimiter stack as text, and become emphasis when
 //! the text is read (the specification's appendix, "Phase 2").
 
+use std::collections::HashMap;
+
 use super::entity::{reference, unescape};
 use super::refs::normalize_label;
 use super::scan::{closing_tag, link_destination, link_label, link_title, open_tag};
@@ -84,10 +86,14 @@ pub(super) fn parse_inlines(tree: &mut Tree, ext: Extensions) {
             full: &full,
             pos: 0,
             no_display_end_after: usize::MAX,
+            html_ends: [None; 4],
+            backtick_runs: None,
+            bracket_matches: None,
             pending_text: String::new(),
             delims: Vec::new(),
             last_delim: None,
             brackets: Vec::new(),
+            active_links: 0,
         };
         parser.run();
     }
@@ -113,8 +119,17 @@ struct Inlines<'t, 's> {
     base: usize,
     full: &'s str,
     pos: usize,
+    /// The `]` that closes each `[`, once an inline footnote is looked for.
+    bracket_matches: Option<HashMap<usize, usize>>,
+    /// Where each run of backticks starts, by its length, once a code span
+    /// is looked for.
+    backtick_runs: Option<HashMap<usize, Vec<usize>>>,
     /// A search for the end of display maths from here on finds none.
     no_display_end_after: usize,
+    /// For each kind of raw HTML that ends with a fixed text (comment,
+    /// processing instruction, CDATA, declaration): where the last search
+    /// for that text started and where it found it.
+    html_ends: [Option<(usize, Option<usize>)>; 4],
     /// Text read but not yet added as a node.
     pending_text: String,
     /// The delimiter stack, a doubly linked list in a `Vec`.
@@ -122,6 +137,8 @@ struct Inlines<'t, 's> {
     last_delim: Option<usize>,
     /// Open `[` and `![`, innermost last.
     brackets: Vec<Bracket>,
+    /// How many of them are `[` that can still start a link.
+    active_links: usize,
 }
 
 /// A `[` or `![` that may start a link or an image.
@@ -408,11 +425,12 @@ impl Inlines<'_, '_> {
         let Some(inner) = rest.strip_prefix("[^") else {
             return false;
         };
-        let Some(close) = inner.find(']') else {
+        // A label has no space or `[`, so the search stops at the first.
+        let Some(close) = inner.find(|c: char| c == ']' || c == '[' || c.is_whitespace()) else {
             return false;
         };
         let label = &inner[..close];
-        if label.is_empty() || label.contains(|c: char| c.is_whitespace() || c == '[') {
+        if label.is_empty() || !inner[close..].starts_with(']') {
             return false;
         }
         let key = normalize_label(&format!("[{label}]"));
@@ -428,29 +446,32 @@ impl Inlines<'_, '_> {
     /// `^[text]`: an inline footnote, whose text becomes a definition of its
     /// own (read as a paragraph like any other) and a reference to it.
     fn inline_footnote(&mut self) -> bool {
-        let bytes = self.bytes();
-        if bytes.get(self.pos + 1) != Some(&b'[') {
+        if self.bytes().get(self.pos + 1) != Some(&b'[') {
             return false;
         }
-        let mut depth = 0usize;
-        let mut i = self.pos + 1;
-        let mut end = None;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\\' => i += 1,
-                b'[' => depth += 1,
-                b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(i);
-                        break;
+        // The `]` that closes each `[`, nested ones counted and escaped ones
+        // not, found once for the block.
+        let matches = self.bracket_matches.get_or_insert_with(|| {
+            let bytes = self.text.as_bytes();
+            let mut matches = HashMap::new();
+            let mut open = Vec::new();
+            let mut i = 0;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'\\' => i += 1,
+                    b'[' => open.push(i),
+                    b']' => {
+                        if let Some(at) = open.pop() {
+                            matches.insert(at, i);
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
+                i += 1;
             }
-            i += 1;
-        }
-        let Some(end) = end else {
+            matches
+        });
+        let Some(&end) = matches.get(&(self.pos + 1)) else {
             return false;
         };
         let inner = self.text[self.pos + 2..end].to_owned();
@@ -486,6 +507,9 @@ impl Inlines<'_, '_> {
         self.flush_text();
         let text = self.text[self.pos..self.pos + len].to_owned();
         let node = self.append(Kind::Text(text));
+        if !image {
+            self.active_links += 1;
+        }
         self.brackets.push(Bracket {
             node,
             image,
@@ -507,6 +531,9 @@ impl Inlines<'_, '_> {
             self.pending_text.push(']');
             return;
         };
+        if !opener.image && opener.active {
+            self.active_links -= 1;
+        }
         if !opener.active {
             self.pending_text.push(']');
             return;
@@ -527,9 +554,15 @@ impl Inlines<'_, '_> {
         self.process_emphasis(opener.delim_bottom);
         self.tree.unlink(opener.node);
         if !opener.image {
-            for earlier in &mut self.brackets {
-                if !earlier.image {
+            // From the innermost out, until no active `[` is left: images
+            // between them are passed once, not again for every link.
+            for earlier in self.brackets.iter_mut().rev() {
+                if self.active_links == 0 {
+                    break;
+                }
+                if !earlier.image && earlier.active {
                     earlier.active = false;
+                    self.active_links -= 1;
                 }
             }
         }
@@ -753,38 +786,88 @@ impl Inlines<'_, '_> {
             .take_while(|&&b| b == b'`')
             .count();
         let after = self.pos + open;
-        let mut i = after;
-        let bytes = self.bytes();
-        while i < bytes.len() {
-            if bytes[i] == b'`' {
-                let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-                if run == open {
-                    let code: String = self.text[after..i]
-                        .chars()
-                        .map(|c| if c == '\n' { ' ' } else { c })
-                        .collect();
-                    let code = if code.len() >= 2
-                        && code.starts_with(' ')
-                        && code.ends_with(' ')
-                        && !code.bytes().all(|b| b == b' ')
-                    {
-                        code[1..code.len() - 1].to_owned()
-                    } else {
-                        code
-                    };
-                    self.flush_text();
-                    self.append(Kind::Code(code));
-                    self.pos = i + run;
-                    return;
-                }
-                i += run;
-            } else {
-                i += 1;
+        // Where every run of backticks starts, by length, found once for the
+        // block: the closing run is the first of the same length after.
+        let runs = self.backtick_runs.get_or_insert_with(|| {
+            let mut runs: HashMap<usize, Vec<usize>> = HashMap::new();
+            let bytes = self.text.as_bytes();
+            let mut i = 0;
+            while let Some(at) = bytes[i..].iter().position(|&b| b == b'`') {
+                let start = i + at;
+                let len = bytes[start..].iter().take_while(|&&b| b == b'`').count();
+                runs.entry(len).or_default().push(start);
+                i = start + len;
             }
+            runs
+        });
+        let close = runs.get(&open).and_then(|starts| {
+            let next = starts.partition_point(|&start| start < after);
+            starts.get(next).copied()
+        });
+        if let Some(i) = close {
+            let code: String = self.text[after..i]
+                .chars()
+                .map(|c| if c == '\n' { ' ' } else { c })
+                .collect();
+            let code = if code.len() >= 2
+                && code.starts_with(' ')
+                && code.ends_with(' ')
+                && !code.bytes().all(|b| b == b' ')
+            {
+                code[1..code.len() - 1].to_owned()
+            } else {
+                code
+            };
+            self.flush_text();
+            self.append(Kind::Code(code));
+            self.pos = i + open;
+            return;
         }
         // No closing run: the backticks are text.
         self.pending_text.push_str(&self.text[self.pos..after]);
         self.pos = after;
+    }
+
+    /// Raw HTML at the position (section 6.6): its length. A comment,
+    /// processing instruction, CDATA section or declaration ends at the
+    /// first `-->`, `?>`, `]]>` or `>` after it; where each next one is is
+    /// remembered, so a text full of unclosed ones is read once.
+    fn raw_html(&mut self) -> Option<usize> {
+        let s = &self.bytes()[self.pos..];
+        if s.starts_with(b"<!-->") {
+            return Some(5);
+        }
+        if s.starts_with(b"<!--->") {
+            return Some(6);
+        }
+        let (end, from) = if s.starts_with(b"<!--") {
+            (0, 4)
+        } else if s.starts_with(b"<?") {
+            (1, 2)
+        } else if s.starts_with(b"<![CDATA[") {
+            (2, 9)
+        } else if s.starts_with(b"<!") && s.get(2).is_some_and(u8::is_ascii_alphabetic) {
+            (3, 2)
+        } else {
+            return open_tag(s).or_else(|| closing_tag(s));
+        };
+        let needle: &[u8] = [b"-->".as_slice(), b"?>", b"]]>", b">"][end];
+        let from = self.pos + from;
+        let found = match self.html_ends[end] {
+            // The last search started no later and found nothing, or found
+            // an end that is still ahead.
+            Some((searched, None)) if searched <= from => None,
+            Some((searched, Some(at))) if searched <= from && from <= at => Some(at),
+            _ => {
+                let at = self.bytes()[from..]
+                    .windows(needle.len())
+                    .position(|w| w == needle)
+                    .map(|at| from + at);
+                self.html_ends[end] = Some((from, at));
+                at
+            }
+        };
+        found.map(|at| at + needle.len() - self.pos)
     }
 
     /// `<`: an autolink, raw HTML, or a `<`.
@@ -807,7 +890,7 @@ impl Inlines<'_, '_> {
             self.pos += len;
             return;
         }
-        if let Some(len) = raw_html(rest) {
+        if let Some(len) = self.raw_html() {
             let html = self.text[self.pos..self.pos + len].to_owned();
             self.flush_text();
             self.append(Kind::HtmlInline(html));
@@ -823,7 +906,16 @@ impl Inlines<'_, '_> {
 /// address, `>`. Returns the length, the address, and whether it is an
 /// email address.
 fn autolink(s: &[u8]) -> Option<(usize, &[u8], bool)> {
-    let end = s.iter().position(|&b| b == b'>')?;
+    // Neither form holds `<`, a space or a control character, so the search
+    // for `>` stops at the first of them.
+    let end = s
+        .iter()
+        .skip(1)
+        .position(|&b| b == b'>' || b == b'<' || b <= b' ')
+        .map(|at| at + 1)?;
+    if s[end] != b'>' {
+        return None;
+    }
     let inner = &s[1..end];
     if is_uri(inner) {
         return Some((end + 1, inner, false));
@@ -869,36 +961,6 @@ fn is_email(s: &[u8]) -> bool {
                     .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
         });
     local_ok && domain_ok
-}
-
-/// Raw HTML at `s` (section 6.6): an open or closing tag, a comment, a
-/// processing instruction, a declaration or a CDATA section.
-fn raw_html(s: &[u8]) -> Option<usize> {
-    let find = |from: usize, needle: &[u8]| {
-        s.get(from..)?
-            .windows(needle.len())
-            .position(|w| w == needle)
-            .map(|at| from + at + needle.len())
-    };
-    if s.starts_with(b"<!-->") {
-        return Some(5);
-    }
-    if s.starts_with(b"<!--->") {
-        return Some(6);
-    }
-    if s.starts_with(b"<!--") {
-        return find(4, b"-->");
-    }
-    if s.starts_with(b"<?") {
-        return find(2, b"?>");
-    }
-    if s.starts_with(b"<![CDATA[") {
-        return find(9, b"]]>");
-    }
-    if s.starts_with(b"<!") && s.get(2).is_some_and(u8::is_ascii_alphabetic) {
-        return find(2, b">");
-    }
-    open_tag(s).or_else(|| closing_tag(s))
 }
 
 /// An inline link's target at `s`, which starts with `(` (section 6.3):

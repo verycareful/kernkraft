@@ -11,14 +11,7 @@ use super::{Kind, NodeId, Tree};
 /// Turns the addresses in every text node outside a link into links.
 pub(super) fn autolink(tree: &mut Tree) {
     merge_adjacent_texts(tree);
-    let texts: Vec<NodeId> = (0..tree.nodes.len())
-        .filter(|&id| {
-            matches!(tree.nodes[id].kind, Kind::Text(_))
-                && tree.nodes[id].parent.is_some()
-                && !inside_link(tree, id)
-        })
-        .collect();
-    for id in texts {
+    for id in texts_outside_links(tree) {
         split_text(tree, id);
     }
 }
@@ -43,16 +36,24 @@ fn merge_adjacent_texts(tree: &mut Tree) {
     }
 }
 
-fn inside_link(tree: &Tree, id: NodeId) -> bool {
-    let mut cur = tree.nodes[id].parent;
-    while let Some(p) = cur {
-        match tree.nodes[p].kind {
-            Kind::Link { .. } | Kind::Image { .. } => return true,
-            Kind::Paragraph | Kind::Heading { .. } | Kind::TableCell => return false,
-            _ => cur = tree.nodes[p].parent,
+/// The text nodes not inside a link or image, found walking down from the
+/// root with a stack of its own, so the time does not grow with the depth.
+fn texts_outside_links(tree: &Tree) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut stack = vec![super::ROOT];
+    while let Some(id) = stack.pop() {
+        match tree.nodes[id].kind {
+            Kind::Text(_) => out.push(id),
+            Kind::Link { .. } | Kind::Image { .. } => {}
+            _ => {
+                // In document order: the first child is taken first.
+                let from = stack.len();
+                stack.extend(tree.children(id));
+                stack[from..].reverse();
+            }
         }
     }
-    false
+    out
 }
 
 /// Whether an address may start right at the beginning of text node `id`:

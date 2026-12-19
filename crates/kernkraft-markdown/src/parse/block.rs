@@ -162,6 +162,13 @@ impl<'s> Parser<'s> {
     }
 
     fn find_first_nonspace(&mut self) {
+        // Still ahead of the offset: the spaces before it were counted for
+        // an earlier container on this line, as cmark keeps them.
+        if self.first_nonspace > self.offset {
+            self.indent = self.first_nonspace_column - self.column;
+            self.blank = self.first_nonspace >= self.line.len();
+            return;
+        }
         let mut i = self.offset;
         let mut col = self.column;
         let mut chars_to_tab = TAB_STOP - (col % TAB_STOP);
@@ -226,6 +233,8 @@ impl<'s> Parser<'s> {
         self.line_number += 1;
         self.offset = 0;
         self.column = 0;
+        self.first_nonspace = 0;
+        self.first_nonspace_column = 0;
         self.blank = false;
         self.partially_consumed_tab = false;
         self.old_tip = self.tip;

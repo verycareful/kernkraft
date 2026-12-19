@@ -425,4 +425,6 @@ pub(crate) fn emoji(name: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
+mod pathological_tests;
+#[cfg(test)]
 mod spec_tests;

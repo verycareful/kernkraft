@@ -71,13 +71,16 @@ pub(crate) fn write_html(tree: &Tree, options: WriteOptions) -> String {
         notes: Vec::new(),
         note_numbers: HashMap::new(),
         note_refs: HashMap::new(),
+        backrefs_in: None,
+        in_body: false,
+        cell: 0,
         anchors: if options.heading_ids {
             heading_anchors(tree)
         } else {
             HashMap::new()
         },
     };
-    writer.children(ROOT);
+    writer.walk(ROOT);
     writer.footnotes();
     writer.out
 }
@@ -94,12 +97,31 @@ struct Writer<'t> {
     note_refs: HashMap<String, usize>,
     /// Each heading's id and text, when ids are written.
     anchors: HashMap<NodeId, Anchor>,
+    /// The last paragraph of the note being written, which ends with the
+    /// links back to the note's references: the note's label and number.
+    backrefs_in: Option<(NodeId, String, usize)>,
+    /// Whether the table being written has started its body, and which
+    /// cell of the row comes next.
+    in_body: bool,
+    cell: usize,
 }
 
 impl Writer<'_> {
-    fn children(&mut self, id: NodeId) {
-        for child in self.tree.children(id) {
-            self.node(child);
+    /// Writes `root` and everything under it, depth first, keeping the
+    /// nodes still to close on a stack of its own, so no depth of nesting
+    /// can overflow the thread's stack.
+    fn walk(&mut self, root: NodeId) {
+        let tree = self.tree;
+        let mut stack = vec![(root, false)];
+        while let Some((id, leaving)) = stack.pop() {
+            if leaving {
+                self.leave(id);
+            } else if self.enter(id) {
+                stack.push((id, true));
+                let from = stack.len();
+                stack.extend(tree.children(id).map(|child| (child, false)));
+                stack[from..].reverse();
+            }
         }
     }
 
@@ -175,7 +197,8 @@ impl Writer<'_> {
     /// first referred to. A note's own references can number further notes,
     /// which follow it.
     fn footnotes(&mut self) {
-        let Some(first) = self.notes.first().and_then(|l| self.tree.footnotes.get(l)) else {
+        let tree = self.tree;
+        let Some(first) = self.notes.first().and_then(|l| tree.footnotes.get(l)) else {
             return;
         };
         self.cr();
@@ -186,27 +209,22 @@ impl Writer<'_> {
         while i < self.notes.len() {
             let label = self.notes[i].clone();
             i += 1;
-            let Some(&def) = self.tree.footnotes.get(&label) else {
+            let Some(&def) = tree.footnotes.get(&label) else {
                 continue;
             };
             self.open("li", def);
             let _ = writeln!(self.out, " id=\"fn-{}\">", escape(&label));
-            let last = self.tree.nodes[def].last_child;
-            for child in self.tree.children(def) {
-                if Some(child) == last && matches!(self.tree.nodes[child].kind, Kind::Paragraph) {
-                    // The links back go at the end of the last paragraph.
-                    self.cr();
-                    self.open("p", child);
-                    self.out.push('>');
-                    self.children(child);
-                    self.out.push(' ');
-                    self.backrefs(&label, i);
-                    self.out.push_str("</p>\n");
-                } else {
-                    self.node(child);
-                }
+            let last = tree.nodes[def].last_child;
+            let ends_in_paragraph =
+                last.is_some_and(|l| matches!(tree.nodes[l].kind, Kind::Paragraph));
+            if ends_in_paragraph {
+                // The links back go at the end of the last paragraph.
+                self.backrefs_in = last.map(|l| (l, label.clone(), i));
             }
-            if !last.is_some_and(|l| matches!(self.tree.nodes[l].kind, Kind::Paragraph)) {
+            for child in tree.children(def) {
+                self.walk(child);
+            }
+            if !ends_in_paragraph {
                 self.cr();
                 self.backrefs(&label, i);
                 self.out.push('\n');
@@ -216,44 +234,26 @@ impl Writer<'_> {
         self.out.push_str("</ol>\n</section>\n");
     }
 
-    /// A table row: each cell in `<th>` or `<td>`, with its column's
-    /// alignment.
-    fn row(&mut self, table: NodeId, row: NodeId, header: bool) {
-        let Kind::Table { aligns } = &self.tree.nodes[table].kind else {
-            return;
-        };
-        let aligns = aligns.clone();
-        self.open("tr", row);
-        self.out.push_str(">\n");
-        let tag = if header { "th" } else { "td" };
-        for (cell, align) in self.tree.children(row).zip(aligns) {
-            self.out.push('<');
-            self.out.push_str(tag);
-            self.sourcepos(cell);
-            match align {
-                Align::Left => self.out.push_str(" align=\"left\""),
-                Align::Center => self.out.push_str(" align=\"center\""),
-                Align::Right => self.out.push_str(" align=\"right\""),
-                Align::None => {}
-            }
-            self.out.push('>');
-            self.children(cell);
-            let _ = writeln!(self.out, "</{tag}>");
-        }
-        self.out.push_str("</tr>\n");
-    }
-
     /// The text of `id`'s descendants without markup, as an image's `alt`.
-    fn plain_text(&self, id: NodeId, out: &mut String) {
-        for child in self.tree.children(id) {
-            match &self.tree.nodes[child].kind {
+    fn plain_text(&self, id: NodeId) -> String {
+        let tree = self.tree;
+        let mut out = String::new();
+        let mut stack: Vec<NodeId> = tree.children(id).collect();
+        stack.reverse();
+        while let Some(child) = stack.pop() {
+            match &tree.nodes[child].kind {
                 Kind::Text(text) | Kind::Code(text) | Kind::HtmlInline(text) => out.push_str(text),
                 Kind::Math { literal, .. } => out.push_str(literal),
                 Kind::ShortCode { emoji } => out.push_str(emoji),
                 Kind::SoftBreak | Kind::LineBreak => out.push('\n'),
-                _ => self.plain_text(child, out),
+                _ => {
+                    let from = stack.len();
+                    stack.extend(tree.children(child));
+                    stack[from..].reverse();
+                }
             }
         }
+        out
     }
 
     /// Starts a new line unless the output is at the start of one.
@@ -276,16 +276,17 @@ impl Writer<'_> {
             && matches!(self.tree.nodes[list].kind, Kind::List { tight: true, .. })
     }
 
-    fn node(&mut self, id: NodeId) {
-        match &self.tree.nodes[id].kind {
-            Kind::Document => self.children(id),
+    /// Writes what comes before `id`'s children; whether to write them
+    /// (and then [`Self::leave`]).
+    fn enter(&mut self, id: NodeId) -> bool {
+        let tree = self.tree;
+        match &tree.nodes[id].kind {
+            Kind::Document => true,
             Kind::BlockQuote => {
                 self.cr();
                 self.open("blockquote", id);
                 self.out.push_str(">\n");
-                self.children(id);
-                self.cr();
-                self.out.push_str("</blockquote>\n");
+                true
             }
             Kind::List { ordered, start, .. } => {
                 let tag = if *ordered { "ol" } else { "ul" };
@@ -295,49 +296,31 @@ impl Writer<'_> {
                     let _ = write!(self.out, " start=\"{start}\"");
                 }
                 self.out.push_str(">\n");
-                self.children(id);
-                let _ = writeln!(self.out, "</{tag}>");
+                true
             }
             Kind::Item => {
                 self.cr();
                 self.open("li", id);
                 self.out.push('>');
-                self.children(id);
-                self.out.push_str("</li>\n");
+                true
             }
             Kind::Paragraph => {
-                if self.in_tight_list(id) {
-                    self.children(id);
-                    return;
+                if !self.in_tight_list(id) {
+                    self.cr();
+                    self.open("p", id);
+                    self.out.push('>');
                 }
-                self.cr();
-                self.open("p", id);
-                self.out.push('>');
-                self.children(id);
-                self.out.push_str("</p>\n");
+                true
             }
             Kind::Heading { level, .. } => {
                 self.cr();
-                let tag = format!("h{level}");
-                let _ = write!(self.out, "<{tag}");
-                let anchor = self
-                    .anchors
-                    .get(&id)
-                    .map(|a| (escape(&a.id), escape(&a.text)));
-                if let Some((anchor, _)) = &anchor {
-                    let _ = write!(self.out, " id=\"{anchor}\"");
+                let _ = write!(self.out, "<h{level}");
+                if let Some(anchor) = self.anchors.get(&id) {
+                    let _ = write!(self.out, " id=\"{}\"", escape(&anchor.id));
                 }
                 self.sourcepos(id);
                 self.out.push('>');
-                self.children(id);
-                if let Some((anchor, text)) = anchor {
-                    let _ = write!(
-                        self.out,
-                        "<a href=\"#{anchor}\" aria-label=\"Link to heading '{text}'\" \
-                         data-heading-content=\"{text}\" class=\"anchor\"></a>"
-                    );
-                }
-                let _ = writeln!(self.out, "</{tag}>");
+                true
             }
             Kind::MathBlock { literal } => {
                 self.cr();
@@ -346,6 +329,7 @@ impl Writer<'_> {
                     .push_str("><code class=\"language-math\" data-math-style=\"display\">");
                 self.out.push_str(&escape(literal));
                 self.out.push_str("</code></pre>\n");
+                false
             }
             Kind::Math { display, literal } => {
                 let style = if *display { "display" } else { "inline" };
@@ -354,12 +338,17 @@ impl Writer<'_> {
                     "<span data-math-style=\"{style}\">{}</span>",
                     escape(literal)
                 );
+                false
             }
-            Kind::ShortCode { emoji } => self.out.push_str(emoji),
+            Kind::ShortCode { emoji } => {
+                self.out.push_str(emoji);
+                false
+            }
             Kind::ThematicBreak => {
                 self.cr();
                 self.open("hr", id);
                 self.out.push_str(" />\n");
+                false
             }
             Kind::CodeBlock { info, literal, .. } => {
                 self.cr();
@@ -373,49 +362,77 @@ impl Writer<'_> {
                 self.out.push('>');
                 self.out.push_str(&escape(literal));
                 self.out.push_str("</code></pre>\n");
+                false
             }
             Kind::HtmlBlock { literal } => {
                 self.cr();
                 self.out.push_str(literal);
+                false
             }
-            Kind::Text(text) => self.out.push_str(&escape(text)),
-            Kind::SoftBreak => self.out.push('\n'),
-            Kind::LineBreak => self.out.push_str("<br />\n"),
+            Kind::Text(text) => {
+                self.out.push_str(&escape(text));
+                false
+            }
+            Kind::SoftBreak => {
+                self.out.push('\n');
+                false
+            }
+            Kind::LineBreak => {
+                self.out.push_str("<br />\n");
+                false
+            }
             Kind::Code(code) => {
                 self.out.push_str("<code>");
                 self.out.push_str(&escape(code));
                 self.out.push_str("</code>");
+                false
             }
-            Kind::HtmlInline(html) => self.out.push_str(html),
+            Kind::HtmlInline(html) => {
+                self.out.push_str(html);
+                false
+            }
             Kind::Table { .. } => {
                 self.cr();
                 self.open("table", id);
                 self.out.push_str(">\n");
-                let mut in_body = false;
-                for row in self.tree.children(id) {
-                    let header =
-                        matches!(self.tree.nodes[row].kind, Kind::TableRow { header: true });
-                    if header {
-                        self.out.push_str("<thead>\n");
-                    } else if !in_body {
-                        self.out.push_str("<tbody>\n");
-                        in_body = true;
-                    }
-                    self.row(id, row, header);
-                    if header {
-                        self.out.push_str("</thead>\n");
-                    }
-                }
-                if in_body {
-                    self.out.push_str("</tbody>\n");
-                }
-                self.out.push_str("</table>\n");
+                self.in_body = false;
+                true
             }
-            Kind::TableRow { .. } | Kind::TableCell => self.children(id),
+            Kind::TableRow { header } => {
+                if *header {
+                    self.out.push_str("<thead>\n");
+                } else if !self.in_body {
+                    self.out.push_str("<tbody>\n");
+                    self.in_body = true;
+                }
+                self.open("tr", id);
+                self.out.push_str(">\n");
+                self.cell = 0;
+                true
+            }
+            Kind::TableCell => {
+                let row = tree.nodes[id].parent.unwrap_or(ROOT);
+                let table = tree.nodes[row].parent.unwrap_or(ROOT);
+                let header = matches!(tree.nodes[row].kind, Kind::TableRow { header: true });
+                let align = match &tree.nodes[table].kind {
+                    Kind::Table { aligns } => aligns.get(self.cell).copied(),
+                    _ => None,
+                };
+                self.cell += 1;
+                self.out.push_str(if header { "<th" } else { "<td" });
+                self.sourcepos(id);
+                match align {
+                    Some(Align::Left) => self.out.push_str(" align=\"left\""),
+                    Some(Align::Center) => self.out.push_str(" align=\"center\""),
+                    Some(Align::Right) => self.out.push_str(" align=\"right\""),
+                    Some(Align::None) | None => {}
+                }
+                self.out.push('>');
+                true
+            }
             Kind::Strikethrough => {
                 self.out.push_str("<del>");
-                self.children(id);
-                self.out.push_str("</del>");
+                true
             }
             Kind::TaskMarker { checked } => {
                 self.out.push_str(if *checked {
@@ -423,23 +440,21 @@ impl Writer<'_> {
                 } else {
                     "<input disabled=\"\" type=\"checkbox\">"
                 });
+                false
             }
             Kind::Emph => {
                 self.out.push_str("<em>");
-                self.children(id);
-                self.out.push_str("</em>");
+                true
             }
             Kind::Strong => {
                 self.out.push_str("<strong>");
-                self.children(id);
-                self.out.push_str("</strong>");
+                true
             }
             Kind::Image { url, title } => {
                 self.out.push_str("<img src=\"");
                 self.out.push_str(&escape_href(url));
                 self.out.push_str("\" alt=\"");
-                let mut alt = String::new();
-                self.plain_text(id, &mut alt);
+                let alt = self.plain_text(id);
                 self.out.push_str(&escape(&alt));
                 self.out.push('"');
                 if !title.is_empty() {
@@ -448,10 +463,14 @@ impl Writer<'_> {
                     self.out.push('"');
                 }
                 self.out.push_str(" />");
+                false
             }
             // A note is written with the footnotes, after the body.
-            Kind::FootnoteDefinition { .. } => {}
-            Kind::FootnoteReference { label } => self.footnote_reference(label),
+            Kind::FootnoteDefinition { .. } => false,
+            Kind::FootnoteReference { label } => {
+                self.footnote_reference(label);
+                false
+            }
             Kind::Alert { kind, title } => {
                 self.cr();
                 let _ = write!(
@@ -466,9 +485,7 @@ impl Writer<'_> {
                     ">\n<p class=\"markdown-alert-title\">{}</p>",
                     escape(title)
                 );
-                self.children(id);
-                self.cr();
-                self.out.push_str("</div>\n");
+                true
             }
             Kind::Link { url, title } => {
                 self.out.push_str("<a href=\"");
@@ -480,9 +497,77 @@ impl Writer<'_> {
                     self.out.push('"');
                 }
                 self.out.push('>');
-                self.children(id);
-                self.out.push_str("</a>");
+                true
             }
+        }
+    }
+
+    /// Writes what comes after `id`'s children.
+    fn leave(&mut self, id: NodeId) {
+        let tree = self.tree;
+        match &tree.nodes[id].kind {
+            Kind::BlockQuote => {
+                self.cr();
+                self.out.push_str("</blockquote>\n");
+            }
+            Kind::List { ordered, .. } => {
+                self.out
+                    .push_str(if *ordered { "</ol>\n" } else { "</ul>\n" });
+            }
+            Kind::Item => self.out.push_str("</li>\n"),
+            Kind::Paragraph => {
+                if self
+                    .backrefs_in
+                    .as_ref()
+                    .is_some_and(|(para, ..)| *para == id)
+                {
+                    if let Some((_, label, number)) = self.backrefs_in.take() {
+                        self.out.push(' ');
+                        self.backrefs(&label, number);
+                    }
+                }
+                if !self.in_tight_list(id) {
+                    self.out.push_str("</p>\n");
+                }
+            }
+            Kind::Heading { level, .. } => {
+                if let Some(anchor) = self.anchors.get(&id) {
+                    let (anchor, text) = (escape(&anchor.id), escape(&anchor.text));
+                    let _ = write!(
+                        self.out,
+                        "<a href=\"#{anchor}\" aria-label=\"Link to heading '{text}'\" \
+                         data-heading-content=\"{text}\" class=\"anchor\"></a>"
+                    );
+                }
+                let _ = writeln!(self.out, "</h{level}>");
+            }
+            Kind::Table { .. } => {
+                if self.in_body {
+                    self.out.push_str("</tbody>\n");
+                }
+                self.out.push_str("</table>\n");
+            }
+            Kind::TableRow { header } => {
+                self.out.push_str("</tr>\n");
+                if *header {
+                    self.out.push_str("</thead>\n");
+                }
+            }
+            Kind::TableCell => {
+                let row = tree.nodes[id].parent.unwrap_or(ROOT);
+                let header = matches!(tree.nodes[row].kind, Kind::TableRow { header: true });
+                self.out
+                    .push_str(if header { "</th>\n" } else { "</td>\n" });
+            }
+            Kind::Strikethrough => self.out.push_str("</del>"),
+            Kind::Emph => self.out.push_str("</em>"),
+            Kind::Strong => self.out.push_str("</strong>"),
+            Kind::Alert { .. } => {
+                self.cr();
+                self.out.push_str("</div>\n");
+            }
+            Kind::Link { .. } => self.out.push_str("</a>"),
+            _ => {}
         }
     }
 }

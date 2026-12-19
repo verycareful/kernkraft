@@ -14,6 +14,8 @@
 mod json;
 mod offsets;
 mod toml;
+mod xml;
+mod yaml;
 
 /// A format [`check`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,6 +24,11 @@ pub enum Format {
     Json,
     /// TOML 1.0.
     Toml,
+    /// YAML 1.2, any number of documents.
+    Yaml,
+    /// XML 1.0. A document type declaration is read, its internal entities
+    /// expanded within limits; external ones are never fetched.
+    Xml,
 }
 
 /// A syntax error: the bytes `from..to` of the text and what is wrong.
@@ -43,6 +50,8 @@ pub fn check(format: Format, text: &str) -> Vec<Diagnostic> {
     let found = match format {
         Format::Json => json::check(text),
         Format::Toml => toml::check(text),
+        Format::Yaml => yaml::check(text),
+        Format::Xml => xml::check(text),
     };
     found
         .map(|(from, to, message)| offsets::diagnostic(text, from, to, message))

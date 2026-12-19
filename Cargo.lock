@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-bus"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "thiserror 2.0.21",
  "zbus",
@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-font"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "kernkraft-fs",
  "read-fonts 0.47.0",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-fs"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "jiff 1.1.1",
  "percent-encoding",
@@ -2124,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-jni"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "jni 0.22.5",
  "kernkraft-font",
@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-markdown"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "entities",
  "rustix",
@@ -2149,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "aes",
  "cbc",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf-engine"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "getrandom 0.4.4",
  "kernkraft-font",
@@ -2191,8 +2191,10 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-syntax"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
+ "roxmltree 0.20.0",
+ "saphyr",
  "serde",
  "serde_json",
  "toml 1.1.8+spec-1.1.0",
@@ -2200,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-tauri"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "base64 0.23.1",
  "inotify",
@@ -2225,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-text"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "kernkraft-fs",
  "rustix",
@@ -2235,7 +2237,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-theme"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "inotify",
  "kernkraft-bus",
@@ -2250,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-thumb"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "flate2",
  "image",
@@ -2267,7 +2269,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-volumes"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "kernkraft-bus",
  "rustix",
@@ -2279,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-xdg-apps"
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 dependencies = [
  "kernkraft-fs",
  "percent-encoding",
@@ -3201,9 +3203,9 @@ dependencies = [
 
 [[package]]
 name = "saphyr"
-version = "0.0.12"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "372edd44fb1d21f97d7160ca1fb3ed522b7f7315b2369cd10e5127379db5af33"
+checksum = "0f11167c67bce89a26f450f8621bcc6faff72d463a717db7c4f30d9c94a23b55"
 dependencies = [
  "encoding_rs",
  "hashlink",
@@ -3214,9 +3216,9 @@ dependencies = [
 
 [[package]]
 name = "saphyr-parser"
-version = "0.0.12"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0b1b76852c5643f558e7347e4de549474c3ecb7154295a189f4668428c1b453"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
 dependencies = [
  "arraydeque",
  "thiserror 2.0.21",

@@ -120,6 +120,15 @@ fn front_matter_invalid() {
     assert!(!out.problems[0].message.is_empty());
 }
 
+/// A directive with no document after it is invalid YAML, reported, never
+/// read for ever.
+#[test]
+fn front_matter_directive_alone() {
+    let out = rendered("---\n%TAG\n---\nText\n");
+    assert_eq!(out.problems.len(), 1, "{:?}", out.problems);
+    assert_eq!(out.problems[0].kind, ProblemKind::FrontMatter);
+}
+
 /// Valid YAML that is not a mapping (here a list) has no keys for a table:
 /// shown as written and reported, like invalid YAML.
 #[test]

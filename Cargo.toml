@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.2.13+0.21"
+version = "0.2.13+0.22"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -88,9 +88,15 @@ thiserror = "2"
 # The HTML5 named character references (2,231 entries, data only, no
 # dependencies; MIT), for `&copy;` and the like in Markdown.
 entities = "1"
-# YAML for the front matter of a Markdown file (MIT OR Apache-2.0). Releases
-# before 0.1 break their API in a patch, so the patch is pinned.
-saphyr = "0.0.12"
+# YAML for the front matter of a Markdown file and the syntax check of YAML
+# files (MIT OR Apache-2.0). Before 1.0 a minor release may break its API,
+# which the caret keeps out. 0.0.12 looped for ever on a `%` directive with
+# no document after it.
+saphyr = "0.4.1"
+# XML 1.0 into a read-only tree (MIT OR Apache-2.0), for the syntax check of
+# XML files. It never reads a file or the network: external entities are
+# refused. The version already in the lockfile, through the font stack.
+roxmltree = "0.20"
 # TOML 1.0 and 1.1 (MIT OR Apache-2.0), for the syntax check of TOML files;
 # the parser alone, no serializer.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }

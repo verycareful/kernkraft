@@ -14,6 +14,23 @@ pub(crate) fn line_column(text: &str, line: usize, column: usize) -> usize {
     floor_boundary(text, start.saturating_add(column.saturating_sub(1)))
 }
 
+/// The byte offset of 1-based `line` and `column`, where the column counts
+/// characters from the start of the line.
+pub(crate) fn line_char_column(text: &str, line: usize, column: usize) -> usize {
+    let start = line_start(text, line);
+    text[start..]
+        .char_indices()
+        .nth(column.saturating_sub(1))
+        .map_or(text.len(), |(at, _)| start + at)
+}
+
+/// The byte offset of the `index`-th character (from 0), or the end.
+pub(crate) fn char_offset(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map_or(text.len(), |(at, _)| at)
+}
+
 /// The byte offset where 1-based `line` starts, or the end of the text.
 pub(crate) fn line_start(text: &str, line: usize) -> usize {
     let mut start = 0;

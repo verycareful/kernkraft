@@ -6,7 +6,7 @@ The files the preview page loads, served to the apps by name through
 
 | Path | What | Version | Licence |
 |---|---|---|---|
-| `preview.js`, `preview.css` | The page's script and stylesheet | | AGPL-3.0-or-later, as kernkraft |
+| `preview.html`, `preview.js`, `preview.css` | The page, its script and its stylesheet | | AGPL-3.0-or-later, as kernkraft |
 | `katex/` | KaTeX, with its fonts, for maths | 0.19.0 | MIT, `LICENSES/KaTeX-MIT.txt` |
 | `mermaid/mermaid.min.js` | Mermaid, for diagrams | 12.2.0 | MIT, `LICENSES/Mermaid-MIT.txt`; every package inside the build in `LICENSES/Mermaid-bundle-NOTICES.txt` |
 | | elkjs inside the Mermaid build, for diagram layout | 0.12.1 | GPL-3.0-or-later (also offered under EPL-2.0), `LICENSES/GPL-3.0-or-later.txt`; source at https://github.com/kieler/elkjs |
@@ -22,3 +22,42 @@ release offered under GPL-3.0-or-later, made by its
 `scripts/mermaid/build.mjs`; the paths named at the top of
 `Mermaid-bundle-NOTICES.txt` are that repository's. To update a library,
 update it there and copy the file again.
+
+## The page
+
+An app loads `preview.html` with the bundle's folder as its base and talks to
+it through `window.kernPreview`:
+
+- `show({ body, hasMath, hasCode, hasMermaid })` puts a body from `render` in
+  the page, loads KaTeX, highlight.js or Mermaid the first time a body needs
+  it, and finishes the body. It returns a promise, and sends one `problems`
+  event when done.
+- `setStrings({ imageMissing })` sets the label of an image that cannot load,
+  in the app's language; call it before `show`.
+- `setTheme({ dark, background, text, muted, accent, surface, border })` sets
+  the colours (CSS colour strings) and the code and diagram themes.
+- `find(query, { matchCase, wholeWord })` marks every match and returns
+  `{ total }`; `findStep(1)` or `findStep(-1)` moves to the next or previous
+  one and returns `{ current, total }`; `findClear()` removes the marks.
+- `scrollToLine(line)` and `topLine()` go by the blocks' `data-sourcepos`.
+- `onEvent(fn)` hears `{ type: "problems", problems: [{ lines: [a, b], kind:
+  "math" | "diagram", message }] }`, `{ type: "link", href }` for every click
+  on a link (the page never follows one) and `{ type: "scroll", line }`.
+
+The page has no inline script or style, so the app's content security policy
+can forbid both, and should: Markdown may carry raw HTML. Kern Android's
+policy is `default-src 'none'; script-src` (the bundle's origin)`;
+style-src` (the bundle's origin) `'unsafe-inline'; img-src data:; font-src`
+(the bundle's origin) `data:; base-uri 'none'; form-action 'none'`; KaTeX and
+Mermaid set inline styles, hence `'unsafe-inline'` for styles only.
+
+## Tests
+
+`preview.test.mjs` tests the script on linkedom's DOM, with small fakes in
+place of the three libraries:
+
+    npm ci --ignore-scripts
+    node --test preview.test.mjs
+
+`package.json`, `package-lock.json`, `node_modules/` and the test file are
+not part of the bundle: `bundle_file` does not serve them.

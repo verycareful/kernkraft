@@ -1,69 +1,352 @@
-// Finishes the Markdown preview after the body has loaded: typesets maths with
-// KaTeX, colours fenced code with highlight.js, draws Mermaid diagrams, swaps
-// images that cannot load for a labelled placeholder, and keeps in-page links
-// (headings, footnotes) inside the page. Each library is optional: the page only
-// includes the ones its body needs.
-(function () {
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+// The Markdown preview page's script. The app puts a body rendered by
+// kernkraft-markdown into the page with kernPreview.show, and this script
+// finishes it: maths with KaTeX, code colouring with highlight.js, diagrams
+// with Mermaid (each library loaded the first time a body needs it), and a
+// labelled placeholder for an image that cannot load. Maths or a diagram that
+// fails stays as its source with the error under it, and is reported to the
+// app with its source lines. A click on a link is never followed by the page:
+// it is sent to the app. The app also finds text, scrolls to a source line
+// and hears which line is at the top, all through data-sourcepos.
+(function (window, document) {
   "use strict";
-  var dark = document.documentElement.getAttribute("data-theme") === "dark";
 
-  function each(selector, fn) {
-    Array.prototype.forEach.call(document.querySelectorAll(selector), fn);
-  }
+  var listeners = [];
+  var strings = { imageMissing: "" };
+  var dark = false;
+  var loaded = {};
+  var matches = [];
+  var current = -1;
 
-  if (window.katex) {
-    each(".math", function (el) {
-      var display = el.classList.contains("math-display");
-      var tex = el.textContent;
+  function emit(event) {
+    listeners.forEach(function (fn) {
       try {
-        window.katex.render(tex, el, { displayMode: display, throwOnError: false, output: "htmlAndMathml" });
+        fn(event);
       } catch (e) {
-        el.textContent = tex;
-        el.classList.add("math-error");
+        // A listener's failure is the app's, not the page's.
       }
     });
   }
 
-  if (window.hljs) {
-    window.hljs.configure({ ignoreUnescapedHTML: true });
-    each("pre > code[class*='language-']", function (el) {
-      var match = /language-([\w#+.-]+)/.exec(el.className);
-      if (match && window.hljs.getLanguage(match[1])) window.hljs.highlightElement(el);
+  function content() {
+    return document.getElementById("content") || document.body;
+  }
+
+  function all(root, selector) {
+    return Array.prototype.slice.call(root.querySelectorAll(selector));
+  }
+
+  // The first and last source lines of the block `el` is in.
+  function lines(el) {
+    var block = el.closest ? el.closest("[data-sourcepos]") : null;
+    var match = block && /^(\d+):\d+-(\d+):\d+$/.exec(block.getAttribute("data-sourcepos"));
+    return match ? [Number(match[1]), Number(match[2])] : [0, 0];
+  }
+
+  // Loads a bundle script, once; resolves even if it fails, so one missing
+  // library leaves the rest of the page working.
+  function script(src, global) {
+    if (window[global]) return Promise.resolve();
+    if (!loaded[src]) {
+      loaded[src] = new Promise(function (resolve) {
+        var el = document.createElement("script");
+        el.src = src;
+        el.onload = el.onerror = function () { resolve(); };
+        document.head.appendChild(el);
+      });
+    }
+    return loaded[src];
+  }
+
+  function stylesheet(href, id) {
+    var el = id ? document.getElementById(id) : null;
+    if (!el) {
+      if (!id && document.querySelector("link[href='" + href + "']")) return;
+      el = document.createElement("link");
+      el.rel = "stylesheet";
+      if (id) el.id = id;
+      document.head.appendChild(el);
+    }
+    if (el.getAttribute("href") !== href) el.setAttribute("href", href);
+  }
+
+  function errorNote(el, className, message) {
+    var note = document.createElement("div");
+    note.className = className;
+    note.textContent = message;
+    el.parentNode.insertBefore(note, el.nextSibling);
+  }
+
+  function typesetMaths(root, problems) {
+    var katex = window.katex;
+    if (!katex) return;
+    all(root, "[data-math-style]").forEach(function (el) {
+      var display = el.getAttribute("data-math-style") === "display";
+      var tex = el.textContent;
+      // A math code block becomes a block of display maths.
+      var target = el;
+      if (el.tagName === "CODE" && el.parentNode && el.parentNode.tagName === "PRE") {
+        var pre = el.parentNode;
+        target = document.createElement("div");
+        target.className = "math-block";
+        target.setAttribute("data-math-style", "display");
+        if (pre.hasAttribute("data-sourcepos")) target.setAttribute("data-sourcepos", pre.getAttribute("data-sourcepos"));
+        target.textContent = tex;
+        pre.parentNode.replaceChild(target, pre);
+      }
+      try {
+        katex.render(tex, target, { displayMode: display, throwOnError: true, output: "htmlAndMathml" });
+      } catch (e) {
+        var message = String((e && e.message) || e);
+        target.textContent = tex;
+        target.classList.add("math-error");
+        target.setAttribute("title", message);
+        problems.push({ lines: lines(target), kind: "math", message: message });
+      }
     });
   }
 
-  if (window.mermaid) {
+  function colourCode(root) {
+    var hljs = window.hljs;
+    if (!hljs) return;
+    hljs.configure({ ignoreUnescapedHTML: true });
+    all(root, "pre > code[class*='language-']").forEach(function (el) {
+      var match = /language-([\w#+.-]+)/.exec(el.className);
+      if (match && match[1] !== "mermaid" && match[1] !== "math" && hljs.getLanguage(match[1])) hljs.highlightElement(el);
+    });
+  }
+
+  function drawDiagrams(root, problems) {
+    var mermaid = window.mermaid;
+    if (!mermaid) return Promise.resolve();
     try {
-      window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
-      var run = window.mermaid.run({ querySelector: "pre.mermaid" });
-      if (run && run.catch) run.catch(function () {});
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
     } catch (e) {
-      // A diagram that fails to parse stays visible as its source text.
+      // initialize only stores options.
     }
+    var blocks = all(root, "pre > code.language-mermaid");
+    return blocks.reduce(function (done, code, index) {
+      return done.then(function () {
+        var pre = code.parentNode;
+        var source = code.textContent;
+        return Promise.resolve()
+          .then(function () { return mermaid.render("kern-diagram-" + index, source); })
+          .then(function (result) {
+            var diagram = document.createElement("div");
+            diagram.className = "mermaid-diagram";
+            if (pre.hasAttribute("data-sourcepos")) diagram.setAttribute("data-sourcepos", pre.getAttribute("data-sourcepos"));
+            diagram.innerHTML = result && result.svg ? result.svg : "";
+            pre.parentNode.replaceChild(diagram, pre);
+          })
+          .catch(function (e) {
+            // The diagram stays as its source text, with the error under it.
+            var message = String((e && e.message) || e);
+            errorNote(pre, "diagram-error", message);
+            problems.push({ lines: lines(pre), kind: "diagram", message: message });
+          });
+      });
+    }, Promise.resolve());
   }
 
   function markMissing(img) {
-    if (img.dataset.missing) return;
-    img.dataset.missing = "1";
+    if (!img.parentNode || img.getAttribute("data-missing")) return;
+    img.setAttribute("data-missing", "1");
     var label = document.createElement("span");
     label.className = "image-missing";
     var alt = img.getAttribute("alt");
-    label.textContent = (document.documentElement.dataset.imageMissing || "") + (alt ? ": " + alt : "");
-    img.replaceWith(label);
+    label.textContent = strings.imageMissing + (alt ? ": " + alt : "");
+    img.parentNode.replaceChild(label, img);
   }
 
-  each("img", function (img) {
-    if (img.complete && img.naturalWidth === 0) markMissing(img);
-    else img.addEventListener("error", function () { markMissing(img); });
+  function watchImages(root) {
+    all(root, "img").forEach(function (img) {
+      // kernkraft-markdown writes `data:,` for an image it did not inline.
+      if (img.getAttribute("src") === "data:," || (img.complete && img.naturalWidth === 0 && img.getAttribute("src"))) {
+        markMissing(img);
+      } else {
+        img.addEventListener("error", function () { markMissing(img); });
+      }
+    });
+  }
+
+  function show(page) {
+    var root = content();
+    findClear();
+    root.innerHTML = page.body || "";
+    watchImages(root);
+    var waits = [];
+    if (page.hasMath) {
+      stylesheet("katex/katex.min.css");
+      waits.push(script("katex/katex.min.js", "katex"));
+    }
+    if (page.hasCode) {
+      stylesheet(dark ? "highlight/github-dark.min.css" : "highlight/github.min.css", "highlight-theme");
+      waits.push(script("highlight/highlight.min.js", "hljs"));
+    }
+    if (page.hasMermaid) waits.push(script("mermaid/mermaid.min.js", "mermaid"));
+    var problems = [];
+    return Promise.all(waits)
+      .then(function () {
+        if (page.hasMath) typesetMaths(root, problems);
+        if (page.hasCode) colourCode(root);
+        if (page.hasMermaid) return drawDiagrams(root, problems);
+      })
+      .then(function () {
+        emit({ type: "problems", problems: problems });
+      });
+  }
+
+  function setStrings(next) {
+    if (next && typeof next.imageMissing === "string") strings.imageMissing = next.imageMissing;
+  }
+
+  function setTheme(theme) {
+    theme = theme || {};
+    dark = !!theme.dark;
+    var root = document.documentElement;
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    var names = { background: "--bg", text: "--text", muted: "--muted", accent: "--accent", surface: "--surface", border: "--border" };
+    Object.keys(names).forEach(function (key) {
+      if (typeof theme[key] === "string") root.style.setProperty(names[key], theme[key]);
+    });
+    if (document.getElementById("highlight-theme")) {
+      stylesheet(dark ? "highlight/github-dark.min.css" : "highlight/github.min.css", "highlight-theme");
+    }
+  }
+
+  // Find: every match in the text of the body, each wrapped in a mark.
+  function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function find(query, options) {
+    findClear();
+    options = options || {};
+    if (!query) return { total: 0 };
+    var source = escapeRegExp(query);
+    if (options.wholeWord) source = "(?<![\\p{L}\\p{N}_])" + source + "(?![\\p{L}\\p{N}_])";
+    var pattern = new RegExp(source, options.matchCase ? "gu" : "giu");
+    var root = content();
+    var texts = [];
+    var walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node);
+    texts.forEach(function (text) {
+      var value = text.nodeValue;
+      var found = [];
+      pattern.lastIndex = 0;
+      for (var m = pattern.exec(value); m; m = pattern.exec(value)) {
+        if (m[0].length === 0) {
+          pattern.lastIndex++;
+          continue;
+        }
+        found.push([m.index, m.index + m[0].length]);
+      }
+      if (!found.length) return;
+      var parent = text.parentNode;
+      var at = 0;
+      found.forEach(function (range) {
+        if (range[0] > at) parent.insertBefore(document.createTextNode(value.slice(at, range[0])), text);
+        var mark = document.createElement("mark");
+        mark.className = "find-match";
+        mark.textContent = value.slice(range[0], range[1]);
+        parent.insertBefore(mark, text);
+        matches.push(mark);
+        at = range[1];
+      });
+      if (at < value.length) parent.insertBefore(document.createTextNode(value.slice(at)), text);
+      parent.removeChild(text);
+    });
+    return { total: matches.length };
+  }
+
+  function findStep(direction) {
+    if (!matches.length) return { current: 0, total: 0 };
+    if (current >= 0) matches[current].classList.remove("find-current");
+    current = current < 0 ? (direction < 0 ? matches.length - 1 : 0) : (current + (direction < 0 ? -1 : 1) + matches.length) % matches.length;
+    var mark = matches[current];
+    mark.classList.add("find-current");
+    if (mark.scrollIntoView) mark.scrollIntoView({ block: "center" });
+    return { current: current + 1, total: matches.length };
+  }
+
+  function findClear() {
+    matches.forEach(function (mark) {
+      var parent = mark.parentNode;
+      if (!parent) return;
+      parent.replaceChild(document.createTextNode(mark.textContent), mark);
+      parent.normalize();
+    });
+    matches = [];
+    current = -1;
+  }
+
+  // Line sync, through the blocks' data-sourcepos.
+  function blocks() {
+    return all(content(), "[data-sourcepos]").map(function (el) {
+      return { el: el, line: lines(el)[0] };
+    });
+  }
+
+  function scrollToLine(line) {
+    var best = null;
+    blocks().forEach(function (block) {
+      if (block.line <= line && (!best || block.line >= best.line)) best = block;
+    });
+    if (best && best.el.scrollIntoView) best.el.scrollIntoView({ block: "start" });
+    else if (!best && window.scrollTo) window.scrollTo(0, 0);
+  }
+
+  function topLine() {
+    var list = blocks();
+    for (var i = 0; i < list.length; i++) {
+      var rect = list[i].el.getBoundingClientRect ? list[i].el.getBoundingClientRect() : null;
+      if (rect && rect.bottom > 0) return list[i].line;
+    }
+    return list.length ? list[list.length - 1].line : 1;
+  }
+
+  var scrollPending = false;
+  window.addEventListener("scroll", function () {
+    if (scrollPending) return;
+    scrollPending = true;
+    var later = window.requestAnimationFrame || function (fn) { return window.setTimeout(fn, 16); };
+    later(function () {
+      scrollPending = false;
+      emit({ type: "scroll", line: topLine() });
+    });
   });
 
+  // A link is never followed by the page; the app decides. A link to a place
+  // in the page also scrolls there.
   document.addEventListener("click", function (event) {
-    var link = event.target.closest ? event.target.closest("a[href^='#']") : null;
+    var link = event.target && event.target.closest ? event.target.closest("a") : null;
     if (!link) return;
     event.preventDefault();
-    var id = decodeURIComponent(link.getAttribute("href").slice(1));
-    var target = id ? document.getElementById(id) || document.getElementsByName(id)[0] : null;
-    if (target) target.scrollIntoView({ block: "start" });
-    else if (!id) window.scrollTo(0, 0);
+    var href = link.getAttribute("href") || "";
+    emit({ type: "link", href: href });
+    if (href.charAt(0) === "#") {
+      var id = href.slice(1);
+      try {
+        id = decodeURIComponent(id);
+      } catch (e) {
+        // Keep the id as written.
+      }
+      var target = id ? document.getElementById(id) || document.getElementsByName(id)[0] : null;
+      if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
+    }
   });
-})();
+
+  window.kernPreview = {
+    show: show,
+    setStrings: setStrings,
+    setTheme: setTheme,
+    find: find,
+    findStep: findStep,
+    findClear: findClear,
+    scrollToLine: scrollToLine,
+    topLine: topLine,
+    onEvent: function (fn) { if (typeof fn === "function") listeners.push(fn); }
+  };
+})(window, document);

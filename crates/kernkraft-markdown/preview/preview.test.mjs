@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+// Tests of the preview page's script, run with `node --test preview.test.mjs`
+// on linkedom's DOM. KaTeX, highlight.js and Mermaid are stood in for by
+// small fakes set on the window before the script runs, so a test decides
+// what each library accepts.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseHTML } from "linkedom";
+
+const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+
+// The page with its script run, the libraries in `globals` already loaded.
+function page(globals = {}) {
+  const { window, document } = parseHTML(read("preview.html"));
+  Object.assign(window, globals);
+  new Function("window", "document", read("preview.js"))(window, document);
+  const events = [];
+  window.kernPreview.onEvent((event) => events.push(event));
+  return { window, document, preview: window.kernPreview, events };
+}
+
+const problemsOf = (events) => events.filter((e) => e.type === "problems").flatMap((e) => e.problems);
+
+test("mermaid_error_is_reported", async () => {
+  const mermaid = {
+    initialize() {},
+    async render(id, source) {
+      if (source.includes("bad")) throw new Error("Parse error on line 1");
+      return { svg: "<svg id='" + id + "'></svg>" };
+    },
+  };
+  const { document, preview, events } = page({ mermaid });
+  await preview.show({
+    body:
+      '<pre data-sourcepos="1:1-3:3"><code class="language-mermaid">graph TD\nA--&gt;B\n</code></pre>\n' +
+      '<pre data-sourcepos="5:1-7:3"><code class="language-mermaid">graph bad\n</code></pre>\n',
+    hasMermaid: true,
+  });
+  assert.equal(document.querySelectorAll(".mermaid-diagram svg").length, 1);
+  const kept = document.querySelector("pre code.language-mermaid");
+  assert.equal(kept.textContent, "graph bad\n");
+  const note = kept.parentNode.nextElementSibling;
+  assert.equal(note.className, "diagram-error");
+  assert.equal(note.textContent, "Parse error on line 1");
+  assert.deepEqual(problemsOf(events), [{ lines: [5, 7], kind: "diagram", message: "Parse error on line 1" }]);
+});
+
+test("math_error_is_reported", async () => {
+  const katex = {
+    render(tex, el) {
+      if (tex.includes("\\bad")) throw new Error("KaTeX parse error: Undefined control sequence: \\bad");
+      el.innerHTML = '<span class="katex">' + tex + "</span>";
+    },
+  };
+  const { document, preview, events } = page({ katex });
+  await preview.show({
+    body:
+      '<p data-sourcepos="1:1-1:14">x <span data-math-style="inline">\\bad</span></p>\n' +
+      '<pre data-sourcepos="3:1-5:3"><code class="language-math" data-math-style="display">x^2\n</code></pre>\n',
+    hasMath: true,
+  });
+  const bad = document.querySelector("span.math-error");
+  assert.equal(bad.textContent, "\\bad");
+  const block = document.querySelector("div.math-block");
+  assert.equal(block.getAttribute("data-sourcepos"), "3:1-5:3");
+  assert.ok(block.querySelector(".katex"));
+  assert.equal(document.querySelector("pre"), null);
+  const problems = problemsOf(events);
+  assert.equal(problems.length, 1);
+  assert.deepEqual(problems[0].lines, [1, 1]);
+  assert.equal(problems[0].kind, "math");
+  assert.match(problems[0].message, /Undefined control sequence/);
+});
+
+test("problems_event_comes_once_per_show", async () => {
+  const { preview, events } = page();
+  await preview.show({ body: "<p>plain</p>" });
+  assert.deepEqual(events, [{ type: "problems", problems: [] }]);
+});
+
+test("link_click_is_sent_not_followed", async () => {
+  const { window, document, preview, events } = page();
+  await preview.show({ body: '<p><a href="https://example.com/x"><em>out</em></a> <a href="#here">in</a></p><h2 id="here">H</h2>' });
+  for (const target of [document.querySelector("em"), document.querySelector("a[href='#here']")]) {
+    const click = new window.Event("click", { bubbles: true, cancelable: true });
+    target.dispatchEvent(click);
+    assert.equal(click.defaultPrevented, true);
+  }
+  assert.deepEqual(
+    events.filter((e) => e.type === "link"),
+    [
+      { type: "link", href: "https://example.com/x" },
+      { type: "link", href: "#here" },
+    ],
+  );
+});
+
+test("missing_image_is_labelled", async () => {
+  const { window, document, preview } = page();
+  preview.setStrings({ imageMissing: "Image not available" });
+  await preview.show({
+    body: '<p><img src="data:," alt="Diagram"> <img src="data:image/png;base64,AAAA" alt="Broken"> <img src="data:," alt=""></p>',
+  });
+  const broken = document.querySelector("img");
+  broken.dispatchEvent(new window.Event("error"));
+  const labels = [...document.querySelectorAll("span.image-missing")].map((s) => s.textContent);
+  assert.deepEqual(labels, ["Image not available: Diagram", "Image not available: Broken", "Image not available"]);
+  assert.equal(document.querySelector("img"), null);
+});
+
+test("stylesheet_goes_by_first_letter", () => {
+  const css = read("preview.css");
+  assert.ok(css.includes("unicode-bidi: plaintext"));
+  for (const side of ["padding-left", "border-left", "margin-left"]) assert.ok(!css.includes(side), side);
+});
+
+test("find_counts", async () => {
+  const { document, preview } = page();
+  await preview.show({ body: "<p>a b a a</p><p>banana A</p>" });
+  assert.deepEqual(preview.find("a", { wholeWord: true }), { total: 4 });
+  assert.deepEqual(preview.find("a", { wholeWord: true, matchCase: true }), { total: 3 });
+  assert.equal(document.querySelectorAll("mark.find-match").length, 3);
+  assert.deepEqual(preview.findStep(1), { current: 1, total: 3 });
+  assert.deepEqual(preview.findStep(-1), { current: 3, total: 3 });
+  assert.equal(document.querySelectorAll("mark.find-current").length, 1);
+  assert.deepEqual(preview.find("an"), { total: 2 });
+  preview.findClear();
+  assert.equal(document.querySelectorAll("mark").length, 0);
+  assert.equal(document.getElementById("content").textContent, "a b a abanana A");
+  assert.deepEqual(preview.findStep(1), { current: 0, total: 0 });
+});
+
+test("libraries_load_only_when_needed", async () => {
+  const { document, preview } = page();
+  await preview.show({ body: "<p>x</p>" });
+  assert.equal(document.querySelectorAll("head script").length, 1);
+  assert.equal(document.querySelectorAll("head link").length, 1);
+});
+
+test("theme_sets_colours_and_code_style", async () => {
+  const hljs = { configure() {}, getLanguage: (name) => name === "rust", highlightElement(el) { el.classList.add("hljs"); } };
+  const { document, preview } = page({ hljs });
+  preview.setTheme({ dark: true, background: "#000", text: "#fff" });
+  await preview.show({ body: '<pre><code class="language-rust">fn x() {}</code></pre><pre><code class="language-nope">y</code></pre>', hasCode: true });
+  assert.equal(document.documentElement.getAttribute("data-theme"), "dark");
+  assert.equal(document.getElementById("highlight-theme").getAttribute("href"), "highlight/github-dark.min.css");
+  assert.ok(document.querySelector("code.language-rust").classList.contains("hljs"));
+  assert.ok(!document.querySelector("code.language-nope").classList.contains("hljs"));
+  preview.setTheme({ dark: false });
+  assert.equal(document.getElementById("highlight-theme").getAttribute("href"), "highlight/github.min.css");
+});
+
+test("page_has_no_inline_script_or_style", () => {
+  const html = read("preview.html");
+  const { document } = parseHTML(html);
+  assert.ok([...document.querySelectorAll("script")].every((s) => s.getAttribute("src")));
+  assert.equal(document.querySelectorAll("style, [style]").length, 0);
+  assert.ok(document.querySelector("link[href='preview.css']"));
+  assert.ok(document.getElementById("content"));
+});

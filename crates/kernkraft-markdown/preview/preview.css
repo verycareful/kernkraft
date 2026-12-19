@@ -1,5 +1,8 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+   Copyright (c) 2026 Sricharan Suresh (github.com/verycareful) */
+
 /* Markdown preview styles. Colours come from the app theme through the custom
-   properties set on :root by the page; everything else follows GitHub's layout
+   properties the app sets on :root through kernPreview.setTheme; everything else follows GitHub's layout
    so documents written for GitHub read the same here. */
 
 /* Kern's own faces: Outfit for text, IBM Plex Mono for code, as in the app. */
@@ -25,7 +28,7 @@ body {
 :is(p, h1, h2, h3, h4, h5, h6, li, th, td, dt, dd, summary):not([dir]) { unicode-bidi: plaintext; }
 /* Code goes line by line; maths and diagrams are always left to right. */
 pre { direction: ltr; text-align: start; unicode-bidi: plaintext; }
-.math, pre.mermaid { direction: ltr; unicode-bidi: isolate; }
+[data-math-style], .mermaid-diagram { direction: ltr; unicode-bidi: isolate; }
 
 h1, h2, h3, h4, h5, h6 { margin: 24px 0 16px; font-weight: 600; line-height: 1.25; }
 h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid var(--border); }
@@ -77,11 +80,12 @@ details { padding: 0; }
 summary { cursor: pointer; font-weight: 600; }
 details[open] > summary { margin-bottom: 8px; }
 
-.math-display, div.math { display: block; overflow-x: auto; overflow-y: hidden; margin: 0 0 16px; text-align: center; }
-.math-error { color: #cf222e; font-family: monospace; white-space: pre-wrap; }
+[data-math-style="display"] { display: block; overflow-x: auto; overflow-y: hidden; margin: 0 0 16px; text-align: center; }
+.math-error { color: #cf222e; font-family: "IBM Plex Mono", monospace; white-space: pre-wrap; }
+.diagram-error { margin: -8px 0 16px; color: #cf222e; font-size: 85%; white-space: pre-wrap; }
 
-pre.mermaid { background: transparent; text-align: center; padding: 8px 0; }
-pre.mermaid svg { max-width: 100%; height: auto; }
+.mermaid-diagram { margin: 0 0 16px; text-align: center; padding: 8px 0; }
+.mermaid-diagram svg { max-width: 100%; height: auto; }
 
 .markdown-alert { padding: 8px 16px; border-inline-start: .25em solid var(--alert, var(--border)); }
 .markdown-alert > :last-child { margin-bottom: 0; }
@@ -95,6 +99,9 @@ pre.mermaid svg { max-width: 100%; height: auto; }
 .footnotes { font-size: 85%; color: var(--muted); border-top: 1px solid var(--border); margin-top: 32px; padding-top: 8px; }
 .footnotes ol { padding-inline: 1.5em 0; }
 .footnotes li:target, :target { scroll-margin-top: 12px; }
+
+mark.find-match { background: #fff3a3; color: #1f2328; padding: 0; border-radius: 2px; }
+mark.find-current { background: #ffb340; }
 
 .image-missing {
   display: inline-block; padding: 6px 10px; margin: 2px 0; font-size: 85%; color: var(--muted);

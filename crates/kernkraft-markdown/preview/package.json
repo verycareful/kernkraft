@@ -1,0 +1,13 @@
+{
+  "name": "kernkraft-preview-tests",
+  "private": true,
+  "description": "Tests of the Markdown preview page's script, run with node --test. Never served or shipped.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "test": "node --test preview.test.mjs"
+  },
+  "devDependencies": {
+    "linkedom": "0.18.15"
+  }
+}

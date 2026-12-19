@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-bus"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "thiserror 2.0.21",
  "zbus",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-font"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "kernkraft-fs",
  "read-fonts 0.47.0",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-fs"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "jiff 1.1.1",
  "percent-encoding",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-jni"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "jni 0.22.5",
  "kernkraft-font",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "aes",
  "cbc",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf-engine"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "getrandom 0.4.4",
  "kernkraft-font",
@@ -2135,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-tauri"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "base64 0.23.1",
  "inotify",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-text"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "kernkraft-fs",
  "rustix",
@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-theme"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "inotify",
  "kernkraft-bus",
@@ -2185,7 +2185,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-thumb"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "flate2",
  "image",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-volumes"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "kernkraft-bus",
  "rustix",
@@ -2214,7 +2214,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-xdg-apps"
-version = "0.2.13+0"
+version = "0.2.13+0.0"
 dependencies = [
  "kernkraft-fs",
  "percent-encoding",

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The `Java_dev_kern_pdfbridge_KernkraftPdf_*` symbols. Each reads its
+//! The `Java_dev_kern_pdfbridge_KernkraftPdf_*` and
+//! `Java_dev_kern_markdownbridge_KernkraftMarkdown_*` symbols. Each reads its
 //! request string, calls the function of this crate that does the work and
 //! returns its answer as a Java string. The work, and every panic net, is
 //! in the functions they call: these are shells.
@@ -14,6 +15,7 @@ use kernkraft_pdf_engine::WireError;
 
 use crate::bridge::bridge;
 use crate::guard::respond;
+use crate::markdown;
 use crate::stateless;
 
 /// Reads `request` and gives the answer of `operation` to it. A request
@@ -180,3 +182,9 @@ fn direct(env: &Env<'_>, buffer: &JByteBuffer<'_>) -> Result<(*mut u8, usize), W
     let capacity = env.get_direct_buffer_capacity(buffer).map_err(not_direct)?;
     Ok((address, capacity))
 }
+
+// Renders Markdown for the preview; see the markdown module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeRender,
+    markdown::render
+);

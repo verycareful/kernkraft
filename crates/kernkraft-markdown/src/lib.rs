@@ -21,6 +21,7 @@
 //! Rendering never panics on malformed input and never touches the network.
 
 mod anchor;
+mod bundle;
 mod error;
 mod front_matter;
 mod html;
@@ -30,6 +31,7 @@ mod parse;
 mod render;
 mod write;
 
+pub use bundle::{bundle_file, bundle_files};
 pub use error::MarkdownError;
 pub use render::render;
 

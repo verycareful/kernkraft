@@ -11,6 +11,8 @@
 
 mod block;
 mod inline;
+pub(crate) mod refs;
+pub(crate) mod scan;
 
 /// A node's place in [`Tree::nodes`].
 pub(crate) type NodeId = usize;
@@ -53,6 +55,10 @@ pub(crate) enum Kind {
         info: String,
         literal: String,
     },
+    /// Raw HTML lines, written as they are.
+    HtmlBlock {
+        literal: String,
+    },
     Text(String),
     SoftBreak,
 }
@@ -75,6 +81,8 @@ pub(crate) struct Node {
 #[derive(Debug, Clone)]
 pub(crate) struct Tree {
     pub nodes: Vec<Node>,
+    /// The link reference definitions.
+    pub refs: refs::RefMap,
 }
 
 impl Tree {
@@ -89,7 +97,22 @@ impl Tree {
                 start: Pos { line: 1, col: 1 },
                 end: Pos::default(),
             }],
+            refs: refs::RefMap::new(),
         }
+    }
+
+    /// Unlinks the last child of `parent` from the tree (its slot stays).
+    pub(crate) fn remove_last_child(&mut self, parent: NodeId) {
+        let Some(last) = self.nodes[parent].last_child else {
+            return;
+        };
+        let before = self.children(parent).take_while(|&c| c != last).last();
+        match before {
+            Some(prev) => self.nodes[prev].next = None,
+            None => self.nodes[parent].first_child = None,
+        }
+        self.nodes[parent].last_child = before;
+        self.nodes[last].parent = None;
     }
 
     /// Adds a node of `kind` as the last child of `parent`.

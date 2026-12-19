@@ -9,6 +9,8 @@
 //! text. Tabs are expanded to the next multiple of four columns only where
 //! indentation is measured (section 2.2), and a tab may be consumed in part.
 
+use super::refs::take_definitions;
+use super::scan::{html_block_end, html_block_start};
 use super::{Kind, NodeId, Pos, Tree, ROOT};
 
 const TAB_STOP: usize = 4;
@@ -30,6 +32,11 @@ struct State {
     /// The last line of an indented code block that is not blank, and its
     /// length, for the block's end.
     last_code_line: (usize, usize),
+    /// An HTML block's kind, 1 to 7 (section 4.6).
+    html_kind: u8,
+    /// The end was set on the block's closing line (a fence, the end of an
+    /// HTML block).
+    end_set: bool,
 }
 
 struct Parser<'s> {
@@ -248,7 +255,10 @@ impl<'s> Parser<'s> {
         // goes on looking inside itself; a leaf block ends the search.
         let maybe_lazy = matches!(self.kind(self.tip), Kind::Paragraph);
         let mut leaf_started = false;
-        while !matches!(self.kind(container), Kind::CodeBlock { .. }) {
+        while !matches!(
+            self.kind(container),
+            Kind::CodeBlock { .. } | Kind::HtmlBlock { .. }
+        ) {
             self.find_first_nonspace();
             let indented = self.indent >= CODE_INDENT;
             if !indented && self.byte(self.first_nonspace) == Some(b'>') {
@@ -266,6 +276,24 @@ impl<'s> Parser<'s> {
                 || !indented && self.try_thematic_break(&mut container)
             {
                 leaf_started = true;
+                break;
+            } else if let Some(html_kind) = (!indented)
+                .then(|| {
+                    let interrupts = matches!(self.kind(container), Kind::Paragraph);
+                    html_block_start(&self.line.as_bytes()[self.first_nonspace..], interrupts)
+                })
+                .flatten()
+            {
+                // The line, indentation and all, is the block's first line.
+                let col = self.first_nonspace + 1;
+                container = self.add_child(
+                    container,
+                    Kind::HtmlBlock {
+                        literal: String::new(),
+                    },
+                    col,
+                );
+                self.state[container].html_kind = html_kind;
                 break;
             } else if !indented && self.try_list_item(&mut container) {
                 // Goes on: the item may start with another block.
@@ -328,6 +356,20 @@ impl<'s> Parser<'s> {
             self.close_unmatched();
             match self.kind(container) {
                 Kind::CodeBlock { .. } => self.add_line(container),
+                Kind::HtmlBlock { .. } => {
+                    let from = self.offset.min(line.len());
+                    let kind = self.state[container].html_kind;
+                    self.add_line(container);
+                    if html_block_end(kind, &line.as_bytes()[from..]) {
+                        self.tree.nodes[container].end = Pos {
+                            line: self.line_number,
+                            col: line.len(),
+                        };
+                        self.state[container].end_set = true;
+                        self.finalize(container);
+                        container = self.tree.nodes[container].parent.unwrap_or(ROOT);
+                    }
+                }
                 Kind::Heading { .. } | Kind::ThematicBreak => {}
                 _ if self.blank => {}
                 Kind::Paragraph => self.add_line(container),
@@ -395,6 +437,7 @@ impl<'s> Parser<'s> {
                             line: self.line_number,
                             col: self.line.len(),
                         };
+                        self.state[id].end_set = true;
                         self.close(id);
                         return Continue::LineDone;
                     }
@@ -416,6 +459,13 @@ impl<'s> Parser<'s> {
                     Continue::Yes
                 } else {
                     Continue::No
+                }
+            }
+            Kind::HtmlBlock { .. } => {
+                if self.blank && self.state[id].html_kind >= 6 {
+                    Continue::No
+                } else {
+                    Continue::Yes
                 }
             }
             Kind::BlockQuote => {
@@ -533,6 +583,17 @@ impl<'s> Parser<'s> {
             .iter()
             .all(|&b| is_space_or_tab(b))
         {
+            return false;
+        }
+        // Definitions at the start of the paragraph are taken first; if
+        // nothing else is left, this line is no underline.
+        let content = std::mem::take(&mut self.state[container].content);
+        let used = take_definitions(&content, &mut self.tree.refs);
+        let rest = content[used..].to_owned();
+        self.tree.nodes[container].start.line += content[..used].matches('\n').count();
+        let empty = rest.trim().is_empty();
+        self.state[container].content = rest;
+        if empty {
             return false;
         }
         let level = if c == b'=' { 1 } else { 2 };
@@ -700,8 +761,22 @@ impl<'s> Parser<'s> {
         }
         self.state[id].open = false;
         self.set_end(id);
-        let content = std::mem::take(&mut self.state[id].content);
+        let mut content = std::mem::take(&mut self.state[id].content);
+        if matches!(self.kind(id), Kind::Paragraph) {
+            // Link reference definitions at the start of a paragraph are not
+            // its text; a paragraph of nothing else is no paragraph.
+            let used = take_definitions(&content, &mut self.tree.refs);
+            if used > 0 {
+                self.tree.nodes[id].start.line += content[..used].matches('\n').count();
+                content.drain(..used);
+                if content.trim().is_empty() {
+                    self.tree.remove_last_child(parent);
+                    return parent;
+                }
+            }
+        }
         match &mut self.tree.nodes[id].kind {
+            Kind::HtmlBlock { literal } => *literal = content,
             Kind::CodeBlock {
                 fenced, literal, ..
             } => {
@@ -782,11 +857,7 @@ impl<'s> Parser<'s> {
         };
         let end = match self.kind(id) {
             Kind::Heading { .. } | Kind::ThematicBreak => return,
-            Kind::CodeBlock { fenced: true, .. }
-                if self.tree.nodes[id].end != self.tree.nodes[id].start =>
-            {
-                return
-            }
+            Kind::CodeBlock { .. } | Kind::HtmlBlock { .. } if self.state[id].end_set => return,
             Kind::CodeBlock { fenced: false, .. } => {
                 let (line, col) = self.state[id].last_code_line;
                 Pos { line, col }

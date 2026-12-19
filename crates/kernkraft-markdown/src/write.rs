@@ -142,6 +142,10 @@ impl Writer<'_> {
                 self.out.push_str(&escape(literal));
                 self.out.push_str("</code></pre>\n");
             }
+            Kind::HtmlBlock { literal } => {
+                self.cr();
+                self.out.push_str(literal);
+            }
             Kind::Text(text) => self.out.push_str(&escape(text)),
             Kind::SoftBreak => self.out.push('\n'),
         }

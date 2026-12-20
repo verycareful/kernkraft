@@ -952,7 +952,10 @@ impl Inlines<'_, '_> {
         if let Some(len) = self.raw_html() {
             let html = self.text[self.pos..self.pos + len].to_owned();
             self.flush_text();
-            self.append(Kind::HtmlInline(html));
+            let id = self.append(Kind::HtmlInline(html));
+            // Its own place, so an image tag in it is reported on its line.
+            self.tree.nodes[id].start = self.source_pos(self.pos);
+            self.tree.nodes[id].end = self.source_pos(self.pos + len - 1);
             self.mark(self.pos, self.pos + len, MarkKind::Html);
             self.pos += len;
             return;

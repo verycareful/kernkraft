@@ -28,6 +28,7 @@ mod bundle;
 mod error;
 mod front_matter;
 mod html;
+mod html_images;
 mod images;
 mod links;
 mod parse;

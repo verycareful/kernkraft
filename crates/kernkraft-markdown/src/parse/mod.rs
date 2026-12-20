@@ -183,7 +183,8 @@ pub(crate) struct Node {
     pub prev: Option<NodeId>,
     pub next: Option<NodeId>,
     /// The first and last character of the block in the source; inlines
-    /// carry their paragraph's.
+    /// carry their paragraph's, except links, images and raw HTML, which
+    /// carry their own.
     pub start: Pos,
     pub end: Pos,
 }

@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! Local images inlined as `data:` URIs, the one kind of image the preview
-//! page loads, with Kern Android's rules: a relative `src` is read from the
-//! document's folder (`../` as on disk, a leading `/` from the folder
-//! itself), the extension decides the type, and an image is at most
+//! page loads, whether the document writes them in Markdown or as an
+//! `<img>` tag in raw HTML, with Kern Android's rules: a relative `src` is
+//! read from the document's folder (`../` as on disk, a leading `/` from the
+//! folder itself), the extension decides the type, and an image is at most
 //! [`Limits::max_image_bytes`]. Nothing on the network is fetched. A
 //! rejected image is reported on its line and gets `src="data:,"`, which
 //! fails to load, so the page puts its labelled placeholder there.
@@ -16,14 +17,16 @@ use std::path::Path;
 
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 
+use crate::html_images::img_sources;
 use crate::parse::{Kind, NodeId, Tree, ROOT};
 use crate::{Limits, Problem, ProblemKind};
 
 /// What a rejected image's `src` becomes.
 const REJECTED: &str = "data:,";
 
-/// Rewrites the `src` of every image in `tree` and returns the problems,
-/// in document order.
+/// Rewrites the `src` of every image in `tree`, Markdown images and the
+/// `<img>` tags of raw HTML alike, and returns the problems, in document
+/// order.
 pub(crate) fn inline_images(
     tree: &mut Tree,
     base_dir: Option<&Path>,
@@ -31,31 +34,82 @@ pub(crate) fn inline_images(
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
     for id in images(tree) {
-        let Kind::Image { url, .. } = &tree.nodes[id].kind else {
-            continue;
-        };
         let line = u32::try_from(tree.nodes[id].start.line).unwrap_or(u32::MAX);
-        let (src, problem) = resolve(url, base_dir, limits);
-        if let Some((kind, message)) = problem {
-            problems.push(Problem {
-                lines: (line, line),
-                kind,
-                message,
-            });
-        }
-        if let (Some(src), Kind::Image { url, .. }) = (src, &mut tree.nodes[id].kind) {
-            *url = src;
+        let mut report = |line: u32, problem: Option<(ProblemKind, String)>| {
+            if let Some((kind, message)) = problem {
+                problems.push(Problem {
+                    lines: (line, line),
+                    kind,
+                    message,
+                });
+            }
+        };
+        match &mut tree.nodes[id].kind {
+            Kind::Image { url, .. } => {
+                let (src, problem) = resolve(url, base_dir, limits);
+                report(line, problem);
+                if let Some(src) = src {
+                    *url = src;
+                }
+            }
+            // Each tag is reported on its own line.
+            Kind::HtmlBlock { literal } | Kind::HtmlInline(literal) => {
+                *literal = inline_html(literal, base_dir, limits, |offset, problem| {
+                    let below = literal_lines(literal, offset);
+                    report(line.saturating_add(below), problem);
+                });
+            }
+            _ => {}
         }
     }
     problems
 }
 
-/// The images of `tree`, in document order.
+/// `html` with the `src` of each of its `<img>` tags resolved as a Markdown
+/// image's; `report` gets each problem with the byte offset of its tag's
+/// `src` in `html`.
+fn inline_html(
+    html: &str,
+    base_dir: Option<&Path>,
+    limits: &Limits,
+    mut report: impl FnMut(usize, Option<(ProblemKind, String)>),
+) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut copied = 0;
+    for img in img_sources(html) {
+        let (src, problem) = resolve(&img.value, base_dir, limits);
+        report(img.span.start, problem);
+        if let Some(src) = src {
+            out.push_str(&html[copied..img.span.start]);
+            // A resolved `src` is a `data:` URI, which holds no quote.
+            out.push('"');
+            out.push_str(&src);
+            out.push('"');
+            copied = img.span.end;
+        }
+    }
+    out.push_str(&html[copied..]);
+    out
+}
+
+/// The number of line breaks in `text` before byte `offset`.
+fn literal_lines(text: &str, offset: usize) -> u32 {
+    let count = text.as_bytes()[..offset]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The images of `tree` and its raw HTML, in document order.
 fn images(tree: &Tree) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack = vec![ROOT];
     while let Some(id) = stack.pop() {
-        if matches!(tree.nodes[id].kind, Kind::Image { .. }) {
+        if matches!(
+            tree.nodes[id].kind,
+            Kind::Image { .. } | Kind::HtmlBlock { .. } | Kind::HtmlInline(_)
+        ) {
             out.push(id);
         }
         let from = stack.len();

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Local images are inlined as `data:` URIs with Kern Android's rules: the
-//! extension decides the type, at most `max_image_bytes` each, nothing on the
-//! network fetched. A rejected image is reported on its line and gets
-//! `src="data:,"`, which the page replaces with its labelled placeholder.
+//! Local images, in Markdown or in a raw HTML `<img>`, are inlined as
+//! `data:` URIs with Kern Android's rules: the extension decides the type, at
+//! most `max_image_bytes` each, nothing on the network fetched. A rejected
+//! image is reported on its line and gets `src="data:,"`, which the page
+//! replaces with its labelled placeholder.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -214,4 +215,125 @@ fn problems_in_source_order() {
             (ProblemKind::ImageMissing, (4, 4)),
         ]
     );
+}
+
+#[test]
+fn html_img_inlined() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("pics")).unwrap();
+    fs::write(dir.path().join("pics/a.png"), PNG).unwrap();
+    let out = render_in(
+        dir.path(),
+        "<p align=\"center\">\n<img src=\"pics/a.png\" width=\"200\" alt=\"A\">\n</p>\n\nText <IMG SRC=pics/a.png> here.\n",
+    );
+    let imgs = opening_tags(&out.body, "img");
+    assert_eq!(imgs.len(), 1, "{}", out.body);
+    assert!(
+        src(&out.body).starts_with("data:image/png;base64,iVBORw0KGgo"),
+        "{}",
+        out.body
+    );
+    // Raw HTML keeps its case; the value goes in quotes.
+    assert!(
+        out.body
+            .contains("<IMG SRC=\"data:image/png;base64,iVBORw0KGgo"),
+        "{}",
+        out.body
+    );
+    assert_eq!(attr(imgs[0], "width"), Some("200"));
+    assert_eq!(attr(imgs[0], "alt"), Some("A"));
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+}
+
+#[test]
+fn html_img_problems_on_their_lines() {
+    let dir = TempDir::new().unwrap();
+    let out = render_in(
+        dir.path(),
+        "# T\n\n<div>\n<img src=\"https://x/a.png\">\n\n<img src=\"gone.png\">\n</div>\n\nSee\n<img src=\"b.tiff\">\n",
+    );
+    assert_eq!(
+        kinds(&out),
+        [
+            (ProblemKind::ImageRemote, (4, 4)),
+            (ProblemKind::ImageMissing, (6, 6)),
+            (ProblemKind::ImageType, (10, 10)),
+        ]
+    );
+    for img in opening_tags(&out.body, "img") {
+        assert_eq!(attr(img, "src"), Some("data:,"), "{img}");
+    }
+}
+
+#[test]
+fn html_img_left_alone() {
+    let dir = TempDir::new().unwrap();
+    let source = "<!-- <img src=\"a.png\"> -->\n\n<img src=\"data:image/gif;base64,R0\"> <img src=\"\"> <img data-src=\"b.png\">\n\n`<img src=\"c.png\">`\n";
+    let out = render_in(dir.path(), source);
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+    assert!(
+        out.body.contains("<!-- <img src=\"a.png\"> -->"),
+        "{}",
+        out.body
+    );
+    assert!(
+        out.body.contains("<img src=\"data:image/gif;base64,R0\">"),
+        "{}",
+        out.body
+    );
+    assert!(out.body.contains("<img src=\"\">"), "{}", out.body);
+    assert!(
+        out.body.contains("<img data-src=\"b.png\">"),
+        "{}",
+        out.body
+    );
+    assert!(
+        out.body.contains("&lt;img src=&quot;c.png&quot;&gt;"),
+        "{}",
+        out.body
+    );
+}
+
+#[test]
+fn protocol_relative_is_remote() {
+    let dir = TempDir::new().unwrap();
+    let out = render_in(dir.path(), "![i](//cdn.example.com/a.png)\n");
+    assert_eq!(src(&out.body), "data:,");
+    assert_eq!(kinds(&out), [(ProblemKind::ImageRemote, (1, 1))]);
+}
+
+#[test]
+fn empty_src_left_alone() {
+    let dir = TempDir::new().unwrap();
+    let out = render_in(dir.path(), "![i]()\n");
+    assert_eq!(src(&out.body), "");
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+}
+
+#[test]
+fn svg_and_webp() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("d.SVG"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    )
+    .unwrap();
+    fs::write(dir.path().join("p.webp"), PNG).unwrap();
+    let out = render_in(dir.path(), "![d](d.SVG) ![p](p.webp)\n");
+    let imgs = opening_tags(&out.body, "img");
+    assert!(
+        attr(imgs[0], "src")
+            .unwrap_or_default()
+            .starts_with("data:image/svg+xml;base64,"),
+        "{}",
+        out.body
+    );
+    assert!(
+        attr(imgs[1], "src")
+            .unwrap_or_default()
+            .starts_with("data:image/webp;base64,"),
+        "{}",
+        out.body
+    );
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
 }

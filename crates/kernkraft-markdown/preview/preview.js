@@ -172,10 +172,24 @@
     });
   }
 
+  // Puts `html` into `root`. It is parsed in an inert template first, so
+  // nothing in it acts before `meta` and `base` are taken out: a `meta`
+  // refresh would move the page away, and a `base` would change where its
+  // links point.
+  function fill(root, html) {
+    var template = document.createElement("template");
+    template.innerHTML = html;
+    all(template.content, "meta, base").forEach(function (el) {
+      el.parentNode.removeChild(el);
+    });
+    root.textContent = "";
+    root.appendChild(template.content);
+  }
+
   function show(page) {
     var root = content();
     findClear();
-    root.innerHTML = page.body || "";
+    fill(root, page.body || "");
     watchImages(root);
     var waits = [];
     if (page.hasMath) {

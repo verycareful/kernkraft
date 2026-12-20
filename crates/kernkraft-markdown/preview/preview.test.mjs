@@ -293,3 +293,17 @@ test("a_page_that_is_not_in_a_frame_listens_to_no_message", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(document.querySelector("p"), null);
 });
+
+test("meta_and_base_in_the_body_are_dropped", async () => {
+  const { document, preview } = page();
+  await preview.show({
+    body:
+      '<p data-sourcepos="1:1-1:4">kept</p>\n' +
+      '<meta http-equiv="refresh" content="0;url=https://example.org/">\n' +
+      '<div data-sourcepos="3:1-3:30"><base href="https://example.org/"><a href="#x">x</a></div>\n',
+  });
+  const root = document.getElementById("content");
+  assert.equal(root.querySelectorAll("meta, base").length, 0);
+  assert.equal(root.querySelector("p").textContent, "kept");
+  assert.equal(root.querySelector("a").getAttribute("href"), "#x");
+});

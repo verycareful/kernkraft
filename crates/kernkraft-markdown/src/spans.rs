@@ -94,10 +94,15 @@ pub fn source_spans(source: &str) -> Vec<Span> {
     } else {
         (markdown, Vec::new())
     };
+    let cleaned_at: Vec<usize> = nuls
+        .iter()
+        .enumerate()
+        .map(|(k, &nul)| nul + 2 * k)
+        .collect();
     let mut found = markdown_spans(parsed);
     for span in &mut found {
-        span.start = bom + before + uncleaned(&nuls, span.start);
-        span.end = bom + before + uncleaned(&nuls, span.end);
+        span.start = bom + before + uncleaned(&nuls, &cleaned_at, span.start);
+        span.end = bom + before + uncleaned(&nuls, &cleaned_at, span.end);
     }
     for span in &mut out {
         span.start += bom;
@@ -110,21 +115,20 @@ pub fn source_spans(source: &str) -> Vec<Span> {
 }
 
 /// An offset of the cleaned text (each U+0000 made U+FFFD) as one of the
-/// text before; one inside a replacement counts its U+0000.
-fn uncleaned(nuls: &[usize], at: usize) -> usize {
-    let mut shift = 0;
-    for (k, &nul) in nuls.iter().enumerate() {
-        let cleaned_at = nul + 2 * k;
-        if cleaned_at >= at {
-            break;
+/// text before; one inside a replacement counts its U+0000. `cleaned` holds
+/// where each U+0000 is in the cleaned text, in order, so each lookup is a
+/// binary search.
+fn uncleaned(nuls: &[usize], cleaned: &[usize], at: usize) -> usize {
+    // The replacements that start before `at`; each made the text 2 bytes
+    // longer.
+    let before = cleaned.partition_point(|&c| c < at);
+    if let Some(k) = before.checked_sub(1) {
+        // Inside the last of them: the U+0000 itself.
+        if at < cleaned[k] + 3 {
+            return nuls[k] + 1;
         }
-        // Inside the replacement: the U+0000 itself.
-        if at < cleaned_at + 3 {
-            return nul + 1;
-        }
-        shift += 2;
     }
-    at - shift
+    at - 2 * before
 }
 
 /// Where each line of `source` starts and how long it is, without its line

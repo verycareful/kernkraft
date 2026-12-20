@@ -54,9 +54,15 @@ pub(crate) fn inline_images(
             }
             // Each tag is reported on its own line.
             Kind::HtmlBlock { literal } | Kind::HtmlInline(literal) => {
+                // The tags come in order, so the line breaks before each are
+                // counted on from the last problem's, and only for a problem.
+                let mut counted = (0, 0u32);
                 *literal = inline_html(literal, base_dir, limits, |offset, problem| {
-                    let below = literal_lines(literal, offset);
-                    report(line.saturating_add(below), problem);
+                    if problem.is_some() {
+                        let more = literal_lines(&literal[counted.0..offset]);
+                        counted = (offset, counted.1.saturating_add(more));
+                    }
+                    report(line.saturating_add(counted.1), problem);
                 });
             }
             _ => {}
@@ -92,12 +98,9 @@ fn inline_html(
     out
 }
 
-/// The number of line breaks in `text` before byte `offset`.
-fn literal_lines(text: &str, offset: usize) -> u32 {
-    let count = text.as_bytes()[..offset]
-        .iter()
-        .filter(|&&b| b == b'\n')
-        .count();
+/// The number of line breaks in `text`.
+fn literal_lines(text: &str) -> u32 {
+    let count = text.bytes().filter(|&b| b == b'\n').count();
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 

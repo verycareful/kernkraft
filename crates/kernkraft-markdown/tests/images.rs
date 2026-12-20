@@ -337,3 +337,51 @@ fn svg_and_webp() {
     );
     assert!(out.problems.is_empty(), "{:?}", out.problems);
 }
+
+/// In one HTML block, each problem is on its tag's own line, also after tags
+/// with no problem.
+#[test]
+fn html_img_lines_after_tags_without_problems() {
+    let dir = TempDir::new().unwrap();
+    let out = render_in(
+        dir.path(),
+        "<div>\n<img src=\"data:,x\">\n<img src=\"a.png\">\n<img src=\"data:,y\">\n\n",
+    );
+    assert_eq!(kinds(&out), [(ProblemKind::ImageMissing, (3, 3))]);
+    let out = render_in(
+        dir.path(),
+        "<div>\n<img src=\"data:,x\">\n<img src=\"a.png\"><img src=\"b.png\">\n<img src=\"data:,y\">\n<img src=\"c.png\">\n",
+    );
+    assert_eq!(
+        kinds(&out),
+        [
+            (ProblemKind::ImageMissing, (3, 3)),
+            (ProblemKind::ImageMissing, (3, 3)),
+            (ProblemKind::ImageMissing, (5, 5)),
+        ]
+    );
+}
+
+/// The seconds `render` takes on `source`.
+fn seconds(dir: &Path, source: &str) -> f64 {
+    let started = std::time::Instant::now();
+    let _ = render_in(dir, source);
+    started.elapsed().as_secs_f64()
+}
+
+/// Many image tags in one HTML block, each with a problem, take time in
+/// proportion to their number: four times the tags, not sixteen times the
+/// time.
+#[test]
+fn many_html_img_tags_in_linear_time() {
+    let dir = TempDir::new().unwrap();
+    let doc = |n: usize| {
+        format!(
+            "<div>\n{}",
+            "<img src=\"\">\n<img src=\"gone.png\">\n".repeat(n)
+        )
+    };
+    let small = seconds(dir.path(), &doc(2_000)).max(0.005);
+    let large = seconds(dir.path(), &doc(8_000));
+    assert!(large / small < 8.0, "{small} s, then {large} s");
+}

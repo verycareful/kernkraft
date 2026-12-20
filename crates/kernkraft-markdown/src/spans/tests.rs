@@ -205,3 +205,28 @@ fn a_large_document_is_read_once_through() {
     // Strong, code, address, link and emphasis in each.
     assert_eq!(found.len(), 20_000 * 5);
 }
+
+/// The seconds `source_spans` takes on `text`.
+fn seconds(text: &str) -> f64 {
+    let started = std::time::Instant::now();
+    let _ = source_spans(text);
+    started.elapsed().as_secs_f64()
+}
+
+#[test]
+fn many_nul_characters_stay_linear() {
+    // Each NUL is cleaned to three bytes; mapping offsets back looks each one
+    // up, so four times the text takes about four times as long.
+    let doc = |n: usize| "\0*a* ".repeat(n);
+    let small = seconds(&doc(20_000)).max(0.005);
+    let large = seconds(&doc(80_000));
+    assert!(large / small < 8.0, "{small} s, then {large} s");
+}
+
+#[test]
+fn offsets_after_nul_characters_land_on_the_source() {
+    let text = "\0*a*\0 `c`";
+    let found = kinds(text);
+    assert!(found.contains(&("*a*", SpanKind::Emphasis)), "{found:?}");
+    assert!(found.contains(&("`c`", SpanKind::Code)), "{found:?}");
+}

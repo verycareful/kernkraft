@@ -69,3 +69,28 @@ fn entity_expansion_is_bounded() {
     let text = format!("<!DOCTYPE a [{dtd}]>\n<a>&e9;</a>");
     assert_eq!(check(Format::Xml, &text).len(), 1);
 }
+
+/// Elements nested deeper than the limit are an error at the first tag past
+/// it, found before the tree is built, so the stack never runs out.
+#[test]
+fn deep_nesting_is_an_error_not_a_crash() {
+    let deep = "<a>".repeat(20_000);
+    // An empty range is widened to the character there, as for every error.
+    assert_eq!(ranges(&deep), [(3 * 256, 3 * 256 + 1)]);
+    let message = &check(Format::Xml, &deep)[0].message;
+    assert!(message.contains("nested more than 256"), "{message}");
+    let fits = format!("{}{}", "<a>".repeat(256), "</a>".repeat(256));
+    assert!(ranges(&fits).is_empty());
+}
+
+/// Comments, CDATA, processing instructions, a document type with an
+/// internal subset, empty elements and quoted `>` add no depth.
+#[test]
+fn only_open_elements_count_toward_depth() {
+    let inner = "<!-- <a> --><![CDATA[<a>]]><?pi <a>?><e/><f x=\"a>b\"></f>";
+    let text = format!(
+        "<!DOCTYPE r [<!ENTITY e \"<a>\">]><r>{}</r>",
+        inner.repeat(5_000)
+    );
+    assert!(ranges(&text).is_empty(), "{:?}", ranges(&text));
+}

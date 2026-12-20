@@ -46,13 +46,19 @@ pub use spans::{source_spans, Span, SpanKind};
 pub struct Limits {
     /// The largest image, in bytes, inlined into the body.
     pub max_image_bytes: u64,
+    /// The most image bytes inlined into one body, all images together. An
+    /// image written twice counts twice, since the body holds it twice.
+    pub max_total_bytes: u64,
 }
 
 impl Default for Limits {
-    /// 15 MiB per image, the limit Kern Android's preview has.
+    /// 15 MiB per image, the limit Kern Android's preview has, and 32 MiB in
+    /// all, which keeps the body and the copies the apps make of it well
+    /// inside a phone's memory.
     fn default() -> Self {
         Self {
             max_image_bytes: 15 * 1024 * 1024,
+            max_total_bytes: 32 * 1024 * 1024,
         }
     }
 }

@@ -130,6 +130,7 @@ fn too_large() {
     file.set_len(1025).unwrap();
     let limits = Limits {
         max_image_bytes: 1024,
+        ..Limits::default()
     };
     let out = render_with(dir.path(), "![i](big.png)\n", &limits);
     assert_eq!(src(&out.body), "data:,");
@@ -384,4 +385,70 @@ fn many_html_img_tags_in_linear_time() {
     let small = seconds(dir.path(), &doc(2_000)).max(0.005);
     let large = seconds(dir.path(), &doc(8_000));
     assert!(large / small < 8.0, "{small} s, then {large} s");
+}
+
+/// All images together stay within `max_total_bytes`: one written three
+/// times counts three times, and those past the budget are rejected on their
+/// lines while those before it are inlined.
+#[test]
+fn total_budget_counts_each_image_written() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("p.png"), PNG).unwrap();
+    let size = PNG.len() as u64;
+    let limits = Limits {
+        max_total_bytes: 2 * size,
+        ..Limits::default()
+    };
+    let out = render_with(
+        dir.path(),
+        "![a](p.png)\n\n![b](p.png)\n\n<img src=\"p.png\">\n",
+        &limits,
+    );
+    let srcs: Vec<String> = opening_tags(&out.body, "img")
+        .iter()
+        .map(|tag| attr(tag, "src").unwrap().to_owned())
+        .collect();
+    assert_eq!(srcs.len(), 3);
+    assert!(srcs[0].starts_with("data:image/png;base64,"), "{srcs:?}");
+    assert_eq!(srcs[0], srcs[1]);
+    assert_eq!(srcs[2], "data:,");
+    assert_eq!(kinds(&out), [(ProblemKind::ImageTooLarge, (5, 5))]);
+    assert!(
+        out.problems[0].message.contains("in all"),
+        "{:?}",
+        out.problems
+    );
+}
+
+/// A smaller image after one that did not fit is still inlined.
+#[test]
+fn total_budget_leaves_room_for_smaller_images() {
+    let dir = TempDir::new().unwrap();
+    let big = fs::File::create(dir.path().join("big.png")).unwrap();
+    big.set_len(4096).unwrap();
+    fs::write(dir.path().join("p.png"), PNG).unwrap();
+    let limits = Limits {
+        max_total_bytes: 1024,
+        ..Limits::default()
+    };
+    let out = render_with(dir.path(), "![a](big.png) ![b](p.png)\n", &limits);
+    assert_eq!(kinds(&out), [(ProblemKind::ImageTooLarge, (1, 1))]);
+    let srcs: Vec<String> = opening_tags(&out.body, "img")
+        .iter()
+        .map(|tag| attr(tag, "src").unwrap().to_owned())
+        .collect();
+    assert_eq!(srcs[0], "data:,");
+    assert!(srcs[1].starts_with("data:image/png;base64,"), "{srcs:?}");
+}
+
+/// A gallery that would make a huge body is cut off at the default budget.
+#[test]
+fn default_budget_bounds_the_body() {
+    let dir = TempDir::new().unwrap();
+    let file = fs::File::create(dir.path().join("photo.png")).unwrap();
+    file.set_len(1024 * 1024).unwrap();
+    let out = render_in(dir.path(), &"![](photo.png)\n\n".repeat(200));
+    // 32 of the 200 fit in 32 MiB; base64 makes each a third larger.
+    assert!(out.body.len() < 45 * 1024 * 1024, "{}", out.body.len());
+    assert_eq!(out.problems.len(), 168);
 }

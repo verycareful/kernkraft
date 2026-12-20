@@ -6,14 +6,17 @@
 //! `<img>` tag in raw HTML, with Kern Android's rules: a relative `src` is
 //! read from the document's folder (`../` as on disk, a leading `/` from the
 //! folder itself), the extension decides the type, and an image is at most
-//! [`Limits::max_image_bytes`]. Nothing on the network is fetched. A
-//! rejected image is reported on its line and gets `src="data:,"`, which
+//! [`Limits::max_image_bytes`], and all of them together at most
+//! [`Limits::max_total_bytes`]. A file written more than once is read once.
+//! Nothing on the network is fetched. A rejected image is reported on its line and gets `src="data:,"`, which
 //! fails to load, so the page puts its labelled placeholder there.
 
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 
@@ -33,6 +36,12 @@ pub(crate) fn inline_images(
     limits: &Limits,
 ) -> Vec<Problem> {
     let mut problems = Vec::new();
+    let mut reader = Reader {
+        base_dir,
+        limits,
+        read: HashMap::new(),
+        used: 0,
+    };
     for id in images(tree) {
         let line = u32::try_from(tree.nodes[id].start.line).unwrap_or(u32::MAX);
         let mut report = |line: u32, problem: Option<(ProblemKind, String)>| {
@@ -46,7 +55,7 @@ pub(crate) fn inline_images(
         };
         match &mut tree.nodes[id].kind {
             Kind::Image { url, .. } => {
-                let (src, problem) = resolve(url, base_dir, limits);
+                let (src, problem) = reader.resolve(url);
                 report(line, problem);
                 if let Some(src) = src {
                     *url = src;
@@ -57,7 +66,7 @@ pub(crate) fn inline_images(
                 // The tags come in order, so the line breaks before each are
                 // counted on from the last problem's, and only for a problem.
                 let mut counted = (0, 0u32);
-                *literal = inline_html(literal, base_dir, limits, |offset, problem| {
+                *literal = inline_html(literal, &mut reader, |offset, problem| {
                     if problem.is_some() {
                         let more = literal_lines(&literal[counted.0..offset]);
                         counted = (offset, counted.1.saturating_add(more));
@@ -76,14 +85,13 @@ pub(crate) fn inline_images(
 /// `src` in `html`.
 fn inline_html(
     html: &str,
-    base_dir: Option<&Path>,
-    limits: &Limits,
+    reader: &mut Reader<'_>,
     mut report: impl FnMut(usize, Option<(ProblemKind, String)>),
 ) -> String {
     let mut out = String::with_capacity(html.len());
     let mut copied = 0;
     for img in img_sources(html) {
-        let (src, problem) = resolve(&img.value, base_dir, limits);
+        let (src, problem) = reader.resolve(&img.value);
         report(img.span.start, problem);
         if let Some(src) = src {
             out.push_str(&html[copied..img.span.start]);
@@ -122,54 +130,94 @@ fn images(tree: &Tree) -> Vec<NodeId> {
     out
 }
 
-/// The new `src` for an image written as `src` (none to keep it), and the
-/// problem with it.
-fn resolve(
-    src: &str,
-    base_dir: Option<&Path>,
-    limits: &Limits,
-) -> (Option<String>, Option<(ProblemKind, String)>) {
-    let reject = |kind, message| (Some(REJECTED.to_owned()), Some((kind, message)));
-    if src.is_empty() || src.starts_with('#') || has_scheme(src, "data") {
-        return (None, None);
-    }
-    if src.starts_with("//") || scheme(src).is_some() {
-        return reject(
-            ProblemKind::ImageRemote,
-            format!("The preview does not load images from the network: {src}"),
-        );
-    }
-    let Some(base_dir) = base_dir else {
-        return (
-            None,
-            Some((
-                ProblemKind::ImageMissing,
-                format!("Image not found, the document has no folder: {src}"),
-            )),
-        );
-    };
-    let Some(path) = decode_path(src) else {
-        return reject(ProblemKind::ImageMissing, format!("Image not found: {src}"));
-    };
-    let Some(mime) = mime_for(&path) else {
-        return reject(
-            ProblemKind::ImageType,
-            format!("Not an image type the preview shows: {src}"),
-        );
-    };
-    let file = base_dir.join(path.trim_start_matches('/'));
-    match read_image(&file, limits.max_image_bytes) {
-        Ok(bytes) => (Some(format!("data:{mime};base64,{}", base64(&bytes))), None),
-        Err(Unread::Missing) => {
-            reject(ProblemKind::ImageMissing, format!("Image not found: {src}"))
+/// What one render has read, so a file written more than once is read
+/// once, and how many image bytes its body holds so far.
+struct Reader<'a> {
+    base_dir: Option<&'a Path>,
+    limits: &'a Limits,
+    /// Each file read, by its canonical path: its `data:` URI and its size.
+    read: HashMap<PathBuf, (Rc<str>, u64)>,
+    /// The image bytes inlined so far.
+    used: u64,
+}
+
+impl Reader<'_> {
+    /// The new `src` for an image written as `src` (none to keep it), and
+    /// the problem with it.
+    fn resolve(&mut self, src: &str) -> (Option<String>, Option<(ProblemKind, String)>) {
+        let reject = |kind, message| (Some(REJECTED.to_owned()), Some((kind, message)));
+        if src.is_empty() || src.starts_with('#') || has_scheme(src, "data") {
+            return (None, None);
         }
-        Err(Unread::TooLarge) => reject(
-            ProblemKind::ImageTooLarge,
-            format!(
-                "Image larger than {} bytes, the most the preview shows: {src}",
-                limits.max_image_bytes
+        if src.starts_with("//") || scheme(src).is_some() {
+            return reject(
+                ProblemKind::ImageRemote,
+                format!("The preview does not load images from the network: {src}"),
+            );
+        }
+        let Some(base_dir) = self.base_dir else {
+            return (
+                None,
+                Some((
+                    ProblemKind::ImageMissing,
+                    format!("Image not found, the document has no folder: {src}"),
+                )),
+            );
+        };
+        let Some(path) = decode_path(src) else {
+            return reject(ProblemKind::ImageMissing, format!("Image not found: {src}"));
+        };
+        let Some(mime) = mime_for(&path) else {
+            return reject(
+                ProblemKind::ImageType,
+                format!("Not an image type the preview shows: {src}"),
+            );
+        };
+        let file = base_dir.join(path.trim_start_matches('/'));
+        let (uri, size) = match self.read(&file, mime) {
+            Ok(found) => found,
+            Err(Unread::Missing) => {
+                return reject(ProblemKind::ImageMissing, format!("Image not found: {src}"))
+            }
+            Err(Unread::TooLarge) => {
+                return reject(
+                    ProblemKind::ImageTooLarge,
+                    format!(
+                        "Image larger than {} bytes, the most the preview shows: {src}",
+                        self.limits.max_image_bytes
+                    ),
+                )
+            }
+        };
+        match self.used.checked_add(size) {
+            Some(used) if used <= self.limits.max_total_bytes => {
+                self.used = used;
+                (Some(uri.as_ref().to_owned()), None)
+            }
+            _ => reject(
+                ProblemKind::ImageTooLarge,
+                format!(
+                    "Images past {} bytes in all, the most the preview shows: {src}",
+                    self.limits.max_total_bytes
+                ),
             ),
-        ),
+        }
+    }
+
+    /// The `data:` URI and size of the image at `file`, read once per
+    /// render.
+    fn read(&mut self, file: &Path, mime: &str) -> Result<(Rc<str>, u64), Unread> {
+        let key = std::fs::canonicalize(file).ok();
+        if let Some(found) = key.as_ref().and_then(|key| self.read.get(key)) {
+            return Ok(found.clone());
+        }
+        let bytes = read_image(file, self.limits.max_image_bytes)?;
+        let size = bytes.len() as u64;
+        let uri: Rc<str> = format!("data:{mime};base64,{}", base64(&bytes)).into();
+        if let Some(key) = key {
+            self.read.insert(key, (Rc::clone(&uri), size));
+        }
+        Ok((uri, size))
     }
 }
 

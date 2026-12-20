@@ -137,6 +137,28 @@ fn split_text(tree: &mut Tree, id: NodeId) {
     }
 }
 
+/// The addresses in `text` as the extension finds them in a text node
+/// that starts it: each address's byte range. For an editor's colouring,
+/// which reads the source and not the text nodes.
+pub(crate) fn addresses(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        let prev = text[..i].chars().next_back();
+        let url_allowed = prev.is_none_or(allowed_before);
+        let email_allowed = !prev.is_some_and(is_local_char);
+        let scheme_allowed = !prev.is_some_and(|c| c.is_ascii_alphabetic());
+        match address_at(&text[i..], url_allowed, scheme_allowed, email_allowed) {
+            Some((len, _)) => {
+                out.push((i, i + len));
+                i += len;
+            }
+            None => i += text[i..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    out
+}
+
 fn is_local_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')
 }

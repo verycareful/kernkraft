@@ -18,6 +18,9 @@
 //! Raw HTML in the source passes through as written, handlers included. The
 //! page's isolation, not this crate, stops scripts in it from running.
 //!
+//! [`source_spans`] gives the Markdown syntax in a source as byte ranges,
+//! found by the same parser, for an editor's colouring.
+//!
 //! Rendering never panics on malformed input and never touches the network.
 
 mod anchor;
@@ -29,11 +32,13 @@ mod images;
 mod links;
 mod parse;
 mod render;
+mod spans;
 mod write;
 
 pub use bundle::{bundle_file, bundle_files};
 pub use error::MarkdownError;
 pub use render::render;
+pub use spans::{source_spans, Span, SpanKind};
 
 /// Limits on what a render reads from disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

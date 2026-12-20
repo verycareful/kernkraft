@@ -190,6 +190,13 @@ export!(
     markdown::render
 );
 
+// The Markdown syntax in a source, for the editor's colouring; see the
+// markdown module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeSourceSpans,
+    markdown::spans
+);
+
 // Syntax errors in JSON, TOML, YAML and XML for the text editor; see the
 // syntax module.
 export!(

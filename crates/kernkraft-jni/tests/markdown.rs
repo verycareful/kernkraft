@@ -11,7 +11,7 @@ use std::fs;
 
 use common::{failure_kind, ok, parse};
 use kernkraft_jni::guard::run;
-use kernkraft_jni::markdown::render;
+use kernkraft_jni::markdown::{render, spans};
 use kernkraft_pdf_engine::Fields;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -96,4 +96,40 @@ fn panic_is_caught() {
 
     assert_eq!(failure_kind(&answer), "Panic");
     assert_eq!(parse(&answer)["message"], "render broke");
+}
+
+#[test]
+fn spans_count_utf16_code_units_and_name_their_kinds() {
+    // The emoji is 2 units in UTF-16 and 4 bytes in UTF-8: the emphasis
+    // after it starts at unit 5 (# 0, space 1, emoji 2 and 3, space 4).
+    let source = "# \u{1F600} *e*\n\n- [x] **b**\n";
+    let answer = ok(&spans(&json!({ "source": source }).to_string()));
+    let list = answer["spans"].as_array().unwrap();
+    let units: Vec<u16> = source.encode_utf16().collect();
+    let found: Vec<(String, &str)> = list
+        .iter()
+        .map(|s| {
+            let start = usize::try_from(s["start"].as_u64().unwrap()).unwrap();
+            let end = usize::try_from(s["end"].as_u64().unwrap()).unwrap();
+            (
+                String::from_utf16(&units[start..end]).unwrap(),
+                s["kind"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(found.contains(&("*e*".to_owned(), "emphasis")), "{found:?}");
+    assert!(
+        found.contains(&("- [x]".to_owned(), "list_marker")),
+        "{found:?}"
+    );
+    assert!(found.contains(&("**b**".to_owned(), "strong")), "{found:?}");
+    let emphasis = list.iter().find(|s| s["kind"] == "emphasis").unwrap();
+    assert_eq!(emphasis["start"], 5);
+}
+
+#[test]
+fn bad_spans_request_is_failure() {
+    for request in [r#"{"source": 3}"#, r#"{}"#, r#"{"source": "a", "x": 1}"#] {
+        assert_eq!(failure_kind(&spans(request)), "BadRequest", "{request}");
+    }
 }

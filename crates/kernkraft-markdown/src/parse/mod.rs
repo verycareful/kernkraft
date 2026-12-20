@@ -9,7 +9,7 @@
 //! inlines ([`inline`]). The tree lives in one `Vec`; nodes refer to each
 //! other by index.
 
-mod autolink;
+pub(crate) mod autolink;
 mod block;
 mod emoji_table;
 pub(crate) mod entity;
@@ -198,6 +198,34 @@ pub(crate) struct Tree {
     pub footnotes: std::collections::HashMap<String, NodeId>,
     /// How many inline footnotes there are, for their labels.
     pub inline_footnotes: usize,
+    /// The inline syntax found, for an editor's colouring; collected only
+    /// when this is `Some` ([`parse_marked`]).
+    pub marks: Option<Vec<Mark>>,
+}
+
+/// What an inline [`Mark`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkKind {
+    Code,
+    Math,
+    Link,
+    Image,
+    /// An autolink in `<` and `>`.
+    Url,
+    Html,
+    Emph,
+    Strong,
+    Strikethrough,
+}
+
+/// Inline syntax in a block's text: bytes `from..to` of the text the block
+/// handed to the inline phase (its [`Kind::Text`] child, before trimming).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub block: NodeId,
+    pub from: usize,
+    pub to: usize,
+    pub kind: MarkKind,
 }
 
 impl Tree {
@@ -216,6 +244,7 @@ impl Tree {
             refs: refs::RefMap::new(),
             footnotes: std::collections::HashMap::new(),
             inline_footnotes: 0,
+            marks: None,
         }
     }
 
@@ -400,14 +429,52 @@ impl Extensions {
 /// Parses `source` into a tree.
 pub(crate) fn parse(source: &str, ext: Extensions) -> Tree {
     let mut tree = block::parse_blocks(source, ext);
-    if ext.math {
-        math_blocks(&mut tree);
-    }
-    inline::parse_inlines(&mut tree, ext);
-    if ext.autolink {
-        autolink::autolink(&mut tree);
-    }
+    finish(&mut tree, ext);
     tree
+}
+
+/// Parses `source` into a tree that also holds the inline syntax it found,
+/// in [`Tree::marks`]; with it, the text each block handed to the inline
+/// phase, which the marks' offsets count in.
+pub(crate) fn parse_marked(source: &str, ext: Extensions) -> (Tree, Vec<(NodeId, String)>) {
+    let mut tree = block::parse_blocks(source, ext);
+    tree.marks = Some(Vec::new());
+    let texts = block_texts(&tree);
+    finish(&mut tree, ext);
+    (tree, texts)
+}
+
+/// The text each paragraph, heading and table cell hands to the inline
+/// phase, before the phase replaces it.
+fn block_texts(tree: &Tree) -> Vec<(NodeId, String)> {
+    let mut out = Vec::new();
+    for (id, node) in tree.nodes.iter().enumerate() {
+        if node.parent.is_none()
+            || !matches!(
+                node.kind,
+                Kind::Paragraph | Kind::Heading { .. } | Kind::TableCell
+            )
+        {
+            continue;
+        }
+        if let Some(child) = node.first_child {
+            if let Kind::Text(text) = &tree.nodes[child].kind {
+                out.push((id, text.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// The phases after the blocks.
+fn finish(tree: &mut Tree, ext: Extensions) {
+    if ext.math {
+        math_blocks(tree);
+    }
+    inline::parse_inlines(tree, ext);
+    if ext.autolink {
+        autolink::autolink(tree);
+    }
 }
 
 /// A fenced code block whose language is `math` holds display maths.

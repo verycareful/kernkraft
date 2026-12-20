@@ -14,7 +14,7 @@ use super::entity::{reference, unescape};
 use super::refs::normalize_label;
 use super::scan::{closing_tag, link_destination, link_label, link_title, open_tag};
 use super::unicode::{is_punctuation, is_whitespace};
-use super::{Extensions, Kind, NodeId, Pos, Tree};
+use super::{Extensions, Kind, Mark, MarkKind, NodeId, Pos, Tree};
 
 /// Replaces the one text child of each paragraph and heading with its
 /// inlines.
@@ -165,6 +165,8 @@ struct Bracket {
 struct Delim {
     /// The text node holding the run.
     node: NodeId,
+    /// Where the run starts in the text.
+    at: usize,
     ch: u8,
     /// Delimiters left in the run, and the run's length as read.
     count: usize,
@@ -247,6 +249,21 @@ impl Inlines<'_, '_> {
         self.tree.append(self.parent, kind, start)
     }
 
+    /// Notes inline syntax at bytes `from..to` of the text, when the tree
+    /// collects it.
+    fn mark(&mut self, from: usize, to: usize, kind: MarkKind) {
+        let block = self.parent;
+        let base = self.base;
+        if let Some(marks) = &mut self.tree.marks {
+            marks.push(Mark {
+                block,
+                from: base + from,
+                to: base + to,
+                kind,
+            });
+        }
+    }
+
     fn run(&mut self) {
         while self.pos < self.text.len() {
             let b = self.bytes()[self.pos];
@@ -324,6 +341,7 @@ impl Inlines<'_, '_> {
         let id = self.delims.len();
         self.delims.push(Delim {
             node,
+            at: self.pos - count,
             ch,
             count,
             orig: count,
@@ -361,6 +379,7 @@ impl Inlines<'_, '_> {
                     display: open == 2,
                     literal,
                 });
+                self.mark(self.pos, end + open, MarkKind::Math);
                 self.pos = end + open;
             }
             None => {
@@ -568,6 +587,12 @@ impl Inlines<'_, '_> {
             Kind::Link { url, title }
         };
         let link = self.tree.insert_after(opener.node, kind);
+        let mark = if opener.image {
+            MarkKind::Image
+        } else {
+            MarkKind::Link
+        };
+        self.mark(opener.at, end, mark);
         // A link or image knows its own place in the source, for the
         // problems found in it.
         self.tree.nodes[link].start = self.source_pos(opener.at);
@@ -695,6 +720,10 @@ impl Inlines<'_, '_> {
             };
             self.delims[o].count -= used;
             self.delims[c].count -= used;
+            // The opener gives its innermost delimiters, the closer its
+            // outermost: the emphasis runs from one to the other.
+            let from = self.delims[o].at + self.delims[o].count;
+            let to = d.at + (d.orig - d.count) + used;
             let (open_node, close_node) = (self.delims[o].node, d.node);
             self.set_run(open_node, self.delims[o].count, d.ch);
             self.set_run(close_node, self.delims[c].count, d.ch);
@@ -703,6 +732,12 @@ impl Inlines<'_, '_> {
                 (_, 2) => Kind::Strong,
                 _ => Kind::Emph,
             };
+            let mark = match kind {
+                Kind::Strikethrough => MarkKind::Strikethrough,
+                Kind::Strong => MarkKind::Strong,
+                _ => MarkKind::Emph,
+            };
+            self.mark(from, to, mark);
             let emph = self.tree.insert_after(open_node, kind);
             self.tree.move_siblings_into(emph, Some(close_node), emph);
             // The delimiters between the two are text now.
@@ -842,6 +877,7 @@ impl Inlines<'_, '_> {
             };
             self.flush_text();
             self.append(Kind::Code(code));
+            self.mark(self.pos, i + open, MarkKind::Code);
             self.pos = i + open;
             return;
         }
@@ -909,6 +945,7 @@ impl Inlines<'_, '_> {
             });
             let start = self.tree.nodes[self.parent].start;
             self.tree.append(link, Kind::Text(text), start);
+            self.mark(self.pos, self.pos + len, MarkKind::Url);
             self.pos += len;
             return;
         }
@@ -916,6 +953,7 @@ impl Inlines<'_, '_> {
             let html = self.text[self.pos..self.pos + len].to_owned();
             self.flush_text();
             self.append(Kind::HtmlInline(html));
+            self.mark(self.pos, self.pos + len, MarkKind::Html);
             self.pos += len;
             return;
         }

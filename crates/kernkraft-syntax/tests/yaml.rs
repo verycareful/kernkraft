@@ -48,3 +48,26 @@ fn directive_alone() {
         assert_eq!(count(text), 1, "{text:?}");
     }
 }
+
+/// Aliases that name aliases are valid, and the check reads them without
+/// expanding them: 24 lines here would double to 16 million nodes in a
+/// tree, and a few hundred kilobytes of copies of one scalar to 900 MB.
+#[test]
+fn aliases_are_never_expanded() {
+    let mut fan_out = String::from("a0: &a0 [x]\n");
+    for i in 1..40 {
+        fan_out.push_str(&format!(
+            "a{i}: &a{i} {{? [*a{p}, *a{p}] : 1}}\n",
+            p = i - 1
+        ));
+    }
+    let mut copies = format!("s: &s \"{}\"\nl: [", "y".repeat(10_000));
+    copies.push_str(&"*s, ".repeat(90_000));
+    copies.push_str("*s]\n");
+    for text in [fan_out, copies] {
+        let started = std::time::Instant::now();
+        assert_eq!(count(&text), 0);
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    }
+    assert_eq!(count("a: *missing\n"), 1);
+}

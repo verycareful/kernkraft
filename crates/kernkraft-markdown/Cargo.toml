@@ -15,6 +15,7 @@ publish.workspace = true
 thiserror.workspace = true
 entities.workspace = true
 saphyr.workspace = true
+saphyr-parser.workspace = true
 unicode-bidi.workspace = true
 rustix.workspace = true
 

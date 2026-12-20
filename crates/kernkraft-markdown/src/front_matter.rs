@@ -3,7 +3,10 @@
 
 //! Front matter as a table, the way GitHub and Kern Android show it.
 
+use std::collections::HashMap;
+
 use saphyr::{LoadableYamlNode, Scalar, Yaml, YamlEmitter};
+use saphyr_parser::{Event, Parser};
 
 use crate::html::escape;
 use crate::{Problem, ProblemKind};
@@ -85,6 +88,14 @@ pub(crate) fn front_matter(block: &str) -> (String, Option<Problem>) {
         kind: ProblemKind::FrontMatter,
         message,
     };
+    if !fits(&yaml) {
+        return (
+            code_block(block, &pos),
+            Some(problem(format!(
+                "Front matter is too large to show once its aliases are expanded (more than {MAX_NODES} values or {MAX_BYTES} bytes)"
+            ))),
+        );
+    }
     match Yaml::load_from_str(&yaml) {
         Ok(documents) => match documents.first() {
             None | Some(Yaml::Value(Scalar::Null)) => (String::new(), None),
@@ -108,6 +119,61 @@ pub(crate) fn front_matter(block: &str) -> (String, Option<Problem>) {
             )
         }
     }
+}
+
+/// The most values front matter may hold once its aliases are expanded.
+const MAX_NODES: usize = 10_000;
+/// The most bytes of scalars front matter may hold once its aliases are
+/// expanded.
+const MAX_BYTES: usize = 1 << 20;
+
+/// Whether `yaml`, with every alias expanded, stays within [`MAX_NODES`] and
+/// [`MAX_BYTES`]. Loading copies the anchored node for each alias, so a few
+/// lines of aliases that name aliases would otherwise grow into gigabytes;
+/// this reads the events once and only adds up sizes. YAML that does not
+/// parse fits, so that loading reports its error.
+fn fits(yaml: &str) -> bool {
+    // The size of each anchored node, by anchor id, and of each open
+    // collection.
+    let mut anchors: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut open: Vec<(usize, usize, usize)> = Vec::new();
+    let mut total = (0usize, 0usize);
+    for event in Parser::new_from_str(yaml) {
+        let Ok((event, _)) = event else {
+            return true;
+        };
+        let done = match event {
+            Event::Scalar(value, _, anchor, _) => Some((anchor, 1, value.len())),
+            Event::Alias(id) => {
+                let (nodes, bytes) = anchors.get(&id).copied().unwrap_or((1, 0));
+                Some((0, nodes, bytes))
+            }
+            Event::SequenceStart(anchor, _) | Event::MappingStart(anchor, _) => {
+                open.push((anchor, 1, 0));
+                None
+            }
+            Event::SequenceEnd | Event::MappingEnd => open.pop(),
+            _ => None,
+        };
+        let Some((anchor, nodes, bytes)) = done else {
+            continue;
+        };
+        if anchor != 0 {
+            anchors.insert(anchor, (nodes, bytes));
+        }
+        let into = match open.last_mut() {
+            Some(parent) => (&mut parent.1, &mut parent.2),
+            None => (&mut total.0, &mut total.1),
+        };
+        *into.0 = into.0.saturating_add(nodes);
+        *into.1 = into.1.saturating_add(bytes);
+        // An outer collection grows only as its children close, which is
+        // checked then.
+        if *into.0 > MAX_NODES || *into.1 > MAX_BYTES {
+            return false;
+        }
+    }
+    true
 }
 
 /// The YAML between the opening and the closing delimiter lines.

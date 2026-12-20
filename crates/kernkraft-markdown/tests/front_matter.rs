@@ -153,3 +153,29 @@ fn front_matter_empty() {
     assert!(opening_tags(&out.body, "pre").is_empty(), "{}", out.body);
     assert!(out.problems.is_empty(), "{:?}", out.problems);
 }
+
+/// Aliases are shown, but front matter that grows past the budget once its
+/// aliases are expanded is shown as written and reported, quickly.
+#[test]
+fn front_matter_aliases_within_a_budget() {
+    let out = rendered("---\nbase: &b [x, y]\ncopy: *b\n---\n");
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+    let (head, _) = cells(&out.body);
+    assert_eq!(head, ["base", "copy"]);
+
+    let mut bomb = String::from("---\na0: &a0 [x]\n");
+    for i in 1..30 {
+        bomb.push_str(&format!("a{i}: &a{i} [*a{p}, *a{p}]\n", p = i - 1));
+    }
+    bomb.push_str("---\n");
+    let started = std::time::Instant::now();
+    let out = rendered(&bomb);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(out.problems.len(), 1, "{:?}", out.problems);
+    assert!(
+        out.problems[0].message.contains("too large"),
+        "{:?}",
+        out.problems
+    );
+    assert!(out.body.contains("<pre"), "{}", out.body);
+}

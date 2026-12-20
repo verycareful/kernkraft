@@ -20,6 +20,11 @@
   var loaded = {};
   var matches = [];
   var current = -1;
+  // The latest show: an earlier one still finishing stops and sends nothing.
+  var generation = 0;
+  // Diagrams are drawn one at a time across shows, since Mermaid is not
+  // re-entrant.
+  var drawing = Promise.resolve();
 
   function emit(event) {
     listeners.forEach(function (fn) {
@@ -119,9 +124,19 @@
     });
   }
 
-  function drawDiagrams(root, problems) {
+  // Draws the diagrams of `root` after any drawing an earlier show left,
+  // stopping at the first block once `stale()` says a newer show began.
+  function drawDiagrams(root, problems, stale) {
+    var mine = drawing.then(function () {
+      return drawEach(root, problems, stale);
+    });
+    drawing = mine.then(null, function () {});
+    return mine;
+  }
+
+  function drawEach(root, problems, stale) {
     var mermaid = window.mermaid;
-    if (!mermaid) return Promise.resolve();
+    if (!mermaid || stale()) return Promise.resolve();
     try {
       mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
     } catch (e) {
@@ -130,11 +145,13 @@
     var blocks = all(root, "pre > code.language-mermaid");
     return blocks.reduce(function (done, code, index) {
       return done.then(function () {
+        if (stale()) return;
         var pre = code.parentNode;
         var source = code.textContent;
         return Promise.resolve()
           .then(function () { return mermaid.render("kern-diagram-" + index, source); })
           .then(function (result) {
+            if (stale() || !pre.parentNode) return;
             var diagram = document.createElement("div");
             diagram.className = "mermaid-diagram";
             if (pre.hasAttribute("data-sourcepos")) diagram.setAttribute("data-sourcepos", pre.getAttribute("data-sourcepos"));
@@ -142,6 +159,7 @@
             pre.parentNode.replaceChild(diagram, pre);
           })
           .catch(function (e) {
+            if (stale() || !pre.parentNode) return;
             // The diagram stays as its source text, with the error under it.
             var message = String((e && e.message) || e);
             errorNote(pre, "diagram-error", message);
@@ -150,6 +168,7 @@
       });
     }, Promise.resolve());
   }
+
 
   function markMissing(img) {
     if (!img.parentNode || img.getAttribute("data-missing")) return;
@@ -187,6 +206,10 @@
   }
 
   function show(page) {
+    var mine = ++generation;
+    var stale = function () {
+      return mine !== generation;
+    };
     var root = content();
     findClear();
     fill(root, page.body || "");
@@ -204,12 +227,16 @@
     var problems = [];
     return Promise.all(waits)
       .then(function () {
+        if (stale()) return;
         if (page.hasMath) typesetMaths(root, problems);
         if (page.hasCode) colourCode(root);
-        if (page.hasMermaid) return drawDiagrams(root, problems);
+        if (page.hasMermaid) return drawDiagrams(root, problems, stale);
       })
       .then(function () {
-        emit({ type: "problems", problems: problems });
+        if (stale()) return;
+        var event = { type: "problems", problems: problems };
+        if (page.token !== undefined) event.token = page.token;
+        emit(event);
       });
   }
 

@@ -307,3 +307,69 @@ test("meta_and_base_in_the_body_are_dropped", async () => {
   assert.equal(root.querySelector("p").textContent, "kept");
   assert.equal(root.querySelector("a").getAttribute("href"), "#x");
 });
+
+// A mermaid fake whose renders wait until the test lets each go, and that
+// counts how many run at once.
+function heldMermaid() {
+  const held = [];
+  const state = { running: 0, most: 0 };
+  const mermaid = {
+    initialize() {},
+    render(id, source) {
+      state.running += 1;
+      state.most = Math.max(state.most, state.running);
+      return new Promise((resolve, reject) => {
+        held.push(() => {
+          state.running -= 1;
+          if (source.includes("bad")) reject(new Error("Parse error in " + source.trim()));
+          else resolve({ svg: "<svg id='" + id + "'></svg>" });
+        });
+      });
+    },
+  };
+  return { mermaid, held, state };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const diagram = (line, source) =>
+  `<pre data-sourcepos="${line}:1-${line + 2}:3"><code class="language-mermaid">${source}\n</code></pre>\n`;
+
+test("an_overtaken_show_sends_no_problems", async () => {
+  const { mermaid, held } = heldMermaid();
+  const { document, preview, events } = page({ mermaid });
+  const first = preview.show({ body: diagram(1, "graph bad A"), hasMermaid: true, token: 1 });
+  await settle();
+  const second = preview.show({ body: '<p data-sourcepos="1:1-1:5">later</p>\n', token: 2 });
+  await second;
+  held.splice(0).forEach((go) => go());
+  await first;
+  const sent = events.filter((e) => e.type === "problems");
+  assert.deepEqual(sent, [{ type: "problems", problems: [], token: 2 }]);
+  assert.equal(document.getElementById("content").textContent.trim(), "later");
+  assert.equal(document.querySelectorAll(".diagram-error").length, 0);
+});
+
+test("diagrams_are_drawn_one_at_a_time_across_shows", async () => {
+  const { mermaid, held, state } = heldMermaid();
+  const { preview, events } = page({ mermaid });
+  const first = preview.show({ body: diagram(1, "graph A") + diagram(5, "graph B"), hasMermaid: true });
+  await settle();
+  const second = preview.show({ body: diagram(1, "graph bad C"), hasMermaid: true, token: "b" });
+  for (let i = 0; i < 10 && (held.length || state.running); i += 1) {
+    held.splice(0).forEach((go) => go());
+    await settle();
+  }
+  await Promise.all([first, second]);
+  assert.equal(state.most, 1);
+  const sent = events.filter((e) => e.type === "problems");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].token, "b");
+  assert.deepEqual(sent[0].problems, [{ lines: [1, 3], kind: "diagram", message: "Parse error in graph bad C" }]);
+});
+
+test("a_show_without_a_token_sends_none", async () => {
+  const { preview, events } = page();
+  await preview.show({ body: "<p>x</p>" });
+  assert.deepEqual(events.filter((e) => e.type === "problems"), [{ type: "problems", problems: [] }]);
+});

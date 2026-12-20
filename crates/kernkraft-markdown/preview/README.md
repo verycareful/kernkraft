@@ -28,10 +28,12 @@ update it there and copy the file again.
 An app loads `preview.html` with the bundle's folder as its base and talks to
 it through `window.kernPreview`:
 
-- `show({ body, hasMath, hasCode, hasMermaid })` puts a body from `render` in
-  the page, loads KaTeX, highlight.js or Mermaid the first time a body needs
-  it, and finishes the body. It returns a promise, and sends one `problems`
-  event when done.
+- `show({ body, hasMath, hasCode, hasMermaid, token })` puts a body from
+  `render` in the page, loads KaTeX, highlight.js or Mermaid the first time a
+  body needs it, and finishes the body. It returns a promise, and sends one
+  `problems` event when done, carrying `token` back if one was given. A show
+  that a newer one overtakes stops and sends no event, so the last event is
+  always about the last body.
 - `setStrings({ imageMissing })` sets the label of an image that cannot load,
   in the app's language; call it before `show`.
 - `setTheme({ dark, background, text, muted, accent, surface, border })` sets
@@ -41,7 +43,7 @@ it through `window.kernPreview`:
   one and returns `{ current, total }`; `findClear()` removes the marks.
 - `scrollToLine(line)` and `topLine()` go by the blocks' `data-sourcepos`.
 - `onEvent(fn)` hears `{ type: "problems", problems: [{ lines: [a, b], kind:
-  "math" | "diagram", message }] }`, `{ type: "link", href }` for every click
+  "math" | "diagram", message }], token }`, `{ type: "link", href }` for every click
   on a link (the page never follows one) and `{ type: "scroll", line }`.
 
 In a frame, the page takes the same calls as messages from its parent window,

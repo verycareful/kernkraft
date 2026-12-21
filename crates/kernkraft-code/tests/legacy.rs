@@ -646,6 +646,51 @@ fn sas() {
 }
 
 #[test]
+fn powershell() {
+    expect(
+        "powershell",
+        "# note\nfunction Get-Kern { param($Name) Write-Host \"Hi $Name\" -ForegroundColor 3 }\n",
+        &[
+            ("# note", Class::Comment),
+            ("function", Class::Keyword),
+            ("param", Class::Keyword),
+            ("$Name", Class::Variable),
+            ("Write-Host", Class::Function),
+            ("3", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn ttcn() {
+    expect(
+        "ttcn",
+        "// note\nmodule Kern { const integer x := 1; }\n",
+        &[
+            ("// note", Class::Comment),
+            ("module", Class::Keyword),
+            ("integer", Class::Type),
+            ("1", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn xquery() {
+    expect(
+        "xquery",
+        "(: note :)\nfor $x in doc(\"a.xml\")//item return <li>{$x}</li>\n",
+        &[
+            ("(: note :)", Class::Comment),
+            ("for", Class::Keyword),
+            ("$x", Class::Variable),
+            ("\"a.xml\"", Class::String),
+            ("<li>", Class::Tag),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

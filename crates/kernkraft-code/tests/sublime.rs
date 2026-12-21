@@ -129,13 +129,10 @@ const UNCOVERED: &[&str] = &[
     "haxe",
     "hxml",
     "liquid",
-    "powershell",
     "pug",
     "squirrel",
     "tiddlywiki",
     "tiki-wiki",
-    "ttcn",
-    "xquery",
 ];
 
 #[test]

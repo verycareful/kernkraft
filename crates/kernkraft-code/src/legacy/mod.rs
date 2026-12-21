@@ -37,6 +37,7 @@ mod mumps;
 mod ntriples;
 mod oz;
 mod pig;
+mod powershell;
 mod q;
 mod rpm;
 mod sas;
@@ -46,12 +47,14 @@ mod smalltalk;
 mod solr;
 mod sparql;
 mod spreadsheet;
+mod ttcn;
 mod ttcn_cfg;
 mod turtle;
 mod vb;
 mod velocity;
 mod wast;
 mod webidl;
+mod xquery;
 mod yacas;
 mod z80;
 
@@ -107,6 +110,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "oz",
     "pgp",
     "pig",
+    "powershell",
     "q",
     "rpm-changes",
     "rpm-spec",
@@ -116,6 +120,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "solr",
     "sparql",
     "spreadsheet",
+    "ttcn",
     "ttcn-cfg",
     "turtle",
     "vb-net",
@@ -123,6 +128,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "velocity",
     "web-idl",
     "webassembly",
+    "xquery",
     "xu",
     "yacas",
     "z80",
@@ -454,6 +460,9 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "gas" => run(&gas::Gas, text, to),
         "idl" => run(&idl::Idl, text, to),
         "sas" => run(&sas::Sas, text, to),
+        "powershell" => run(&powershell::PowerShell, text, to),
+        "ttcn" => run(&ttcn::Ttcn, text, to),
+        "xquery" => run(&xquery::XQuery, text, to),
         _ => return None,
     })
 }

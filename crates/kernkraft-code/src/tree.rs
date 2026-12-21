@@ -169,7 +169,9 @@ fn grammar(id: &str) -> Option<Grammar> {
                 tree_sitter_html::HIGHLIGHTS_QUERY,
             )
         },
-        "css" => plain(
+        // Closure Stylesheets (GSS) are CSS with a few extra rules, which CSS colours as they
+        // stand.
+        "css" | "closure-stylesheets-gss" => plain(
             tree_sitter_css::LANGUAGE.into(),
             tree_sitter_css::HIGHLIGHTS_QUERY,
         ),
@@ -213,6 +215,7 @@ pub const TREE_SITTER_LANGUAGES: &[&str] = &[
     "html",
     "angular-template",
     "css",
+    "closure-stylesheets-gss",
     "sql",
     "mysql",
     "postgresql",

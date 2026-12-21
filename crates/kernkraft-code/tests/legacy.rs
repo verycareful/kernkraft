@@ -691,6 +691,34 @@ fn xquery() {
 }
 
 #[test]
+fn esper() {
+    expect(
+        "esper",
+        "-- note\nselect avg(price) from Stock.win:time(30 sec)\n",
+        &[
+            ("-- note", Class::Comment),
+            ("select", Class::Keyword),
+            ("30", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn squirrel() {
+    expect(
+        "squirrel",
+        "// note\nlocal x = \"hi\";\nfunction add(a, b) { return a + b; }\n",
+        &[
+            ("// note", Class::Comment),
+            ("local", Class::Keyword),
+            ("x", Class::Function),
+            ("\"hi\"", Class::String),
+            ("add", Class::Function),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

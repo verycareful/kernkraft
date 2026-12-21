@@ -23,6 +23,7 @@ mod dylan;
 mod ebnf;
 mod ecl;
 mod eiffel;
+mod esper;
 mod factor;
 mod fcl;
 mod forth;
@@ -47,6 +48,7 @@ mod smalltalk;
 mod solr;
 mod sparql;
 mod spreadsheet;
+mod squirrel;
 mod ttcn;
 mod ttcn_cfg;
 mod turtle;
@@ -94,6 +96,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "ebnf",
     "ecl",
     "eiffel",
+    "esper",
     "factor",
     "fcl",
     "forth",
@@ -120,6 +123,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "solr",
     "sparql",
     "spreadsheet",
+    "squirrel",
     "ttcn",
     "ttcn-cfg",
     "turtle",
@@ -463,6 +467,8 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "powershell" => run(&powershell::PowerShell, text, to),
         "ttcn" => run(&ttcn::Ttcn, text, to),
         "xquery" => run(&xquery::XQuery, text, to),
+        "esper" => run(&esper::Esper, text, to),
+        "squirrel" => run(&squirrel::Squirrel, text, to),
         _ => return None,
     })
 }

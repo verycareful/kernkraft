@@ -217,6 +217,8 @@ fn cql_and_angular_templates_borrow_sql_and_html() {
     assert!(has(&found, "SELECT", Class::Keyword), "{found:?}");
     let found = classes("angular-template", "<div *ngIf=\"ok\">{{ x }}</div>\n");
     assert!(has(&found, "div", Class::Tag), "{found:?}");
+    let found = classes("closure-stylesheets-gss", "a { color: red; }\n");
+    assert!(has(&found, "color", Class::Property), "{found:?}");
 }
 
 #[test]

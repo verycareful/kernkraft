@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! JNI adapter that exposes `kernkraft-pdf-engine` to Kern Android as
-//! `dev.kern.pdfbridge.KernkraftPdf`, and `kernkraft-markdown` and
-//! `kernkraft-syntax` as `dev.kern.markdownbridge.KernkraftMarkdown`, in
+//! `dev.kern.pdfbridge.KernkraftPdf`, and `kernkraft-markdown`,
+//! `kernkraft-syntax` and `kernkraft-code` as
+//! `dev.kern.markdownbridge.KernkraftMarkdown`, in
 //! `libkernkraft_jni.so`.
 //!
 //! Every operation takes one JSON request string and answers one JSON
@@ -15,13 +16,14 @@
 //!
 //! This is an adapter crate: it is the only kernkraft crate that depends on
 //! `jni`. The core crates never do. The operations are those of
-//! `kernkraft-pdf-engine`, `kernkraft-markdown` and `kernkraft-syntax`;
-//! [`bridge`], [`stateless`], [`markdown`] and [`syntax`] put request
-//! strings in front of them, and each `Java_*` export in [`exports`] is a thin shell
-//! over one of those, so the operations are tested on the host without a
-//! JVM.
+//! `kernkraft-pdf-engine`, `kernkraft-markdown`, `kernkraft-syntax` and
+//! `kernkraft-code`; [`bridge`], [`stateless`], [`markdown`], [`syntax`] and
+//! [`code`] put request strings in front of them, and each `Java_*` export
+//! in [`exports`] is a thin shell over one of those, so the operations are
+//! tested on the host without a JVM.
 
 pub mod bridge;
+pub mod code;
 pub mod exports;
 pub mod guard;
 pub mod markdown;

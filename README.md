@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.2.13.0.52-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.2.13.0.53-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -70,7 +70,7 @@ kernkraft is in alpha: its public API will change.
 | `kernkraft-syntax` | core | syntax errors in JSON, TOML, YAML and XML, as byte ranges with the parser's message, for the editors' error marks, and those ranges in UTF-16 code units as the editors count |
 | `kernkraft-code` | core | the language of a source file from its name, extension or MIME type (Kern Desktop's 143 languages and Kern Android's code files), and which of them kernkraft-syntax checks |
 | `kernkraft-tauri` | adapter | Tauri 2 plugin `kernkraft`: wire types for paths (`WirePath`, lossless for non-UTF-8 names) and errors (`WireError`); file manager commands (listing, create, rename, background copy, move, trash and delete with progress and conflict prompts, trash view, undo and redo, folder watching through inotify, properties); text open, check and save; a thumbnail queue; the system theme with live updates; applications, default apps and the terminal, with a launched program that fails at once reported through `kernkraft://launch-failed`; volumes, listed with an identity the commands check, and updated live through `kernkraft://volumes-changed` (once-only watcher problems held until `volumes_problems_take`); user folders; the same-filesystem query for drops; streamed name search and the Documents walk; PDF open, edit, undo, save, render, merge, extract and split with cancel and progress by job number; Markdown rendered for the preview (`markdown_render`) and JSON, TOML, YAML and XML syntax errors as UTF-16 ranges (`syntax_check`); code files named, coloured and checked for syntax errors (`code_language`, `code_highlight`, `code_check`), with each error's kind and symbol for the app to word; the preview page and its bundle served from memory under the `kern-preview` URI scheme with the preview's content policy |
-| `kernkraft-jni` | adapter | JNI library `libkernkraft_jni.so` for Kern Android: the PDF session as JSON requests and answers over `dev.kern.pdfbridge.KernkraftPdf`, and Markdown rendered for the preview, its syntax for the editor's colouring and syntax errors for the text editor over `dev.kern.markdownbridge.KernkraftMarkdown`, built for the three Android ABIs |
+| `kernkraft-jni` | adapter | JNI library `libkernkraft_jni.so` for Kern Android: the PDF session as JSON requests and answers over `dev.kern.pdfbridge.KernkraftPdf`, and Markdown rendered for the preview, its syntax for the editor's colouring and syntax errors for the text editor, and code files named, coloured and checked for syntax errors, over `dev.kern.markdownbridge.KernkraftMarkdown`, built for the three Android ABIs |
 
 Core crates never depend on a UI or platform crate (`tauri`, `jni`); CI
 checks every core crate's dependency tree. No crate may depend on an HTTP,

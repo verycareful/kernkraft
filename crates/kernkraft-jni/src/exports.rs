@@ -14,6 +14,7 @@ use jni::{Env, EnvUnowned};
 use kernkraft_pdf_engine::WireError;
 
 use crate::bridge::bridge;
+use crate::code;
 use crate::guard::respond;
 use crate::markdown;
 use crate::stateless;
@@ -202,4 +203,22 @@ export!(
 export!(
     Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeSyntaxCheck,
     syntax::check
+);
+
+// The language of a code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeLanguage,
+    code::language
+);
+
+// The colours of a range of a code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeHighlight,
+    code::highlight
+);
+
+// The syntax errors of a code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeCheck,
+    code::check
 );

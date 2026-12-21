@@ -502,6 +502,93 @@ fn ttcn_cfg() {
 }
 
 #[test]
+fn ecl() {
+    expect(
+        "ecl",
+        "#option ('x', true);\n// note\nrec := RECORD string20 name; END;\n",
+        &[
+            ("#option ('x', true);", Class::Attribute),
+            ("// note", Class::Comment),
+            ("RECORD", Class::Keyword),
+            ("string20", Class::Type),
+        ],
+    );
+}
+
+#[test]
+fn web_idl() {
+    expect(
+        "web-idl",
+        "// note\ninterface Kern { attribute DOMString name; };\n",
+        &[
+            ("// note", Class::Comment),
+            ("interface", Class::Keyword),
+            ("Kern", Class::Function),
+            ("DOMString", Class::Type),
+        ],
+    );
+}
+
+#[test]
+fn velocity() {
+    expect(
+        "velocity",
+        "## note\n#set($name = \"Kern\")\n$name.length()\n",
+        &[
+            ("## note", Class::Comment),
+            ("#set", Class::Keyword),
+            ("$name", Class::Function),
+            ("\"Kern\"", Class::String),
+        ],
+    );
+}
+
+#[test]
+fn oz() {
+    expect(
+        "oz",
+        "% note\nfun {Square X} X*X end\n",
+        &[
+            ("% note", Class::Comment),
+            ("fun", Class::Keyword),
+            ("Square", Class::Function),
+            ("end", Class::Keyword),
+        ],
+    );
+}
+
+#[test]
+fn vb_net() {
+    expect(
+        "vb-net",
+        "' note\nDim x As Integer = &HFF\nConsole.WriteLine(\"hi\")\n",
+        &[
+            ("' note", Class::Comment),
+            ("Dim", Class::Keyword),
+            ("Integer", Class::Keyword),
+            ("&HFF", Class::Number),
+            ("\"hi\"", Class::String),
+            ("Console.WriteLine", Class::Variable),
+        ],
+    );
+}
+
+#[test]
+fn vbscript() {
+    expect(
+        "vbscript",
+        "' note\nDim x\nx = Len(\"hi\") + 1\n",
+        &[
+            ("' note", Class::Comment),
+            ("Dim", Class::Keyword),
+            ("Len", Class::Function),
+            ("\"hi\"", Class::String),
+            ("1", Class::Number),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

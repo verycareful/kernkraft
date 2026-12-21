@@ -20,6 +20,7 @@ mod brainfuck;
 mod cypher;
 mod dtd;
 mod ebnf;
+mod ecl;
 mod eiffel;
 mod factor;
 mod fcl;
@@ -31,6 +32,7 @@ mod modelica;
 mod mscgen;
 mod mumps;
 mod ntriples;
+mod oz;
 mod pig;
 mod q;
 mod rpm;
@@ -42,7 +44,10 @@ mod sparql;
 mod spreadsheet;
 mod ttcn_cfg;
 mod turtle;
+mod vb;
+mod velocity;
 mod wast;
+mod webidl;
 mod yacas;
 mod z80;
 
@@ -79,6 +84,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "cypher",
     "dtd",
     "ebnf",
+    "ecl",
     "eiffel",
     "factor",
     "fcl",
@@ -91,6 +97,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "msgenny",
     "mumps",
     "ntriples",
+    "oz",
     "pgp",
     "pig",
     "q",
@@ -103,6 +110,10 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "spreadsheet",
     "ttcn-cfg",
     "turtle",
+    "vb-net",
+    "vbscript",
+    "velocity",
+    "web-idl",
     "webassembly",
     "xu",
     "yacas",
@@ -223,6 +234,12 @@ impl<'a> Stream<'a> {
     /// Matches a pattern made with `re!(stream …)` at the reading position, taking it.
     pub(crate) fn match_re(&mut self, re: Option<&Regex>) -> Option<Captures<'a>> {
         self.match_re_with(re, true)
+    }
+
+    /// Group 1 of the pattern at the reading position, taking nothing.
+    pub(crate) fn match_re_peek(&mut self, re: Option<&Regex>) -> Option<String> {
+        let caps = self.match_re_with(re, false)?;
+        caps.get(1).map(|g| g.as_str().to_string())
     }
 
     /// Whether the pattern matches at the reading position, taking nothing.
@@ -419,6 +436,12 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "modelica" => run(&modelica::Modelica, text, to),
         "mirc" => run(&mirc::Mirc, text, to),
         "ttcn-cfg" => run(&ttcn_cfg::TtcnCfg, text, to),
+        "ecl" => run(&ecl::Ecl, text, to),
+        "web-idl" => run(&webidl::WebIdl, text, to),
+        "velocity" => run(&velocity::Velocity, text, to),
+        "oz" => run(&oz::Oz, text, to),
+        "vb-net" => run(&vb::VbNet, text, to),
+        "vbscript" => run(&vb::VbScript, text, to),
         _ => return None,
     })
 }

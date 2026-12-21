@@ -126,14 +126,12 @@ fn table_ids_exist_and_do_not_overlap_tree_sitter() {
 const UNCOVERED: &[&str] = &[
     "closure-stylesheets-gss",
     "dylan",
-    "ecl",
     "esper",
     "gas",
     "haxe",
     "hxml",
     "idl",
     "liquid",
-    "oz",
     "powershell",
     "pug",
     "sas",
@@ -141,10 +139,6 @@ const UNCOVERED: &[&str] = &[
     "tiddlywiki",
     "tiki-wiki",
     "ttcn",
-    "vb-net",
-    "vbscript",
-    "velocity",
-    "web-idl",
     "xquery",
 ];
 

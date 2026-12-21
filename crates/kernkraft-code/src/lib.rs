@@ -5,6 +5,7 @@
 //! how its text is coloured and which syntax errors it has. Kern Desktop and
 //! Kern Android only show what this crate returns.
 
+mod check;
 mod highlight;
 mod languages;
 mod legacy;
@@ -12,6 +13,7 @@ mod sublime;
 mod table;
 mod tree;
 
+pub use check::{check, CodeError, ErrorKind, MAX_ERRORS};
 pub use highlight::{highlight, Class, Span};
 pub use languages::{
     language_by_id, language_for, languages, syntax_format_for, Language, NameRule,

@@ -6,7 +6,8 @@
 //! no colours at all.
 
 use kernkraft_code::{
-    highlight, language_by_id, languages, Class, SUBLIME_LANGUAGES, TREE_SITTER_LANGUAGES,
+    highlight, language_by_id, languages, Class, LEGACY_LANGUAGES, SUBLIME_LANGUAGES,
+    TREE_SITTER_LANGUAGES,
 };
 
 fn classes(language: &str, source: &str) -> Vec<(String, Class)> {
@@ -120,14 +121,13 @@ fn table_ids_exist_and_do_not_overlap_tree_sitter() {
     }
 }
 
-/// The table's languages that neither engine colours. Kept here so a change shows up;
-/// waiting on the maintainer's ruling.
+/// The table's languages that no engine colours yet. Kept here so a change shows up; the
+/// maintainer ruled (2026-12-21) that the rest get ports of their CodeMirror modes.
 const UNCOVERED: &[&str] = &[
     "angular-template",
     "apl",
     "asn-1",
     "asterisk",
-    "brainfuck",
     "closure-stylesheets-gss",
     "cql",
     "cypher",
@@ -154,19 +154,14 @@ const UNCOVERED: &[&str] = &[
     "mumps",
     "ntriples",
     "oz",
-    "pgp",
     "pig",
     "powershell",
     "pug",
     "q",
-    "rpm-changes",
-    "rpm-spec",
     "sas",
     "sieve",
     "smalltalk",
-    "solr",
     "sparql",
-    "spreadsheet",
     "squirrel",
     "tiddlywiki",
     "tiki-wiki",
@@ -181,7 +176,6 @@ const UNCOVERED: &[&str] = &[
     "xquery",
     "xu",
     "yacas",
-    "z80",
 ];
 
 #[test]
@@ -190,7 +184,9 @@ fn every_other_language_has_an_engine() {
         .iter()
         .map(|l| l.id)
         .filter(|id| {
-            !TREE_SITTER_LANGUAGES.contains(id) && !SUBLIME_LANGUAGES.iter().any(|(s, _)| s == id)
+            !TREE_SITTER_LANGUAGES.contains(id)
+                && !SUBLIME_LANGUAGES.iter().any(|(s, _)| s == id)
+                && !LEGACY_LANGUAGES.contains(id)
         })
         .collect();
     missing.sort_unstable();

@@ -212,8 +212,7 @@ fn spans_are_utf16_and_cut_to_the_range() {
 }
 
 #[test]
-fn a_language_no_engine_colours_gives_nothing() {
-    assert!(highlight("brainfuck", "+[->+<]", 0, 7).is_empty());
+fn an_unknown_language_gives_nothing() {
     assert!(highlight("no-such-language", "x", 0, 1).is_empty());
 }
 

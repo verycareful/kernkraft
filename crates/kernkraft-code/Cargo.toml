@@ -32,6 +32,7 @@ tree-sitter-html.workspace = true
 tree-sitter-css.workspace = true
 tree-sitter-sequel.workspace = true
 tree-sitter-lua.workspace = true
+fancy-regex.workspace = true
 syntect.workspace = true
 two-face.workspace = true
 

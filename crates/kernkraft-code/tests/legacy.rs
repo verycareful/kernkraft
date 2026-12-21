@@ -719,6 +719,104 @@ fn squirrel() {
 }
 
 #[test]
+fn haxe() {
+    expect(
+        "haxe",
+        "// note\nclass Kern { static function main() { trace(\"hi\" + 0x1F); } }\n",
+        &[
+            ("// note", Class::Comment),
+            ("class", Class::Keyword),
+            ("Kern", Class::Type),
+            ("static", Class::Attribute),
+            ("\"hi\"", Class::String),
+            ("0x1F", Class::Number),
+        ],
+    );
+    expect(
+        "hxml",
+        "# note\n-main Kern\n--no-traces\n-D x\n",
+        &[
+            ("# note", Class::Comment),
+            ("-main", Class::Variable),
+            ("--no", Class::Keyword),
+        ],
+    );
+}
+
+#[test]
+fn tiddlywiki() {
+    expect(
+        "tiddlywiki",
+        "!Title\n''bold'' and //em// <<tag x>>\n{{{\ncode\n}}}\n",
+        &[
+            ("!Title", Class::Heading),
+            ("''bold''", Class::Strong),
+            ("//em//", Class::Emphasis),
+            ("<<", Class::Attribute),
+            ("tag", Class::Keyword),
+            ("{{{", Class::Comment),
+        ],
+    );
+}
+
+#[test]
+fn tiki_wiki() {
+    expect(
+        "tiki-wiki",
+        "!Title\n__bold__ ((Page)) [http://a]\n",
+        &[
+            ("!Title", Class::Heading),
+            ("__bold__", Class::Strong),
+            ("((Page))", Class::Link),
+            ("[http://a]", Class::Link),
+        ],
+    );
+}
+
+#[test]
+fn pug() {
+    expect(
+        "pug",
+        "//- note\ndoctype html\nhtml(lang=\"en\")\n  if user\n    p.greet Hi #{user.name}\n",
+        &[
+            ("//- note", Class::Comment),
+            ("doctype html", Class::Attribute),
+            ("html", Class::Tag),
+            ("lang", Class::Attribute),
+            ("\"en\"", Class::String),
+            ("if", Class::Keyword),
+            (".greet", Class::Type),
+        ],
+    );
+}
+
+#[test]
+fn liquid() {
+    let source = "<p class=\"x\">{{ page.title | upcase }}</p>\n{% if user %}Hi{% endif %}\n{% comment %} note {% endcomment %}\n";
+    expect(
+        "liquid",
+        source,
+        &[
+            ("<p", Class::Tag),
+            ("class", Class::Attribute),
+            ("{{", Class::Punctuation),
+            ("page", Class::Variable),
+            ("title", Class::Property),
+            ("upcase", Class::Function),
+            ("if", Class::Keyword),
+            ("endif", Class::Keyword),
+        ],
+    );
+    let found = classes("liquid", source);
+    assert!(
+        found
+            .iter()
+            .any(|(t, c)| *c == Class::Comment && t.contains("note")),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

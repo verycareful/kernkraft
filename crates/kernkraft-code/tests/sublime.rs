@@ -121,12 +121,8 @@ fn table_ids_exist_and_do_not_overlap_tree_sitter() {
     }
 }
 
-/// The table's languages that no engine colours yet. Kept here so a change shows up; the
-/// maintainer ruled (2026-12-21) that the rest get ports of their CodeMirror modes.
-const UNCOVERED: &[&str] = &["haxe", "hxml", "liquid", "pug", "tiddlywiki", "tiki-wiki"];
-
 #[test]
-fn every_other_language_has_an_engine() {
+fn every_language_has_an_engine() {
     let mut missing: Vec<&str> = languages()
         .iter()
         .map(|l| l.id)
@@ -137,5 +133,5 @@ fn every_other_language_has_an_engine() {
         })
         .collect();
     missing.sort_unstable();
-    assert_eq!(missing, UNCOVERED);
+    assert!(missing.is_empty(), "no colours for {missing:?}");
 }

@@ -29,7 +29,10 @@ mod fcl;
 mod forth;
 mod gas;
 mod gherkin;
+mod haxe;
 mod idl;
+mod js_lite;
+mod liquid;
 mod mathematica;
 mod mirc;
 mod modelica;
@@ -39,6 +42,7 @@ mod ntriples;
 mod oz;
 mod pig;
 mod powershell;
+mod pug;
 mod q;
 mod rpm;
 mod sas;
@@ -49,6 +53,8 @@ mod solr;
 mod sparql;
 mod spreadsheet;
 mod squirrel;
+mod tiddlywiki;
+mod tiki;
 mod ttcn;
 mod ttcn_cfg;
 mod turtle;
@@ -102,7 +108,10 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "forth",
     "gas",
     "gherkin",
+    "haxe",
+    "hxml",
     "idl",
+    "liquid",
     "mathematica",
     "mirc",
     "modelica",
@@ -114,6 +123,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "pgp",
     "pig",
     "powershell",
+    "pug",
     "q",
     "rpm-changes",
     "rpm-spec",
@@ -124,6 +134,8 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "sparql",
     "spreadsheet",
     "squirrel",
+    "tiddlywiki",
+    "tiki-wiki",
     "ttcn",
     "ttcn-cfg",
     "turtle",
@@ -469,6 +481,12 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "xquery" => run(&xquery::XQuery, text, to),
         "esper" => run(&esper::Esper, text, to),
         "squirrel" => run(&squirrel::Squirrel, text, to),
+        "haxe" => run(&haxe::Haxe, text, to),
+        "hxml" => run(&haxe::Hxml, text, to),
+        "tiddlywiki" => run(&tiddlywiki::TiddlyWiki, text, to),
+        "tiki-wiki" => run(&tiki::Tiki, text, to),
+        "pug" => run(&pug::Pug, text, to),
+        "liquid" => run(&liquid::Liquid, text, to),
         _ => return None,
     })
 }

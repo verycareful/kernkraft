@@ -19,16 +19,22 @@ mod cypher;
 mod dtd;
 mod ebnf;
 mod eiffel;
+mod fcl;
+mod forth;
 mod gherkin;
+mod mathematica;
 mod mscgen;
 mod mumps;
 mod ntriples;
 mod pig;
 mod q;
 mod rpm;
+mod sieve;
+mod smalltalk;
 mod solr;
 mod spreadsheet;
 mod turtle;
+mod yacas;
 mod z80;
 
 /// A regular expression written as in the JavaScript mode, compiled once. `stream` puts it
@@ -63,9 +69,12 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "dtd",
     "ebnf",
     "eiffel",
+    "fcl",
+    "forth",
     "gherkin",
-    "msgenny",
+    "mathematica",
     "mscgen",
+    "msgenny",
     "mumps",
     "ntriples",
     "pgp",
@@ -73,10 +82,13 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "q",
     "rpm-changes",
     "rpm-spec",
+    "sieve",
+    "smalltalk",
     "solr",
     "spreadsheet",
     "turtle",
     "xu",
+    "yacas",
     "z80",
 ];
 
@@ -277,7 +289,7 @@ fn class_of(style: &str) -> Option<Class> {
             }
             _ => match base {
                 "comment" => Class::Comment,
-                "string" | "string-2" | "quote" => Class::String,
+                "string" | "string-2" | "quote" | "character" => Class::String,
                 "keyword" | "controlKeyword" | "modifier" | "operatorKeyword" => Class::Keyword,
                 "operator" => Class::Operator,
                 "number" | "unit" | "temporal" => Class::Number,
@@ -376,6 +388,12 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "mscgen" => run(&mscgen::mscgen(), text, to),
         "msgenny" => run(&mscgen::msgenny(), text, to),
         "xu" => run(&mscgen::xu(), text, to),
+        "smalltalk" => run(&smalltalk::Smalltalk, text, to),
+        "fcl" => run(&fcl::Fcl, text, to),
+        "mathematica" => run(&mathematica::Mathematica, text, to),
+        "forth" => run(&forth::Forth, text, to),
+        "yacas" => run(&yacas::Yacas, text, to),
+        "sieve" => run(&sieve::Sieve, text, to),
         _ => return None,
     })
 }

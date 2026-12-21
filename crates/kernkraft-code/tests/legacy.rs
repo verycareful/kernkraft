@@ -301,6 +301,89 @@ fn turtle() {
 }
 
 #[test]
+fn smalltalk() {
+    expect(
+        "smalltalk",
+        "\"note\" | a | a := 3 + 4. ^ #sym\n",
+        &[
+            ("\"note\"", Class::Comment),
+            ("a", Class::Variable),
+            ("3", Class::Number),
+            ("#sym", Class::String),
+        ],
+    );
+}
+
+#[test]
+fn fcl() {
+    expect(
+        "fcl",
+        "FUNCTION_BLOCK tipper // note\n  RULE 1 : IF x IS cold THEN y IS low;\n",
+        &[
+            ("FUNCTION_BLOCK", Class::Keyword),
+            ("// note", Class::Comment),
+            ("1", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn mathematica() {
+    expect(
+        "mathematica",
+        "(* note *)\nf[x_] := Sin[x] + 1.5\n",
+        &[
+            ("(* note *)", Class::Comment),
+            ("x_", Class::Variable),
+            ("Sin", Class::Keyword),
+            ("1.5", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn forth() {
+    expect(
+        "forth",
+        ": square ( n -- n ) DUP * ;\n\\ note\n10 square\n",
+        &[
+            ("( n -- n )", Class::Comment),
+            ("DUP * ;", Class::Function),
+            ("\\ note", Class::Comment),
+            ("10 ", Class::Number),
+            ("square", Class::Variable),
+        ],
+    );
+}
+
+#[test]
+fn yacas() {
+    expect(
+        "yacas",
+        "// note\nf(x) := x^2 + 1;\n",
+        &[
+            ("// note", Class::Comment),
+            ("f", Class::Function),
+            ("2", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn sieve() {
+    expect(
+        "sieve",
+        "require \"fileinto\"; # note\nif header :contains \"subject\" \"x\" { stop; }\n",
+        &[
+            ("require", Class::Keyword),
+            ("\"fileinto\"", Class::String),
+            ("# note", Class::Comment),
+            (":contains", Class::Operator),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

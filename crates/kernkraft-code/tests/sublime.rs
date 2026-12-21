@@ -125,16 +125,12 @@ fn table_ids_exist_and_do_not_overlap_tree_sitter() {
 /// maintainer ruled (2026-12-21) that the rest get ports of their CodeMirror modes.
 const UNCOVERED: &[&str] = &[
     "closure-stylesheets-gss",
-    "dylan",
     "esper",
-    "gas",
     "haxe",
     "hxml",
-    "idl",
     "liquid",
     "powershell",
     "pug",
-    "sas",
     "squirrel",
     "tiddlywiki",
     "tiki-wiki",

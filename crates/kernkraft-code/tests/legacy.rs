@@ -589,6 +589,63 @@ fn vbscript() {
 }
 
 #[test]
+fn dylan() {
+    expect(
+        "dylan",
+        "// note\ndefine method double (x :: <integer>) 2 * x end;\n",
+        &[
+            ("// note", Class::Comment),
+            ("define", Class::Function),
+            ("method", Class::Function),
+            ("<integer>", Class::Tag),
+            ("2", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn gas() {
+    expect(
+        "gas",
+        "# note\n.text\nmain:\n  movl $1, %eax\n",
+        &[
+            ("# note", Class::Comment),
+            (".text", Class::Function),
+            ("main:", Class::Tag),
+            ("eax", Class::Variable),
+        ],
+    );
+}
+
+#[test]
+fn idl() {
+    expect(
+        "idl",
+        "; note\npro kern, x\n  print, 'hi', 3.5\nend\n",
+        &[
+            ("; note", Class::Comment),
+            ("pro", Class::Keyword),
+            ("print", Class::Function),
+            ("'hi'", Class::String),
+            ("3.5", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn sas() {
+    expect(
+        "sas",
+        "* note;\ndata out;\n  set in;\nrun;\n",
+        &[
+            ("* note;", Class::Comment),
+            ("data", Class::Function),
+            ("out;", Class::Variable),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

@@ -19,13 +19,16 @@ mod asterisk;
 mod brainfuck;
 mod cypher;
 mod dtd;
+mod dylan;
 mod ebnf;
 mod ecl;
 mod eiffel;
 mod factor;
 mod fcl;
 mod forth;
+mod gas;
 mod gherkin;
+mod idl;
 mod mathematica;
 mod mirc;
 mod modelica;
@@ -36,6 +39,7 @@ mod oz;
 mod pig;
 mod q;
 mod rpm;
+mod sas;
 mod sieve;
 mod simple;
 mod smalltalk;
@@ -83,13 +87,16 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "brainfuck",
     "cypher",
     "dtd",
+    "dylan",
     "ebnf",
     "ecl",
     "eiffel",
     "factor",
     "fcl",
     "forth",
+    "gas",
     "gherkin",
+    "idl",
     "mathematica",
     "mirc",
     "modelica",
@@ -103,6 +110,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "q",
     "rpm-changes",
     "rpm-spec",
+    "sas",
     "sieve",
     "smalltalk",
     "solr",
@@ -442,6 +450,10 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "oz" => run(&oz::Oz, text, to),
         "vb-net" => run(&vb::VbNet, text, to),
         "vbscript" => run(&vb::VbScript, text, to),
+        "dylan" => run(&dylan::Dylan, text, to),
+        "gas" => run(&gas::Gas, text, to),
+        "idl" => run(&idl::Idl, text, to),
+        "sas" => run(&sas::Sas, text, to),
         _ => return None,
     })
 }

@@ -5,9 +5,13 @@
 //! how its text is coloured and which syntax errors it has. Kern Desktop and
 //! Kern Android only show what this crate returns.
 
+mod highlight;
 mod languages;
 mod table;
+mod tree;
 
+pub use highlight::{highlight, Class, Span};
 pub use languages::{
     language_by_id, language_for, languages, syntax_format_for, Language, NameRule,
 };
+pub use tree::TREE_SITTER_LANGUAGES;

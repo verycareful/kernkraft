@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Colours from tree-sitter: each language colours its keywords, strings and
+//! comments; spans are UTF-16, cut to the range asked for; bad input is safe.
+
+use kernkraft_code::{highlight, language_by_id, Class, Span, TREE_SITTER_LANGUAGES};
+
+/// The text of each span of `source` with its class.
+fn classes(language: &str, source: &str) -> Vec<(String, Class)> {
+    let units: Vec<u16> = source.encode_utf16().collect();
+    highlight(language, source, 0, units.len())
+        .into_iter()
+        .map(|s| (String::from_utf16_lossy(&units[s.start..s.end]), s.class))
+        .collect()
+}
+
+fn has(found: &[(String, Class)], text: &str, class: Class) -> bool {
+    found.iter().any(|(t, c)| t == text && *c == class)
+}
+
+#[test]
+fn each_language_colours_a_keyword_a_string_and_a_comment() {
+    let samples: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "rust",
+            "// note\nfn main() { let s = \"hi\"; }\n",
+            "fn",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "python",
+            "# note\ndef f():\n    return 'hi'\n",
+            "def",
+            "'hi'",
+            "# note",
+        ),
+        (
+            "javascript",
+            "// note\nconst s = 'hi';\n",
+            "const",
+            "'hi'",
+            "// note",
+        ),
+        (
+            "jsx",
+            "// note\nconst e = <div>{'hi'}</div>;\n",
+            "const",
+            "'hi'",
+            "// note",
+        ),
+        (
+            "typescript",
+            "// note\nlet s: string = 'hi';\n",
+            "let",
+            "'hi'",
+            "// note",
+        ),
+        (
+            "tsx",
+            "// note\nconst s: string = 'hi';\n",
+            "const",
+            "'hi'",
+            "// note",
+        ),
+        (
+            "c",
+            "/* note */\nint main(void) { return 0; }\nconst char *s = \"hi\";\n",
+            "return",
+            "\"hi\"",
+            "/* note */",
+        ),
+        (
+            "cpp",
+            "// note\nclass A {};\nconst char *s = \"hi\";\n",
+            "class",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "csharp",
+            "// note\nclass A { string s = \"hi\"; }\n",
+            "class",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "go",
+            "// note\npackage main\nvar s = \"hi\"\n",
+            "package",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "java",
+            "// note\nclass A { String s = \"hi\"; }\n",
+            "class",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "kotlin",
+            "// note\nfun main() { val s = \"hi\" }\n",
+            "fun",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "swift",
+            "// note\nlet s = \"hi\"\n",
+            "let",
+            "\"hi\"",
+            "// note",
+        ),
+        (
+            "ruby",
+            "# note\ndef f\n  'hi'\nend\n",
+            "def",
+            "'hi'",
+            "# note",
+        ),
+        (
+            "php",
+            "<?php\n// note\n$s = 'hi';\nreturn $s;\n",
+            "return",
+            "'hi'",
+            "// note",
+        ),
+        (
+            "shell",
+            "# note\nif true; then echo \"hi\"; fi\n",
+            "if",
+            "\"hi\"",
+            "# note",
+        ),
+        (
+            "lua",
+            "-- note\nlocal s = 'hi'\n",
+            "local",
+            "'hi'",
+            "-- note",
+        ),
+        (
+            "sql",
+            "-- note\nSELECT 'hi' FROM t;\n",
+            "SELECT",
+            "'hi'",
+            "-- note",
+        ),
+    ];
+    for &(language, source, keyword, string, comment) in samples {
+        let found = classes(language, source);
+        assert!(
+            has(&found, keyword, Class::Keyword),
+            "{language} keyword in {found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|(t, c)| t.contains(string) && *c == Class::String),
+            "{language} string in {found:?}"
+        );
+        assert!(
+            has(&found, comment, Class::Comment),
+            "{language} comment in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn html_colours_its_tags_and_the_script_and_style_inside() {
+    let found = classes(
+        "html",
+        "<p class=\"a\">x</p><script>let n = 1;</script><style>a { color: red; }</style>",
+    );
+    assert!(has(&found, "p", Class::Tag), "{found:?}");
+    assert!(has(&found, "let", Class::Keyword), "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|(t, c)| t == "color" && *c == Class::Property),
+        "{found:?}"
+    );
+    let css = classes("css", "a { color: red; } /* c */");
+    assert!(has(&css, "/* c */", Class::Comment), "{css:?}");
+}
+
+#[test]
+fn spans_are_utf16_and_cut_to_the_range() {
+    // The emoji is two UTF-16 units, so the string after it starts at unit 13.
+    let source = "// 😀 x\nlet s = \"é\";";
+    let all = highlight("rust", source, 0, 100);
+    assert_eq!(
+        all.first(),
+        Some(&Span {
+            start: 0,
+            end: 7,
+            class: Class::Comment
+        })
+    );
+    let string = all.iter().find(|s| s.class == Class::String).copied();
+    assert_eq!(string.map(|s| (s.start, s.end)), Some((16, 19)));
+    // Asking for units 3..17: the comment and the string are cut to it.
+    let part = highlight("rust", source, 3, 17);
+    assert_eq!(
+        part.first().map(|s| (s.start, s.class)),
+        Some((3, Class::Comment))
+    );
+    assert!(part.iter().all(|s| s.start >= 3 && s.end <= 17), "{part:?}");
+    assert!(highlight("rust", source, 5, 5).is_empty());
+}
+
+#[test]
+fn a_language_tree_sitter_does_not_colour_gives_nothing() {
+    assert!(highlight("cobol", "IDENTIFICATION DIVISION.", 0, 100).is_empty());
+    assert!(highlight("no-such-language", "x", 0, 1).is_empty());
+}
+
+#[test]
+fn every_tree_sitter_language_is_in_the_table() {
+    for id in TREE_SITTER_LANGUAGES {
+        assert!(language_by_id(id).is_some(), "{id}");
+    }
+}
+
+#[test]
+fn malformed_and_deep_input_never_panics() {
+    let deep = "(".repeat(20_000);
+    let braces = "{[".repeat(10_000);
+    for id in TREE_SITTER_LANGUAGES {
+        for source in [
+            "",
+            "\"",
+            "/*",
+            "<",
+            "fn (",
+            "\u{0}\u{FFFD}\r",
+            deep.as_str(),
+            braces.as_str(),
+        ] {
+            let _ = highlight(id, source, 0, source.len() * 2);
+        }
+    }
+}

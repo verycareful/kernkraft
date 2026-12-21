@@ -14,6 +14,8 @@ use crate::sublime::LONG_LINE;
 
 mod apl;
 mod asciiarmor;
+mod asn1;
+mod asterisk;
 mod brainfuck;
 mod cypher;
 mod dtd;
@@ -24,6 +26,8 @@ mod fcl;
 mod forth;
 mod gherkin;
 mod mathematica;
+mod mirc;
+mod modelica;
 mod mscgen;
 mod mumps;
 mod ntriples;
@@ -34,7 +38,9 @@ mod sieve;
 mod simple;
 mod smalltalk;
 mod solr;
+mod sparql;
 mod spreadsheet;
+mod ttcn_cfg;
 mod turtle;
 mod wast;
 mod yacas;
@@ -67,6 +73,8 @@ pub(crate) fn test(re: Option<&Regex>, text: &str) -> bool {
 /// The table's language ids that a ported mode colours.
 pub const LEGACY_LANGUAGES: &[&str] = &[
     "apl",
+    "asn-1",
+    "asterisk",
     "brainfuck",
     "cypher",
     "dtd",
@@ -77,6 +85,8 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "forth",
     "gherkin",
     "mathematica",
+    "mirc",
+    "modelica",
     "mscgen",
     "msgenny",
     "mumps",
@@ -89,7 +99,9 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "sieve",
     "smalltalk",
     "solr",
+    "sparql",
     "spreadsheet",
+    "ttcn-cfg",
     "turtle",
     "webassembly",
     "xu",
@@ -401,6 +413,12 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "sieve" => run(&sieve::Sieve, text, to),
         "factor" => run(&factor::FACTOR, text, to),
         "webassembly" => run(&wast::WAST, text, to),
+        "asterisk" => run(&asterisk::Asterisk, text, to),
+        "sparql" => run(&sparql::Sparql, text, to),
+        "asn-1" => run(&asn1::Asn1, text, to),
+        "modelica" => run(&modelica::Modelica, text, to),
+        "mirc" => run(&mirc::Mirc, text, to),
+        "ttcn-cfg" => run(&ttcn_cfg::TtcnCfg, text, to),
         _ => return None,
     })
 }

@@ -124,8 +124,6 @@ fn table_ids_exist_and_do_not_overlap_tree_sitter() {
 /// The table's languages that no engine colours yet. Kept here so a change shows up; the
 /// maintainer ruled (2026-12-21) that the rest get ports of their CodeMirror modes.
 const UNCOVERED: &[&str] = &[
-    "asn-1",
-    "asterisk",
     "closure-stylesheets-gss",
     "dylan",
     "ecl",
@@ -135,18 +133,14 @@ const UNCOVERED: &[&str] = &[
     "hxml",
     "idl",
     "liquid",
-    "mirc",
-    "modelica",
     "oz",
     "powershell",
     "pug",
     "sas",
-    "sparql",
     "squirrel",
     "tiddlywiki",
     "tiki-wiki",
     "ttcn",
-    "ttcn-cfg",
     "vb-net",
     "vbscript",
     "velocity",

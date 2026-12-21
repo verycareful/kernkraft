@@ -414,6 +414,94 @@ fn webassembly() {
 }
 
 #[test]
+fn asterisk() {
+    expect(
+        "asterisk",
+        "[default] ; note\nexten => 100,1,Dial(SIP/a)\n",
+        &[
+            ("[default]", Class::Heading),
+            ("; note", Class::Comment),
+            ("exten", Class::Constant),
+            ("=>", Class::Strong),
+            ("100", Class::Tag),
+            (",1", Class::Number),
+            ("Dial", Class::Function),
+        ],
+    );
+}
+
+#[test]
+fn sparql() {
+    expect(
+        "sparql",
+        "PREFIX ex: <http://ex.org/>\nSELECT ?x WHERE { ?x ex:p \"hi\" } # note\n",
+        &[
+            ("PREFIX", Class::Keyword),
+            ("<http://ex.org/>", Class::Constant),
+            ("?x", Class::Variable),
+            ("\"hi\"", Class::String),
+            ("# note", Class::Comment),
+        ],
+    );
+}
+
+#[test]
+fn asn1() {
+    expect(
+        "asn-1",
+        "-- note\nKern DEFINITIONS ::= BEGIN\n  Id ::= INTEGER\nEND\n",
+        &[
+            ("-- note", Class::Comment),
+            ("DEFINITIONS", Class::Keyword),
+            ("INTEGER", Class::Keyword),
+        ],
+    );
+}
+
+#[test]
+fn modelica() {
+    expect(
+        "modelica",
+        "// note\nmodel Kern Real x = sin(1.5); end Kern;\n",
+        &[
+            ("// note", Class::Comment),
+            ("model", Class::Keyword),
+            ("Real", Class::Constant),
+            ("sin", Class::Function),
+            ("1.5", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn mirc() {
+    expect(
+        "mirc",
+        "; note\nalias hi { echo -a $nick %x }\n",
+        &[
+            ("; note", Class::Comment),
+            ("alias", Class::Keyword),
+            ("$nick", Class::Keyword),
+            ("%x", Class::String),
+        ],
+    );
+}
+
+#[test]
+fn ttcn_cfg() {
+    expect(
+        "ttcn-cfg",
+        "[LOGGING]\n# note\nLogFile := \"a.log\"\n",
+        &[
+            ("[LOGGING]", Class::Number),
+            ("# note", Class::Comment),
+            ("LogFile", Class::Keyword),
+            ("\"a.log\"", Class::String),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

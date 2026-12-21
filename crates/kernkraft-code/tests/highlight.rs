@@ -212,6 +212,14 @@ fn spans_are_utf16_and_cut_to_the_range() {
 }
 
 #[test]
+fn cql_and_angular_templates_borrow_sql_and_html() {
+    let found = classes("cql", "SELECT name FROM users; -- note\n");
+    assert!(has(&found, "SELECT", Class::Keyword), "{found:?}");
+    let found = classes("angular-template", "<div *ngIf=\"ok\">{{ x }}</div>\n");
+    assert!(has(&found, "div", Class::Tag), "{found:?}");
+}
+
+#[test]
 fn an_unknown_language_gives_nothing() {
     assert!(highlight("no-such-language", "x", 0, 1).is_empty());
 }

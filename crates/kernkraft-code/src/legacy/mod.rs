@@ -19,6 +19,7 @@ mod cypher;
 mod dtd;
 mod ebnf;
 mod eiffel;
+mod factor;
 mod fcl;
 mod forth;
 mod gherkin;
@@ -30,10 +31,12 @@ mod pig;
 mod q;
 mod rpm;
 mod sieve;
+mod simple;
 mod smalltalk;
 mod solr;
 mod spreadsheet;
 mod turtle;
+mod wast;
 mod yacas;
 mod z80;
 
@@ -69,6 +72,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "dtd",
     "ebnf",
     "eiffel",
+    "factor",
     "fcl",
     "forth",
     "gherkin",
@@ -87,6 +91,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "solr",
     "spreadsheet",
     "turtle",
+    "webassembly",
     "xu",
     "yacas",
     "z80",
@@ -394,6 +399,8 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "forth" => run(&forth::Forth, text, to),
         "yacas" => run(&yacas::Yacas, text, to),
         "sieve" => run(&sieve::Sieve, text, to),
+        "factor" => run(&factor::FACTOR, text, to),
+        "webassembly" => run(&wast::WAST, text, to),
         _ => return None,
     })
 }

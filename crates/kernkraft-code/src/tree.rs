@@ -161,7 +161,8 @@ fn grammar(id: &str) -> Option<Grammar> {
             tree_sitter_bash::LANGUAGE.into(),
             tree_sitter_bash::HIGHLIGHT_QUERY,
         ),
-        "html" => Grammar {
+        // Angular templates are HTML with bindings; HTML colours them, as close as it gets.
+        "html" | "angular-template" => Grammar {
             injections: tree_sitter_html::INJECTIONS_QUERY,
             ..plain(
                 tree_sitter_html::LANGUAGE.into(),
@@ -172,10 +173,13 @@ fn grammar(id: &str) -> Option<Grammar> {
             tree_sitter_css::LANGUAGE.into(),
             tree_sitter_css::HIGHLIGHTS_QUERY,
         ),
-        "sql" | "mysql" | "postgresql" | "sqlite" | "mariadb-sql" | "ms-sql" | "plsql" => plain(
-            tree_sitter_sequel::LANGUAGE.into(),
-            tree_sitter_sequel::HIGHLIGHTS_QUERY,
-        ),
+        // CQL (Cassandra) is SQL enough for SQL's colours.
+        "sql" | "mysql" | "postgresql" | "sqlite" | "mariadb-sql" | "ms-sql" | "plsql" | "cql" => {
+            plain(
+                tree_sitter_sequel::LANGUAGE.into(),
+                tree_sitter_sequel::HIGHLIGHTS_QUERY,
+            )
+        }
         "lua" => Grammar {
             injections: tree_sitter_lua::INJECTIONS_QUERY,
             locals: tree_sitter_lua::LOCALS_QUERY.to_owned(),
@@ -207,6 +211,7 @@ pub const TREE_SITTER_LANGUAGES: &[&str] = &[
     "php",
     "shell",
     "html",
+    "angular-template",
     "css",
     "sql",
     "mysql",
@@ -215,6 +220,7 @@ pub const TREE_SITTER_LANGUAGES: &[&str] = &[
     "mariadb-sql",
     "ms-sql",
     "plsql",
+    "cql",
     "lua",
 ];
 

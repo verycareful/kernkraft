@@ -384,6 +384,36 @@ fn sieve() {
 }
 
 #[test]
+fn factor() {
+    expect(
+        "factor",
+        "! note\nUSING: io ;\n: hello ( -- ) \"Hi\" print ;\n",
+        &[
+            ("! note", Class::Comment),
+            ("USING:", Class::Keyword),
+            ("io", Class::Tag),
+            ("hello", Class::Function),
+            ("\"Hi\"", Class::String),
+        ],
+    );
+}
+
+#[test]
+fn webassembly() {
+    expect(
+        "webassembly",
+        ";; note\n(module (func $add (param i32) local.get 0))\n",
+        &[
+            (";; note", Class::Comment),
+            ("module", Class::Keyword),
+            ("$add", Class::Variable),
+            ("i32", Class::Constant),
+            ("local.get", Class::Keyword),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

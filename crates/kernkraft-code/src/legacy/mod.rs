@@ -12,11 +12,23 @@ use fancy_regex::{Captures, Regex};
 use crate::highlight::Class;
 use crate::sublime::LONG_LINE;
 
+mod apl;
 mod asciiarmor;
 mod brainfuck;
+mod cypher;
+mod dtd;
+mod ebnf;
+mod eiffel;
+mod gherkin;
+mod mscgen;
+mod mumps;
+mod ntriples;
+mod pig;
+mod q;
 mod rpm;
 mod solr;
 mod spreadsheet;
+mod turtle;
 mod z80;
 
 /// A regular expression written as in the JavaScript mode, compiled once. `stream` puts it
@@ -32,7 +44,7 @@ macro_rules! re {
     (plain $p:expr) => {{
         static R: ::std::sync::OnceLock<Option<::fancy_regex::Regex>> =
             ::std::sync::OnceLock::new();
-        R.get_or_init(|| ::fancy_regex::Regex::new($p).ok())
+        R.get_or_init(|| ::fancy_regex::Regex::new(&$p).ok())
             .as_ref()
     }};
 }
@@ -45,12 +57,26 @@ pub(crate) fn test(re: Option<&Regex>, text: &str) -> bool {
 
 /// The table's language ids that a ported mode colours.
 pub const LEGACY_LANGUAGES: &[&str] = &[
+    "apl",
     "brainfuck",
+    "cypher",
+    "dtd",
+    "ebnf",
+    "eiffel",
+    "gherkin",
+    "msgenny",
+    "mscgen",
+    "mumps",
+    "ntriples",
     "pgp",
+    "pig",
+    "q",
     "rpm-changes",
     "rpm-spec",
     "solr",
     "spreadsheet",
+    "turtle",
+    "xu",
     "z80",
 ];
 
@@ -128,8 +154,6 @@ impl<'a> Stream<'a> {
     }
 
     /// Moves to the next `ch` on the line, if there is one.
-    // Used by the modes of the next batches.
-    #[allow(dead_code)]
     pub(crate) fn skip_to(&mut self, ch: char) -> bool {
         match self.rest().find(ch) {
             Some(at) => {
@@ -141,8 +165,6 @@ impl<'a> Stream<'a> {
     }
 
     /// Steps back `n` characters.
-    // Used by the modes of the next batches.
-    #[allow(dead_code)]
     pub(crate) fn backup(&mut self, n: usize) {
         for _ in 0..n {
             match self.string[..self.pos].chars().next_back() {
@@ -248,7 +270,8 @@ fn class_of(style: &str) -> Option<Class> {
         let base = word.split('.').next().unwrap_or(word);
         Some(match word {
             "string.special" => Class::String,
-            "variableName.function" | "variableName.standard" => Class::Function,
+            "variableName.standard" => Class::Function,
+            w if w.starts_with("variableName.function") => Class::Function,
             "variableName.special" | "variableName.local" | "variableName.constant" => {
                 Class::Variable
             }
@@ -257,7 +280,7 @@ fn class_of(style: &str) -> Option<Class> {
                 "string" | "string-2" | "quote" => Class::String,
                 "keyword" | "controlKeyword" | "modifier" | "operatorKeyword" => Class::Keyword,
                 "operator" => Class::Operator,
-                "number" | "unit" => Class::Number,
+                "number" | "unit" | "temporal" => Class::Number,
                 "atom" | "self" | "bool" | "null" => Class::Constant,
                 "variable" | "variable-2" | "variableName" | "word" => Class::Variable,
                 "variable-3" | "type" | "typeName" | "className" => Class::Type,
@@ -339,6 +362,20 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "solr" => run(&solr::Solr, text, to),
         "spreadsheet" => run(&spreadsheet::Spreadsheet, text, to),
         "z80" => run(&z80::Z80, text, to),
+        "apl" => run(&apl::Apl, text, to),
+        "cypher" => run(&cypher::Cypher, text, to),
+        "dtd" => run(&dtd::Dtd, text, to),
+        "ebnf" => run(&ebnf::Ebnf, text, to),
+        "eiffel" => run(&eiffel::Eiffel, text, to),
+        "gherkin" => run(&gherkin::Gherkin, text, to),
+        "mumps" => run(&mumps::Mumps, text, to),
+        "ntriples" => run(&ntriples::NTriples, text, to),
+        "pig" => run(&pig::Pig, text, to),
+        "q" => run(&q::Q, text, to),
+        "turtle" => run(&turtle::Turtle, text, to),
+        "mscgen" => run(&mscgen::mscgen(), text, to),
+        "msgenny" => run(&mscgen::msgenny(), text, to),
+        "xu" => run(&mscgen::xu(), text, to),
         _ => return None,
     })
 }

@@ -125,6 +125,182 @@ fn z80() {
 }
 
 #[test]
+fn apl() {
+    expect(
+        "apl",
+        "x←⍳10 ⍝ note\n",
+        &[
+            ("←", Class::Operator),
+            ("⍳", Class::Function),
+            ("10", Class::Number),
+            ("⍝ note", Class::Comment),
+        ],
+    );
+}
+
+#[test]
+fn cypher() {
+    expect(
+        "cypher",
+        "MATCH (n:Person) WHERE n.age > 3 RETURN count(n) // note\n",
+        &[
+            ("MATCH", Class::Keyword),
+            ("n:Person", Class::Constant),
+            ("count", Class::Function),
+            ("// note", Class::Comment),
+        ],
+    );
+}
+
+#[test]
+fn dtd() {
+    expect(
+        "dtd",
+        "<!-- note -->\n<!ELEMENT note (to,from)>\n<!ATTLIST note id CDATA #REQUIRED>\n",
+        &[
+            ("<!-- note -->", Class::Comment),
+            ("<!ELEMENT", Class::Keyword),
+            ("note", Class::Tag),
+            ("#REQUIRED", Class::Constant),
+        ],
+    );
+}
+
+#[test]
+fn ebnf() {
+    expect(
+        "ebnf",
+        "(* note *)\ndigit = \"0\" | \"1\" ;\n",
+        &[
+            ("(* note *)", Class::Comment),
+            ("digit", Class::Function),
+            ("|", Class::Operator),
+        ],
+    );
+}
+
+#[test]
+fn eiffel() {
+    expect(
+        "eiffel",
+        "-- note\nclass APPLICATION feature x: INTEGER = 0b101 end\n",
+        &[
+            ("-- note", Class::Comment),
+            ("class", Class::Keyword),
+            ("APPLICATION", Class::Tag),
+            ("0b101", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn gherkin() {
+    let source =
+        "@tag\nFeature: Kern\n  Scenario: Open a file\n    Given a file \"a.md\"\n    # note\n";
+    expect(
+        "gherkin",
+        source,
+        &[
+            ("@tag", Class::Tag),
+            ("Feature:", Class::Keyword),
+            ("  Scenario:", Class::Keyword),
+            ("    Given ", Class::Keyword),
+            ("\"a.md\"", Class::String),
+            ("    # note", Class::Comment),
+        ],
+    );
+}
+
+#[test]
+fn mscgen() {
+    expect(
+        "mscgen",
+        "msc {\n  a [label=\"A\"];\n  a => b; # note\n}\n",
+        &[
+            ("msc", Class::Keyword),
+            ("label", Class::Attribute),
+            ("\"A\"", Class::String),
+            ("=>", Class::Keyword),
+            ("# note", Class::Comment),
+        ],
+    );
+    expect("msgenny", "a -> b : hi, alt;\n", &[("->", Class::Keyword)]);
+    expect(
+        "xu",
+        "xu { watermark=\"x\"; }\n",
+        &[("xu", Class::Keyword), ("watermark", Class::Keyword)],
+    );
+}
+
+#[test]
+fn mumps() {
+    expect(
+        "mumps",
+        "START ; note\n  set x=\"hi\" write $length(x)\n",
+        &[
+            ("START", Class::Tag),
+            ("; note", Class::Comment),
+            ("set", Class::Keyword),
+            ("\"hi\"", Class::String),
+            ("$length", Class::Function),
+        ],
+    );
+}
+
+#[test]
+fn ntriples() {
+    expect(
+        "ntriples",
+        "<http://a> <http://b> \"hi\"@en .\n",
+        &[
+            ("<http://a>", Class::Variable),
+            ("\"hi\"@en ", Class::String),
+        ],
+    );
+}
+
+#[test]
+fn pig() {
+    expect(
+        "pig",
+        "-- note\nA = LOAD 'data' AS (x:int);\n",
+        &[
+            ("-- note", Class::Comment),
+            ("LOAD", Class::Keyword),
+            ("'data'", Class::String),
+            ("int", Class::Type),
+        ],
+    );
+}
+
+#[test]
+fn q() {
+    expect(
+        "q",
+        "/ note\nx:til 10\n",
+        &[
+            ("/ note", Class::Comment),
+            ("til", Class::Keyword),
+            ("10", Class::Number),
+        ],
+    );
+}
+
+#[test]
+fn turtle() {
+    expect(
+        "turtle",
+        "@prefix ex: <http://ex.org/> .\nex:a ex:b \"hi\" . # note\n",
+        &[
+            ("@prefix", Class::Attribute),
+            ("<http://ex.org/>", Class::Constant),
+            ("\"hi\"", Class::String),
+            ("# note", Class::Comment),
+        ],
+    );
+}
+
+#[test]
 fn every_mode_survives_odd_input() {
     let odd = "\u{feff}é😀\t\"unterminated\n[[[[ ((( '\\\n\r\n\n%{ $ \\\\ ]]]]\n";
     for id in LEGACY_LANGUAGES {

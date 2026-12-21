@@ -72,4 +72,7 @@ permissions = [
     "allow-documents",
     "allow-markdown-render",
     "allow-syntax-check",
+    "allow-code-language",
+    "allow-code-highlight",
+    "allow-code-check",
 ]

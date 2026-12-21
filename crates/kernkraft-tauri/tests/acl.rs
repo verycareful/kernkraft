@@ -85,6 +85,55 @@ fn the_default_permission_allows_markdown_and_syntax_commands() {
     .unwrap();
     let found = invoke(&v, "syntax_check", json!({"format": "json", "text": "[]"})).unwrap();
     assert_eq!(found, json!([]));
+    for (cmd, args) in code_calls() {
+        invoke(&v, cmd, args).unwrap();
+    }
+}
+
+/// One call of each code command, with arguments it accepts.
+fn code_calls() -> [(&'static str, serde_json::Value); 3] {
+    [
+        ("code_language", json!({"path": "a.rs"})),
+        (
+            "code_highlight",
+            json!({"language": "rust", "text": "fn a() {}", "from": 0, "to": 9}),
+        ),
+        (
+            "code_check",
+            json!({"language": "rust", "text": "fn a() {}"}),
+        ),
+    ]
+}
+
+#[test]
+fn code_commands_are_granted_by_their_own_permissions() {
+    let e = env_with_permissions(&[
+        "kernkraft-tauri:allow-code-language",
+        "kernkraft-tauri:allow-code-highlight",
+        "kernkraft-tauri:allow-code-check",
+    ]);
+    let v = e.webview("main");
+    for (cmd, args) in code_calls() {
+        invoke(&v, cmd, args).unwrap();
+    }
+    let refused = invoke(&v, "syntax_check", json!({"format": "json", "text": "[]"})).unwrap_err();
+    assert!(
+        refused.as_str().unwrap().contains("not allowed"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn code_commands_are_refused_without_their_permissions() {
+    let e = env_with_permissions(&["kernkraft-tauri:allow-user-dirs"]);
+    let v = e.webview("main");
+    for (cmd, args) in code_calls() {
+        let refused = invoke(&v, cmd, args).unwrap_err();
+        assert!(
+            refused.as_str().unwrap().contains("not allowed"),
+            "{cmd}: {refused}"
+        );
+    }
 }
 
 #[test]

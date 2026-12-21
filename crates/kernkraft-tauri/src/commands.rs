@@ -25,6 +25,7 @@ use kernkraft_volumes::{Device, DiskId};
 use tauri::{AppHandle, Runtime, Window};
 
 use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened};
+use crate::code_cmds::{WireCodeError, WireCodeLanguage, WireSpan};
 use crate::error::WireError;
 use crate::fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDirs};
 use crate::markdown_cmds::{WireDiagnostic, WireRendered};
@@ -736,4 +737,36 @@ pub(crate) async fn syntax_check<R: Runtime>(
 ) -> Result<Vec<WireDiagnostic>, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.syntax_check(format, text)).await
+}
+
+#[tauri::command]
+pub(crate) async fn code_language<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    mime: Option<String>,
+) -> Result<Option<WireCodeLanguage>, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || Ok(kk.code_language(path, mime))).await
+}
+
+#[tauri::command]
+pub(crate) async fn code_highlight<R: Runtime>(
+    app: AppHandle<R>,
+    language: String,
+    text: String,
+    from: u32,
+    to: u32,
+) -> Result<Vec<WireSpan>, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.code_highlight(language, text, from, to)).await
+}
+
+#[tauri::command]
+pub(crate) async fn code_check<R: Runtime>(
+    app: AppHandle<R>,
+    language: String,
+    text: String,
+) -> Result<Vec<WireCodeError>, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.code_check(language, text)).await
 }

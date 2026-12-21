@@ -21,6 +21,8 @@
 //! commands; see `pdf_cmds`), which go with the window that opened them.
 //! Markdown renders to the preview page's body (`markdown_render`), and
 //! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
+//! Code files are named, coloured and checked (`code_language`,
+//! `code_highlight`, `code_check`), with positions in UTF-16 code units.
 //! The preview page and its scripts are served from memory under the
 //! [`PREVIEW_SCHEME`] URI scheme, with the page's content policy.
 //! The same operations are methods of [`Kernkraft`], reached from Rust with
@@ -30,6 +32,7 @@
 //! `tauri`. The core crates never do.
 
 mod apps_cmds;
+mod code_cmds;
 mod commands;
 mod error;
 mod fs_cmds;
@@ -53,6 +56,7 @@ include!("command_list.rs");
 pub use apps_cmds::{
     LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, EVENT_LAUNCH_FAILED,
 };
+pub use code_cmds::{WireCodeError, WireCodeLanguage, WireSpan};
 pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
 pub use markdown_cmds::{WireDiagnostic, WireProblem, WireRendered};
@@ -160,6 +164,9 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::documents,
             commands::markdown_render,
             commands::syntax_check,
+            commands::code_language,
+            commands::code_highlight,
+            commands::code_check,
         ])
         .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {

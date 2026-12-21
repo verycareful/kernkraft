@@ -77,4 +77,7 @@ pub const COMMANDS: &[&str] = &[
     "documents",
     "markdown_render",
     "syntax_check",
+    "code_language",
+    "code_highlight",
+    "code_check",
 ];

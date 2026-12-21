@@ -212,8 +212,8 @@ fn spans_are_utf16_and_cut_to_the_range() {
 }
 
 #[test]
-fn a_language_tree_sitter_does_not_colour_gives_nothing() {
-    assert!(highlight("cobol", "IDENTIFICATION DIVISION.", 0, 100).is_empty());
+fn a_language_no_engine_colours_gives_nothing() {
+    assert!(highlight("brainfuck", "+[->+<]", 0, 7).is_empty());
     assert!(highlight("no-such-language", "x", 0, 1).is_empty());
 }
 

@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.2.13+0.39"
+version = "0.2.13+0.40"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -120,6 +120,8 @@ tree-sitter-html = "0.23.2"
 tree-sitter-css = "0.25.0"
 tree-sitter-sequel = "0.3.13"
 tree-sitter-lua = "0.5.0"
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 # XML 1.0 into a read-only tree (MIT OR Apache-2.0), for the syntax check of
 # XML files. It never reads a file or the network: external entities are
 # refused. The version already in the lockfile, through the font stack.

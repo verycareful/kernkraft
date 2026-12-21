@@ -7,6 +7,7 @@
 
 mod highlight;
 mod languages;
+mod sublime;
 mod table;
 mod tree;
 
@@ -14,4 +15,5 @@ pub use highlight::{highlight, Class, Span};
 pub use languages::{
     language_by_id, language_for, languages, syntax_format_for, Language, NameRule,
 };
+pub use sublime::SUBLIME_LANGUAGES;
 pub use tree::TREE_SITTER_LANGUAGES;

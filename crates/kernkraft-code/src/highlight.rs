@@ -5,7 +5,7 @@
 //! fixed set, so each app keeps one table of colours whatever coloured the
 //! text. Offsets are UTF-16 code units, as the editors count.
 
-use crate::tree;
+use crate::{sublime, tree};
 
 /// What a span of source text is, for its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,7 +82,10 @@ pub fn highlight(language: &str, text: &str, from: usize, to: usize) -> Vec<Span
     let byte_to = index.byte_at(to);
     let spans = match tree::spans(language, text) {
         Some(spans) => spans,
-        None => return Vec::new(),
+        None => match sublime::spans(language, text, byte_to) {
+            Some(spans) => spans,
+            None => return Vec::new(),
+        },
     };
     let mut out = Vec::new();
     for (start, end, class) in spans {

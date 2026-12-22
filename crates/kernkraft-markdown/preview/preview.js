@@ -328,10 +328,16 @@
   }
 
   function findClear() {
+    // Joining the texts of an element walks all its children, so each parent is joined once,
+    // after its last match.
+    var parents = new Set();
     matches.forEach(function (mark) {
       var parent = mark.parentNode;
       if (!parent) return;
       parent.replaceChild(document.createTextNode(mark.textContent), mark);
+      parents.add(parent);
+    });
+    parents.forEach(function (parent) {
       parent.normalize();
     });
     matches = [];

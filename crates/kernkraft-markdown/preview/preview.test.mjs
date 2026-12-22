@@ -141,6 +141,24 @@ test("find_counts", async () => {
   assert.deepEqual(preview.findStep(1), { current: 0, total: 0 });
 });
 
+test("clearing_a_find_joins_a_paragraph_once_however_many_matches", async () => {
+  const { document, preview } = page();
+  const text = "e ".repeat(2000);
+  await preview.show({ body: "<p>" + text + "</p>" });
+  const paragraph = document.querySelector("p");
+  assert.deepEqual(preview.find("e"), { total: 2000 });
+  let calls = 0;
+  const normalize = paragraph.normalize;
+  paragraph.normalize = function () {
+    calls++;
+    return normalize.call(this);
+  };
+  preview.findClear();
+  assert.equal(calls, 1);
+  assert.equal(paragraph.childNodes.length, 1);
+  assert.equal(paragraph.textContent, text);
+});
+
 test("libraries_load_only_when_needed", async () => {
   const { document, preview } = page();
   await preview.show({ body: "<p>x</p>" });

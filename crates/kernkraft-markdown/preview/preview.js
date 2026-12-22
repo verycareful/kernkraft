@@ -253,6 +253,10 @@
     Object.keys(names).forEach(function (key) {
       if (typeof theme[key] === "string") root.style.setProperty(names[key], theme[key]);
     });
+    // The body's text size in CSS pixels; headings and code scale with it.
+    if (typeof theme.fontSize === "number" && isFinite(theme.fontSize) && theme.fontSize > 0) {
+      root.style.setProperty("--text-size", theme.fontSize + "px");
+    }
     if (document.getElementById("highlight-theme")) {
       stylesheet(dark ? "highlight/github-dark.min.css" : "highlight/github.min.css", "highlight-theme");
     }

@@ -161,6 +161,15 @@ test("theme_sets_colours_and_code_style", async () => {
   assert.equal(document.getElementById("highlight-theme").getAttribute("href"), "highlight/github.min.css");
 });
 
+test("theme_sets_the_text_size_and_ignores_a_bad_one", () => {
+  const { document, preview } = page({});
+  preview.setTheme({ dark: false, fontSize: 20 });
+  assert.equal(document.documentElement.style.getPropertyValue("--text-size"), "20px");
+  preview.setTheme({ dark: false, fontSize: -1 });
+  preview.setTheme({ dark: false, fontSize: "30px" });
+  assert.equal(document.documentElement.style.getPropertyValue("--text-size"), "20px");
+});
+
 test("page_has_no_inline_script_or_style", () => {
   const html = read("preview.html");
   const { document } = parseHTML(html);

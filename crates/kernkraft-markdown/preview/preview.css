@@ -18,7 +18,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.6 "Outfit", sans-serif;
+  font: var(--text-size, 16px)/1.6 "Outfit", sans-serif;
   word-wrap: break-word;
 }
 .markdown-body { padding: 16px 18px 48px; max-width: 980px; margin: 0 auto; }

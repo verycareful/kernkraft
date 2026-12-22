@@ -36,8 +36,10 @@ it through `window.kernPreview`:
   always about the last body.
 - `setStrings({ imageMissing })` sets the label of an image that cannot load,
   in the app's language; call it before `show`.
-- `setTheme({ dark, background, text, muted, accent, surface, border })` sets
-  the colours (CSS colour strings) and the code and diagram themes.
+- `setTheme({ dark, background, text, muted, accent, surface, border, fontSize })`
+  sets the colours (CSS colour strings), the code and diagram themes, and the
+  body's text size in CSS pixels (16 when not given; headings and code scale
+  with it).
 - `find(query, { matchCase, wholeWord })` marks every match and returns
   `{ total }`; `findStep(1)` or `findStep(-1)` moves to the next or previous
   one and returns `{ current, total }`; `findClear()` removes the marks.

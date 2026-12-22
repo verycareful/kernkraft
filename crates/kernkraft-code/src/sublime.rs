@@ -16,6 +16,20 @@ use crate::highlight::Class;
 /// colour.
 pub(crate) const LONG_LINE: usize = 2_000;
 
+/// The longest line read in Markdown, in bytes. In prose a line is a whole paragraph, often
+/// longer than [`LONG_LINE`], and bat's Markdown reads one in well under a millisecond per
+/// kilobyte; a skipped line would also lose a comment or fence opened on it.
+pub(crate) const LONG_PROSE_LINE: usize = 64_000;
+
+/// The longest line read in language `id`.
+fn long_line(id: &str) -> usize {
+    if id == "markdown" {
+        LONG_PROSE_LINE
+    } else {
+        LONG_LINE
+    }
+}
+
 /// How long one call may parse before the rest of the text is left plain. syntect cannot be
 /// stopped inside a line, so this is checked between lines.
 const BUDGET: std::time::Duration = std::time::Duration::from_millis(1_500);
@@ -193,13 +207,14 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
     let mut out: Vec<(usize, usize, Class)> = Vec::new();
     let mut line_start = 0;
     let started = std::time::Instant::now();
+    let longest = long_line(id);
     for raw in lines(text) {
         if line_start >= to || started.elapsed() > BUDGET {
             break;
         }
         let here = line_start;
         line_start += raw.len();
-        if raw.len() > LONG_LINE {
+        if raw.len() > longest {
             continue;
         }
         // bat's syntaxes expect each line to end in `\n`; a lone `\r` ending is the same

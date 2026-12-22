@@ -311,3 +311,15 @@ fn a_text_past_the_limit_is_left_plain_and_unchecked() {
     assert!(highlight("rust", &text, 0, 20).is_empty());
     assert!(kernkraft_code::check("rust", &format!("{text}fn (")).is_empty());
 }
+
+#[test]
+fn a_markdown_paragraph_longer_than_a_code_line_is_still_read() {
+    // A comment opened on one long line of prose, as an unwrapped manuscript has.
+    let text = format!("<!-- {} -->\n\nNext.\n", "word ".repeat(1_000));
+    let n = text.encode_utf16().count();
+    let spans = highlight("markdown", &text, 0, n);
+    assert!(matches!(
+        spans.first(),
+        Some(Span { start: 0, end, class: Class::Comment }) if *end >= 5_000
+    ));
+}

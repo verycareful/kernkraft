@@ -11,11 +11,11 @@ use kernkraft_pdf::doc::{ObjectBuilder, StreamEncoding};
 use kernkraft_pdf::syntax::Dictionary;
 use kernkraft_pdf::DiagnosticKind;
 
-const TITLE: &[u8] = b"Kern encrypted fixture";
-const CONTENT: &[u8] = b"BT /F1 12 Tf 72 720 Td (Hello, encrypted world) Tj ET\n";
+pub const TITLE: &[u8] = b"Kern encrypted fixture";
+pub const CONTENT: &[u8] = b"BT /F1 12 Tf 72 720 Td (Hello, encrypted world) Tj ET\n";
 const ATTACHMENT: &[u8] = b"An attached note.\n";
 
-const FIXTURES: [(&str, &str); 18] = [
+pub const FIXTURES: [(&str, &str); 18] = [
     ("rc4-40", "user"),
     ("rc4-40-restricted", "user"),
     ("rc4-128", "user"),
@@ -49,7 +49,7 @@ fn decoded(document: &Document, value: &Object) -> Vec<u8> {
 }
 
 /// What the plain document holds, read from `document`.
-fn check(document: &Document, name: &str) {
+pub fn check(document: &Document, name: &str) {
     let info = document.info().unwrap().unwrap();
     assert_eq!(info.get(b"Title"), Some(&string(TITLE)), "{name}");
     let page = document.page(1).unwrap();
@@ -77,9 +77,15 @@ fn check(document: &Document, name: &str) {
 /// its key, opens with its password, and holds what it held.
 #[test]
 fn encrypted_files_stay_encrypted() {
+    for write in [rewritten, compacted] {
+        stay_encrypted(write);
+    }
+}
+
+fn stay_encrypted(write: fn(&Document, &str) -> (Vec<u8>, Document)) {
     for (name, password) in FIXTURES {
         let source = Document::from_bytes(encrypted_fixture(name), &OPTIONS, password).unwrap();
-        let (bytes, reopened) = rewritten(&source, password);
+        let (bytes, reopened) = write(&source, password);
         assert!(reopened.decryptor().is_some(), "{name}");
         assert_eq!(
             reopened.trailer().get(b"Encrypt").is_some(),

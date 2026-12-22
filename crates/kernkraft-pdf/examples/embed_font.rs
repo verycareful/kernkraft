@@ -24,7 +24,7 @@ use kernkraft_pdf::doc::{Document, OpenOptions};
 use kernkraft_pdf::file::ReadLimits;
 use kernkraft_pdf::font::FontEmbedder;
 use kernkraft_pdf::syntax::{Dictionary, Name, Object, ObjectId, Value};
-use kernkraft_pdf::write::{save_compact, WriteOptions};
+use kernkraft_pdf::write::{save_rewrite, WriteOptions};
 use kernkraft_pdf::PdfError;
 
 const OPTIONS: OpenOptions = OpenOptions {
@@ -134,7 +134,7 @@ fn run(
         StreamEncoding::Flate,
     )?;
     let document = base.apply(builder.finish())?;
-    save_compact(&document, output, Expect::Anything, &SEED, &NoProgress).map(drop)
+    save_rewrite(&document, output, Expect::Anything, &SEED, &NoProgress).map(drop)
 }
 
 fn main() -> ExitCode {

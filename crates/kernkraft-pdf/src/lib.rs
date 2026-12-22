@@ -6,8 +6,9 @@
 //! Page numbers in every API are 1-based. A [`Document`](doc::Document)
 //! is a snapshot that never changes; each page operation
 //! ([`rotate`], [`reorder`], [`remove`], [`extract`], the splits and
-//! [`merge`]) gives a new one, and [`write::save_compact`] writes it
-//! through `kernkraft-fs`'s atomic writer. Every operation that changes
+//! [`merge`]) gives a new one, and [`write::save_rewrite`], or
+//! [`write::save_compact`] for a small file, writes it through
+//! `kernkraft-fs`'s atomic writer. Every operation that changes
 //! the page tree first flattens it, so pages keep the attributes they
 //! inherited from intermediate page-tree nodes.
 //!

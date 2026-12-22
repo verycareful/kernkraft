@@ -94,7 +94,7 @@ fn corpus() -> Vec<Fixture> {
             pages: 4,
         },
         Fixture {
-            name: "compacted",
+            name: "rewritten",
             bytes: saved(&features),
             pages: 3,
         },
@@ -155,6 +155,23 @@ fn every_corpus_page_renders_at_the_size_its_boxes_give() {
                 raster.rgba.len(),
                 (raster.width * raster.height * 4) as usize
             );
+        }
+    }
+}
+
+/// A compacted copy draws every page as its source does, pixel for pixel.
+#[test]
+fn compacted_pages_render_the_same() {
+    for f in corpus() {
+        let source = open(&f.bytes);
+        let copy = saved_and_opened(&source);
+        for n in 1..=f.pages {
+            let draw = |doc| {
+                render_page(doc, n, &options(1.0), &NoProgress)
+                    .unwrap()
+                    .rgba
+            };
+            assert!(draw(&source) == draw(&copy), "{} page {n}", f.name);
         }
     }
 }

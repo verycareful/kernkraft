@@ -22,7 +22,7 @@ use kernkraft_font::FontList;
 use kernkraft_fs::{Expect, NoProgress};
 use kernkraft_pdf::doc::{Date, Document, OpenOptions};
 use kernkraft_pdf::file::ReadLimits;
-use kernkraft_pdf::write::{save_compact, WriteOptions};
+use kernkraft_pdf::write::{save_rewrite, WriteOptions};
 use kernkraft_pdf::{edit_text, EditSession, PdfError, SaveOptions, TextEdit, TextStyle};
 
 const OPTIONS: OpenOptions = OpenOptions {
@@ -89,7 +89,7 @@ fn input() -> Result<Document, PdfError> {
 }
 
 fn save(document: &Document, path: &Path) -> Result<(), PdfError> {
-    save_compact(document, path, Expect::Anything, &SEED, &NoProgress).map(drop)
+    save_rewrite(document, path, Expect::Anything, &SEED, &NoProgress).map(drop)
 }
 
 fn run(out: &Path, font: Option<&str>) -> Result<(), PdfError> {

@@ -7,9 +7,10 @@
 //! Page numbers are 1-based. A [`Document`] never changes, so every
 //! operation gives a new one that shares the file and every object it did
 //! not touch; the document it was given is left as it was. Saving is
-//! [`crate::write::compact`] (or `save_compact`), which writes the pages
-//! the result has and what they use, and an encrypted document stays
-//! encrypted.
+//! [`crate::write::rewrite`] (or `save_rewrite`), which writes the pages
+//! the result has and what they use in the form the file had, or
+//! [`crate::write::compact`] (or `save_compact`), which makes the file
+//! small. An encrypted document stays encrypted.
 //!
 //! A page that leaves a document takes with it what only it used. What
 //! other things say about it is kept in agreement: the outline, the

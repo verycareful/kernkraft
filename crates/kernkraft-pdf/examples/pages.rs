@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use kernkraft_fs::{Expect, NoProgress};
 use kernkraft_pdf::doc::{Document, OpenOptions};
 use kernkraft_pdf::file::ReadLimits;
-use kernkraft_pdf::write::{save_compact, WriteOptions};
+use kernkraft_pdf::write::{save_rewrite, WriteOptions};
 use kernkraft_pdf::{extract, merge, remove, reorder, rotate, PdfError, Rotation};
 
 const OPTIONS: OpenOptions = OpenOptions {
@@ -94,7 +94,7 @@ fn run(args: &[String]) -> Result<(), String> {
         _ => return Err(usage()),
     };
     let (document, output) = result;
-    save_compact(
+    save_rewrite(
         &document,
         Path::new(output),
         Expect::Anything,

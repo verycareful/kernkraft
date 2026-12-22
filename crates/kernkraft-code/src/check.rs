@@ -80,9 +80,13 @@ fn in_condition(text: &str, at: usize) -> bool {
 const SYMBOL_CHARS: usize = 24;
 
 /// Syntax errors in `text` for language id `language`, at most [`MAX_ERRORS`], in order.
-/// Languages tree-sitter does not parse here give none.
+/// Languages tree-sitter does not parse here give none, and so does a text longer than
+/// [`crate::MAX_CODE_UNITS`].
 pub fn check(language: &str, text: &str) -> Vec<CodeError> {
-    if UNCHECKED.contains(&language) {
+    if UNCHECKED.contains(&language)
+        || text.len() > crate::highlight::MAX_CODE_UNITS * 3
+        || text.encode_utf16().count() > crate::highlight::MAX_CODE_UNITS
+    {
         return Vec::new();
     }
     let Some(config) = tree::configuration(language) else {

@@ -856,3 +856,17 @@ fn every_mode_survives_odd_input() {
         }
     }
 }
+
+#[test]
+fn simple_mode_tokens_from_several_groups_land_on_their_text() {
+    // Factor's definition rule gives `:` and the word after it tokens of their own.
+    let text = ": square ( x -- y ) dup * ;\n";
+    let spans = highlight("factor", text, 0, text.len());
+    for s in &spans {
+        assert!(s.end <= text.len() && s.start < s.end, "{s:?}");
+    }
+    assert!(
+        spans.windows(2).all(|w| w[0].end <= w[1].start),
+        "{spans:?}"
+    );
+}

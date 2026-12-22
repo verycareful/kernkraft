@@ -14,7 +14,7 @@ mod table;
 mod tree;
 
 pub use check::{check, CodeError, ErrorKind, MAX_ERRORS};
-pub use highlight::{highlight, Class, Span};
+pub use highlight::{highlight, Class, Span, MAX_CODE_UNITS};
 pub use languages::{
     language_by_id, language_for, languages, syntax_format_for, syntax_format_of, Language,
     NameRule,

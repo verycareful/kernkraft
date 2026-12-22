@@ -304,3 +304,10 @@ fn deep_unbalanced_nesting_stops_at_the_time_limit() {
     let _ = highlight("rust", &text, 0, 100);
     assert!(started.elapsed().as_secs() < 15, "{:?}", started.elapsed());
 }
+
+#[test]
+fn a_text_past_the_limit_is_left_plain_and_unchecked() {
+    let text = "fn a() {}\n".repeat(kernkraft_code::MAX_CODE_UNITS / 10 + 1);
+    assert!(highlight("rust", &text, 0, 20).is_empty());
+    assert!(kernkraft_code::check("rust", &format!("{text}fn (")).is_empty());
+}

@@ -48,8 +48,9 @@ pub(crate) struct SimpleMode {
 #[derive(Default)]
 pub(crate) struct State {
     state: usize,
-    /// Groups of the last match still to be returned, with their styles.
-    pending: Vec<(usize, Option<&'static str>)>,
+    /// Tokens still to give from a match with several groups: where each starts and ends on
+    /// the line, and its style.
+    pending: Vec<(usize, usize, Option<&'static str>)>,
     stack: Vec<usize>,
 }
 
@@ -84,9 +85,19 @@ impl Mode for SimpleMode {
     }
 
     fn token(&self, stream: &mut Stream, state: &mut State) -> Option<&'static str> {
-        if !state.pending.is_empty() {
-            let (len, token) = state.pending.remove(0);
-            stream.pos = (stream.pos + len).min(stream.string.len());
+        // Tokens left from a match on an earlier line are stale.
+        if stream.pos == 0 {
+            state.pending.clear();
+        }
+        if let Some(&(start, end, token)) = state.pending.first() {
+            let len = stream.string.len();
+            // Text between two groups is left plain.
+            if stream.pos < start {
+                stream.pos = start.min(len);
+                return None;
+            }
+            state.pending.remove(0);
+            stream.pos = end.min(len).max(stream.pos);
             return token;
         }
         let regexes = self.regexes();
@@ -106,19 +117,23 @@ impl Mode for SimpleMode {
                 }
             }
             if caps.len() > 2 && rule.token.len() > 1 {
-                let whole = caps.get(0).map_or(0, |m| m.as_str().len());
-                let first = caps.get(1).map_or(0, |m| m.as_str().len());
+                // Group positions are from the start of the match; the stream has moved past
+                // the whole of it.
+                let whole = caps.get(0).map_or(0, |m| m.end());
+                let base = stream.pos - whole;
                 state.pending.clear();
                 for j in 2..caps.len() {
                     if let Some(m) = caps.get(j) {
                         if !m.as_str().is_empty() {
-                            state
-                                .pending
-                                .push((m.as_str().len(), rule.token.get(j - 1).copied().flatten()));
+                            state.pending.push((
+                                base + m.start(),
+                                base + m.end(),
+                                rule.token.get(j - 1).copied().flatten(),
+                            ));
                         }
                     }
                 }
-                stream.pos -= whole - first;
+                stream.pos = base + caps.get(1).map_or(0, |m| m.end());
                 return rule.token.first().copied().flatten();
             }
             return rule.token.first().copied().flatten();

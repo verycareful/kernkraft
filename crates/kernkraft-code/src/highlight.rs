@@ -69,15 +69,26 @@ pub struct Span {
     pub class: Class,
 }
 
+/// The longest text, in UTF-16 code units, that [`highlight`] colours and [`crate::check`]
+/// checks; a longer one is left plain and unchecked. Each call reads the whole text (or all of
+/// it above the asked range), which past this takes seconds on a phone.
+pub const MAX_CODE_UNITS: usize = 1_000_000;
+
 /// The coloured spans of `text`, a file in the language `language` (a
 /// [`crate::Language::id`]), that touch UTF-16 code units `from..to`, each cut
 /// to that range, in order and not overlapping. Empty for a language that
-/// kernkraft does not colour.
+/// kernkraft does not colour, and for a text longer than [`MAX_CODE_UNITS`].
 pub fn highlight(language: &str, text: &str, from: usize, to: usize) -> Vec<Span> {
     if from >= to {
         return Vec::new();
     }
+    if text.len() > MAX_CODE_UNITS * 3 {
+        return Vec::new();
+    }
     let index = Utf16Index::new(text);
+    if index.utf16_at(text.len()) > MAX_CODE_UNITS {
+        return Vec::new();
+    }
     let byte_from = index.byte_at(from);
     let byte_to = index.byte_at(to);
     let spans = match tree::spans(language, text) {

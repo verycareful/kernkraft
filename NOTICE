@@ -245,7 +245,10 @@ its licence text in crates/kernkraft-markdown/preview/LICENSES/:
 crates/kernkraft-code colours source code and finds its syntax errors with
 these dependencies, used under the licence their authors give them. The
 tree-sitter grammars are compiled into the library, with the highlight
-queries each crate ships (Kotlin's query is kernkraft's own):
+queries each crate ships (Kotlin's query is kernkraft's own). The grammars
+whose crates ship no licence file (cpp, html, java, kotlin-ng, lua, ruby,
+typescript) have their MIT texts, with their copyright lines, in
+crates/kernkraft-code/LICENSES/tree-sitter-grammars-MIT.txt:
 
   tree-sitter            0.27.3  MIT                Max Brunsfeld
   tree-sitter-highlight  0.27.3  MIT                Max Brunsfeld
@@ -264,7 +267,9 @@ queries each crate ships (Kotlin's query is kernkraft's own):
   tree-sitter-kotlin-ng  1.1.0   MIT                Amaan Qureshi
   tree-sitter-swift      0.7.4   MIT                alex-pinkus
   tree-sitter-ruby       0.23.1  MIT                Max Brunsfeld, Amaan Qureshi
-  tree-sitter-php        0.25.2  MIT                Josh Vera, GitHub
+  tree-sitter-php        0.25.2  MIT                Josh Vera, GitHub; Max Brunsfeld,
+                                                    Amaan Qureshi, Christian
+                                                    Frøystad, Caleb White
   tree-sitter-bash       0.25.1  MIT                Max Brunsfeld
   tree-sitter-html       0.23.2  MIT                Max Brunsfeld, Amaan Qureshi
   tree-sitter-css        0.25.0  MIT                Max Brunsfeld
@@ -275,6 +280,9 @@ queries each crate ships (Kotlin's query is kernkraft's own):
                                                     contributors
   fancy-regex            0.16.2  MIT                The Fancy Regex Authors
   two-face               0.5.3   MIT OR Apache-2.0  Cosmic
+  bincode                1.3.3   MIT                Ty Overby, Francesco Mazzoli,
+                                                    David Tolnay, Zoey Riordan
+  streaming-iterator     0.1.9   MIT OR Apache-2.0  Steven Fackler
 
 two-face carries bat 0.27.0's syntax and theme definitions, each under its
 own licence. The notices of those whose licence asks for one (MIT, BSD and
@@ -291,6 +299,15 @@ engine.
   Source:  @codemirror/legacy-modes 6.5.5
   Holder:  Copyright (C) 2018-2021 by Marijn Haverbeke and others
   Licence: MIT; its text is crates/kernkraft-code/LICENSES/codemirror-legacy-modes-MIT.txt
+
+crates/kernkraft-code/src/table.rs, the languages Kern knows with their
+names, extensions and file names, is generated from the language list of
+@codemirror/language-data 6.5.2 (https://github.com/codemirror/language-data),
+with Kern's own additions and corrections.
+
+  Source:  @codemirror/language-data 6.5.2
+  Holder:  Copyright (C) 2018-2021 by Marijn Haverbeke and others
+  Licence: MIT; its text is crates/kernkraft-code/LICENSES/codemirror-language-data-MIT.txt
 
 
 Appendix A. Unicode License v3

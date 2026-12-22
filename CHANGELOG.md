@@ -2,6 +2,47 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.3.0.0] - 2026-12-22 20:04 (IST)
+
+Markdown previews, code colours and syntax checks for both Kern apps, in one place, and compacted PDFs that are small.
+
+### Added
+- `kernkraft-markdown` (new): renders CommonMark and GitHub Flavored Markdown (tables, strikethrough, task lists, web addresses as links, footnotes and inline footnotes, alerts), maths, Mermaid diagrams, emoji shortcodes and heading ids, with `data-sourcepos` on every block. It uses a parser of my own: every CommonMark spec example and the GFM examples pass, and deep or long input parses in linear time. Front matter shows as a table; front matter that is not valid YAML, is not a list of keys and values, or is too large once its aliases are expanded is shown as written and reported as a problem.
+- Lists, quotes and alerts take their direction from their first letter, so right-to-left text reads right to left.
+- Local images, in Markdown or in a raw HTML `<img>` tag, are inlined as `data:` URIs: at most 15 MiB each and 32 MiB for all the images of one document (`Limits::max_image_bytes`, `Limits::max_total_bytes`), each file read once however often it is used. Nothing on the network is fetched. Missing, remote, unsupported and too-large images, and links to missing files or headings, are reported on their lines.
+- `source_spans`: the Markdown syntax of a source, for an editor's colours.
+- The preview bundle (KaTeX, highlight.js, Mermaid, fonts) with its licences, served by name, and the preview page's script: maths and diagram errors reported with their source lines, find, line sync to a part of a line, the app's colours, fonts and text size, links handed to the app, and, for a page in a frame, calls by message and the app's keys passed on. It removes `meta` and `base` elements from a document's raw HTML, so a document cannot move the page to another address. Each show may carry a token that its problems event carries back.
+- `kernkraft-syntax` (new): the first syntax error in JSON, TOML, YAML or XML, as a byte range on character boundaries; `utf16_offsets` turns byte offsets into the UTF-16 units editors count. YAML is read without expanding aliases. XML nested more than 256 deep is an error, and so is XML whose entities expand to over 1 MiB more than the text itself.
+- `kernkraft-code` (new): names the language of a file from its name, extension or MIME type (152 languages) and colours any range of an open file. An app opens the text once as a `CodeDocument` and passes on each edit, and what was read is kept, so a question after an edit does not work through the whole text again ([#90](https://github.com/verycareful/kernkraft/issues/90)). An edit or a question names the revision it is about, and a wrong one is refused.
+- `kernkraft-code` finds syntax errors, at most 100 for a text, in Rust, Python, JavaScript, JSX, TypeScript, TSX, C, C++, C#, Go, Java, Kotlin, Swift, Ruby, PHP, shell scripts, HTML, Angular templates, CSS, SQL, MySQL, PostgreSQL and Lua. The other languages are coloured and not checked, `.h` files and the other SQL dialects among them.
+- An answer about code says whether it is `complete`. One question works for about 1.5 seconds at most, and a text over 1,000,000 UTF-16 units is neither coloured nor checked. When `complete` is false, an answer without errors does not mean that the text has none. A language that is not checked answers no errors and `complete`.
+- The feature `grammars` of `kernkraft-code` and `kernkraft-jni`, on by default, holds the tree-sitter grammars; `kernkraft-tauri` always has them ([#92](https://github.com/verycareful/kernkraft/issues/92)). Without it the languages those grammars read are plain text and no code is checked for errors, and the JNI library is 17.6 MB instead of 58.8 MB (stripped, x86-64 Linux).
+- `kernkraft-pdf`: `rewrite` and `save_rewrite` write a whole new file in the form the source had, as `compact` did before.
+- `kernkraft-tauri`: the commands `markdown_render`, `syntax_check`, `code_language`, `code_open`, `code_edit`, `code_highlight`, `code_check` and `code_close`, and the `kern-preview` scheme with its content policy. The default permission set allows the new commands. A code document closes with its window.
+- `kernkraft-jni`: `nativeRender`, `nativeSourceSpans`, `nativeSyntaxCheck`, `nativeCodeLanguage`, `nativeCodeOpen`, `nativeCodeEdit`, `nativeCodeHighlight`, `nativeCodeCheck` and `nativeCodeClose` in `dev.kern.markdownbridge.KernkraftMarkdown`.
+- `NOTICE` and the licence texts of the preview bundle, the grammars, the syntax definitions and the ported editor modes. The Mermaid build holds elkjs, used under GPL-3.0-or-later.
+
+### Changed
+- **Breaking:** `compact` and `save_compact` of `kernkraft-pdf` no longer keep the form of the source. They write object streams and a cross-reference stream, and deflate streams that had no filter where that is smaller, except the XMP metadata; streams that have a filter are not compressed again ([#85](https://github.com/verycareful/kernkraft/issues/85)). The compact operations of `kernkraft-pdf-engine`, `kernkraft-tauri` and `kernkraft-jni` do the same. Over 100 PDF files of a Linux system, mostly TeX graphics and manuals, this saved 22.5% in total and 2.4% at the median, where it saved 0.1% in total before; 6 files that were already packed grew, by at most 1.16%. Call `rewrite` or `save_rewrite` to keep the form; merge, extract and split do.
+- A compacted copy is at least PDF 1.5. A PDF/A-1 file is no longer PDF/A-1 once compacted, because that standard allows neither object streams nor cross-reference streams.
+
+### Fixed
+- `kernkraft-tauri`: a PDF whose window closed while it was being opened stayed open. It is now closed.
+
+### Security
+- In a PDF that encrypts its strings but not its streams, new or edited objects are no longer written into object streams, where their strings would be readable.
+
+### Tests
+- `kernkraft-markdown`: every CommonMark spec example and the GFM examples; front matter, direction, images (budgets, lines, HTML tags, special files), links, spans, the bundle; hostile inputs timed at two sizes to show linear time.
+- `kernkraft-syntax`: each format's errors and offsets; YAML aliases and XML entities that would expand without bound; XML nesting past the limit; malformed input.
+- `kernkraft-code`: random edits in every language give the same result as opening the edited text anew; colours against `tree-sitter-highlight`; deep nesting and texts that run out of time; the build without the grammars.
+- `kernkraft-pdf`: compacted pages are drawn and compared pixel for pixel with the original; merge, extract and split keep the form of a source with a cross-reference table; encrypted and damaged files go through both writers.
+- The preview script on linkedom's DOM: errors, find, frame messages, keys, theme, line sync, `meta` and `base` dropped, an overtaken show, diagrams drawn one at a time.
+- `kernkraft-tauri` and `kernkraft-jni`: the new commands and exports through their interfaces; a window that closes while a document opens.
+
+### Results
+3685 tests across 173 suites, all passed (556s, CachyOS Linux x86-64, rustc 1.99.1). `kernkraft-code` and `kernkraft-jni` are counted twice, with the grammars and without.
+
 ## [0.2.13.0] - 2026-12-18 17:18 (IST)
 
 An application can ask whether the file at a path is the file a stamp was taken of, so it can follow a document that another program renamed ([kern-desktop#49](https://github.com/verycareful/kern-desktop/issues/49)).

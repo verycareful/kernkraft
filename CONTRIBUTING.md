@@ -180,8 +180,9 @@ These hold everywhere in kernkraft. A change that breaks one is not merged.
 - **Formats come from their specifications.** Implement from the specification (for
   example ECMA-376 for OOXML, ISO 32000 for PDF) and cite the section in the file
   header. Do not port code from other suites such as Apache POI or LibreOffice.
-- **Constants have a source**: a specification (cited), `std` or the type's limits. No
-  bare magic numbers.
+- **Constants have a source**: a specification (cited), `std` or the type's limits. A
+  limit chosen for speed or memory says beside it what it protects and what it was
+  measured or reasoned from. No bare magic numbers.
 - **Tests come with logic.** Unit tests sit beside the code in `#[cfg(test)]`;
   integration and round-trip tests go in each crate's `tests/`, mirroring `src/`.
   Expected values are derived from the specification or the behaviour, never copied

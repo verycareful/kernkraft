@@ -60,6 +60,13 @@ jobs:
         timeout-minutes: 10
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      # The build a small Android package uses.
+      - name: Without the tree-sitter grammars
+        timeout-minutes: 10
+        run: |
+          cargo clippy -p kernkraft-code -p kernkraft-jni --no-default-features --all-targets -- -D warnings
+          cargo test -p kernkraft-code -p kernkraft-jni --no-default-features --no-fail-fast
+
       # Some tests need a mount namespace of their own: the volume watcher's
       # (to mount and unmount a tmpfs in, or to watch while nothing is
       # mounted) and kernkraft-fs's same_filesystem tests (bind mounts,

@@ -1,45 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Syntax errors in code: what tree-sitter could not fit into the grammar. A missing symbol
-//! (such as a closing brace) is reported where it should have been; text that does not fit
-//! is reported as unexpected. Each app words the message from the kind and the symbol.
-//! Only the languages tree-sitter parses here are checked.
+//! Finds the syntax errors in a tree: what tree-sitter could not fit into the grammar. A
+//! missing symbol (such as a closing brace) is reported where it should have been; text that
+//! does not fit is reported as unexpected.
 
 use tree_sitter::{Node, Tree};
 
+use crate::errors::{CodeError, ErrorKind, MAX_ERRORS};
 use crate::highlight::Utf16Index;
 use crate::layers::{parse, Deadline, TreeColours};
-
-/// The most errors one check reports.
-pub const MAX_ERRORS: usize = 100;
-
-/// What went wrong.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorKind {
-    /// The symbol should be here and is not.
-    Missing,
-    /// The text here does not fit; the symbol is where it starts.
-    Unexpected,
-}
-
-impl ErrorKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ErrorKind::Missing => "missing",
-            ErrorKind::Unexpected => "unexpected",
-        }
-    }
-}
-
-/// One syntax error, in UTF-16 units of the text. A missing symbol has `from == to`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodeError {
-    pub from: usize,
-    pub to: usize,
-    pub kind: ErrorKind,
-    pub symbol: String,
-}
 
 /// Languages coloured with another language's grammar, or with one that does not accept their
 /// own syntax: checking them would mark valid code, so they are coloured and not checked.
@@ -203,14 +173,9 @@ fn accepted_to(language: &str, text: &str, at: usize) -> Option<usize> {
 /// The longest symbol reported for unexpected text, in characters.
 const SYMBOL_CHARS: usize = 24;
 
-/// The syntax errors of `text` in language id `language`, whose trees are `trees`, at most
-/// [`MAX_ERRORS`], in order. None are reported when parsing the text takes too long.
-pub(crate) fn errors(
-    language: &str,
-    text: &str,
-    index: &Utf16Index,
-    trees: &mut TreeColours,
-) -> Vec<CodeError> {
+/// The syntax errors of `text`, whose trees are `trees`, at most [`MAX_ERRORS`], in order. None are reported when parsing the text takes too long.
+pub(crate) fn errors(text: &str, index: &Utf16Index, trees: &mut TreeColours) -> Vec<CodeError> {
+    let language = trees.config().id;
     if UNCHECKED.contains(&language) {
         return Vec::new();
     }

@@ -37,6 +37,7 @@ fn language_names_a_file_and_its_check() {
     assert_eq!(none["language"], json!(null));
 }
 
+#[cfg(feature = "grammars")]
 #[test]
 fn highlight_counts_utf16_as_kotlin_does() {
     // The emoji is two UTF-16 units: the comment ends at 4 and `fun` starts at 5.
@@ -55,6 +56,7 @@ fn highlight_counts_utf16_as_kotlin_does() {
     );
 }
 
+#[cfg(feature = "grammars")]
 #[test]
 fn an_edit_makes_a_new_revision_to_ask_about() {
     let handle = opened("rust", "fn main() {}\n");
@@ -102,4 +104,22 @@ fn a_bad_request_is_refused() {
     ] {
         assert_eq!(failure_kind(&answer), kind, "{answer}");
     }
+}
+
+/// Built without the grammars, a language they read opens and is edited all the same.
+#[cfg(not(feature = "grammars"))]
+#[test]
+fn a_language_without_its_grammar_is_plain() {
+    let handle = opened("rust", "fn main() { let x = 1 }\n");
+    let range = json!({ "handle": handle, "revision": 0, "from": 0, "to": 24 });
+    assert_eq!(ok(&highlight(&range.to_string()))["spans"], json!([]));
+    let request = json!({ "handle": handle, "revision": 0 });
+    assert_eq!(ok(&check(&request.to_string()))["errors"], json!([]));
+    let handle = opened("json", "[1]");
+    let range = json!({ "handle": handle, "revision": 0, "from": 0, "to": 3 });
+    let answer = ok(&highlight(&range.to_string()));
+    assert!(answer["spans"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({ "start": 1, "end": 2, "class": "number" })));
 }

@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::check::CodeError;
 use crate::document::{Change, CodeDocument, DocumentError};
+use crate::errors::CodeError;
 use crate::highlight::Span;
 
 /// Open documents, shared between threads. Calls on one document wait for each other; calls

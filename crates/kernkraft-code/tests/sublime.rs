@@ -8,8 +8,10 @@
 mod common;
 
 use common::highlight;
+use kernkraft_code::Class;
+#[cfg(feature = "grammars")]
 use kernkraft_code::{
-    language_by_id, languages, Class, LEGACY_LANGUAGES, SUBLIME_LANGUAGES, TREE_SITTER_LANGUAGES,
+    language_by_id, languages, LEGACY_LANGUAGES, SUBLIME_LANGUAGES, TREE_SITTER_LANGUAGES,
 };
 
 fn classes(language: &str, source: &str) -> Vec<(String, Class)> {
@@ -106,6 +108,7 @@ fn spans_stay_inside_the_range_asked_for() {
     );
 }
 
+#[cfg(feature = "grammars")]
 #[test]
 fn table_ids_exist_and_do_not_overlap_tree_sitter() {
     for (id, _) in SUBLIME_LANGUAGES {
@@ -117,6 +120,7 @@ fn table_ids_exist_and_do_not_overlap_tree_sitter() {
     }
 }
 
+#[cfg(feature = "grammars")]
 #[test]
 fn every_language_has_an_engine() {
     let mut missing: Vec<&str> = languages()

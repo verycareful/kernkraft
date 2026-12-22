@@ -10,14 +10,17 @@
 //! refused, so an app whose text has got out of step opens the document again rather than
 //! show colours of another text.
 
-use tree_sitter::{InputEdit, Point};
-
-use crate::check::{self, CodeError};
+use crate::errors::CodeError;
 use crate::highlight::{cut_to_units, Span, Utf16Index, MAX_CODE_UNITS};
 use crate::languages::language_by_id;
-use crate::layers::TreeColours;
 use crate::lines::LineColours;
-use crate::{legacy, sublime, tree};
+#[cfg(feature = "grammars")]
+use crate::{
+    check,
+    layers::{Edit, TreeColours},
+    tree,
+};
+use crate::{legacy, sublime};
 
 /// Why a call on an open document was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -62,6 +65,7 @@ pub struct Change {
 
 /// What colours a document.
 enum Engine {
+    #[cfg(feature = "grammars")]
     Trees(TreeColours),
     Lines(Box<dyn LineColours>),
     /// kernkraft does not colour the language.
@@ -69,6 +73,7 @@ enum Engine {
 }
 
 fn engine(language: &str) -> Engine {
+    #[cfg(feature = "grammars")]
     if let Some(config) = tree::config(language) {
         return Engine::Trees(TreeColours::new(config));
     }
@@ -79,7 +84,6 @@ fn engine(language: &str) -> Engine {
 
 /// An open source file.
 pub struct CodeDocument {
-    language: &'static str,
     text: String,
     index: Utf16Index,
     revision: u64,
@@ -94,7 +98,6 @@ impl CodeDocument {
             return Err(DocumentError::UnknownLanguage(language.to_owned()));
         };
         Ok(Self {
-            language: language.id,
             index: Utf16Index::new(&text),
             text,
             revision: 0,
@@ -116,9 +119,8 @@ impl CodeDocument {
     pub fn edit(&mut self, revision: u64, changes: &[Change]) -> Result<u64, DocumentError> {
         self.is_at(revision)?;
         let mut text = String::with_capacity(self.text.len());
-        let mut edits = Vec::with_capacity(changes.len());
+        let mut places = Vec::with_capacity(changes.len());
         let mut kept = 0;
-        let mut place = Point::new(0, 0);
         for (index, change) in changes.iter().enumerate() {
             let bad = DocumentError::BadChange { index };
             let (Some(from), Some(to)) = (self.byte_of(change.from), self.byte_of(change.to))
@@ -130,26 +132,23 @@ impl CodeDocument {
             }
             text.push_str(&self.text[kept..from]);
             text.push_str(&change.text);
-            let start = after(place, &self.text[kept..from]);
-            place = after(start, &self.text[from..to]);
-            edits.push(InputEdit {
-                start_byte: from,
-                old_end_byte: to,
-                new_end_byte: from + change.text.len(),
-                start_position: start,
-                old_end_position: place,
-                new_end_position: after(start, &change.text),
-            });
+            places.push(from..to);
             kept = to;
         }
         text.push_str(&self.text[kept..]);
-        // From the last to the first, each edit leaves the positions of the others as they are.
-        edits.reverse();
         match &mut self.engine {
-            Engine::Trees(trees) => trees.changed(&edits),
+            #[cfg(feature = "grammars")]
+            Engine::Trees(trees) => {
+                let edits = places.into_iter().zip(changes);
+                let edits = edits.map(|(replaced, change)| Edit {
+                    replaced,
+                    text: &change.text,
+                });
+                trees.changed(&self.text, edits);
+            }
             Engine::Lines(lines) => {
-                if let Some(first) = edits.last() {
-                    lines.changed_from(first.start_byte);
+                if let Some(first) = places.first() {
+                    lines.changed_from(first.start);
                 }
             }
             Engine::None => {}
@@ -177,6 +176,7 @@ impl CodeDocument {
         let start = self.index.byte_at(text, from);
         let end = self.index.byte_at(text, to);
         let pieces = match &mut self.engine {
+            #[cfg(feature = "grammars")]
             Engine::Trees(trees) => trees.pieces(text, start, end),
             Engine::Lines(lines) => lines.pieces(text, start, end),
             Engine::None => Vec::new(),
@@ -190,8 +190,9 @@ impl CodeDocument {
     pub fn check(&mut self, revision: u64) -> Result<Vec<CodeError>, DocumentError> {
         self.is_at(revision)?;
         Ok(match &mut self.engine {
+            #[cfg(feature = "grammars")]
             Engine::Trees(trees) if self.index.units() <= MAX_CODE_UNITS => {
-                check::errors(self.language, &self.text, &self.index, trees)
+                check::errors(&self.text, &self.index, trees)
             }
             _ => Vec::new(),
         })
@@ -211,16 +212,5 @@ impl CodeDocument {
     fn byte_of(&self, units: usize) -> Option<usize> {
         let byte = self.index.byte_at(&self.text, units);
         (self.index.utf16_at(&self.text, byte) == units).then_some(byte)
-    }
-}
-
-/// The place `text` ends at when it starts at `start`: rows from 0, columns in bytes.
-fn after(start: Point, text: &str) -> Point {
-    match text.rfind('\n') {
-        Some(last) => Point::new(
-            start.row + text.bytes().filter(|&b| b == b'\n').count(),
-            text.len() - last - 1,
-        ),
-        None => Point::new(start.row, start.column + text.len()),
     }
 }

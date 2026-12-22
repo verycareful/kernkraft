@@ -4,6 +4,8 @@
 //! Syntax errors from tree-sitter: missing and unexpected symbols per language, valid code
 //! clean, UTF-16 positions, the cap, and bad input safe.
 
+#![cfg(feature = "grammars")]
+
 mod common;
 
 use common::check;

@@ -24,7 +24,7 @@ kernkraft-theme.workspace = true
 kernkraft-volumes.workspace = true
 kernkraft-markdown.workspace = true
 kernkraft-syntax.workspace = true
-kernkraft-code.workspace = true
+kernkraft-code = { workspace = true, features = ["grammars"] }
 tauri.workspace = true
 serde.workspace = true
 serde_json.workspace = true

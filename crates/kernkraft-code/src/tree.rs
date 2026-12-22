@@ -249,6 +249,8 @@ const COUNT: usize = TREE_SITTER_LANGUAGES.len();
 
 /// A language's grammar with its queries compiled.
 pub(crate) struct Config {
+    /// The id of the language.
+    pub(crate) id: &'static str,
     pub(crate) language: Language,
     pub(crate) highlights: Query,
     /// The class of each capture of `highlights`.
@@ -277,7 +279,7 @@ pub(crate) fn config(id: &str) -> Option<&'static Config> {
         .position(|&known| known == id)?;
     let id = TREE_SITTER_LANGUAGES[at];
     // A query that does not compile leaves the language plain rather than failing every file.
-    CONFIGS[at].get_or_init(|| build(grammar(id)?)).as_ref()
+    CONFIGS[at].get_or_init(|| build(id, grammar(id)?)).as_ref()
 }
 
 /// The highlight query of `grammar` without its captures for spelling (`@spell`). They sit
@@ -290,7 +292,7 @@ pub(crate) fn highlights_of(grammar: &Grammar) -> String {
         .replace(" @spell", "")
 }
 
-fn build(grammar: Grammar) -> Option<Config> {
+fn build(id: &'static str, grammar: Grammar) -> Option<Config> {
     let language = &grammar.language;
     let highlights = Query::new(language, &highlights_of(&grammar)).ok()?;
     let classes = highlights
@@ -315,6 +317,7 @@ fn build(grammar: Grammar) -> Option<Config> {
         source => local_queries(language, source)?,
     };
     Some(Config {
+        id,
         highlights,
         classes,
         not_local,

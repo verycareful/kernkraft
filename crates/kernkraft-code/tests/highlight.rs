@@ -4,6 +4,8 @@
 //! Colours from tree-sitter: each language colours its keywords, strings and
 //! comments; spans are UTF-16, cut to the range asked for; bad input is safe.
 
+#![cfg(feature = "grammars")]
+
 mod common;
 
 use common::{check, highlight};

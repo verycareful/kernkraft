@@ -15,8 +15,8 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use tree_sitter::{
-    InputEdit, Node, ParseOptions, ParseState, Parser, Query, QueryCursor, QueryCursorOptions,
-    QueryCursorState, Range, StreamingIterator, Tree,
+    InputEdit, Node, ParseOptions, ParseState, Parser, Point, Query, QueryCursor,
+    QueryCursorOptions, QueryCursorState, Range, StreamingIterator, Tree,
 };
 
 use crate::highlight::{push_piece, Class, Piece, BUDGET};
@@ -91,6 +91,23 @@ pub(crate) fn cursor_over(range: std::ops::Range<usize>) -> QueryCursor {
     cursor
 }
 
+/// Bytes `replaced` of a text replaced by `text`.
+pub(crate) struct Edit<'t> {
+    pub(crate) replaced: std::ops::Range<usize>,
+    pub(crate) text: &'t str,
+}
+
+/// The place `text` ends at when it starts at `start`: rows from 0, columns in bytes.
+fn after(start: Point, text: &str) -> Point {
+    match text.rfind('\n') {
+        Some(last) => Point::new(
+            start.row + text.bytes().filter(|&b| b == b'\n').count(),
+            text.len() - last - 1,
+        ),
+        None => Point::new(start.row, start.column + text.len()),
+    }
+}
+
 /// The trees of one open text.
 pub(crate) struct TreeColours {
     config: &'static Config,
@@ -125,9 +142,30 @@ impl TreeColours {
         }
     }
 
-    /// Tells the trees of `edits`, each in the positions the ones before it left.
-    pub(crate) fn changed(&mut self, edits: &[InputEdit]) {
-        for edit in edits {
+    /// Tells the trees of `edits`, which are in order, do not overlap, and all count in `text`,
+    /// the text before any of them.
+    pub(crate) fn changed<'t>(&mut self, text: &str, edits: impl Iterator<Item = Edit<'t>>) {
+        let mut at = (0, Point::new(0, 0));
+        let mut told = Vec::new();
+        for Edit {
+            replaced,
+            text: new,
+        } in edits
+        {
+            let start = after(at.1, &text[at.0..replaced.start]);
+            let end = after(start, &text[replaced.clone()]);
+            at = (replaced.end, end);
+            told.push(InputEdit {
+                start_byte: replaced.start,
+                old_end_byte: replaced.end,
+                new_end_byte: replaced.start + new.len(),
+                start_position: start,
+                old_end_position: end,
+                new_end_position: after(start, new),
+            });
+        }
+        // From the last to the first, each leaves the positions of the others as they are.
+        for edit in told.iter().rev() {
             if let Some(tree) = &mut self.tree {
                 tree.edit(edit);
             }

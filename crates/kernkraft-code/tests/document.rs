@@ -125,6 +125,9 @@ fn a_change_far_above_recolours_what_is_below() {
         ("haskell", "x = 1\n", "{-"),
         ("scala", "val x = 1\n", "/*"),
     ] {
+        if language == "rust" && cfg!(not(feature = "grammars")) {
+            continue;
+        }
         let mut document = open(language, &line.repeat(4_000));
         let all = units(document.text());
         let is_comment = |spans: Vec<Span>| spans.iter().all(|s| s.class == Class::Comment);
@@ -190,8 +193,8 @@ fn a_change_that_does_not_fit_changes_nothing() {
 
 #[test]
 fn a_text_over_the_limit_is_plain_until_it_shrinks() {
-    let text = "let x = 1;\n".repeat(MAX_CODE_UNITS / 11 + 1);
-    let mut document = open("rust", &text);
+    let text = "{\"a\": 100}\n".repeat(MAX_CODE_UNITS / 11 + 1);
+    let mut document = open("json", &text);
     assert_eq!(document.highlight(0, 0, 100), Ok(Vec::new()));
     assert_eq!(document.check(0), Ok(Vec::new()));
     document.edit(0, &[change(11, units(&text), "")]).unwrap();

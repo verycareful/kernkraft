@@ -130,20 +130,26 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// Cancels the operations, drops the folder watches and the queued
-    /// thumbnails and closes the PDF documents started from window `label`,
-    /// or all of them for `None`.
+    /// thumbnails and closes the PDF and code documents started from window
+    /// `label`, or all of them for `None`.
     /// A worker blocked on a conflict prompt is released. For `None` (the
     /// app exiting) the thumbnail workers, the theme watcher and the volume watcher stop too.
     pub(crate) fn shutdown(&self, label: Option<&str>) {
         self.cancel_from(label);
         self.thumbs_shutdown(label);
-        self.pdf_shutdown(label);
-        self.code_shutdown(label);
+        self.close_documents(label);
         if label.is_none() {
             self.theme_shutdown();
             self.volumes_shutdown();
         }
         self.watches_shutdown(label);
+    }
+
+    /// Closes the PDF and code documents opened from window `label`, or from
+    /// any window for `None`, and stops the PDF work it started.
+    pub(crate) fn close_documents(&self, label: Option<&str>) {
+        self.pdf_shutdown(label);
+        self.code_shutdown(label);
     }
 }
 

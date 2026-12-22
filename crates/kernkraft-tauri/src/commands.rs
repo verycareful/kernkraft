@@ -44,6 +44,26 @@ fn origin<R: Runtime>(window: &Window<R>) -> Option<String> {
     Some(window.label().to_owned())
 }
 
+/// Runs `open`, which opens a document that belongs to `window`, and closes
+/// the document again if the window closed meanwhile: its close then found
+/// nothing to end. Tauri drops a closed window's webviews before it tells
+/// the plugin of the close, so either that close ends the document or the
+/// webviews are gone here.
+async fn opening<R: Runtime, T: Send + 'static>(
+    kk: Kernkraft<R>,
+    window: Window<R>,
+    open: impl FnOnce(&Kernkraft<R>) -> Result<T, WireError> + Send + 'static,
+) -> Result<T, WireError> {
+    blocking(move || {
+        let opened = open(&kk);
+        if window.webviews().is_empty() {
+            kk.close_documents(Some(window.label()));
+        }
+        opened
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) async fn entry_of<R: Runtime>(
     app: AppHandle<R>,
@@ -460,7 +480,10 @@ pub(crate) async fn pdf_open<R: Runtime>(
 ) -> Result<Fields, WireError> {
     let kk = app.kernkraft();
     let origin = origin(&window);
-    blocking(move || kk.pdf_open(WirePdfSource { path, password }, origin)).await
+    opening(kk, window, move |kk| {
+        kk.pdf_open(WirePdfSource { path, password }, origin)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -762,7 +785,7 @@ pub(crate) async fn code_open<R: Runtime>(
 ) -> Result<WireCodeDocument, WireError> {
     let kk = app.kernkraft();
     let origin = origin(&window);
-    blocking(move || kk.code_open(language, text, origin)).await
+    opening(kk, window, move |kk| kk.code_open(language, text, origin)).await
 }
 
 #[tauri::command]

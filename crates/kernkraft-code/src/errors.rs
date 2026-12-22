@@ -4,7 +4,8 @@
 //! Syntax errors in code, as the apps receive them. Each app words the message from the kind
 //! and the symbol. Only the languages tree-sitter parses here are checked.
 
-/// The most errors one check reports.
+/// The most errors one check reports. One mistake can make the grammar misread the rest of a
+/// file, and nobody works through a longer list; it also bounds what the app has to draw.
 pub const MAX_ERRORS: usize = 100;
 
 /// What went wrong.

@@ -9,7 +9,7 @@
 /// `bytes`, offsets into `text`, as UTF-16 code units, in the same order.
 /// An offset counts the characters that start before it: one inside a
 /// character counts that character whole, one past the end counts the
-/// whole text. Kern Desktop's conversion always did this. One pass over the text, however many offsets.
+/// whole text. One pass over the text, however many offsets.
 #[must_use]
 pub fn utf16_offsets(text: &str, bytes: &[usize]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..bytes.len()).collect();

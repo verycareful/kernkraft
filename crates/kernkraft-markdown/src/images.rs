@@ -8,8 +8,9 @@
 //! folder itself), the extension decides the type, and an image is at most
 //! [`Limits::max_image_bytes`], and all of them together at most
 //! [`Limits::max_total_bytes`]. A file written more than once is read once.
-//! Nothing on the network is fetched. A rejected image is reported on its line and gets `src="data:,"`, which
-//! fails to load, so the page puts its labelled placeholder there.
+//! Nothing on the network is fetched. A rejected image is reported on its
+//! line and gets `src="data:,"`, which fails to load, so the page puts its
+//! labelled placeholder there.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};

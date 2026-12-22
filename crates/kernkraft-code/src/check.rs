@@ -169,7 +169,8 @@ fn accepted_to(language: &str, text: &str, at: usize) -> Option<usize> {
     }
 }
 
-/// The longest symbol reported for unexpected text, in characters.
+/// The longest symbol reported for unexpected text, in characters: enough to recognise it by in
+/// a message of one line, where unexpected text can be the rest of the file.
 const SYMBOL_CHARS: usize = 24;
 
 /// The syntax errors of `text`, whose trees are `trees`, at most [`MAX_ERRORS`], in order.

@@ -6,10 +6,9 @@ name: CI
 on:
   # One run per commit: a push to main, or a pull request. A tag names a
   # commit main has already run, and a pull request's branch runs through
-  # its pull request. dev0.3.0.0 is worked on directly, with no pull
-  # request, so its pushes run here too.
+  # its pull request.
   push:
-    branches: [main, dev0.3.0.0]
+    branches: [main]
   pull_request:
 
 permissions:

@@ -21,8 +21,10 @@
 //! commands; see `pdf_cmds`), which go with the window that opened them.
 //! Markdown renders to the preview page's body (`markdown_render`), and
 //! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
-//! Code files are named, coloured and checked (`code_language`,
-//! `code_highlight`, `code_check`), with positions in UTF-16 code units.
+//! Code files are named (`code_language`), and an open one is told of each
+//! edit, coloured and checked (`code_open`, `code_edit`, `code_highlight`,
+//! `code_check`, `code_close`), with positions in UTF-16 code units. It
+//! goes with the window that opened it.
 //! The preview page and its scripts are served from memory under the
 //! [`PREVIEW_SCHEME`] URI scheme, with the page's content policy.
 //! The same operations are methods of [`Kernkraft`], reached from Rust with

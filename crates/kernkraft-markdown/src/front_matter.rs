@@ -121,10 +121,11 @@ pub(crate) fn front_matter(block: &str) -> (String, Option<Problem>) {
     }
 }
 
-/// The most values front matter may hold once its aliases are expanded.
+/// The most values front matter may hold once its aliases are expanded. It is shown as one
+/// table row, where a few dozen are many; this only keeps aliases from filling the memory.
 const MAX_NODES: usize = 10_000;
 /// The most bytes of scalars front matter may hold once its aliases are
-/// expanded.
+/// expanded. It goes into the page's body, as [`MAX_NODES`] does.
 const MAX_BYTES: usize = 1 << 20;
 
 /// Whether `yaml`, with every alias expanded, stays within [`MAX_NODES`] and

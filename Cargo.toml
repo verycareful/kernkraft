@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.2.13+0.78"
+version = "0.2.13+0.79"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -94,8 +94,7 @@ thiserror = "2"
 entities = "1"
 # YAML for the front matter of a Markdown file and the syntax check of YAML
 # files (MIT OR Apache-2.0). Before 1.0 a minor release may break its API,
-# which the caret keeps out. 0.0.12 looped for ever on a `%` directive with
-# no document after it.
+# which the caret keeps out.
 saphyr = "0.4.1"
 # saphyr's event parser, for reading YAML without building a tree, so that
 # aliases are never expanded (MIT OR Apache-2.0); the version saphyr uses.

@@ -87,7 +87,8 @@ pub struct Highlights {
 pub const MAX_CODE_UNITS: usize = 1_000_000;
 
 /// How long one question may work on a document. Past it, what is done so far stands: deep,
-/// unbalanced nesting can take seconds.
+/// unbalanced nesting can take seconds. A 7,500-line file takes at most a third of it, measured
+/// on a busy desktop, so only odd texts and slower machines reach it.
 pub(crate) const BUDGET: Duration = Duration::from_millis(1_500);
 
 /// A coloured byte range.
@@ -143,7 +144,8 @@ fn push(out: &mut Vec<Span>, span: Span) {
     out.push(span);
 }
 
-/// How far apart, in bytes, the places are whose UTF-16 offset [`Utf16Index`] keeps.
+/// How far apart, in bytes, the places are whose UTF-16 offset [`Utf16Index`] keeps. A lookup
+/// reads at most this much, and the index takes 16 bytes for each: a thirty-second of the text.
 const BLOCK: usize = 512;
 
 /// Byte offsets of a text and their UTF-16 code unit offsets. Every question is given the

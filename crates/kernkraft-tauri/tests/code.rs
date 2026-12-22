@@ -33,81 +33,66 @@ fn language_names_a_file_and_its_check() {
 }
 
 #[test]
-fn highlight_colours_the_asked_range_in_utf16() {
+fn a_document_is_opened_edited_coloured_and_checked() {
     let e = env();
     let v = e.webview("main");
     // The emoji is two UTF-16 units, so the comment ends at 4 and `fn` starts at 5.
     let text = "//😀\nfn main() {}\n";
-    let spans = invoke(
-        &v,
-        "code_highlight",
-        json!({"language": "rust", "text": text, "from": 0, "to": 20}),
-    )
-    .unwrap();
+    let opened = invoke(&v, "code_open", json!({"language": "rust", "text": text})).unwrap();
+    assert_eq!(opened["revision"], 0);
+    let handle = &opened["handle"];
+    let colours = |revision: u64, from: u32, to: u32| {
+        let args = json!({"handle": handle, "revision": revision, "from": from, "to": to});
+        invoke(&v, "code_highlight", args).unwrap()
+    };
+    let spans = colours(0, 0, 20);
     let spans = spans.as_array().unwrap();
     assert_eq!(spans[0], json!({"start": 0, "end": 4, "class": "comment"}));
     assert!(
         spans.contains(&json!({"start": 5, "end": 7, "class": "keyword"})),
         "{spans:?}"
     );
-    let cut = invoke(
-        &v,
-        "code_highlight",
-        json!({"language": "rust", "text": text, "from": 5, "to": 6}),
-    )
-    .unwrap();
-    assert_eq!(cut, json!([{"start": 5, "end": 6, "class": "keyword"}]));
-}
+    let keyword = json!([{"start": 5, "end": 6, "class": "keyword"}]);
+    assert_eq!(colours(0, 5, 6), keyword);
+    let check = |revision: u64| {
+        let args = json!({"handle": handle, "revision": revision});
+        invoke(&v, "code_check", args).unwrap()
+    };
+    assert_eq!(check(0), json!([]));
 
-#[test]
-fn check_reports_the_kind_and_the_symbol() {
-    let e = env();
-    let v = e.webview("main");
-    let errors = invoke(
-        &v,
-        "code_check",
-        json!({"language": "rust", "text": "fn main() { let x = 1 }\n"}),
-    )
-    .unwrap();
-    let errors = errors.as_array().unwrap();
-    assert_eq!(errors.len(), 1, "{errors:?}");
+    // The braces are at 15 to 17.
+    let changes = json!([{"from": 16, "to": 16, "text": " let x = 1 "}]);
+    let args = json!({"handle": handle, "revision": 0, "changes": changes});
+    assert_eq!(invoke(&v, "code_edit", args).unwrap(), json!(1));
+    let errors = check(1);
+    assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
     assert_eq!(errors[0]["kind"], "missing");
     assert_eq!(errors[0]["symbol"], ";");
     assert_eq!(errors[0]["from"], errors[0]["to"]);
-    let clean = invoke(
-        &v,
-        "code_check",
-        json!({"language": "rust", "text": "fn main() {}\n"}),
-    )
-    .unwrap();
-    assert_eq!(clean, json!([]));
+    let let_keyword = json!([{"start": 17, "end": 20, "class": "keyword"}]);
+    assert_eq!(colours(1, 17, 20), let_keyword);
+    invoke(&v, "code_close", json!({"handle": handle})).unwrap();
 }
 
 #[test]
-fn an_unknown_language_is_refused() {
+fn a_call_that_does_not_fit_the_document_is_refused_by_kind() {
     let e = env();
     let v = e.webview("main");
-    for (cmd, args) in [
-        (
-            "code_highlight",
-            json!({"language": "klingon", "text": "x", "from": 0, "to": 1}),
-        ),
-        ("code_check", json!({"language": "klingon", "text": "x"})),
-    ] {
-        let answer = invoke(&v, cmd, args).unwrap_err();
-        assert_eq!(answer["kind"], "InvalidArgument", "{cmd}: {answer}");
-    }
-}
-
-#[test]
-fn the_methods_answer_from_rust_too() {
-    let e = env();
-    let spans =
-        e.kk.code_highlight("python".to_owned(), "x = 1\n".to_owned(), 0, 6)
-            .unwrap();
-    assert!(spans.iter().any(|s| s.class == "number"), "{spans:?}");
-    let errors =
-        e.kk.code_check("python".to_owned(), "def f(:\n".to_owned())
-            .unwrap();
-    assert!(!errors.is_empty());
+    let kind = |cmd: &str, args| invoke(&v, cmd, args).unwrap_err()["kind"].clone();
+    let unknown = json!({"language": "klingon", "text": "x"});
+    assert_eq!(kind("code_open", unknown), "InvalidArgument");
+    let opened = invoke(&v, "code_open", json!({"language": "rust", "text": "x"})).unwrap();
+    let handle = &opened["handle"];
+    let late = json!({"handle": handle, "revision": 1});
+    assert_eq!(kind("code_check", late), "WrongRevision");
+    let outside =
+        json!({"handle": handle, "revision": 0, "changes": [{"from": 0, "to": 9, "text": ""}]});
+    assert_eq!(kind("code_edit", outside), "BadChange");
+    invoke(&v, "code_close", json!({"handle": handle})).unwrap();
+    let closed = json!({"handle": handle, "revision": 0, "from": 0, "to": 1});
+    assert_eq!(kind("code_highlight", closed), "UnknownHandle");
+    assert_eq!(
+        kind("code_close", json!({"handle": handle})),
+        "UnknownHandle"
+    );
 }

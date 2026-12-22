@@ -14,7 +14,7 @@ const IN_PROC: u8 = 2;
 const IN_MACRO: u8 = 4;
 const ALL: u8 = 8;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     in_data_step: bool,
     in_proc: bool,

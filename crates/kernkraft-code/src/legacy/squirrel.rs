@@ -20,7 +20,7 @@ enum Tokenize {
     Meta,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     tokenize: Tokenize,
     start_of_line: bool,

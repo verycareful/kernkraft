@@ -55,7 +55,7 @@ pub(crate) fn xu() -> Mscgen {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     in_comment: bool,
     in_string: bool,

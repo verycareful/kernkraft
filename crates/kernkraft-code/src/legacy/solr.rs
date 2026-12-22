@@ -8,7 +8,7 @@ use super::{is_space, Mode, Stream};
 
 pub(crate) struct Solr;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     /// Inside a quoted string that goes on to the next line.
     in_string: bool,

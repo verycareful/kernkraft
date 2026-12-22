@@ -17,7 +17,7 @@ enum Tokenize {
     String(char),
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     tokenize: Tokenize,
 }

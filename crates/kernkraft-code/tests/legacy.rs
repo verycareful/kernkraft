@@ -4,7 +4,10 @@
 //! Colours from the ports of CodeMirror's legacy modes: a sample per language, with the
 //! classes Kern Desktop showed for the same text.
 
-use kernkraft_code::{highlight, Class, LEGACY_LANGUAGES};
+mod common;
+
+use common::highlight;
+use kernkraft_code::{Class, LEGACY_LANGUAGES};
 
 fn classes(language: &str, source: &str) -> Vec<(String, Class)> {
     let units: Vec<u16> = source.encode_utf16().collect();

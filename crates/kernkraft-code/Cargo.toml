@@ -13,7 +13,6 @@ publish.workspace = true
 
 [dependencies]
 tree-sitter.workspace = true
-tree-sitter-highlight.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-python.workspace = true
 tree-sitter-javascript.workspace = true
@@ -35,6 +34,10 @@ tree-sitter-lua.workspace = true
 fancy-regex.workspace = true
 syntect.workspace = true
 two-face.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tree-sitter-highlight.workspace = true
 
 [lints]
 workspace = true

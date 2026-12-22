@@ -32,7 +32,7 @@ impl Mode for Changes {
 
 pub(crate) struct Spec;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct SpecState {
     control_flow: bool,
     macro_parameters: bool,

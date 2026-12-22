@@ -8,7 +8,7 @@ use super::{re, Mode, Stream};
 
 pub(crate) struct Gherkin;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     table_header_line: bool,
     allow_feature: bool,

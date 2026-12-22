@@ -4,7 +4,10 @@
 //! Colours from tree-sitter: each language colours its keywords, strings and
 //! comments; spans are UTF-16, cut to the range asked for; bad input is safe.
 
-use kernkraft_code::{highlight, language_by_id, Class, Span, TREE_SITTER_LANGUAGES};
+mod common;
+
+use common::{check, highlight};
+use kernkraft_code::{language_by_id, Class, Span, TREE_SITTER_LANGUAGES};
 
 /// The text of each span of `source` with its class.
 fn classes(language: &str, source: &str) -> Vec<(String, Class)> {
@@ -222,11 +225,6 @@ fn cql_and_angular_templates_borrow_sql_and_html() {
 }
 
 #[test]
-fn an_unknown_language_gives_nothing() {
-    assert!(highlight("no-such-language", "x", 0, 1).is_empty());
-}
-
-#[test]
 fn every_tree_sitter_language_is_in_the_table() {
     for id in TREE_SITTER_LANGUAGES {
         assert!(language_by_id(id).is_some(), "{id}");
@@ -309,7 +307,7 @@ fn deep_unbalanced_nesting_stops_at_the_time_limit() {
 fn a_text_past_the_limit_is_left_plain_and_unchecked() {
     let text = "fn a() {}\n".repeat(kernkraft_code::MAX_CODE_UNITS / 10 + 1);
     assert!(highlight("rust", &text, 0, 20).is_empty());
-    assert!(kernkraft_code::check("rust", &format!("{text}fn (")).is_empty());
+    assert!(check("rust", &format!("{text}fn (")).is_empty());
 }
 
 #[test]

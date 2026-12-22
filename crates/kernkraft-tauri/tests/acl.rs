@@ -90,18 +90,26 @@ fn the_default_permission_allows_markdown_and_syntax_commands() {
     }
 }
 
-/// One call of each code command, with arguments it accepts.
-fn code_calls() -> [(&'static str, serde_json::Value); 3] {
+/// One call of each code command, with arguments it accepts when they are made in this order:
+/// the first document an app opens has the handle 1.
+fn code_calls() -> [(&'static str, serde_json::Value); 6] {
+    let change = json!({"from": 3, "to": 4, "text": "b"});
     [
         ("code_language", json!({"path": "a.rs"})),
         (
-            "code_highlight",
-            json!({"language": "rust", "text": "fn a() {}", "from": 0, "to": 9}),
-        ),
-        (
-            "code_check",
+            "code_open",
             json!({"language": "rust", "text": "fn a() {}"}),
         ),
+        (
+            "code_edit",
+            json!({"handle": 1, "revision": 0, "changes": [change]}),
+        ),
+        (
+            "code_highlight",
+            json!({"handle": 1, "revision": 1, "from": 0, "to": 9}),
+        ),
+        ("code_check", json!({"handle": 1, "revision": 1})),
+        ("code_close", json!({"handle": 1})),
     ]
 }
 
@@ -109,8 +117,11 @@ fn code_calls() -> [(&'static str, serde_json::Value); 3] {
 fn code_commands_are_granted_by_their_own_permissions() {
     let e = env_with_permissions(&[
         "kernkraft-tauri:allow-code-language",
+        "kernkraft-tauri:allow-code-open",
+        "kernkraft-tauri:allow-code-edit",
         "kernkraft-tauri:allow-code-highlight",
         "kernkraft-tauri:allow-code-check",
+        "kernkraft-tauri:allow-code-close",
     ]);
     let v = e.webview("main");
     for (cmd, args) in code_calls() {

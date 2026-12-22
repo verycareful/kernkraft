@@ -9,7 +9,8 @@
 
 use fancy_regex::{Captures, Regex};
 
-use crate::highlight::Class;
+use crate::highlight::{push_piece, Class, Piece};
+use crate::lines::{LineColours, LineReader, Lines};
 use crate::sublime::LONG_LINE;
 
 mod apl;
@@ -334,12 +335,29 @@ pub(crate) fn is_word(c: char) -> bool {
 
 /// A CodeMirror mode: its state at the top of a file, a token reader and what a blank line
 /// does to the state.
-pub(crate) trait Mode {
-    type State;
+pub(crate) trait Mode: Send {
+    type State: Clone + Send;
     fn start(&self) -> Self::State;
     /// Reads one token from `stream` and returns its style, or none for plain text.
     fn token(&self, stream: &mut Stream, state: &mut Self::State) -> Option<&'static str>;
     fn blank_line(&self, _state: &mut Self::State) {}
+}
+
+/// A mode kept in a static.
+impl<M: Mode + Sync> Mode for &'static M {
+    type State = M::State;
+
+    fn start(&self) -> M::State {
+        (**self).start()
+    }
+
+    fn token(&self, stream: &mut Stream, state: &mut M::State) -> Option<&'static str> {
+        (**self).token(stream, state)
+    }
+
+    fn blank_line(&self, state: &mut M::State) {
+        (**self).blank_line(state);
+    }
 }
 
 /// The class of a CodeMirror style name; for a name of several words, the first known one.
@@ -383,29 +401,29 @@ fn class_of(style: &str) -> Option<Class> {
     })
 }
 
-/// Runs `mode` over `text` up to byte `to`; spans as byte ranges with their class.
-fn run<M: Mode>(mode: &M, text: &str, to: usize) -> Vec<(usize, usize, Class)> {
-    let mut state = mode.start();
-    let mut out: Vec<(usize, usize, Class)> = Vec::new();
-    let mut line_start = 0;
-    for raw in crate::sublime::lines(text) {
-        if line_start >= to {
-            break;
-        }
-        let here = line_start;
-        line_start += raw.len();
+/// Reads lines with a mode.
+struct Reader<M: Mode>(M);
+
+impl<M: Mode> LineReader for Reader<M> {
+    type State = M::State;
+
+    fn start(&self) -> M::State {
+        self.0.start()
+    }
+
+    fn read(&mut self, state: &mut M::State, raw: &str, out: &mut Vec<Piece>) -> bool {
         let line = raw.trim_end_matches('\n').trim_end_matches('\r');
         if line.len() > LONG_LINE {
-            continue;
+            return true;
         }
         if line.is_empty() {
-            mode.blank_line(&mut state);
-            continue;
+            self.0.blank_line(state);
+            return true;
         }
         let mut stream = Stream::new(line);
         while !stream.eol() {
             stream.start = stream.pos;
-            let style = mode.token(&mut stream, &mut state);
+            let style = self.0.token(&mut stream, state);
             // A mode that reads nothing would never finish; CodeMirror stops it the same way.
             if stream.pos <= stream.start {
                 stream.pos = stream.start;
@@ -413,83 +431,78 @@ fn run<M: Mode>(mode: &M, text: &str, to: usize) -> Vec<(usize, usize, Class)> {
                 continue;
             }
             if let Some(class) = style.and_then(class_of) {
-                emit(&mut out, here + stream.start, here + stream.pos, class);
+                push_piece(out, stream.start, stream.pos, class);
             }
         }
+        true
     }
-    out
 }
 
-fn emit(out: &mut Vec<(usize, usize, Class)>, start: usize, end: usize, class: Class) {
-    if let Some(last) = out.last_mut() {
-        if last.1 == start && last.2 == class {
-            last.1 = end;
-            return;
-        }
-    }
-    out.push((start, end, class));
+/// The colours of a text read with `mode`.
+fn lines<M: Mode + 'static>(mode: M) -> Box<dyn LineColours> {
+    Box::new(Lines::new(Reader(mode)))
 }
 
-/// Spans for language id `id` up to byte `to`, or none when no ported mode colours it.
-pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize, Class)>> {
+/// The colours of a text in language id `id`, or none when no ported mode colours it.
+pub(crate) fn colours(id: &str) -> Option<Box<dyn LineColours>> {
     Some(match id {
-        "brainfuck" => run(&brainfuck::Brainfuck, text, to),
-        "pgp" => run(&asciiarmor::AsciiArmor, text, to),
-        "rpm-changes" => run(&rpm::Changes, text, to),
-        "rpm-spec" => run(&rpm::Spec, text, to),
-        "solr" => run(&solr::Solr, text, to),
-        "spreadsheet" => run(&spreadsheet::Spreadsheet, text, to),
-        "z80" => run(&z80::Z80, text, to),
-        "apl" => run(&apl::Apl, text, to),
-        "cypher" => run(&cypher::Cypher, text, to),
-        "dtd" => run(&dtd::Dtd, text, to),
-        "ebnf" => run(&ebnf::Ebnf, text, to),
-        "eiffel" => run(&eiffel::Eiffel, text, to),
-        "gherkin" => run(&gherkin::Gherkin, text, to),
-        "mumps" => run(&mumps::Mumps, text, to),
-        "ntriples" => run(&ntriples::NTriples, text, to),
-        "pig" => run(&pig::Pig, text, to),
-        "q" => run(&q::Q, text, to),
-        "turtle" => run(&turtle::Turtle, text, to),
-        "mscgen" => run(&mscgen::mscgen(), text, to),
-        "msgenny" => run(&mscgen::msgenny(), text, to),
-        "xu" => run(&mscgen::xu(), text, to),
-        "smalltalk" => run(&smalltalk::Smalltalk, text, to),
-        "fcl" => run(&fcl::Fcl, text, to),
-        "mathematica" => run(&mathematica::Mathematica, text, to),
-        "forth" => run(&forth::Forth, text, to),
-        "yacas" => run(&yacas::Yacas, text, to),
-        "sieve" => run(&sieve::Sieve, text, to),
-        "factor" => run(&factor::FACTOR, text, to),
-        "webassembly" => run(&wast::WAST, text, to),
-        "asterisk" => run(&asterisk::Asterisk, text, to),
-        "sparql" => run(&sparql::Sparql, text, to),
-        "asn-1" => run(&asn1::Asn1, text, to),
-        "modelica" => run(&modelica::Modelica, text, to),
-        "mirc" => run(&mirc::Mirc, text, to),
-        "ttcn-cfg" => run(&ttcn_cfg::TtcnCfg, text, to),
-        "ecl" => run(&ecl::Ecl, text, to),
-        "web-idl" => run(&webidl::WebIdl, text, to),
-        "velocity" => run(&velocity::Velocity, text, to),
-        "oz" => run(&oz::Oz, text, to),
-        "vb-net" => run(&vb::VbNet, text, to),
-        "vbscript" => run(&vb::VbScript, text, to),
-        "dylan" => run(&dylan::Dylan, text, to),
-        "gas" => run(&gas::Gas, text, to),
-        "idl" => run(&idl::Idl, text, to),
-        "sas" => run(&sas::Sas, text, to),
-        "powershell" => run(&powershell::PowerShell, text, to),
-        "ttcn" => run(&ttcn::Ttcn, text, to),
-        "xquery" => run(&xquery::XQuery, text, to),
-        "esper" => run(&esper::Esper, text, to),
-        "squirrel" => run(&squirrel::Squirrel, text, to),
-        "haxe" => run(&haxe::Haxe, text, to),
-        "hxml" => run(&haxe::Hxml, text, to),
-        "tiddlywiki" => run(&tiddlywiki::TiddlyWiki, text, to),
-        "tiki-wiki" => run(&tiki::Tiki, text, to),
-        "pug" => run(&pug::Pug, text, to),
-        "liquid" => run(&liquid::Liquid, text, to),
-        "scala" => run(&scala::Scala, text, to),
+        "brainfuck" => lines(brainfuck::Brainfuck),
+        "pgp" => lines(asciiarmor::AsciiArmor),
+        "rpm-changes" => lines(rpm::Changes),
+        "rpm-spec" => lines(rpm::Spec),
+        "solr" => lines(solr::Solr),
+        "spreadsheet" => lines(spreadsheet::Spreadsheet),
+        "z80" => lines(z80::Z80),
+        "apl" => lines(apl::Apl),
+        "cypher" => lines(cypher::Cypher),
+        "dtd" => lines(dtd::Dtd),
+        "ebnf" => lines(ebnf::Ebnf),
+        "eiffel" => lines(eiffel::Eiffel),
+        "gherkin" => lines(gherkin::Gherkin),
+        "mumps" => lines(mumps::Mumps),
+        "ntriples" => lines(ntriples::NTriples),
+        "pig" => lines(pig::Pig),
+        "q" => lines(q::Q),
+        "turtle" => lines(turtle::Turtle),
+        "mscgen" => lines(mscgen::mscgen()),
+        "msgenny" => lines(mscgen::msgenny()),
+        "xu" => lines(mscgen::xu()),
+        "smalltalk" => lines(smalltalk::Smalltalk),
+        "fcl" => lines(fcl::Fcl),
+        "mathematica" => lines(mathematica::Mathematica),
+        "forth" => lines(forth::Forth),
+        "yacas" => lines(yacas::Yacas),
+        "sieve" => lines(sieve::Sieve),
+        "factor" => lines(&factor::FACTOR),
+        "webassembly" => lines(&wast::WAST),
+        "asterisk" => lines(asterisk::Asterisk),
+        "sparql" => lines(sparql::Sparql),
+        "asn-1" => lines(asn1::Asn1),
+        "modelica" => lines(modelica::Modelica),
+        "mirc" => lines(mirc::Mirc),
+        "ttcn-cfg" => lines(ttcn_cfg::TtcnCfg),
+        "ecl" => lines(ecl::Ecl),
+        "web-idl" => lines(webidl::WebIdl),
+        "velocity" => lines(velocity::Velocity),
+        "oz" => lines(oz::Oz),
+        "vb-net" => lines(vb::VbNet),
+        "vbscript" => lines(vb::VbScript),
+        "dylan" => lines(dylan::Dylan),
+        "gas" => lines(gas::Gas),
+        "idl" => lines(idl::Idl),
+        "sas" => lines(sas::Sas),
+        "powershell" => lines(powershell::PowerShell),
+        "ttcn" => lines(ttcn::Ttcn),
+        "xquery" => lines(xquery::XQuery),
+        "esper" => lines(esper::Esper),
+        "squirrel" => lines(squirrel::Squirrel),
+        "haxe" => lines(haxe::Haxe),
+        "hxml" => lines(haxe::Hxml),
+        "tiddlywiki" => lines(tiddlywiki::TiddlyWiki),
+        "tiki-wiki" => lines(tiki::Tiki),
+        "pug" => lines(pug::Pug),
+        "liquid" => lines(liquid::Liquid),
+        "scala" => lines(scala::Scala),
         _ => return None,
     })
 }
@@ -521,10 +534,10 @@ mod tests {
     fn every_language_is_in_the_table_and_runs() {
         for id in LEGACY_LANGUAGES {
             assert!(crate::language_by_id(id).is_some(), "{id}");
-            assert!(
-                spans(id, "x = 1 # 'y' \"z\" [a] (b)\n\n\tend\n", 100).is_some(),
-                "{id}"
-            );
+            let Some(mut colours) = colours(id) else {
+                panic!("{id} has no mode");
+            };
+            colours.pieces("x = 1 # 'y' \"z\" [a] (b)\n\n\tend\n", 0, 100);
         }
     }
 

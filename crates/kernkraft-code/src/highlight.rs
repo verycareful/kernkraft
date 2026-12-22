@@ -5,7 +5,7 @@
 //! fixed set, so each app keeps one table of colours whatever coloured the
 //! text. Offsets are UTF-16 code units, as the editors count.
 
-use crate::{legacy, sublime, tree};
+use std::time::Duration;
 
 /// What a span of source text is, for its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,47 +69,47 @@ pub struct Span {
     pub class: Class,
 }
 
-/// The longest text, in UTF-16 code units, that [`highlight`] colours and [`crate::check`]
-/// checks; a longer one is left plain and unchecked. Each call reads the whole text (or all of
-/// it above the asked range), which past this takes seconds on a phone.
+/// The longest text, in UTF-16 code units, that is coloured and checked; a longer one is left
+/// plain and unchecked. The first question about a document reads all of it, or all of it
+/// above the asked range, which past this takes seconds on a phone.
 pub const MAX_CODE_UNITS: usize = 1_000_000;
 
-/// The coloured spans of `text`, a file in the language `language` (a
-/// [`crate::Language::id`]), that touch UTF-16 code units `from..to`, each cut
-/// to that range, in order and not overlapping. Empty for a language that
-/// kernkraft does not colour, and for a text longer than [`MAX_CODE_UNITS`].
-pub fn highlight(language: &str, text: &str, from: usize, to: usize) -> Vec<Span> {
-    if from >= to {
-        return Vec::new();
+/// How long one question may work on a document. Past it, what is done so far stands: deep,
+/// unbalanced nesting can take seconds.
+pub(crate) const BUDGET: Duration = Duration::from_millis(1_500);
+
+/// A coloured byte range.
+pub(crate) type Piece = (usize, usize, Class);
+
+/// Adds the piece `start..end`, joined to the last one when it continues it with the same
+/// class.
+pub(crate) fn push_piece(out: &mut Vec<Piece>, start: usize, end: usize, class: Class) {
+    if start >= end {
+        return;
     }
-    if text.len() > MAX_CODE_UNITS * 3 {
-        return Vec::new();
-    }
-    let index = Utf16Index::new(text);
-    if index.utf16_at(text.len()) > MAX_CODE_UNITS {
-        return Vec::new();
-    }
-    let byte_from = index.byte_at(from);
-    let byte_to = index.byte_at(to);
-    let spans = match tree::spans(language, text) {
-        Some(spans) => spans,
-        None => match sublime::spans(language, text, byte_to) {
-            Some(spans) => spans,
-            None => match legacy::spans(language, text, byte_to) {
-                Some(spans) => spans,
-                None => return Vec::new(),
-            },
-        },
-    };
-    let mut out = Vec::new();
-    for (start, end, class) in spans {
-        if end <= byte_from || start >= byte_to {
-            continue;
+    if let Some(last) = out.last_mut() {
+        if last.1 == start && last.2 == class {
+            last.1 = end;
+            return;
         }
+    }
+    out.push((start, end, class));
+}
+
+/// `pieces` as spans in UTF-16 code units, each cut to `from..to`.
+pub(crate) fn cut_to_units(
+    pieces: Vec<Piece>,
+    text: &str,
+    index: &Utf16Index,
+    from: usize,
+    to: usize,
+) -> Vec<Span> {
+    let mut out = Vec::new();
+    for (start, end, class) in pieces {
         // A range end inside a surrogate pair rounds to the pair's start; the span still
         // keeps to the asked range.
-        let start = index.utf16_at(start.max(byte_from)).max(from);
-        let end = index.utf16_at(end.min(byte_to)).min(to);
+        let start = index.utf16_at(text, start).max(from);
+        let end = index.utf16_at(text, end).min(to);
         if start < end {
             push(&mut out, Span { start, end, class });
         }
@@ -118,7 +118,7 @@ pub fn highlight(language: &str, text: &str, from: usize, to: usize) -> Vec<Span
 }
 
 /// Adds `span`, joined to the last one when it continues it with the same class.
-pub(crate) fn push(out: &mut Vec<Span>, span: Span) {
+fn push(out: &mut Vec<Span>, span: Span) {
     if let Some(last) = out.last_mut() {
         if last.end == span.start && last.class == span.class {
             last.end = span.end;
@@ -128,72 +128,82 @@ pub(crate) fn push(out: &mut Vec<Span>, span: Span) {
     out.push(span);
 }
 
-/// Byte offsets of a text and their UTF-16 code unit offsets.
-pub(crate) struct Utf16Index<'t> {
-    text: &'t str,
-    /// For each char boundary that starts a non-ASCII char, from the first one
-    /// on: its byte offset and the UTF-16 offset before it. Empty for ASCII text.
-    marks: Vec<(usize, usize)>,
+/// How far apart, in bytes, the places are whose UTF-16 offset [`Utf16Index`] keeps.
+const BLOCK: usize = 512;
+
+/// Byte offsets of a text and their UTF-16 code unit offsets. Every question is given the
+/// text the index was made of.
+pub(crate) struct Utf16Index {
+    /// For each multiple of [`BLOCK`], the first char at or after it: its byte offset and its
+    /// UTF-16 offset. Empty for ASCII text, where the two are the same.
+    blocks: Vec<(usize, usize)>,
+    /// The length of the text in UTF-16 code units.
+    units: usize,
 }
 
-impl<'t> Utf16Index<'t> {
-    pub(crate) fn new(text: &'t str) -> Self {
-        let mut marks = Vec::new();
-        if !text.is_ascii() {
-            let mut units = 0;
-            for (at, c) in text.char_indices() {
-                if !c.is_ascii() {
-                    marks.push((at, units));
-                }
-                units += c.len_utf16();
-            }
+impl Utf16Index {
+    pub(crate) fn new(text: &str) -> Self {
+        if text.is_ascii() {
+            return Self {
+                blocks: Vec::new(),
+                units: text.len(),
+            };
         }
-        Self { text, marks }
+        let mut blocks = Vec::with_capacity(text.len() / BLOCK + 1);
+        let mut units = 0;
+        for (at, c) in text.char_indices() {
+            if at >= blocks.len() * BLOCK {
+                blocks.push((at, units));
+            }
+            units += c.len_utf16();
+        }
+        Self { blocks, units }
+    }
+
+    /// The length of the text in UTF-16 code units.
+    pub(crate) fn units(&self) -> usize {
+        self.units
     }
 
     /// The UTF-16 offset of byte offset `byte` (clamped to the text, and to the
     /// char boundary at or before it).
-    pub(crate) fn utf16_at(&self, byte: usize) -> usize {
-        let mut byte = byte.min(self.text.len());
-        while !self.text.is_char_boundary(byte) {
-            byte -= 1;
-        }
-        // The last non-ASCII char starting before `byte`; ASCII after it counts one unit a byte.
-        match self.marks.partition_point(|&(at, _)| at < byte) {
-            0 => byte,
-            k => {
-                let (at, units) = self.marks[k - 1];
-                let c = self.text[at..].chars().next().map_or(1, char::len_utf16);
-                let width = self.text[at..].chars().next().map_or(1, char::len_utf8);
-                units + c + (byte - at - width)
-            }
-        }
+    pub(crate) fn utf16_at(&self, text: &str, byte: usize) -> usize {
+        let byte = byte.min(text.len());
+        let Some((at, units)) = self.block(|&(at, _)| at <= byte) else {
+            return byte;
+        };
+        text[at..]
+            .char_indices()
+            .take_while(|(i, c)| at + i + c.len_utf8() <= byte)
+            .fold(units, |units, (_, c)| units + c.len_utf16())
     }
 
     /// The byte offset of UTF-16 offset `units` (clamped to the text; inside a
     /// surrogate pair, the char's start).
-    pub(crate) fn byte_at(&self, units: usize) -> usize {
-        match self.marks.partition_point(|&(_, u)| u < units) {
-            0 => units.min(self.marks.first().map_or(self.text.len(), |m| m.0)),
-            k => {
-                let (at, before) = self.marks[k - 1];
-                let c = self.text[at..].chars().next();
-                let width16 = c.map_or(1, char::len_utf16);
-                let width8 = c.map_or(1, char::len_utf8);
-                if units < before + width16 {
-                    at
-                } else {
-                    let limit = self.marks.get(k).map_or(self.text.len(), |m| m.0);
-                    (at + width8 + (units - before - width16)).min(limit)
-                }
+    pub(crate) fn byte_at(&self, text: &str, units: usize) -> usize {
+        let Some((at, before)) = self.block(|&(_, before)| before <= units) else {
+            return units.min(text.len());
+        };
+        let mut before = before;
+        for (i, c) in text[at..].char_indices() {
+            before += c.len_utf16();
+            if before > units {
+                return at + i;
             }
         }
+        text.len()
+    }
+
+    /// The last block for which `reached` holds, or none for ASCII text.
+    fn block(&self, reached: impl Fn(&(usize, usize)) -> bool) -> Option<(usize, usize)> {
+        let k = self.blocks.partition_point(reached);
+        self.blocks.get(k.saturating_sub(1)).copied()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Utf16Index;
+    use super::{Utf16Index, BLOCK};
 
     #[test]
     fn offsets_both_ways_with_emoji_and_accents() {
@@ -201,12 +211,27 @@ mod tests {
         let index = Utf16Index::new(text);
         // a=0, é=1, 😀=2..4, b=4, \r=5, \n=6, c=7 in UTF-16.
         for (byte, units) in [(0, 0), (1, 1), (3, 2), (7, 4), (8, 5), (10, 7), (11, 8)] {
-            assert_eq!(index.utf16_at(byte), units, "byte {byte}");
-            assert_eq!(index.byte_at(units), byte, "units {units}");
+            assert_eq!(index.utf16_at(text, byte), units, "byte {byte}");
+            assert_eq!(index.byte_at(text, units), byte, "units {units}");
         }
         // Inside the surrogate pair: the emoji's start.
-        assert_eq!(index.byte_at(3), 3);
-        assert_eq!(index.byte_at(100), text.len());
-        assert_eq!(Utf16Index::new("abc").byte_at(2), 2);
+        assert_eq!(index.byte_at(text, 3), 3);
+        assert_eq!(index.byte_at(text, 100), text.len());
+        assert_eq!(index.units(), 8);
+        assert_eq!(Utf16Index::new("abc").byte_at("abc", 2), 2);
+    }
+
+    #[test]
+    fn offsets_agree_with_a_count_across_blocks() {
+        let text = "x😀é中\n".repeat(BLOCK / 4);
+        let index = Utf16Index::new(&text);
+        let mut units = 0;
+        for (byte, c) in text.char_indices() {
+            assert_eq!(index.utf16_at(&text, byte), units, "byte {byte}");
+            assert_eq!(index.byte_at(&text, units), byte, "units {units}");
+            units += c.len_utf16();
+        }
+        assert_eq!(index.units(), units);
+        assert_eq!(index.byte_at(&text, units), text.len());
     }
 }

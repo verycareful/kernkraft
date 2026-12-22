@@ -6,14 +6,10 @@
 //! is reported as unexpected. Each app words the message from the kind and the symbol.
 //! Only the languages tree-sitter parses here are checked.
 
-use std::borrow::Cow;
-use std::ops::ControlFlow;
-use std::time::Instant;
-
-use tree_sitter::{Node, ParseOptions, ParseState, Parser};
+use tree_sitter::{Node, Tree};
 
 use crate::highlight::Utf16Index;
-use crate::tree;
+use crate::layers::{parse, Deadline, TreeColours};
 
 /// The most errors one check reports.
 pub const MAX_ERRORS: usize = 100;
@@ -122,11 +118,15 @@ fn body_after_def(rest: &str) -> Option<&str> {
     (name_end > 0 && !body.starts_with(['=', '~', '>'])).then(|| body.trim_start())
 }
 
-/// Ruby `text` with the body of each one-line method that is a command call on its own line
+/// `text`, where it is Ruby that has any, with the body of each one-line method that is a command call on its own line
 /// replaced by a number of the same length. With several arguments
 /// (`def a = raise Error, "no"`) the grammar gives up on the whole class around the method,
 /// not only on its line, and errors elsewhere in the class would be lost.
-fn without_command_bodies(text: &str) -> String {
+fn without_command_bodies(language: &str, text: &str) -> Option<String> {
+    if language != "ruby" {
+        return None;
+    }
+    let mut replaced = false;
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let code = line.trim_end();
@@ -134,13 +134,14 @@ fn without_command_bodies(text: &str) -> String {
             Some(body) if starts_a_statement(code) && is_whole_command(&code[body..]) => {
                 out.push_str(&code[..body]);
                 out.push('0');
+                replaced = true;
                 out.extend(std::iter::repeat_n(' ', code.len() - body - 1));
                 out.push_str(&line[code.len()..]);
             }
             _ => out.push_str(line),
         }
     }
-    out
+    replaced.then_some(out)
 }
 
 /// Whether only words such as `private` come before the `def` of `line`, so that it is not
@@ -202,47 +203,27 @@ fn accepted_to(language: &str, text: &str, at: usize) -> Option<usize> {
 /// The longest symbol reported for unexpected text, in characters.
 const SYMBOL_CHARS: usize = 24;
 
-/// Syntax errors in `text` for language id `language`, at most [`MAX_ERRORS`], in order.
-/// Languages tree-sitter does not parse here give none, and so does a text longer than
-/// [`crate::MAX_CODE_UNITS`].
-pub fn check(language: &str, text: &str) -> Vec<CodeError> {
-    if UNCHECKED.contains(&language)
-        || text.len() > crate::highlight::MAX_CODE_UNITS * 3
-        || text.encode_utf16().count() > crate::highlight::MAX_CODE_UNITS
-    {
+/// The syntax errors of `text` in language id `language`, whose trees are `trees`, at most
+/// [`MAX_ERRORS`], in order. None are reported when parsing the text takes too long.
+pub(crate) fn errors(
+    language: &str,
+    text: &str,
+    index: &Utf16Index,
+    trees: &mut TreeColours,
+) -> Vec<CodeError> {
+    if UNCHECKED.contains(&language) {
         return Vec::new();
     }
-    let Some(config) = tree::configuration(language) else {
-        return Vec::new();
+    let deadline = Deadline::new();
+    let tree = match without_command_bodies(language, text) {
+        Some(parsed) => parse(trees.config(), &parsed, &[], None, &deadline),
+        None => trees.tree(text, &deadline),
     };
-    let mut parser = Parser::new();
-    if parser.set_language(&config.language).is_err() {
-        return Vec::new();
-    }
-    // Deeply nested broken text can take seconds to parse; past the budget, nothing is
-    // reported rather than holding the caller.
-    let started = Instant::now();
-    let mut progress = |_: &ParseState| {
-        if started.elapsed() > tree::BUDGET {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    };
-    let parsed = if language == "ruby" {
-        Cow::Owned(without_command_bodies(text))
-    } else {
-        Cow::Borrowed(text)
-    };
-    let bytes = parsed.as_bytes();
-    let Some(tree) = parser.parse_with_options(
-        &mut |at, _| bytes.get(at..).unwrap_or_default(),
-        None,
-        Some(ParseOptions::new().progress_callback(&mut progress)),
-    ) else {
-        return Vec::new();
-    };
-    let index = Utf16Index::new(text);
+    tree.map_or_else(Vec::new, |tree| errors_of(language, text, index, &tree))
+}
+
+/// The errors that `tree`, the tree of `text`, holds.
+fn errors_of(language: &str, text: &str, index: &Utf16Index, tree: &Tree) -> Vec<CodeError> {
     let mut out = Vec::new();
     let mut cursor = tree.walk();
     // Errors before this byte are accepted. Errors come in order, so a line is read once,
@@ -261,7 +242,7 @@ pub fn check(language: &str, text: &str) -> Vec<CodeError> {
         if failed && at < accepted_end {
             descend = false;
         } else if node.is_missing() {
-            let at = index.utf16_at(at);
+            let at = index.utf16_at(text, at);
             out.push(CodeError {
                 from: at,
                 to: at,
@@ -269,7 +250,7 @@ pub fn check(language: &str, text: &str) -> Vec<CodeError> {
                 symbol: node.kind().to_string(),
             });
         } else if node.is_error() {
-            out.push(unexpected(node, text, &index));
+            out.push(unexpected(node, text, index));
             descend = false;
         }
         if out.len() >= MAX_ERRORS {
@@ -311,8 +292,8 @@ fn unexpected(node: Node, text: &str, index: &Utf16Index) -> CodeError {
         symbol
     };
     CodeError {
-        from: index.utf16_at(node.start_byte()),
-        to: index.utf16_at(node.end_byte()),
+        from: index.utf16_at(text, node.start_byte()),
+        to: index.utf16_at(text, node.end_byte()),
         kind: ErrorKind::Unexpected,
         symbol,
     }

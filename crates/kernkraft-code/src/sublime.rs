@@ -9,7 +9,8 @@ use std::sync::OnceLock;
 
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
-use crate::highlight::Class;
+use crate::highlight::{push_piece, Class, Piece};
+use crate::lines::{LineColours, LineReader, Lines};
 
 /// Lines longer than this, in bytes, are left plain: some of bat's syntaxes take seconds on
 /// one long line of odd text (Less, SystemVerilog), and minified files gain nothing from
@@ -28,21 +29,6 @@ fn long_line(id: &str) -> usize {
     } else {
         LONG_LINE
     }
-}
-
-/// How long one call may parse before the rest of the text is left plain. syntect cannot be
-/// stopped inside a line, so this is checked between lines.
-const BUDGET: std::time::Duration = std::time::Duration::from_millis(1_500);
-
-/// The lines of `text` with their ending: split on `\n`, or on `\r` in a file that uses
-/// only carriage returns (classic Mac).
-pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let sep = if !text.contains('\n') && text.contains('\r') {
-        '\r'
-    } else {
-        '\n'
-    };
-    text.split_inclusive(sep)
 }
 
 /// Language ids of the table and the name of the syntax in bat's set that colours them.
@@ -195,83 +181,69 @@ fn class_of_stack(stack: &[Scope], cache: &mut HashMap<Scope, Option<Class>>) ->
     found
 }
 
-/// Spans as byte ranges with their class, for language id `id`, up to byte `to` of `text`.
-/// Syntect works line by line from the top, so every line before `to` is parsed; none after.
-/// Returns none for a language bat's set does not colour here.
-pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize, Class)>> {
-    let syntax = syntax(id)?;
-    let set = syntax_set();
-    let mut state = ParseState::new(syntax);
-    let mut stack = ScopeStack::new();
-    let mut cache = HashMap::new();
-    let mut out: Vec<(usize, usize, Class)> = Vec::new();
-    let mut line_start = 0;
-    let started = std::time::Instant::now();
-    let longest = long_line(id);
-    for raw in lines(text) {
-        if line_start >= to || started.elapsed() > BUDGET {
-            break;
-        }
-        let here = line_start;
-        line_start += raw.len();
-        if raw.len() > longest {
-            continue;
+/// The colours of a text in language id `id`, or none for a language bat's set does not
+/// colour here.
+pub(crate) fn colours(id: &str) -> Option<Box<dyn LineColours>> {
+    Some(Box::new(Lines::new(Reader {
+        syntax: syntax(id)?,
+        longest: long_line(id),
+        classes: HashMap::new(),
+    })))
+}
+
+/// Reads lines with one of bat's syntaxes.
+struct Reader {
+    syntax: &'static SyntaxReference,
+    /// The longest line read, in bytes.
+    longest: usize,
+    /// The class of each scope met so far.
+    classes: HashMap<Scope, Option<Class>>,
+}
+
+impl LineReader for Reader {
+    type State = (ParseState, ScopeStack);
+
+    fn start(&self) -> Self::State {
+        (ParseState::new(self.syntax), ScopeStack::new())
+    }
+
+    fn read(&mut self, state: &mut Self::State, raw: &str, out: &mut Vec<Piece>) -> bool {
+        if raw.len() > self.longest {
+            return true;
         }
         // bat's syntaxes expect each line to end in `\n`; a lone `\r` ending is the same
         // length, so offsets stay put.
         let owned;
-        let line = if raw.ends_with('\r') && !raw.ends_with("\r\n") {
-            owned = format!("{}\n", &raw[..raw.len() - 1]);
+        let line = if let Some(text) = raw.strip_suffix('\r') {
+            owned = format!("{text}\n");
             owned.as_str()
         } else {
             raw
         };
-        // Spans stop at the end of the line's text, not its line ending.
-        let content = here + line.trim_end_matches(['\n', '\r']).len();
+        // Pieces stop at the end of the line's text, not its line ending.
+        let content = line.trim_end_matches(['\n', '\r']).len();
+        let (parse, stack) = state;
         // A syntax that fails on a line leaves the rest of the file plain.
-        let Ok(ops) = state.parse_line(line, set) else {
-            break;
+        let Ok(ops) = parse.parse_line(line, syntax_set()) else {
+            return false;
         };
         let mut at = 0;
         for (offset, op) in ops {
             if offset > at {
-                emit(
-                    &mut out,
-                    here + at,
-                    (here + offset).min(content),
-                    class_of_stack(stack.as_slice(), &mut cache),
-                );
+                if let Some(class) = class_of_stack(stack.as_slice(), &mut self.classes) {
+                    push_piece(out, at, offset.min(content), class);
+                }
             }
             at = at.max(offset);
             if stack.apply(&op).is_err() {
-                return Some(out);
+                return false;
             }
         }
-        if line.len() > at {
-            emit(
-                &mut out,
-                here + at,
-                content,
-                class_of_stack(stack.as_slice(), &mut cache),
-            );
+        if let Some(class) = class_of_stack(stack.as_slice(), &mut self.classes) {
+            push_piece(out, at, content, class);
         }
+        true
     }
-    Some(out)
-}
-
-/// Appends one span, joined to the one before it when they touch and share a class.
-fn emit(out: &mut Vec<(usize, usize, Class)>, start: usize, end: usize, class: Option<Class>) {
-    let Some(class) = class else { return };
-    if start >= end {
-        return;
-    }
-    if let Some(last) = out.last_mut() {
-        if last.1 == start && last.2 == class {
-            last.1 = end;
-            return;
-        }
-    }
-    out.push((start, end, class));
 }
 
 #[cfg(test)]

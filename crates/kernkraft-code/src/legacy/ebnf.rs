@@ -14,7 +14,7 @@ enum Inside {
     CharacterClass,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     string_type: Option<char>,
     /// The comment closes with `*)` rather than `*/`.

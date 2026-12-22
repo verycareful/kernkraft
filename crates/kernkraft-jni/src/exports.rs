@@ -211,14 +211,32 @@ export!(
     code::language
 );
 
-// The colours of a range of a code file; see the code module.
+// Opens a code file's text; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeOpen,
+    code::open
+);
+
+// Makes changes to an open code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeEdit,
+    code::edit
+);
+
+// The colours of a range of an open code file; see the code module.
 export!(
     Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeHighlight,
     code::highlight
 );
 
-// The syntax errors of a code file; see the code module.
+// The syntax errors of an open code file; see the code module.
 export!(
     Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeCheck,
     code::check
+);
+
+// Closes an open code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeClose,
+    code::close
 );

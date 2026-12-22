@@ -3,14 +3,28 @@
 
 //! Colours and syntax errors for code files.
 //!
-//! [`Kernkraft::code_language`] names the language of a file,
-//! [`Kernkraft::code_highlight`] colours a range of its text and
-//! [`Kernkraft::code_check`] lists its syntax errors. Positions are UTF-16
-//! code units, as JavaScript strings count them. Error messages are left to
-//! the app: each error carries its kind and the symbol, and the app words
-//! them in its own language.
+//! [`Kernkraft::code_language`] names the language of a file. The webview
+//! opens the file's text with [`Kernkraft::code_open`], passes on each change
+//! with [`Kernkraft::code_edit`], and asks [`Kernkraft::code_highlight`] for
+//! the colours of a range and [`Kernkraft::code_check`] for the syntax
+//! errors. [`Kernkraft::code_close`] closes it; so does the end of its
+//! window.
+//!
+//! Each call names the revision of the text it is about. One the document is
+//! not at is refused with the kind `WrongRevision`, a change that does not
+//! fit the text with `BadChange`, and a handle that is not open with
+//! `UnknownHandle`; the webview then opens the text again. Commands may run
+//! side by side, so the webview waits for the answer to an edit before it
+//! asks about the new revision.
+//!
+//! Positions are UTF-16 code units, as JavaScript strings count them. Error
+//! messages are left to the app: each error carries its kind and the symbol,
+//! and the app words them in its own language.
 
-use kernkraft_code::{CodeError, Language, Span};
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use kernkraft_code::{Change, CodeDocuments, CodeError, DocumentError, Span};
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 
@@ -27,6 +41,38 @@ pub struct WireCodeLanguage {
     /// The format `syntax_check` takes for this file (`json`, `toml`,
     /// `yaml` or `xml`), or none when `code_check` is the check to use.
     pub syntax_format: Option<String>,
+}
+
+/// The open code documents, and the window each belongs to.
+#[derive(Default)]
+pub(crate) struct CodeState {
+    documents: CodeDocuments,
+    /// Handle to window label, for the documents opened from a window.
+    owners: Mutex<HashMap<i64, String>>,
+}
+
+impl CodeState {
+    fn owners(&self) -> MutexGuard<'_, HashMap<i64, String>> {
+        self.owners.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// An open code document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCodeDocument {
+    /// What the other calls name the document by. Never used again once it
+    /// is closed.
+    pub handle: i64,
+    /// The revision of the text it was opened with.
+    pub revision: u64,
+}
+
+/// UTF-16 code units `from..to` of the text replaced by `text`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCodeChange {
+    pub from: u32,
+    pub to: u32,
+    pub text: String,
 }
 
 /// A coloured span: UTF-16 code units `start..end` are `class`.
@@ -60,47 +106,114 @@ impl<R: Runtime> Kernkraft<R> {
         })
     }
 
-    /// The coloured spans of `text` that touch UTF-16 code units
-    /// `from..to`, each cut to that range, in order.
-    pub fn code_highlight(
+    /// Opens `text`, a file in the language `language` (a
+    /// [`WireCodeLanguage::id`]). `origin` is the window the document belongs
+    /// to: it is closed with the window.
+    pub fn code_open(
         &self,
         language: String,
         text: String,
+        origin: Option<String>,
+    ) -> Result<WireCodeDocument, WireError> {
+        let code = &self.0.code;
+        let handle = code.documents.open(&language, text)?;
+        if let Some(label) = origin {
+            code.owners().insert(handle, label);
+        }
+        Ok(WireCodeDocument {
+            handle,
+            revision: 0,
+        })
+    }
+
+    /// Makes `changes` to the text of `revision` and returns the new
+    /// revision. The changes are in order, do not overlap, and all count in
+    /// the text as it was before any of them.
+    pub fn code_edit(
+        &self,
+        handle: i64,
+        revision: u64,
+        changes: Vec<WireCodeChange>,
+    ) -> Result<u64, WireError> {
+        let changes: Vec<Change> = changes.into_iter().map(Change::from).collect();
+        Ok(self.0.code.documents.edit(handle, revision, &changes)?)
+    }
+
+    /// The coloured spans of the text of `revision` that touch UTF-16 code
+    /// units `from..to`, each cut to that range, in order.
+    pub fn code_highlight(
+        &self,
+        handle: i64,
+        revision: u64,
         from: u32,
         to: u32,
     ) -> Result<Vec<WireSpan>, WireError> {
-        let language = known(language)?;
-        Ok(
-            kernkraft_code::highlight(language.id, &text, from as usize, to as usize)
-                .into_iter()
-                .map(WireSpan::from)
-                .collect(),
-        )
+        let (from, to) = (from as usize, to as usize);
+        let spans = self
+            .0
+            .code
+            .documents
+            .highlight(handle, revision, from, to)?;
+        Ok(spans.into_iter().map(WireSpan::from).collect())
     }
 
-    /// The syntax errors of `text`, at most [`kernkraft_code::MAX_ERRORS`],
-    /// in order. Empty for a language without a grammar to check against.
-    pub fn code_check(
-        &self,
-        language: String,
-        text: String,
-    ) -> Result<Vec<WireCodeError>, WireError> {
-        let language = known(language)?;
-        Ok(kernkraft_code::check(language.id, &text)
-            .into_iter()
-            .map(WireCodeError::from)
-            .collect())
+    /// The syntax errors of the text of `revision`, at most
+    /// [`kernkraft_code::MAX_ERRORS`], in order. Empty for a language without
+    /// a grammar to check against.
+    pub fn code_check(&self, handle: i64, revision: u64) -> Result<Vec<WireCodeError>, WireError> {
+        let errors = self.0.code.documents.check(handle, revision)?;
+        Ok(errors.into_iter().map(WireCodeError::from).collect())
+    }
+
+    /// Closes the document.
+    pub fn code_close(&self, handle: i64) -> Result<(), WireError> {
+        self.0.code.documents.close(handle)?;
+        self.0.code.owners().remove(&handle);
+        Ok(())
+    }
+
+    /// Closes the documents opened from window `label`, or every document
+    /// opened from a window for `None`.
+    pub(crate) fn code_shutdown(&self, label: Option<&str>) {
+        let gone: Vec<i64> = self
+            .0
+            .code
+            .owners()
+            .extract_if(|_, owner| label.is_none_or(|label| owner == label))
+            .map(|(handle, _)| handle)
+            .collect();
+        for handle in gone {
+            // A handle the webview closed already is not an error here.
+            let _ = self.0.code.documents.close(handle);
+        }
     }
 }
 
-/// The language with the id `id`, or an error naming it.
-fn known(id: String) -> Result<&'static Language, WireError> {
-    kernkraft_code::language_by_id(&id).ok_or_else(|| {
-        WireError::from(PluginError::InvalidArgument {
-            what: "code language",
-            value: id,
-        })
-    })
+impl From<DocumentError> for WireError {
+    fn from(error: DocumentError) -> WireError {
+        if let DocumentError::UnknownLanguage(value) = error {
+            return WireError::from(PluginError::InvalidArgument {
+                what: "code language",
+                value,
+            });
+        }
+        WireError {
+            kind: error.kind().to_owned(),
+            message: error.to_string(),
+            path: None,
+            details: None,
+        }
+    }
+}
+
+impl From<WireCodeChange> for Change {
+    fn from(change: WireCodeChange) -> Change {
+        Change {
+            from: change.from as usize,
+            to: change.to as usize,
+            text: change.text,
+        }
+    }
 }
 
 fn units(n: usize) -> u32 {
@@ -125,5 +238,42 @@ impl From<CodeError> for WireCodeError {
             kind: e.kind.as_str().to_owned(),
             symbol: e.symbol,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use tauri::test::{mock_app, MockRuntime};
+
+    use super::*;
+
+    fn open_from(kk: &Kernkraft<MockRuntime>, window: &str) -> i64 {
+        let (language, text) = ("python".to_owned(), "x = 1\n".to_owned());
+        let opened = kk.code_open(language, text, Some(window.to_owned()));
+        opened.unwrap().handle
+    }
+
+    #[test]
+    fn closing_a_window_closes_its_documents_and_no_others() {
+        let app = mock_app();
+        let kk = Kernkraft::new(app.handle().clone(), crate::Config::default());
+        let (gone, kept) = (open_from(&kk, "one"), open_from(&kk, "two"));
+
+        kk.shutdown(Some("one"));
+
+        assert_eq!(kk.code_check(gone, 0).unwrap_err().kind, "UnknownHandle");
+        let change = WireCodeChange {
+            from: 4,
+            to: 5,
+            text: "2".to_owned(),
+        };
+        assert_eq!(kk.code_edit(kept, 0, vec![change]).unwrap(), 1);
+        let spans = kk.code_highlight(kept, 1, 0, 6).unwrap();
+        assert!(spans.iter().any(|s| s.class == "number"), "{spans:?}");
+        kk.shutdown(None);
+        assert_eq!(kk.code_check(kept, 1).unwrap_err().kind, "UnknownHandle");
+        assert!(kk.0.code.owners().is_empty());
     }
 }

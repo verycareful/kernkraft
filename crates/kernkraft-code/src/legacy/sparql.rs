@@ -8,7 +8,7 @@ use super::{is_space, is_word, re, test, Mode, Stream};
 
 pub(crate) struct Sparql;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     quote: Option<char>,
 }

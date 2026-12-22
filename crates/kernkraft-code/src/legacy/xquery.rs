@@ -40,6 +40,7 @@ enum Kind {
     XmlConstructor,
 }
 
+#[derive(Clone)]
 pub(crate) struct State {
     tokenize: Tokenize,
     stack: Vec<(Kind, Option<Tokenize>)>,

@@ -8,7 +8,7 @@ use super::{is_space, re, Mode, Stream};
 
 pub(crate) struct AsciiArmor;
 
-#[derive(Default, PartialEq)]
+#[derive(Default, PartialEq, Clone)]
 enum Part {
     #[default]
     Top,
@@ -18,7 +18,7 @@ enum Part {
     End,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     part: Part,
     kind: Option<String>,

@@ -7,7 +7,7 @@ use super::{re, test, Mode, Stream};
 
 pub(crate) struct WebIdl;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     in_comment: bool,
     last_token: String,

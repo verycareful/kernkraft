@@ -73,8 +73,11 @@ Allows every kernkraft command
 - `allow-markdown-render`
 - `allow-syntax-check`
 - `allow-code-language`
+- `allow-code-open`
+- `allow-code-edit`
 - `allow-code-highlight`
 - `allow-code-check`
+- `allow-code-close`
 
 ## Permission Table
 
@@ -244,6 +247,58 @@ Denies the code_check command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-code-close`
+
+</td>
+<td>
+
+Enables the code_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-code-close`
+
+</td>
+<td>
+
+Denies the code_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-code-edit`
+
+</td>
+<td>
+
+Enables the code_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-code-edit`
+
+</td>
+<td>
+
+Denies the code_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-code-highlight`
 
 </td>
@@ -289,6 +344,32 @@ Enables the code_language command without any pre-configured scope.
 <td>
 
 Denies the code_language command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-code-open`
+
+</td>
+<td>
+
+Enables the code_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-code-open`
+
+</td>
+<td>
+
+Denies the code_open command without any pre-configured scope.
 
 </td>
 </tr>

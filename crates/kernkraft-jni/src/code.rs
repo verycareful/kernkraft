@@ -8,17 +8,29 @@
 //!   `{"ok":true,"language":{"id","name","syntax_format"} | null}`, where
 //!   `syntax_format` names the format [`crate::syntax::check`] takes for the
 //!   file, or is null when [`check`] is the one to use.
-//! - [`highlight`]: `{"language": id, "text": "...", "from": n, "to": n}`
+//! - [`open`]: `{"language": id, "text": "..."}` answers
+//!   `{"ok":true,"handle":n,"revision":0}`. The document stays open until
+//!   [`close`].
+//! - [`edit`]: `{"handle": n, "revision": n, "changes": [{"from","to","text"}]}`
+//!   replaces units `from..to` of the text of `revision` and answers
+//!   `{"ok":true,"revision":n}`, the new one. The changes are in order, do
+//!   not overlap, and all count in the text as it was before any of them.
+//! - [`highlight`]: `{"handle": n, "revision": n, "from": n, "to": n}`
 //!   answers `{"ok":true,"spans":[{"start","end","class"}]}`.
-//! - [`check`]: `{"language": id, "text": "..."}` answers
+//! - [`check`]: `{"handle": n, "revision": n}` answers
 //!   `{"ok":true,"errors":[{"from","to","kind","symbol"}]}`, where `kind`
 //!   is `missing` or `unexpected` and the app words the message.
+//! - [`close`]: `{"handle": n}` answers `{"ok":true}`.
 //!
 //! Positions count UTF-16 code units, as a Kotlin string does. An unknown
-//! language id is a `BadRequest`. Kern Desktop gets the same answers through
-//! kernkraft-tauri.
+//! language id is a `BadRequest`. A revision the document is not at is a
+//! `WrongRevision`, a change that does not fit the text a `BadChange` and a
+//! handle that is not open an `UnknownHandle`; the app then opens the text
+//! again. Kern Desktop gets the same answers through kernkraft-tauri.
 
-use kernkraft_code::Language;
+use std::sync::OnceLock;
+
+use kernkraft_code::{Change, CodeDocuments, DocumentError};
 use kernkraft_pdf_engine::{Fields, WireError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -35,9 +47,32 @@ struct LanguageRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HighlightRequest {
+struct OpenRequest {
     language: String,
     text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRequest {
+    handle: i64,
+    revision: u64,
+    changes: Vec<ChangeRequest>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeRequest {
+    from: usize,
+    to: usize,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HighlightRequest {
+    handle: i64,
+    revision: u64,
     from: usize,
     to: usize,
 }
@@ -45,8 +80,20 @@ struct HighlightRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckRequest {
-    language: String,
-    text: String,
+    handle: i64,
+    revision: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseRequest {
+    handle: i64,
+}
+
+/// The documents the app has open.
+fn documents() -> &'static CodeDocuments {
+    static DOCUMENTS: OnceLock<CodeDocuments> = OnceLock::new();
+    DOCUMENTS.get_or_init(CodeDocuments::default)
 }
 
 /// The language of the file the request names.
@@ -65,37 +112,79 @@ pub fn language(request: &str) -> String {
     })
 }
 
-/// The coloured spans of the request's text in its range.
-pub fn highlight(request: &str) -> String {
-    run(request, |r: HighlightRequest| {
-        let language = known(&r.language)?;
-        let spans: Vec<Value> = kernkraft_code::highlight(language.id, &r.text, r.from, r.to)
-            .into_iter()
-            .map(|s| json!({ "start": s.start, "end": s.end, "class": s.class.as_str() }))
-            .collect();
-        let mut fields = Fields::new();
-        fields.insert("spans".to_owned(), Value::Array(spans));
-        Ok(fields)
+/// Opens the request's text.
+pub fn open(request: &str) -> String {
+    run(request, |r: OpenRequest| {
+        let handle = documents().open(&r.language, r.text).map_err(refused)?;
+        Ok(fields([("handle", json!(handle)), ("revision", json!(0))]))
     })
 }
 
-/// The syntax errors of the request's text.
+/// Makes the request's changes to its document.
+pub fn edit(request: &str) -> String {
+    run(request, |r: EditRequest| {
+        let changes: Vec<Change> = r
+            .changes
+            .into_iter()
+            .map(|c| Change {
+                from: c.from,
+                to: c.to,
+                text: c.text,
+            })
+            .collect();
+        let revision = documents()
+            .edit(r.handle, r.revision, &changes)
+            .map_err(refused)?;
+        Ok(fields([("revision", json!(revision))]))
+    })
+}
+
+/// The coloured spans of the request's document in its range.
+pub fn highlight(request: &str) -> String {
+    run(request, |r: HighlightRequest| {
+        let spans: Vec<Value> = documents()
+            .highlight(r.handle, r.revision, r.from, r.to)
+            .map_err(refused)?
+            .into_iter()
+            .map(|s| json!({ "start": s.start, "end": s.end, "class": s.class.as_str() }))
+            .collect();
+        Ok(fields([("spans", Value::Array(spans))]))
+    })
+}
+
+/// The syntax errors of the request's document.
 pub fn check(request: &str) -> String {
     run(request, |r: CheckRequest| {
-        let language = known(&r.language)?;
-        let errors: Vec<Value> = kernkraft_code::check(language.id, &r.text)
+        let errors: Vec<Value> = documents()
+            .check(r.handle, r.revision)
+            .map_err(refused)?
             .into_iter()
             .map(|e| {
                 json!({ "from": e.from, "to": e.to, "kind": e.kind.as_str(), "symbol": e.symbol })
             })
             .collect();
-        let mut fields = Fields::new();
-        fields.insert("errors".to_owned(), Value::Array(errors));
-        Ok(fields)
+        Ok(fields([("errors", Value::Array(errors))]))
     })
 }
 
-fn known(id: &str) -> Result<&'static Language, WireError> {
-    kernkraft_code::language_by_id(id)
-        .ok_or_else(|| WireError::bad_request(format!("not a code language: {id}")))
+/// Closes the request's document.
+pub fn close(request: &str) -> String {
+    run(request, |r: CloseRequest| {
+        documents().close(r.handle).map_err(refused)?;
+        Ok(Fields::new())
+    })
+}
+
+fn fields<const N: usize>(named: [(&str, Value); N]) -> Fields {
+    named
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+}
+
+fn refused(error: DocumentError) -> WireError {
+    match error {
+        DocumentError::UnknownLanguage(_) => WireError::bad_request(error.to_string()),
+        _ => WireError::new(error.kind(), error.to_string()),
+    }
 }

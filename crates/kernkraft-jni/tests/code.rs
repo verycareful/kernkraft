@@ -8,8 +8,17 @@
 mod common;
 
 use common::{failure_kind, ok};
-use kernkraft_jni::code::{check, highlight, language};
-use serde_json::json;
+use kernkraft_jni::code::{check, close, edit, highlight, language, open};
+use serde_json::{json, Value};
+
+/// The handle of `text`, opened.
+fn opened(language: &str, text: &str) -> Value {
+    let answer = ok(&open(
+        &json!({ "language": language, "text": text }).to_string(),
+    ));
+    assert_eq!(answer["revision"], 0);
+    answer["handle"].clone()
+}
 
 #[test]
 fn language_names_a_file_and_its_check() {
@@ -31,9 +40,9 @@ fn language_names_a_file_and_its_check() {
 #[test]
 fn highlight_counts_utf16_as_kotlin_does() {
     // The emoji is two UTF-16 units: the comment ends at 4 and `fun` starts at 5.
-    let text = "//\u{1F604}\nfun main() {}\n";
+    let handle = opened("kotlin", "//\u{1F604}\nfun main() {}\n");
     let answer = ok(&highlight(
-        &json!({ "language": "kotlin", "text": text, "from": 0, "to": 20 }).to_string(),
+        &json!({ "handle": handle, "revision": 0, "from": 0, "to": 20 }).to_string(),
     ));
     let spans = answer["spans"].as_array().unwrap();
     assert_eq!(
@@ -47,28 +56,50 @@ fn highlight_counts_utf16_as_kotlin_does() {
 }
 
 #[test]
-fn check_reports_the_kind_and_the_symbol() {
-    let answer = ok(&check(
-        &json!({ "language": "rust", "text": "fn main() { let x = 1 }\n" }).to_string(),
-    ));
-    let errors = answer["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 1, "{errors:?}");
+fn an_edit_makes_a_new_revision_to_ask_about() {
+    let handle = opened("rust", "fn main() {}\n");
+    let errors = |revision: u64| {
+        let request = json!({ "handle": handle, "revision": revision });
+        ok(&check(&request.to_string()))["errors"].clone()
+    };
+    assert_eq!(errors(0), json!([]));
+    let changes = json!([{ "from": 11, "to": 11, "text": " let x = 1 " }]);
+    let request = json!({ "handle": handle, "revision": 0, "changes": changes });
+    assert_eq!(ok(&edit(&request.to_string()))["revision"], 1);
+    let errors = errors(1);
+    assert_eq!(errors.as_array().unwrap().len(), 1, "{errors}");
     assert_eq!(errors[0]["kind"], "missing");
     assert_eq!(errors[0]["symbol"], ";");
-    let clean = ok(&check(
-        &json!({ "language": "rust", "text": "fn main() {}\n" }).to_string(),
-    ));
-    assert_eq!(clean["errors"], json!([]));
+    ok(&close(&json!({ "handle": handle }).to_string()));
 }
 
 #[test]
 fn a_bad_request_is_refused() {
-    for answer in [
-        highlight(&json!({ "language": "klingon", "text": "x", "from": 0, "to": 1 }).to_string()),
-        check(&json!({ "language": "klingon", "text": "x" }).to_string()),
-        check(&json!({ "language": "rust" }).to_string()),
-        language(&json!({ "path": "a.rs", "extra": 1 }).to_string()),
+    let handle = opened("rust", "x");
+    let outside = json!([{ "from": 0, "to": 9, "text": "" }]);
+    for (answer, kind) in [
+        (
+            open(&json!({ "language": "klingon", "text": "x" }).to_string()),
+            "BadRequest",
+        ),
+        (
+            open(&json!({ "language": "rust" }).to_string()),
+            "BadRequest",
+        ),
+        (
+            language(&json!({ "path": "a.rs", "extra": 1 }).to_string()),
+            "BadRequest",
+        ),
+        (
+            check(&json!({ "handle": handle, "revision": 1 }).to_string()),
+            "WrongRevision",
+        ),
+        (
+            edit(&json!({ "handle": handle, "revision": 0, "changes": outside }).to_string()),
+            "BadChange",
+        ),
+        (close(&json!({ "handle": -1 }).to_string()), "UnknownHandle"),
     ] {
-        assert_eq!(failure_kind(&answer), "BadRequest", "{answer}");
+        assert_eq!(failure_kind(&answer), kind, "{answer}");
     }
 }

@@ -26,7 +26,7 @@ enum Location {
     Error,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     location: Location,
 }

@@ -8,7 +8,7 @@ use super::{is_word, Mode, Stream};
 
 pub(crate) struct Gas;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     in_comment: bool,
 }

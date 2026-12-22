@@ -20,7 +20,7 @@ enum Tokenize {
     Macro,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     tokenize: Tokenize,
     /// The code started as a `{{{` block on its own line, not inline.

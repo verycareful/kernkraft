@@ -25,7 +25,9 @@ use kernkraft_volumes::{Device, DiskId};
 use tauri::{AppHandle, Runtime, Window};
 
 use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened};
-use crate::code_cmds::{WireCodeError, WireCodeLanguage, WireSpan};
+use crate::code_cmds::{
+    WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireSpan,
+};
 use crate::error::WireError;
 use crate::fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDirs};
 use crate::markdown_cmds::{WireDiagnostic, WireRendered};
@@ -749,24 +751,58 @@ pub(crate) async fn code_language<R: Runtime>(
     blocking(move || Ok(kk.code_language(path, mime))).await
 }
 
+/// The document belongs to the window that opens it; see
+/// [`Kernkraft::code_open`].
+#[tauri::command]
+pub(crate) async fn code_open<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    language: String,
+    text: String,
+) -> Result<WireCodeDocument, WireError> {
+    let kk = app.kernkraft();
+    let origin = origin(&window);
+    blocking(move || kk.code_open(language, text, origin)).await
+}
+
+#[tauri::command]
+pub(crate) async fn code_edit<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    revision: u64,
+    changes: Vec<WireCodeChange>,
+) -> Result<u64, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.code_edit(handle, revision, changes)).await
+}
+
 #[tauri::command]
 pub(crate) async fn code_highlight<R: Runtime>(
     app: AppHandle<R>,
-    language: String,
-    text: String,
+    handle: i64,
+    revision: u64,
     from: u32,
     to: u32,
 ) -> Result<Vec<WireSpan>, WireError> {
     let kk = app.kernkraft();
-    blocking(move || kk.code_highlight(language, text, from, to)).await
+    blocking(move || kk.code_highlight(handle, revision, from, to)).await
 }
 
 #[tauri::command]
 pub(crate) async fn code_check<R: Runtime>(
     app: AppHandle<R>,
-    language: String,
-    text: String,
+    handle: i64,
+    revision: u64,
 ) -> Result<Vec<WireCodeError>, WireError> {
     let kk = app.kernkraft();
-    blocking(move || kk.code_check(language, text)).await
+    blocking(move || kk.code_check(handle, revision)).await
+}
+
+#[tauri::command]
+pub(crate) async fn code_close<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+) -> Result<(), WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.code_close(handle)).await
 }

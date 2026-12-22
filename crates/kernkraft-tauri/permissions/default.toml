@@ -73,6 +73,9 @@ permissions = [
     "allow-markdown-render",
     "allow-syntax-check",
     "allow-code-language",
+    "allow-code-open",
+    "allow-code-edit",
     "allow-code-highlight",
     "allow-code-check",
+    "allow-code-close",
 ]

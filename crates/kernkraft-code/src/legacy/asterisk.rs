@@ -7,7 +7,7 @@ use super::{is_space, is_word, re, test, Mode, Stream};
 
 pub(crate) struct Asterisk;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     block_comment: bool,
     exten_start: bool,

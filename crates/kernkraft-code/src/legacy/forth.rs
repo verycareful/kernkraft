@@ -7,7 +7,7 @@ use super::{re, Mode, Stream};
 
 pub(crate) struct Forth;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     compiling: bool,
     /// Words this file defines, upper-cased.

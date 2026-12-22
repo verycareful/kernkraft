@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-code-edit"
+description = "Enables the code_edit command without any pre-configured scope."
+commands.allow = ["code_edit"]
+
+[[permission]]
+identifier = "deny-code-edit"
+description = "Denies the code_edit command without any pre-configured scope."
+commands.deny = ["code_edit"]

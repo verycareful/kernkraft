@@ -8,7 +8,7 @@ use super::{is_word, re, Mode, Stream};
 
 pub(crate) struct Mumps;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     label: bool,
     command_mode: i8,

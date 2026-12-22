@@ -7,7 +7,7 @@ use super::{re, Mode, Stream};
 
 pub(crate) struct Fcl;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     in_comment: bool,
 }

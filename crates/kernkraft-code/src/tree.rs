@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Colours from tree-sitter, for the languages it has a grammar for here:
-//! each grammar's own highlight query, its capture names mapped to [`Class`].
+//! The languages tree-sitter has a grammar for here: each grammar and its own queries, the
+//! capture names of its highlight query mapped to [`Class`].
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::OnceLock;
 
-use tree_sitter::Language;
-use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
+use tree_sitter::{CaptureQuantifier, Language, Query};
 
 use crate::highlight::Class;
 
 /// The capture names kernkraft colours, each with its class. A capture such as
-/// `keyword.control` takes the longest name here that it starts with.
-const CAPTURES: &[(&str, Class)] = &[
+/// `keyword.control` takes the longest name here whose parts it has.
+pub(crate) const CAPTURES: &[(&str, Class)] = &[
     ("attribute", Class::Attribute),
     ("boolean", Class::Constant),
     ("character", Class::String),
@@ -53,15 +49,15 @@ const CAPTURES: &[(&str, Class)] = &[
 ];
 
 /// A grammar and the queries that colour it.
-struct Grammar {
-    language: Language,
-    highlights: String,
-    injections: &'static str,
-    locals: String,
+pub(crate) struct Grammar {
+    pub(crate) language: Language,
+    pub(crate) highlights: String,
+    pub(crate) injections: &'static str,
+    pub(crate) locals: String,
 }
 
 /// The grammar for language id `id`, or none.
-fn grammar(id: &str) -> Option<Grammar> {
+pub(crate) fn grammar(id: &str) -> Option<Grammar> {
     use tree_sitter_javascript as js;
     use tree_sitter_typescript as ts;
     let plain = |language: Language, highlights: &str| Grammar {
@@ -232,7 +228,7 @@ pub const TREE_SITTER_LANGUAGES: &[&str] = &[
 ];
 
 /// The names an injection query gives a language, and the id each stands for.
-fn injected(name: &str) -> Option<&'static str> {
+pub(crate) fn injected(name: &str) -> Option<&'static str> {
     Some(match name.to_ascii_lowercase().as_str() {
         "javascript" | "js" => "javascript",
         "typescript" | "ts" => "typescript",
@@ -251,109 +247,128 @@ fn injected(name: &str) -> Option<&'static str> {
 /// How many languages tree-sitter colours here.
 const COUNT: usize = TREE_SITTER_LANGUAGES.len();
 
-/// The highlight configuration of language id `id`, built the first time it is asked for:
-/// building every language's queries at once took over a second on the first call.
-pub(crate) fn configuration(id: &str) -> Option<&'static HighlightConfiguration> {
-    static CONFIGS: [OnceLock<Option<HighlightConfiguration>>; COUNT] =
-        [const { OnceLock::new() }; COUNT];
+/// A language's grammar with its queries compiled.
+pub(crate) struct Config {
+    pub(crate) language: Language,
+    pub(crate) highlights: Query,
+    /// The class of each capture of `highlights`.
+    pub(crate) classes: Vec<Option<Class>>,
+    /// Which patterns of `highlights` do not hold for a local variable (`#is-not? local`).
+    pub(crate) not_local: Vec<bool>,
+    /// Finds the text in other languages.
+    pub(crate) injections: Option<Query>,
+    pub(crate) locals: Option<LocalQueries>,
+}
+
+/// A language's locals query, taken apart so that a range's references can be asked for
+/// alone.
+pub(crate) struct LocalQueries {
+    /// Scopes and definitions.
+    pub(crate) definitions: Query,
+    pub(crate) references: Query,
+}
+
+/// The queries of language id `id`, compiled the first time they are asked for: compiling
+/// every language's at once takes over a second.
+pub(crate) fn config(id: &str) -> Option<&'static Config> {
+    static CONFIGS: [OnceLock<Option<Config>>; COUNT] = [const { OnceLock::new() }; COUNT];
     let at = TREE_SITTER_LANGUAGES
         .iter()
         .position(|&known| known == id)?;
     let id = TREE_SITTER_LANGUAGES[at];
-    CONFIGS[at].get_or_init(|| build(id)).as_ref()
-}
-
-fn build(id: &'static str) -> Option<HighlightConfiguration> {
-    let names: Vec<&str> = CAPTURES.iter().map(|(name, _)| *name).collect();
-    let g = grammar(id)?;
-    // Captures for spelling (`@spell`) sit beside the colour on one pattern, and
-    // tree-sitter-highlight would take one of the two; they are for editors that check
-    // spelling, so they go.
-    let highlights = g.highlights.replace(" @nospell", "").replace(" @spell", "");
     // A query that does not compile leaves the language plain rather than failing every file.
-    let mut config =
-        HighlightConfiguration::new(g.language, id, &highlights, g.injections, &g.locals).ok()?;
-    config.configure(&names);
-    Some(config)
+    CONFIGS[at].get_or_init(|| build(grammar(id)?)).as_ref()
 }
 
-/// How long tree-sitter may work on one call; past it, what is done so far stands. Deep,
-/// unbalanced nesting makes highlighting quadratic, and tree-sitter checks this flag as it goes.
-pub(crate) const BUDGET: Duration = Duration::from_millis(1_500);
-
-/// Runs `work` with a flag that turns non-zero once [`BUDGET`] has passed.
-fn with_deadline<R>(work: impl FnOnce(&AtomicUsize) -> R) -> R {
-    let flag = Arc::new(AtomicUsize::new(0));
-    let (done, wait) = mpsc::channel::<()>();
-    let watch = Arc::clone(&flag);
-    // Without a watcher thread the work simply has no deadline.
-    let _ = std::thread::Builder::new()
-        .name("kernkraft-code-deadline".into())
-        .spawn(move || {
-            if let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(BUDGET) {
-                watch.store(1, Ordering::Relaxed);
-            }
-        });
-    let out = work(&flag);
-    drop(done);
-    out
+/// The highlight query of `grammar` without its captures for spelling (`@spell`). They sit
+/// beside the colour on one pattern and would replace it; they are for editors that check
+/// spelling.
+pub(crate) fn highlights_of(grammar: &Grammar) -> String {
+    grammar
+        .highlights
+        .replace(" @nospell", "")
+        .replace(" @spell", "")
 }
 
-/// The coloured byte ranges of `text` in language id `id`, innermost class
-/// winning, in order; none when tree-sitter does not colour the language.
-pub(crate) fn spans(id: &str, text: &str) -> Option<Vec<(usize, usize, Class)>> {
-    let config = configuration(id)?;
-    Some(with_deadline(|flag| colour(config, text, flag)))
-}
-
-fn colour(
-    config: &HighlightConfiguration,
-    text: &str,
-    flag: &AtomicUsize,
-) -> Vec<(usize, usize, Class)> {
-    let mut highlighter = Highlighter::new();
-    let Ok(events) = highlighter.highlight(config, text.as_bytes(), None, Some(flag), |name| {
-        injected(name).and_then(configuration)
-    }) else {
-        return Vec::new();
+fn build(grammar: Grammar) -> Option<Config> {
+    let language = &grammar.language;
+    let highlights = Query::new(language, &highlights_of(&grammar)).ok()?;
+    let classes = highlights
+        .capture_names()
+        .iter()
+        .map(|name| class_of(name))
+        .collect();
+    let not_local = (0..highlights.pattern_count())
+        .map(|i| {
+            highlights
+                .property_predicates(i)
+                .iter()
+                .any(|(property, holds)| !holds && &*property.key == "local")
+        })
+        .collect();
+    let injections = match grammar.injections {
+        "" => None,
+        source => Some(Query::new(language, source).ok()?),
     };
-    let mut out = Vec::new();
-    let mut stack: Vec<Class> = Vec::new();
-    for event in events {
-        match event {
-            Ok(HighlightEvent::HighlightStart(h)) => {
-                stack.push(CAPTURES.get(h.0).map_or(Class::Variable, |c| c.1))
-            }
-            Ok(HighlightEvent::HighlightEnd) => {
-                stack.pop();
-            }
-            Ok(HighlightEvent::Source { start, end }) => {
-                if let Some(&class) = stack.last() {
-                    match out.last_mut() {
-                        Some((_, last_end, last_class))
-                            if *last_end == start && *last_class == class =>
-                        {
-                            *last_end = end
-                        }
-                        _ => out.push((start, end, class)),
-                    }
-                }
-            }
-            // Cancelled or out of time: what was coloured so far stands.
-            Err(_) => break,
+    let locals = match grammar.locals.as_str() {
+        "" => None,
+        source => local_queries(language, source)?,
+    };
+    Some(Config {
+        highlights,
+        classes,
+        not_local,
+        injections,
+        locals,
+        language: grammar.language,
+    })
+}
+
+/// `source` as two queries; the inner option is none when it names no references, and then
+/// its definitions colour nothing. None when it does not compile.
+fn local_queries(language: &Language, source: &str) -> Option<Option<LocalQueries>> {
+    let mut definitions = Query::new(language, source).ok()?;
+    let mut references = Query::new(language, source).ok()?;
+    let Some(reference) = definitions.capture_index_for_name("local.reference") else {
+        return Some(None);
+    };
+    for i in 0..definitions.pattern_count() {
+        let refers = definitions.capture_quantifiers(i)[reference as usize];
+        if refers == CaptureQuantifier::Zero {
+            references.disable_pattern(i);
+        } else {
+            definitions.disable_pattern(i);
         }
     }
-    out
+    Some(Some(LocalQueries {
+        definitions,
+        references,
+    }))
+}
+
+/// The class of a capture: that of the name in [`CAPTURES`] with the most parts that are all
+/// parts of `capture`.
+fn class_of(capture: &str) -> Option<Class> {
+    let parts: Vec<&str> = capture.split('.').collect();
+    let mut best: Option<(usize, Class)> = None;
+    for &(name, class) in CAPTURES {
+        let fits = name.split('.').all(|part| parts.contains(&part));
+        let count = name.split('.').count();
+        if fits && best.is_none_or(|(most, _)| count > most) {
+            best = Some((count, class));
+        }
+    }
+    best.map(|(_, class)| class)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{configuration, TREE_SITTER_LANGUAGES};
+    use super::{config, TREE_SITTER_LANGUAGES};
 
     #[test]
     fn every_grammars_queries_compile() {
         for id in TREE_SITTER_LANGUAGES {
-            assert!(configuration(id).is_some(), "{id}");
+            assert!(config(id).is_some(), "{id}");
         }
     }
 }

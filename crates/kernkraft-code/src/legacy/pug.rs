@@ -11,7 +11,7 @@ use super::{re, Mode, Stream};
 
 pub(crate) struct Pug;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     java_script_line: bool,
     java_script_line_excludes_colon: bool,

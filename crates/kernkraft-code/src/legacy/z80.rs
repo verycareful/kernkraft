@@ -7,7 +7,7 @@ use super::{is_word, re, test, Mode, Stream};
 
 pub(crate) struct Z80;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     context: u8,
 }

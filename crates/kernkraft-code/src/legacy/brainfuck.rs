@@ -8,7 +8,7 @@ use super::{Mode, Stream};
 
 pub(crate) struct Brainfuck;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     comment_line: bool,
 }

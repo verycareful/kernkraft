@@ -45,7 +45,7 @@ pub(crate) struct SimpleMode {
     pub(crate) compiled: OnceLock<Vec<Vec<Option<Regex>>>>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     state: usize,
     /// Tokens still to give from a match with several groups: where each starts and ends on

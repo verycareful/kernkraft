@@ -16,6 +16,7 @@ enum Next {
     Temporaries,
 }
 
+#[derive(Clone)]
 pub(crate) struct State {
     /// The reader of each open context, innermost last; the bottom one is `Base`.
     context: Vec<Next>,

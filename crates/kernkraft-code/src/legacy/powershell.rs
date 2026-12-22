@@ -33,7 +33,7 @@ struct Return {
     to: Tokenize,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     tokenize: Tokenize,
     return_stack: Vec<Return>,

@@ -4,7 +4,10 @@
 //! Syntax errors from tree-sitter: missing and unexpected symbols per language, valid code
 //! clean, UTF-16 positions, the cap, and bad input safe.
 
-use kernkraft_code::{check, ErrorKind, MAX_ERRORS};
+mod common;
+
+use common::check;
+use kernkraft_code::{ErrorKind, MAX_ERRORS};
 
 #[test]
 fn valid_code_has_no_errors() {
@@ -84,7 +87,6 @@ fn positions_are_utf16() {
 #[test]
 fn other_languages_are_not_checked() {
     assert!(check("haskell", "main = (").is_empty());
-    assert!(check("no-such-language", "(").is_empty());
 }
 
 #[test]
@@ -100,7 +102,7 @@ fn errors_stop_at_the_cap_and_bad_input_is_safe() {
 fn a_parse_that_runs_too_long_stops() {
     let text = "<div>".repeat(200_000);
     let started = std::time::Instant::now();
-    let _ = kernkraft_code::check("html", &text);
+    let _ = check("html", &text);
     assert!(started.elapsed().as_secs() < 15, "{:?}", started.elapsed());
 }
 
@@ -126,16 +128,16 @@ fn languages_on_a_borrowed_grammar_are_not_checked() {
         ),
         ("zsh", "arr=(${(s:,:)str})"),
     ] {
-        assert_eq!(kernkraft_code::check(language, text), vec![], "{language}");
+        assert_eq!(check(language, text), vec![], "{language}");
     }
 }
 
 #[test]
 fn css_range_conditions_are_not_marked() {
     let text = "@media (width >= 600px) { a { color: red; } }\n@container (width > 400px) { b { color: blue; } }\n";
-    assert_eq!(kernkraft_code::check("css", text), vec![]);
+    assert_eq!(check("css", text), vec![]);
     // A real error elsewhere is still found.
-    assert!(!kernkraft_code::check("css", "a { color: red; \n").is_empty());
+    assert!(!check("css", "a { color: red; \n").is_empty());
 }
 
 #[test]

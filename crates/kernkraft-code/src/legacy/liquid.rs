@@ -26,7 +26,7 @@ enum Where {
     Raw,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     at: Where,
     /// The markup to go back to when a Liquid part closes inside a tag.

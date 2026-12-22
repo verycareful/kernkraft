@@ -18,6 +18,7 @@ enum Tokenize {
     Comment,
 }
 
+#[derive(Clone)]
 pub(crate) struct State {
     tokenize: Tokenize,
     re_allowed: bool,
@@ -186,7 +187,7 @@ impl Mode for Haxe {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct HxmlState {
     in_string: bool,
 }

@@ -5,9 +5,11 @@
 //! language, long lines left plain, the range asked for, and which table languages have
 //! no colours at all.
 
+mod common;
+
+use common::highlight;
 use kernkraft_code::{
-    highlight, language_by_id, languages, Class, LEGACY_LANGUAGES, SUBLIME_LANGUAGES,
-    TREE_SITTER_LANGUAGES,
+    language_by_id, languages, Class, LEGACY_LANGUAGES, SUBLIME_LANGUAGES, TREE_SITTER_LANGUAGES,
 };
 
 fn classes(language: &str, source: &str) -> Vec<(String, Class)> {

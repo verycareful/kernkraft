@@ -56,7 +56,7 @@ include!("command_list.rs");
 pub use apps_cmds::{
     LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, EVENT_LAUNCH_FAILED,
 };
-pub use code_cmds::{WireCodeError, WireCodeLanguage, WireSpan};
+pub use code_cmds::{WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireSpan};
 pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
 pub use markdown_cmds::{WireDiagnostic, WireProblem, WireRendered};
@@ -165,8 +165,11 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::markdown_render,
             commands::syntax_check,
             commands::code_language,
+            commands::code_open,
+            commands::code_edit,
             commands::code_highlight,
             commands::code_check,
+            commands::code_close,
         ])
         .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-code-close"
+description = "Enables the code_close command without any pre-configured scope."
+commands.allow = ["code_close"]
+
+[[permission]]
+identifier = "deny-code-close"
+description = "Denies the code_close command without any pre-configured scope."
+commands.deny = ["code_close"]

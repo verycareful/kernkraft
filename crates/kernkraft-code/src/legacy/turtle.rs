@@ -9,7 +9,7 @@ use super::{is_space, is_word, re, Mode, Stream};
 
 pub(crate) struct Turtle;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     /// The quote of a literal that goes on to the next line.
     quote: Option<char>,

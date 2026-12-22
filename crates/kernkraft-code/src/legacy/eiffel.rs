@@ -7,7 +7,7 @@ use super::{re, test, Mode, Stream};
 
 pub(crate) struct Eiffel;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct State {
     /// The quote of a string that goes on to the next line.
     quote: Option<char>,

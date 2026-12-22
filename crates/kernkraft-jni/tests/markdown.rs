@@ -87,9 +87,9 @@ struct Shaped {
 }
 
 #[test]
-fn panic_is_caught() {
-    // The renderer never panics on any input; the net under it is the one
-    // every export shares, driven here with a request of the same shape.
+fn the_guard_every_export_shares_catches_a_panic() {
+    // The renderer has no input that panics, so the guard is driven with a
+    // request of the same shape.
     let answer = run(r#"{"source": "x"}"#, |_: Shaped| -> Result<Fields, _> {
         panic!("render broke")
     });

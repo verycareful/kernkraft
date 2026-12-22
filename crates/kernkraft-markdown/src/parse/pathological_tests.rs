@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 use super::{parse, Extensions};
 use crate::write::{write_html, WriteOptions};
 
-fn cases() -> Vec<(&'static str, String)> {
-    let n = 30_000;
+/// The cases with their pattern repeated `n` times. A case whose text grows
+/// with the square of its count takes the root of `n`, so that every text
+/// grows as `n` does.
+fn cases(n: usize) -> Vec<(&'static str, String)> {
+    let root = n.isqrt();
     vec![
         (
             "nested strong emph",
@@ -35,14 +38,16 @@ fn cases() -> Vec<(&'static str, String)> {
         ("nested block quotes", format!("{}a", "> ".repeat(n))),
         (
             "deeply nested lists",
-            (0..1000)
+            (0..6 * root)
                 .map(|i| format!("{}* a\n", "  ".repeat(i)))
                 .collect(),
         ),
         ("U+0000 in input", "abc\u{0}de\u{0}".repeat(n)),
         (
             "backticks",
-            (1..3000).map(|i| format!("e{}", "`".repeat(i))).collect(),
+            (1..17 * root)
+                .map(|i| format!("e{}", "`".repeat(i)))
+                .collect(),
         ),
         ("unclosed links A", "[a](<b".repeat(n)),
         ("unclosed links B", "[a](b".repeat(n)),
@@ -75,7 +80,7 @@ fn cases() -> Vec<(&'static str, String)> {
         ("table rows", format!("a|b\n-|-\n{}", "a|b|c|d\n".repeat(n))),
         (
             "nested lists and quotes",
-            format!("{}a", "- > ".repeat(5_000)),
+            format!("{}a", "- > ".repeat(n / 6)),
         ),
         ("blank lines in lists", format!("- a\n{}", "\n".repeat(n))),
         ("long line", "a ".repeat(5 * n)),
@@ -83,18 +88,36 @@ fn cases() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Each case is read and written well inside a budget that a reader whose
-/// time grew with the square of the input would overrun many times over,
-/// and nothing overflows the stack however deep the nesting.
+/// The seconds it takes to read and write `source`.
+fn seconds(source: &str) -> f64 {
+    let start = Instant::now();
+    let html = write_html(&parse(source, Extensions::all()), WriteOptions::default());
+    let took = start.elapsed().as_secs_f64();
+    assert!(!html.is_empty());
+    took
+}
+
+/// Four times the text takes about four times as long, where a reader whose
+/// time grew with the square of the input would take sixteen, and nothing
+/// overflows the stack however deep the nesting.
 #[test]
 fn each_in_linear_time() {
-    let budget = Duration::from_secs(3);
-    for (name, source) in cases() {
-        let start = Instant::now();
-        let html = write_html(&parse(&source, Extensions::all()), WriteOptions::default());
-        let took = start.elapsed();
-        assert!(took < budget, "{name} took {took:?}");
-        assert!(!html.is_empty(), "{name}");
+    /// Halfway between linear and quadratic, on a scale of ratios.
+    const MOST: f64 = 8.0;
+    /// Below this a time says more about the machine than about the reader.
+    const LEAST_SECONDS: f64 = 0.005;
+    /// A busy machine can slow one run; a quadratic reader is slow in all.
+    const TRIES: usize = 3;
+    let n = 7_500;
+    for ((name, small), (_, large)) in cases(n).into_iter().zip(cases(4 * n)) {
+        let mut ratios = Vec::new();
+        while ratios.len() < TRIES && ratios.iter().all(|&ratio| ratio >= MOST) {
+            ratios.push(seconds(&large) / seconds(&small).max(LEAST_SECONDS));
+        }
+        assert!(
+            ratios.iter().any(|&ratio| ratio < MOST),
+            "{name}: four times the text took {ratios:.1?} times as long"
+        );
     }
 }
 

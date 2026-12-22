@@ -388,7 +388,7 @@ fn run<M: Mode>(mode: &M, text: &str, to: usize) -> Vec<(usize, usize, Class)> {
     let mut state = mode.start();
     let mut out: Vec<(usize, usize, Class)> = Vec::new();
     let mut line_start = 0;
-    for raw in text.split_inclusive('\n') {
+    for raw in crate::sublime::lines(text) {
         if line_start >= to {
             break;
         }

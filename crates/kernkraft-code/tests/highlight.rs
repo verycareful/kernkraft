@@ -252,3 +252,47 @@ fn malformed_and_deep_input_never_panics() {
         }
     }
 }
+
+#[test]
+fn a_span_keeps_to_the_range_when_it_starts_inside_a_surrogate_pair() {
+    // `from` 4 falls between the two halves of the emoji (units 3 and 4).
+    let text = "// \u{1F600} x\nfn a() {}\n";
+    for span in highlight("rust", text, 4, 6) {
+        assert!(span.start >= 4 && span.end <= 6, "{span:?}");
+    }
+    for span in highlight("json", "\"\u{1F600}\"", 2, 4) {
+        assert!(span.start >= 2 && span.end <= 4, "{span:?}");
+    }
+}
+
+#[test]
+fn a_file_with_only_carriage_returns_is_coloured_line_by_line() {
+    let text = "# Title\r\rsome *text*\r";
+    let spans = highlight("markdown", text, 0, text.len());
+    assert!(spans.iter().any(|s| s.class == Class::Heading), "{spans:?}");
+    assert!(
+        spans.iter().any(|s| s.class == Class::Emphasis),
+        "{spans:?}"
+    );
+}
+
+#[test]
+fn bat_spans_stop_before_the_line_ending() {
+    let text = "# Title\n\nbody\n";
+    for span in highlight("markdown", text, 0, text.len()) {
+        let covered: String = text.encode_utf16().collect::<Vec<_>>()[span.start..span.end]
+            .iter()
+            .map(|&u| char::from(u as u8))
+            .collect();
+        assert!(!covered.ends_with('\n'), "{span:?} {covered:?}");
+    }
+}
+
+#[test]
+fn a_very_long_line_is_left_plain_for_bat_syntaxes() {
+    let line = "a:".repeat(5_000);
+    let started = std::time::Instant::now();
+    let spans = highlight("less", &line, 0, line.len());
+    assert!(spans.is_empty(), "{}", spans.len());
+    assert!(started.elapsed().as_secs() < 5);
+}

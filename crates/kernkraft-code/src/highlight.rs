@@ -95,8 +95,10 @@ pub fn highlight(language: &str, text: &str, from: usize, to: usize) -> Vec<Span
         if end <= byte_from || start >= byte_to {
             continue;
         }
-        let start = index.utf16_at(start.max(byte_from));
-        let end = index.utf16_at(end.min(byte_to));
+        // A range end inside a surrogate pair rounds to the pair's start; the span still
+        // keeps to the asked range.
+        let start = index.utf16_at(start.max(byte_from)).max(from);
+        let end = index.utf16_at(end.min(byte_to)).min(to);
         if start < end {
             push(&mut out, Span { start, end, class });
         }

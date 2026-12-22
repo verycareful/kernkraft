@@ -7,7 +7,7 @@
 
 use tree_sitter::{Node, Tree};
 
-use crate::errors::{CodeError, ErrorKind, MAX_ERRORS};
+use crate::errors::{Checked, CodeError, ErrorKind, MAX_ERRORS};
 use crate::highlight::Utf16Index;
 use crate::layers::{parse, Deadline, TreeColours};
 
@@ -172,23 +172,43 @@ fn accepted_to(language: &str, text: &str, at: usize) -> Option<usize> {
 /// The longest symbol reported for unexpected text, in characters.
 const SYMBOL_CHARS: usize = 24;
 
-/// The syntax errors of `text`, whose trees are `trees`, at most [`MAX_ERRORS`], in order. None
-/// are reported when parsing the text takes too long.
-pub(crate) fn errors(text: &str, index: &Utf16Index, trees: &mut TreeColours) -> Vec<CodeError> {
+/// The syntax errors of `text`, whose trees are `trees`, at most [`MAX_ERRORS`], in order.
+pub(crate) fn errors(text: &str, index: &Utf16Index, trees: &mut TreeColours) -> Checked {
     let language = trees.config().id;
     if UNCHECKED.contains(&language) {
-        return Vec::new();
+        return Checked {
+            errors: Vec::new(),
+            complete: true,
+        };
     }
     let deadline = Deadline::new();
     let tree = match without_command_bodies(language, text) {
         Some(parsed) => parse(trees.config(), &parsed, &[], None, &deadline),
         None => trees.tree(text, &deadline),
     };
-    tree.map_or_else(Vec::new, |tree| errors_of(language, text, index, &tree))
+    match tree {
+        Some(tree) => {
+            let errors = errors_of(language, text, index, &tree, &deadline);
+            Checked {
+                errors,
+                complete: !deadline.stopped(),
+            }
+        }
+        None => Checked {
+            errors: Vec::new(),
+            complete: false,
+        },
+    }
 }
 
-/// The errors that `tree`, the tree of `text`, holds.
-fn errors_of(language: &str, text: &str, index: &Utf16Index, tree: &Tree) -> Vec<CodeError> {
+/// The errors that `tree`, the tree of `text`, holds, as far as the deadline lets it be walked.
+fn errors_of(
+    language: &str,
+    text: &str,
+    index: &Utf16Index,
+    tree: &Tree,
+    deadline: &Deadline,
+) -> Vec<CodeError> {
     let mut out = Vec::new();
     let mut cursor = tree.walk();
     // Errors before this byte are accepted. Errors come in order, so a line is read once,
@@ -197,6 +217,9 @@ fn errors_of(language: &str, text: &str, index: &Utf16Index, tree: &Tree) -> Vec
     // Walk only into nodes that hold an error, without recursion: deep nesting is common in
     // broken files.
     'walk: loop {
+        if deadline.passed() {
+            break;
+        }
         let node = cursor.node();
         let mut descend = node.has_error() && !node.is_error() && !node.is_missing();
         let at = node.start_byte();

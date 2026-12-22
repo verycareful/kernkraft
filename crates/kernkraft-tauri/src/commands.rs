@@ -26,7 +26,7 @@ use tauri::{AppHandle, Runtime, Window};
 
 use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened};
 use crate::code_cmds::{
-    WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireSpan,
+    WireChecked, WireCodeChange, WireCodeDocument, WireCodeLanguage, WireHighlights,
 };
 use crate::error::WireError;
 use crate::fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDirs};
@@ -783,7 +783,7 @@ pub(crate) async fn code_highlight<R: Runtime>(
     revision: u64,
     from: u32,
     to: u32,
-) -> Result<Vec<WireSpan>, WireError> {
+) -> Result<WireHighlights, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.code_highlight(handle, revision, from, to)).await
 }
@@ -793,7 +793,7 @@ pub(crate) async fn code_check<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,
     revision: u64,
-) -> Result<Vec<WireCodeError>, WireError> {
+) -> Result<WireChecked, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.code_check(handle, revision)).await
 }

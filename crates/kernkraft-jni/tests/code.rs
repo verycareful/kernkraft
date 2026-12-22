@@ -75,6 +75,26 @@ fn an_edit_makes_a_new_revision_to_ask_about() {
     ok(&close(&json!({ "handle": handle }).to_string()));
 }
 
+/// JSON is coloured with or without the grammars.
+#[test]
+fn an_answer_says_whether_it_is_complete() {
+    let ask = |text: &str| {
+        let handle = opened("json", text);
+        let range = json!({ "handle": handle, "revision": 0, "from": 0, "to": 3 });
+        let answer = ok(&highlight(&range.to_string()));
+        let checked = ok(&check(
+            &json!({ "handle": handle, "revision": 0 }).to_string(),
+        ));
+        // Not a language `check` reads, so nothing of it is left unread.
+        assert_eq!(checked["complete"], true);
+        ok(&close(&json!({ "handle": handle }).to_string()));
+        answer["complete"].clone()
+    };
+    assert_eq!(ask("[1]"), true);
+    let over = "[1]\n".repeat(kernkraft_code::MAX_CODE_UNITS / 4 + 1);
+    assert_eq!(ask(&over), false);
+}
+
 #[test]
 fn a_bad_request_is_refused() {
     let handle = opened("rust", "x");

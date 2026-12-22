@@ -24,8 +24,10 @@ fn a_language_of_the_grammars_opens_as_plain_text() {
     };
     assert_eq!(document.edit(0, &[change]), Ok(1));
     assert_eq!(document.text(), "pub fn main() { let x = 1 }\n");
-    assert_eq!(document.highlight(1, 0, 28), Ok(Vec::new()));
-    assert_eq!(document.check(1), Ok(Vec::new()));
+    let colours = document.highlight(1, 0, 28).unwrap();
+    assert!(colours.spans.is_empty() && colours.complete);
+    let checked = document.check(1).unwrap();
+    assert!(checked.errors.is_empty() && checked.complete);
 }
 
 #[test]

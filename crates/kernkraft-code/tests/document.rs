@@ -98,17 +98,17 @@ fn an_edited_document_answers_as_a_new_one_in_every_language() {
         for _ in 0..3 {
             let from = numbers.below(all);
             let to = (from + 1 + numbers.below(300)).min(all);
-            let asked = document.highlight(12, from, to).unwrap();
+            let asked = document.highlight(12, from, to).unwrap().spans;
             assert_eq!(asked, cut(&fresh, from, to), "{} {from}..{to}", language.id);
         }
         assert_eq!(
-            document.highlight(12, 0, all).unwrap(),
+            document.highlight(12, 0, all).unwrap().spans,
             fresh,
             "{}",
             language.id
         );
         assert_eq!(
-            document.check(12).unwrap(),
+            document.check(12).unwrap().errors,
             check(language.id, &text),
             "{}",
             language.id
@@ -131,15 +131,19 @@ fn a_change_far_above_recolours_what_is_below() {
         let mut document = open(language, &line.repeat(4_000));
         let all = units(document.text());
         let is_comment = |spans: Vec<Span>| spans.iter().all(|s| s.class == Class::Comment);
-        assert!(!is_comment(document.highlight(0, all - 40, all).unwrap()));
+        assert!(!is_comment(
+            document.highlight(0, all - 40, all).unwrap().spans
+        ));
         assert_eq!(document.edit(0, &[change(0, 0, open_comment)]), Ok(1));
-        let spans = document.highlight(1, all - 40, all).unwrap();
+        let spans = document.highlight(1, all - 40, all).unwrap().spans;
         assert!(
             !spans.is_empty() && is_comment(spans.clone()),
             "{language}: {spans:?}"
         );
         assert_eq!(document.edit(1, &[change(0, 2, "")]), Ok(2));
-        assert!(!is_comment(document.highlight(2, all - 40, all).unwrap()));
+        assert!(!is_comment(
+            document.highlight(2, all - 40, all).unwrap().spans
+        ));
     }
 }
 
@@ -195,10 +199,10 @@ fn a_change_that_does_not_fit_changes_nothing() {
 fn a_text_over_the_limit_is_plain_until_it_shrinks() {
     let text = "{\"a\": 100}\n".repeat(MAX_CODE_UNITS / 11 + 1);
     let mut document = open("json", &text);
-    assert_eq!(document.highlight(0, 0, 100), Ok(Vec::new()));
-    assert_eq!(document.check(0), Ok(Vec::new()));
+    let colours = document.highlight(0, 0, 100).unwrap();
+    assert!(colours.spans.is_empty() && !colours.complete);
     document.edit(0, &[change(11, units(&text), "")]).unwrap();
-    assert!(!document.highlight(1, 0, 11).unwrap().is_empty());
+    assert!(!document.highlight(1, 0, 11).unwrap().spans.is_empty());
 }
 
 #[test]
@@ -226,7 +230,7 @@ fn handles_name_open_documents() {
     let b = documents.open("json", "{}\n".to_owned()).unwrap();
     assert_ne!(a, b);
     assert_eq!(documents.edit(a, 0, &[change(3, 4, "b")]), Ok(1));
-    assert_eq!(documents.check(b, 0), Ok(Vec::new()));
+    assert!(documents.check(b, 0).unwrap().complete);
     documents.close(a).unwrap();
     let gone = DocumentError::UnknownHandle(a);
     assert_eq!(documents.highlight(a, 1, 0, 5), Err(gone.clone()));
@@ -259,10 +263,63 @@ fn definitions_deep_in_each_other_keep_to_the_budget() {
     );
     let mut document = open("javascript", &text);
     let started = std::time::Instant::now();
-    document.highlight(0, 0, units(&text)).unwrap();
+    let colours = document.highlight(0, 0, units(&text)).unwrap();
     assert!(
         started.elapsed() < LONGEST_ANSWER,
         "{:?}",
         started.elapsed()
     );
+    assert!(!colours.complete);
+}
+
+/// Asks about `from..to` of `text` until the answer is complete.
+fn asked_to_the_end(language: &str, text: &str, from: usize, to: usize) {
+    /// Each question works for 1.5 seconds, so this many would be 45.
+    const QUESTIONS: usize = 30;
+    let mut document = open(language, text);
+    let found = (0..QUESTIONS)
+        .map(|_| document.highlight(0, from, to).unwrap())
+        .find(|found| found.complete);
+    assert!(found.is_some_and(|f| !f.spans.is_empty()), "{language}");
+}
+
+/// The definitions looked up are kept from one question to the next.
+#[cfg(feature = "grammars")]
+#[test]
+fn asking_again_looks_up_the_rest_of_the_definitions() {
+    let depth = 800;
+    let text = format!(
+        "{}{}",
+        "function f(a){ a; ".repeat(depth),
+        "}".repeat(depth)
+    );
+    asked_to_the_end("javascript", &text, 0, units(&text));
+}
+
+/// The lines read are kept from one question to the next.
+#[test]
+fn asking_again_reads_the_rest_of_the_lines() {
+    let text = "x = f 1 -- note\n".repeat(20_000);
+    let all = units(&text);
+    asked_to_the_end("haskell", &text, all - 100, all);
+}
+
+/// A range too full for one question gets there in shorter ones.
+#[cfg(feature = "grammars")]
+#[test]
+fn a_shorter_range_is_answered_whole() {
+    let text = format!("fn f() {{\n{}}}\n", "    a!(x);\n".repeat(40_000));
+    let all = units(&text);
+    asked_to_the_end("rust", &text, all - 4_000, all);
+}
+
+/// Unclosed tags take the parser longer than a check may: no errors, and not a clean text.
+#[cfg(feature = "grammars")]
+#[test]
+fn a_check_out_of_time_is_not_complete() {
+    let checked = open("html", &"<div>".repeat(190_000)).check(0).unwrap();
+    assert!(!checked.complete, "{} errors", checked.errors.len());
+    let over = "x = 1\n".repeat(MAX_CODE_UNITS / 6 + 1);
+    assert!(!open("python", &over).check(0).unwrap().complete);
+    assert!(open("python", "x = (\n").check(0).unwrap().complete);
 }

@@ -25,6 +25,18 @@ impl ErrorKind {
     }
 }
 
+/// The syntax errors of a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    /// The errors in order, at most [`MAX_ERRORS`].
+    pub errors: Vec<CodeError>,
+    /// False when the text was not read to its end, so that no error here does not mean that it
+    /// has none: the time for one question ran out, or the text is longer than
+    /// [`MAX_CODE_UNITS`](crate::MAX_CODE_UNITS). A check that stops at [`MAX_ERRORS`] is
+    /// complete, and so is that of a language that is not checked.
+    pub complete: bool,
+}
+
 /// One syntax error, in UTF-16 units of the text. A missing symbol has `from == to`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeError {

@@ -69,6 +69,18 @@ pub struct Span {
     pub class: Class,
 }
 
+/// The colours of a range of a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlights {
+    /// The coloured spans, in order and not overlapping.
+    pub spans: Vec<Span>,
+    /// False when some of the range was not read and is plain for that reason: the time for one
+    /// question ran out, the text is longer than [`MAX_CODE_UNITS`], or its syntax gave up on a
+    /// line. When time ran out, a question about a shorter range, or the same one again, may get
+    /// to the end.
+    pub complete: bool,
+}
+
 /// The longest text, in UTF-16 code units, that is coloured and checked; a longer one is left
 /// plain and unchecked. The first question about a document reads all of it, or all of it
 /// above the asked range, which past this takes seconds on a phone.
@@ -80,6 +92,9 @@ pub(crate) const BUDGET: Duration = Duration::from_millis(1_500);
 
 /// A coloured byte range.
 pub(crate) type Piece = (usize, usize, Class);
+
+/// The coloured pieces of a range, and whether all of it was read.
+pub(crate) type Pieces = (Vec<Piece>, bool);
 
 /// Adds the piece `start..end`, joined to the last one when it continues it with the same
 /// class.

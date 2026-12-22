@@ -16,11 +16,17 @@
 //!   `{"ok":true,"revision":n}`, the new one. The changes are in order, do
 //!   not overlap, and all count in the text as it was before any of them.
 //! - [`highlight`]: `{"handle": n, "revision": n, "from": n, "to": n}`
-//!   answers `{"ok":true,"spans":[{"start","end","class"}]}`.
+//!   answers `{"ok":true,"spans":[{"start","end","class"}],"complete":b}`.
 //! - [`check`]: `{"handle": n, "revision": n}` answers
-//!   `{"ok":true,"errors":[{"from","to","kind","symbol"}]}`, where `kind`
-//!   is `missing` or `unexpected` and the app words the message.
+//!   `{"ok":true,"errors":[{"from","to","kind","symbol"}],"complete":b}`,
+//!   where `kind` is `missing` or `unexpected` and the app words the message.
 //! - [`close`]: `{"handle": n}` answers `{"ok":true}`.
+//!
+//! One question works for a limited time and reads a text up to
+//! [`kernkraft_code::MAX_CODE_UNITS`]. An answer whose `complete` is false
+//! stopped short: what is missing from it was not read, so the app must not
+//! take an empty one for plain or valid text. Asking again, or
+//! for a shorter range, may get to the end.
 //!
 //! Positions count UTF-16 code units, as a Kotlin string does. An unknown
 //! language id is a `BadRequest`. A revision the document is not at is a
@@ -142,28 +148,36 @@ pub fn edit(request: &str) -> String {
 /// The coloured spans of the request's document in its range.
 pub fn highlight(request: &str) -> String {
     run(request, |r: HighlightRequest| {
-        let spans: Vec<Value> = documents()
+        let found = documents()
             .highlight(r.handle, r.revision, r.from, r.to)
-            .map_err(refused)?
+            .map_err(refused)?;
+        let spans: Vec<Value> = found
+            .spans
             .into_iter()
             .map(|s| json!({ "start": s.start, "end": s.end, "class": s.class.as_str() }))
             .collect();
-        Ok(fields([("spans", Value::Array(spans))]))
+        Ok(fields([
+            ("spans", Value::Array(spans)),
+            ("complete", json!(found.complete)),
+        ]))
     })
 }
 
 /// The syntax errors of the request's document.
 pub fn check(request: &str) -> String {
     run(request, |r: CheckRequest| {
-        let errors: Vec<Value> = documents()
-            .check(r.handle, r.revision)
-            .map_err(refused)?
+        let found = documents().check(r.handle, r.revision).map_err(refused)?;
+        let errors: Vec<Value> = found
+            .errors
             .into_iter()
             .map(|e| {
                 json!({ "from": e.from, "to": e.to, "kind": e.kind.as_str(), "symbol": e.symbol })
             })
             .collect();
-        Ok(fields([("errors", Value::Array(errors))]))
+        Ok(fields([
+            ("errors", Value::Array(errors)),
+            ("complete", json!(found.complete)),
+        ]))
     })
 }
 

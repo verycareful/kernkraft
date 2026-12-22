@@ -10,8 +10,8 @@
 //! refused, so an app whose text has got out of step opens the document again rather than
 //! show colours of another text.
 
-use crate::errors::CodeError;
-use crate::highlight::{cut_to_units, Span, Utf16Index, MAX_CODE_UNITS};
+use crate::errors::Checked;
+use crate::highlight::{cut_to_units, Highlights, Utf16Index, MAX_CODE_UNITS};
 use crate::languages::language_by_id;
 use crate::lines::LineColours;
 #[cfg(feature = "grammars")]
@@ -160,41 +160,57 @@ impl CodeDocument {
     }
 
     /// The coloured spans of the text of `revision` that touch UTF-16 code units `from..to`,
-    /// each cut to that range, in order and not overlapping. Empty for a language that
-    /// kernkraft does not colour, and for a text longer than [`MAX_CODE_UNITS`].
+    /// each cut to that range, in order and not overlapping, and whether all of the range was
+    /// read. A language that kernkraft does not colour has none.
     pub fn highlight(
         &mut self,
         revision: u64,
         from: usize,
         to: usize,
-    ) -> Result<Vec<Span>, DocumentError> {
+    ) -> Result<Highlights, DocumentError> {
         self.is_at(revision)?;
-        if from >= to || self.index.units() > MAX_CODE_UNITS {
-            return Ok(Vec::new());
+        let too_long = self.index.units() > MAX_CODE_UNITS;
+        if from >= to || too_long {
+            return Ok(Highlights {
+                spans: Vec::new(),
+                complete: !too_long,
+            });
         }
         let text = &self.text;
         let start = self.index.byte_at(text, from);
         let end = self.index.byte_at(text, to);
-        let pieces = match &mut self.engine {
+        let (pieces, complete) = match &mut self.engine {
             #[cfg(feature = "grammars")]
             Engine::Trees(trees) => trees.pieces(text, start, end),
             Engine::Lines(lines) => lines.pieces(text, start, end),
-            Engine::None => Vec::new(),
+            Engine::None => (Vec::new(), true),
         };
-        Ok(cut_to_units(pieces, text, &self.index, from, to))
+        Ok(Highlights {
+            spans: cut_to_units(pieces, text, &self.index, from, to),
+            complete,
+        })
     }
 
-    /// The syntax errors of the text of `revision`, at most [`crate::MAX_ERRORS`], in order.
-    /// Languages tree-sitter does not parse here give none, and so does a text longer than
-    /// [`MAX_CODE_UNITS`].
-    pub fn check(&mut self, revision: u64) -> Result<Vec<CodeError>, DocumentError> {
+    /// The syntax errors of the text of `revision`, at most [`crate::MAX_ERRORS`], in order, and
+    /// whether all of the text was read. Languages tree-sitter does not parse here give none.
+    pub fn check(&mut self, revision: u64) -> Result<Checked, DocumentError> {
         self.is_at(revision)?;
         Ok(match &mut self.engine {
             #[cfg(feature = "grammars")]
-            Engine::Trees(trees) if self.index.units() <= MAX_CODE_UNITS => {
-                check::errors(&self.text, &self.index, trees)
+            Engine::Trees(trees) => {
+                if self.index.units() > MAX_CODE_UNITS {
+                    Checked {
+                        errors: Vec::new(),
+                        complete: false,
+                    }
+                } else {
+                    check::errors(&self.text, &self.index, trees)
+                }
             }
-            _ => Vec::new(),
+            _ => Checked {
+                errors: Vec::new(),
+                complete: true,
+            },
         })
     }
 

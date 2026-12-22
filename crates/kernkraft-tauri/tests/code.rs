@@ -43,7 +43,9 @@ fn a_document_is_opened_edited_coloured_and_checked() {
     let handle = &opened["handle"];
     let colours = |revision: u64, from: u32, to: u32| {
         let args = json!({"handle": handle, "revision": revision, "from": from, "to": to});
-        invoke(&v, "code_highlight", args).unwrap()
+        let answer = invoke(&v, "code_highlight", args).unwrap();
+        assert_eq!(answer["complete"], true);
+        answer["spans"].clone()
     };
     let spans = colours(0, 0, 20);
     let spans = spans.as_array().unwrap();
@@ -56,7 +58,9 @@ fn a_document_is_opened_edited_coloured_and_checked() {
     assert_eq!(colours(0, 5, 6), keyword);
     let check = |revision: u64| {
         let args = json!({"handle": handle, "revision": revision});
-        invoke(&v, "code_check", args).unwrap()
+        let answer = invoke(&v, "code_check", args).unwrap();
+        assert_eq!(answer["complete"], true);
+        answer["errors"].clone()
     };
     assert_eq!(check(0), json!([]));
 
@@ -72,6 +76,20 @@ fn a_document_is_opened_edited_coloured_and_checked() {
     let let_keyword = json!([{"start": 17, "end": 20, "class": "keyword"}]);
     assert_eq!(colours(1, 17, 20), let_keyword);
     invoke(&v, "code_close", json!({"handle": handle})).unwrap();
+}
+
+#[test]
+fn a_text_over_the_limit_is_answered_as_not_complete() {
+    let e = env();
+    let v = e.webview("main");
+    let text = "x = 1\n".repeat(kernkraft_code::MAX_CODE_UNITS / 6 + 1);
+    let opened = invoke(&v, "code_open", json!({"language": "python", "text": text})).unwrap();
+    let args = json!({"handle": opened["handle"], "revision": 0, "from": 0, "to": 5});
+    let colours = invoke(&v, "code_highlight", args).unwrap();
+    assert_eq!(colours, json!({"spans": [], "complete": false}));
+    let args = json!({"handle": opened["handle"], "revision": 0});
+    let checked = invoke(&v, "code_check", args).unwrap();
+    assert_eq!(checked, json!({"errors": [], "complete": false}));
 }
 
 #[test]

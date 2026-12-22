@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use crate::highlight::{Piece, BUDGET};
+use crate::highlight::{Piece, Pieces, BUDGET};
 
 /// How far apart, in bytes, the saved states are. bat's slower syntaxes read about a kilobyte
 /// in a millisecond, so finding the state at a place costs a few milliseconds at most.
@@ -29,7 +29,7 @@ pub(crate) trait LineReader: Send {
 /// The colours of one open text.
 pub(crate) trait LineColours: Send {
     /// The coloured pieces of the lines of `text` that touch bytes `from..to`, in order.
-    fn pieces(&mut self, text: &str, from: usize, to: usize) -> Vec<Piece>;
+    fn pieces(&mut self, text: &str, from: usize, to: usize) -> Pieces;
     /// The text changed from byte `at` on.
     fn changed_from(&mut self, at: usize);
 }
@@ -66,7 +66,7 @@ fn separator(text: &str) -> char {
 }
 
 impl<R: LineReader> LineColours for Lines<R> {
-    fn pieces(&mut self, text: &str, from: usize, to: usize) -> Vec<Piece> {
+    fn pieces(&mut self, text: &str, from: usize, to: usize) -> Pieces {
         let separator = separator(text);
         if separator != self.separator {
             self.separator = separator;
@@ -80,10 +80,14 @@ impl<R: LineReader> LineColours for Lines<R> {
         let mut furthest = self.saved.last().map_or(0, |&(at, _)| at);
         let mut out = Vec::new();
         let mut line = Vec::new();
+        let mut complete = true;
         let started = Instant::now();
         for raw in text[at..].split_inclusive(separator) {
-            let plain = self.plain_from.is_some_and(|plain| at >= plain);
-            if at >= to || plain {
+            if at >= to {
+                break;
+            }
+            if self.plain_from.is_some_and(|plain| at >= plain) {
+                complete = false;
                 break;
             }
             if at >= furthest + SAVE_EVERY {
@@ -91,6 +95,7 @@ impl<R: LineReader> LineColours for Lines<R> {
                 furthest = at;
                 // Only here, so that each question gets further than the one before.
                 if started.elapsed() > BUDGET {
+                    complete = false;
                     break;
                 }
             }
@@ -101,11 +106,12 @@ impl<R: LineReader> LineColours for Lines<R> {
             }
             if !goes_on {
                 self.plain_from = Some(at);
+                complete = false;
                 break;
             }
             at += raw.len();
         }
-        out
+        (out, complete)
     }
 
     fn changed_from(&mut self, at: usize) {

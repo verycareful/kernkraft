@@ -56,7 +56,10 @@ include!("command_list.rs");
 pub use apps_cmds::{
     LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, EVENT_LAUNCH_FAILED,
 };
-pub use code_cmds::{WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireSpan};
+pub use code_cmds::{
+    WireChecked, WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireHighlights,
+    WireSpan,
+};
 pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
 pub use markdown_cmds::{WireDiagnostic, WireProblem, WireRendered};

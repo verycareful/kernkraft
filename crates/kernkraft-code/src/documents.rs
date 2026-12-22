@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::document::{Change, CodeDocument, DocumentError};
-use crate::errors::CodeError;
-use crate::highlight::Span;
+use crate::errors::Checked;
+use crate::highlight::Highlights;
 
 /// Open documents, shared between threads. Calls on one document wait for each other; calls
 /// on different ones do not.
@@ -60,12 +60,12 @@ impl CodeDocuments {
         revision: u64,
         from: usize,
         to: usize,
-    ) -> Result<Vec<Span>, DocumentError> {
+    ) -> Result<Highlights, DocumentError> {
         self.with(handle, |document| document.highlight(revision, from, to))
     }
 
     /// See [`CodeDocument::check`].
-    pub fn check(&self, handle: i64, revision: u64) -> Result<Vec<CodeError>, DocumentError> {
+    pub fn check(&self, handle: i64, revision: u64) -> Result<Checked, DocumentError> {
         self.with(handle, |document| document.check(revision))
     }
 

@@ -73,7 +73,11 @@ fn differences(id: &str, text: &str) -> Vec<(String, Option<Class>, Option<Class
         painted
     };
     let theirs = paint(oracle(id, text));
-    let ours = paint(TreeColours::new(config(id).unwrap()).pieces(text, 0, text.len()));
+    let ours = paint(
+        TreeColours::new(config(id).unwrap())
+            .pieces(text, 0, text.len())
+            .0,
+    );
     let mut out = Vec::new();
     let mut at = 0;
     while at < text.len() {

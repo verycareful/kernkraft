@@ -19,7 +19,7 @@ use tree_sitter::{
     QueryCursorOptions, QueryCursorState, Range, StreamingIterator, Tree,
 };
 
-use crate::highlight::{push_piece, Class, Piece, BUDGET};
+use crate::highlight::{push_piece, Class, Piece, Pieces, BUDGET};
 use crate::locals::{Local, Locals};
 use crate::tree::{config, injected, Config};
 
@@ -234,10 +234,10 @@ impl TreeColours {
 
     /// The coloured pieces of `text` in bytes `from..to`, the innermost class winning, in
     /// order and not overlapping.
-    pub(crate) fn pieces(&mut self, text: &str, from: usize, to: usize) -> Vec<Piece> {
+    pub(crate) fn pieces(&mut self, text: &str, from: usize, to: usize) -> Pieces {
         let deadline = Deadline::new();
         let Some(tree) = self.tree(text, &deadline) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         if let Some(queries) = &self.config.locals {
             if self.locals.as_ref().is_none_or(|locals| locals.to < to) {
@@ -290,7 +290,7 @@ impl TreeColours {
         if part_of_locals {
             self.locals = None;
         }
-        flattened(in_order(all), range)
+        (flattened(in_order(all), range), !deadline.stopped())
     }
 }
 

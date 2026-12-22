@@ -16,14 +16,14 @@ pub fn open(language: &str, text: &str) -> CodeDocument {
 
 pub fn highlight(language: &str, text: &str, from: usize, to: usize) -> Vec<Span> {
     match open(language, text).highlight(0, from, to) {
-        Ok(spans) => spans,
+        Ok(found) => found.spans,
         Err(err) => panic!("{err}"),
     }
 }
 
 pub fn check(language: &str, text: &str) -> Vec<CodeError> {
     match open(language, text).check(0) {
-        Ok(errors) => errors,
+        Ok(found) => found.errors,
         Err(err) => panic!("{err}"),
     }
 }

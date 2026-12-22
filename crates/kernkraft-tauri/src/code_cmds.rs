@@ -17,6 +17,12 @@
 //! side by side, so the webview waits for the answer to an edit before it
 //! asks about the new revision.
 //!
+//! One question works for a limited time and reads a text up to
+//! [`kernkraft_code::MAX_CODE_UNITS`]. An answer whose `complete` is false
+//! stopped short: what is missing from it was not read, so the webview must
+//! not take an empty one for plain or valid text. Asking
+//! again, or for a shorter range, may get to the end.
+//!
 //! Positions are UTF-16 code units, as JavaScript strings count them. Error
 //! messages are left to the app: each error carries its kind and the symbol,
 //! and the app words them in its own language.
@@ -24,7 +30,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use kernkraft_code::{Change, CodeDocuments, CodeError, DocumentError, Span};
+use kernkraft_code::{Change, Checked, CodeDocuments, CodeError, DocumentError, Highlights, Span};
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 
@@ -95,6 +101,22 @@ pub struct WireCodeError {
     pub symbol: String,
 }
 
+/// The colours of a range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireHighlights {
+    pub spans: Vec<WireSpan>,
+    /// Whether all of the range was read.
+    pub complete: bool,
+}
+
+/// The syntax errors of a text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireChecked {
+    pub errors: Vec<WireCodeError>,
+    /// Whether all of the text was read.
+    pub complete: bool,
+}
+
 impl<R: Runtime> Kernkraft<R> {
     /// The language of the file named `path` (a path or a bare name; only
     /// the name is read), falling back to `mime`, or none.
@@ -147,22 +169,22 @@ impl<R: Runtime> Kernkraft<R> {
         revision: u64,
         from: u32,
         to: u32,
-    ) -> Result<Vec<WireSpan>, WireError> {
+    ) -> Result<WireHighlights, WireError> {
         let (from, to) = (from as usize, to as usize);
-        let spans = self
+        let found = self
             .0
             .code
             .documents
             .highlight(handle, revision, from, to)?;
-        Ok(spans.into_iter().map(WireSpan::from).collect())
+        Ok(WireHighlights::from(found))
     }
 
     /// The syntax errors of the text of `revision`, at most
     /// [`kernkraft_code::MAX_ERRORS`], in order. Empty for a language without
     /// a grammar to check against.
-    pub fn code_check(&self, handle: i64, revision: u64) -> Result<Vec<WireCodeError>, WireError> {
-        let errors = self.0.code.documents.check(handle, revision)?;
-        Ok(errors.into_iter().map(WireCodeError::from).collect())
+    pub fn code_check(&self, handle: i64, revision: u64) -> Result<WireChecked, WireError> {
+        let found = self.0.code.documents.check(handle, revision)?;
+        Ok(WireChecked::from(found))
     }
 
     /// Closes the document.
@@ -220,6 +242,24 @@ fn units(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+impl From<Highlights> for WireHighlights {
+    fn from(found: Highlights) -> WireHighlights {
+        WireHighlights {
+            spans: found.spans.into_iter().map(WireSpan::from).collect(),
+            complete: found.complete,
+        }
+    }
+}
+
+impl From<Checked> for WireChecked {
+    fn from(found: Checked) -> WireChecked {
+        WireChecked {
+            errors: found.errors.into_iter().map(WireCodeError::from).collect(),
+            complete: found.complete,
+        }
+    }
+}
+
 impl From<Span> for WireSpan {
     fn from(s: Span) -> WireSpan {
         WireSpan {
@@ -270,7 +310,7 @@ mod tests {
             text: "2".to_owned(),
         };
         assert_eq!(kk.code_edit(kept, 0, vec![change]).unwrap(), 1);
-        let spans = kk.code_highlight(kept, 1, 0, 6).unwrap();
+        let spans = kk.code_highlight(kept, 1, 0, 6).unwrap().spans;
         assert!(spans.iter().any(|s| s.class == "number"), "{spans:?}");
         kk.shutdown(None);
         assert_eq!(kk.code_check(kept, 1).unwrap_err().kind, "UnknownHandle");

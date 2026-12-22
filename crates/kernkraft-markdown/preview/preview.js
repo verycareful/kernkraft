@@ -340,24 +340,41 @@
   // Line sync, through the blocks' data-sourcepos.
   function blocks() {
     return all(content(), "[data-sourcepos]").map(function (el) {
-      return { el: el, line: lines(el)[0] };
+      var range = lines(el);
+      return { el: el, line: range[0], end: Math.max(range[0], range[1]) };
     });
   }
 
+  // A source line may be fractional: 12.25 is a quarter of the way through line 12. The block
+  // that holds a line is scrolled to in proportion to the lines it spans, so a page that follows
+  // a scroll moves as smoothly as the text it follows, not a block at a time.
   function scrollToLine(line) {
     var best = null;
     blocks().forEach(function (block) {
       if (block.line <= line && (!best || block.line >= best.line)) best = block;
     });
-    if (best && best.el.scrollIntoView) best.el.scrollIntoView({ block: "start" });
-    else if (!best && window.scrollTo) window.scrollTo(0, 0);
+    if (!best) {
+      if (window.scrollTo) window.scrollTo(0, 0);
+      return;
+    }
+    var part = Math.min(Math.max((line - best.line) / (best.end + 1 - best.line), 0), 1);
+    var rect = best.el.getBoundingClientRect ? best.el.getBoundingClientRect() : null;
+    if (part > 0 && rect && window.scrollTo) {
+      window.scrollTo(0, (window.scrollY || 0) + rect.top + part * rect.height);
+    } else if (best.el.scrollIntoView) {
+      best.el.scrollIntoView({ block: "start" });
+    }
   }
 
+  // The source line at the top of the page, with how far into its block the top is.
   function topLine() {
     var list = blocks();
     for (var i = 0; i < list.length; i++) {
       var rect = list[i].el.getBoundingClientRect ? list[i].el.getBoundingClientRect() : null;
-      if (rect && rect.bottom > 0) return list[i].line;
+      if (rect && rect.bottom > 0) {
+        var into = rect.top < 0 && rect.height > 0 ? Math.min(-rect.top / rect.height, 1) : 0;
+        return list[i].line + into * (list[i].end + 1 - list[i].line);
+      }
     }
     return list.length ? list[list.length - 1].line : 1;
   }

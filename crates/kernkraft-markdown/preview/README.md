@@ -46,7 +46,11 @@ it through `window.kernPreview`:
 - `find(query, { matchCase, wholeWord })` marks every match and returns
   `{ total }`; `findStep(1)` or `findStep(-1)` moves to the next or previous
   one and returns `{ current, total }`; `findClear()` removes the marks.
-- `scrollToLine(line)` and `topLine()` go by the blocks' `data-sourcepos`.
+- `scrollToLine(line)` and `topLine()` go by the blocks' `data-sourcepos`. A
+  line may be fractional (12.25 is a quarter of the way through line 12): the
+  page goes that far into the block that holds it, in proportion to the lines
+  the block spans, and `topLine()` and the `scroll` event say how far into its
+  block the top of the page is.
 - `onEvent(fn)` hears `{ type: "problems", problems: [{ lines: [a, b], kind:
   "math" | "diagram", message }], token }`, `{ type: "link", href }` for every click
   on a link (the page never follows one) and `{ type: "scroll", line }`.

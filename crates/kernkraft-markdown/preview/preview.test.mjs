@@ -181,6 +181,21 @@ test("theme_sets_text_and_code_fonts_and_ignores_unsafe_ones", () => {
   assert.equal(style.getPropertyValue("--code-font"), 'Fira Code, "IBM Plex Mono", monospace');
 });
 
+test("a_fractional_line_scrolls_that_far_into_its_block_and_the_top_says_how_far", async () => {
+  const { window, document, preview } = page({});
+  await preview.show({ body: '<p data-sourcepos="1:1-4:10">a</p><p data-sourcepos="6:1-6:5">b</p>' });
+  const first = document.querySelector("p");
+  let rect = { top: 100, bottom: 500, height: 400 };
+  first.getBoundingClientRect = () => rect;
+  const to = [];
+  window.scrollY = 0;
+  window.scrollTo = (x, y) => to.push(y);
+  preview.scrollToLine(3);
+  assert.deepEqual(to, [300]);
+  rect = { top: -100, bottom: 300, height: 400 };
+  assert.equal(preview.topLine(), 2);
+});
+
 test("page_has_no_inline_script_or_style", () => {
   const html = read("preview.html");
   const { document } = parseHTML(html);

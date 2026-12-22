@@ -304,7 +304,7 @@ fn read_image(path: &Path, max: u64) -> Result<Vec<u8>, Unread> {
     fcntl_setfl(&file, flags - OFlags::NONBLOCK).map_err(|_| Unread::Missing)?;
     let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0) + 1);
     (&file)
-        .take(max + 1)
+        .take(max.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| Unread::Missing)?;
     // The file grew after it was measured.

@@ -138,6 +138,23 @@ fn too_large() {
 }
 
 #[test]
+fn the_largest_limits_are_no_limit() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("pic.png"), PNG).unwrap();
+    let limits = Limits {
+        max_image_bytes: u64::MAX,
+        max_total_bytes: u64::MAX,
+    };
+    let out = render_with(dir.path(), "![i](pic.png)\n", &limits);
+    assert!(
+        src(&out.body).starts_with("data:image/png;base64,iVBORw0KGgo"),
+        "{}",
+        out.body
+    );
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+}
+
+#[test]
 fn unknown_type() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("x.tiff"), PNG).unwrap();

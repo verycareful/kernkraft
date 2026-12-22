@@ -44,12 +44,47 @@ pub struct CodeError {
     pub symbol: String,
 }
 
+/// Languages coloured with another language's grammar, or with one that does not accept their
+/// own syntax: checking them would mark valid code, so they are coloured and not checked.
+const UNCHECKED: &[&str] = &[
+    "c-header",
+    "zsh",
+    "closure-stylesheets-gss",
+    "sqlite",
+    "mariadb-sql",
+    "ms-sql",
+    "plsql",
+    "cql",
+];
+
+/// The at-rules whose condition tree-sitter-css 0.25 cannot read when it uses range syntax
+/// (`@media (width >= 600px)`), which every current browser supports.
+const CONDITION_RULES: &[&str] = &["@media", "@container", "@supports"];
+
+/// Whether byte `at` of CSS `text` lies in the condition of one of [`CONDITION_RULES`]: from
+/// the at-keyword to its `{`.
+fn in_condition(text: &str, at: usize) -> bool {
+    let Some(before) = text.get(..at) else {
+        return false;
+    };
+    let rest = &text[at..];
+    if CONDITION_RULES.iter().any(|rule| rest.starts_with(rule)) {
+        return true;
+    }
+    let start = before.rfind(['{', '}', ';']).map_or(0, |i| i + 1);
+    let segment = before[start..].trim_start();
+    CONDITION_RULES.iter().any(|rule| segment.starts_with(rule))
+}
+
 /// The longest symbol reported for unexpected text, in characters.
 const SYMBOL_CHARS: usize = 24;
 
 /// Syntax errors in `text` for language id `language`, at most [`MAX_ERRORS`], in order.
 /// Languages tree-sitter does not parse here give none.
 pub fn check(language: &str, text: &str) -> Vec<CodeError> {
+    if UNCHECKED.contains(&language) {
+        return Vec::new();
+    }
     let Some(config) = tree::configuration(language) else {
         return Vec::new();
     };
@@ -83,7 +118,12 @@ pub fn check(language: &str, text: &str) -> Vec<CodeError> {
     'walk: loop {
         let node = cursor.node();
         let mut descend = node.has_error() && !node.is_error() && !node.is_missing();
-        if node.is_missing() {
+        if (node.is_missing() || node.is_error())
+            && language == "css"
+            && in_condition(text, node.start_byte())
+        {
+            descend = false;
+        } else if node.is_missing() {
             let at = index.utf16_at(node.start_byte());
             out.push(CodeError {
                 from: at,

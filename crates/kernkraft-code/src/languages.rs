@@ -140,8 +140,14 @@ fn json_with_comments(name: &str) -> bool {
 /// `toml`, `yaml` or `xml`), or none. JSON that allows comments by convention
 /// is not checked, since the strict check would mark every comment.
 pub fn syntax_format_for(path: &str) -> Option<&'static str> {
+    syntax_format_of(language_for(file_name(path), None)?, path)
+}
+
+/// The format kernkraft-syntax checks a file of `language` named `path` as, or none: as
+/// [`syntax_format_for`], for a language found any way, its MIME type included.
+pub fn syntax_format_of(language: &Language, path: &str) -> Option<&'static str> {
     let name = file_name(path);
-    match language_for(name, None)?.id {
+    match language.id {
         "json" if json_with_comments(name) => None,
         "json" => Some("json"),
         "toml" => Some("toml"),

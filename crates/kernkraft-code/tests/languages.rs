@@ -5,7 +5,9 @@
 
 use std::collections::HashSet;
 
-use kernkraft_code::{language_by_id, language_for, languages, syntax_format_for};
+use kernkraft_code::{
+    language_by_id, language_for, languages, syntax_format_for, syntax_format_of,
+};
 
 fn name_of(path: &str, mime: Option<&str>) -> Option<&'static str> {
     language_for(path, mime).map(|l| l.name)
@@ -158,6 +160,35 @@ fn ids_are_unique_and_extensions_lower_case() {
         );
         assert_eq!(language_by_id(l.id), Some(l));
     }
-    // Kern Desktop's 143 languages and the 7 added for Kern Android.
-    assert_eq!(languages().len(), 150);
+    // Kern Desktop's 143 languages, the 7 added for Kern Android, and C headers and Zsh, which
+    // are coloured but not checked.
+    assert_eq!(languages().len(), 152);
+}
+
+#[test]
+fn shared_and_odd_extensions_go_to_the_fitting_language() {
+    let id = |name: &str| language_for(name, None).map(|l| l.id);
+    assert_eq!(id("kern.h"), Some("c-header"));
+    assert_eq!(id("main.c"), Some("c"));
+    assert_eq!(id("rc.zsh"), Some("zsh"));
+    assert_eq!(id("notes.text"), None);
+    assert_eq!(id("view.m"), Some("objective-c"));
+    assert_eq!(id("top.v"), Some("verilog"));
+    assert_eq!(id("key.sig"), Some("pgp"));
+}
+
+#[test]
+fn the_check_format_follows_a_language_found_by_mime() {
+    let json = language_for("export", Some("application/json")).map(|l| l.id);
+    assert_eq!(json, Some("json"));
+    let found = language_for("export", Some("application/json"));
+    assert_eq!(
+        found.and_then(|l| syntax_format_of(l, "export")),
+        Some("json")
+    );
+    let commented = language_for("tsconfig.json", None);
+    assert_eq!(
+        commented.and_then(|l| syntax_format_of(l, "tsconfig.json")),
+        None
+    );
 }

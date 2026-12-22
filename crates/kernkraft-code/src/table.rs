@@ -3,7 +3,10 @@
 
 //! The languages Kern knows, generated from the language list of CodeMirror's
 //! `@codemirror/language-data` 6 (the languages Kern Desktop coloured), with
-//! the code files Kern Android opens that it lacks. Regenerate rather than edit.
+//! the code files Kern Android opens that it lacks, then corrected by hand: `.h` and
+//! `.zsh` have languages of their own that are not checked, and `.text`, `.m` (Mathematica),
+//! `.sig` (SML) and `.v` (SystemVerilog) were dropped where another language or plain text
+//! fits better.
 
 use crate::languages::{Language, NameRule};
 
@@ -13,7 +16,7 @@ pub(crate) static LANGUAGES: &[Language] = &[
         id: "c",
         name: "C",
         aliases: &["c"],
-        extensions: &["c", "h", "ino"],
+        extensions: &["c", "ino"],
         file_names: &[],
         name_rule: None,
     },
@@ -22,6 +25,16 @@ pub(crate) static LANGUAGES: &[Language] = &[
         name: "C++",
         aliases: &["cpp", "c++"],
         extensions: &["cpp", "c++", "cc", "cxx", "hpp", "h++", "hh", "hxx"],
+        file_names: &[],
+        name_rule: None,
+    },
+    // `.h` is shared by C, C++ and Objective-C headers: coloured as C++, which covers C, and
+    // not checked, since a C++ or Objective-C header would be marked wrong as C.
+    Language {
+        id: "c-header",
+        name: "C header",
+        aliases: &[],
+        extensions: &["h"],
         file_names: &[],
         name_rule: None,
     },
@@ -645,7 +658,7 @@ pub(crate) static LANGUAGES: &[Language] = &[
         id: "mathematica",
         name: "Mathematica",
         aliases: &["mathematica"],
-        extensions: &["m", "nb", "wl", "wls"],
+        extensions: &["nb", "wl", "wls"],
         file_names: &[],
         name_rule: None,
     },
@@ -868,9 +881,18 @@ pub(crate) static LANGUAGES: &[Language] = &[
     Language {
         id: "shell",
         name: "Shell",
-        aliases: &["bash", "sh", "zsh", "shell"],
-        extensions: &["sh", "ksh", "bash", "zsh"],
+        aliases: &["bash", "sh", "shell"],
+        extensions: &["sh", "ksh", "bash"],
         file_names: &["PKGBUILD"],
+        name_rule: None,
+    },
+    // Zsh is coloured as shell but not checked: its own syntax is not bash's.
+    Language {
+        id: "zsh",
+        name: "Zsh",
+        aliases: &["zsh"],
+        extensions: &["zsh"],
+        file_names: &[],
         name_rule: None,
     },
     Language {
@@ -901,7 +923,7 @@ pub(crate) static LANGUAGES: &[Language] = &[
         id: "sml",
         name: "SML",
         aliases: &["sml"],
-        extensions: &["sml", "sig", "fun", "smackspec"],
+        extensions: &["sml", "fun", "smackspec"],
         file_names: &[],
         name_rule: None,
     },
@@ -957,7 +979,7 @@ pub(crate) static LANGUAGES: &[Language] = &[
         id: "latex",
         name: "LaTeX",
         aliases: &["tex", "latex"],
-        extensions: &["text", "ltx", "tex"],
+        extensions: &["ltx", "tex"],
         file_names: &[],
         name_rule: None,
     },
@@ -965,7 +987,7 @@ pub(crate) static LANGUAGES: &[Language] = &[
         id: "systemverilog",
         name: "SystemVerilog",
         aliases: &["systemverilog"],
-        extensions: &["v", "sv", "svh"],
+        extensions: &["sv", "svh"],
         file_names: &[],
         name_rule: None,
     },

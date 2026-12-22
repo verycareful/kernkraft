@@ -56,7 +56,7 @@ impl<R: Runtime> Kernkraft<R> {
         kernkraft_code::language_for(&path, mime.as_deref()).map(|language| WireCodeLanguage {
             id: language.id.to_owned(),
             name: language.name.to_owned(),
-            syntax_format: kernkraft_code::syntax_format_for(&path).map(str::to_owned),
+            syntax_format: kernkraft_code::syntax_format_of(language, &path).map(str::to_owned),
         })
     }
 

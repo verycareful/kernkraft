@@ -103,3 +103,37 @@ fn a_parse_that_runs_too_long_stops() {
     let _ = kernkraft_code::check("html", &text);
     assert!(started.elapsed().as_secs() < 15, "{:?}", started.elapsed());
 }
+
+#[test]
+fn languages_on_a_borrowed_grammar_are_not_checked() {
+    for (language, text) in [
+        (
+            "plsql",
+            "DECLARE v NUMBER := 1; BEGIN IF v > 0 THEN NULL; END IF; END;",
+        ),
+        (
+            "ms-sql",
+            "DECLARE @v INT = 1; SELECT TOP 10 [name] FROM [dbo].[t]; GO",
+        ),
+        (
+            "cql",
+            "CREATE KEYSPACE k WITH replication = {'class': 'SimpleStrategy'};",
+        ),
+        ("closure-stylesheets-gss", "@def BG_COLOR #fff;"),
+        (
+            "c-header",
+            "namespace kern { class Foo { public: virtual ~Foo(); }; }",
+        ),
+        ("zsh", "arr=(${(s:,:)str})"),
+    ] {
+        assert_eq!(kernkraft_code::check(language, text), vec![], "{language}");
+    }
+}
+
+#[test]
+fn css_range_conditions_are_not_marked() {
+    let text = "@media (width >= 600px) { a { color: red; } }\n@container (width > 400px) { b { color: blue; } }\n";
+    assert_eq!(kernkraft_code::check("css", text), vec![]);
+    // A real error elsewhere is still found.
+    assert!(!kernkraft_code::check("css", "a { color: red; \n").is_empty());
+}

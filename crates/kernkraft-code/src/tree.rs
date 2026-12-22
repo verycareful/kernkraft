@@ -109,7 +109,7 @@ fn grammar(id: &str) -> Option<Grammar> {
             tree_sitter_c::LANGUAGE.into(),
             tree_sitter_c::HIGHLIGHT_QUERY,
         ),
-        "cpp" => Grammar {
+        "cpp" | "c-header" => Grammar {
             highlights: [
                 tree_sitter_cpp::HIGHLIGHT_QUERY,
                 tree_sitter_c::HIGHLIGHT_QUERY,
@@ -159,7 +159,7 @@ fn grammar(id: &str) -> Option<Grammar> {
                 tree_sitter_php::HIGHLIGHTS_QUERY,
             )
         },
-        "shell" => plain(
+        "shell" | "zsh" => plain(
             tree_sitter_bash::LANGUAGE.into(),
             tree_sitter_bash::HIGHLIGHT_QUERY,
         ),
@@ -206,6 +206,7 @@ pub const TREE_SITTER_LANGUAGES: &[&str] = &[
     "tsx",
     "c",
     "cpp",
+    "c-header",
     "csharp",
     "go",
     "java",
@@ -214,6 +215,7 @@ pub const TREE_SITTER_LANGUAGES: &[&str] = &[
     "ruby",
     "php",
     "shell",
+    "zsh",
     "html",
     "angular-template",
     "css",

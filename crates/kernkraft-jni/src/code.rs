@@ -56,7 +56,7 @@ pub fn language(request: &str) -> String {
             json!({
                 "id": l.id,
                 "name": l.name,
-                "syntax_format": kernkraft_code::syntax_format_for(&r.path),
+                "syntax_format": kernkraft_code::syntax_format_of(l, &r.path),
             })
         });
         let mut fields = Fields::new();

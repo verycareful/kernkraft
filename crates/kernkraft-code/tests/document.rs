@@ -240,3 +240,29 @@ fn handles_name_open_documents() {
     );
     assert!(CodeDocument::open("rust", String::new()).is_ok());
 }
+
+/// How long a question may take here: its budget is 1.5 seconds, and the rest is for a debug
+/// build on a busy machine.
+#[cfg(feature = "grammars")]
+const LONGEST_ANSWER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Finding the colour of each definition walks down to it, so thousands of definitions inside
+/// each other would take minutes.
+#[cfg(feature = "grammars")]
+#[test]
+fn definitions_deep_in_each_other_keep_to_the_budget() {
+    let depth = 4_000;
+    let text = format!(
+        "{}{}",
+        "function f(a){ a; ".repeat(depth),
+        "}".repeat(depth)
+    );
+    let mut document = open("javascript", &text);
+    let started = std::time::Instant::now();
+    document.highlight(0, 0, units(&text)).unwrap();
+    assert!(
+        started.elapsed() < LONGEST_ANSWER,
+        "{:?}",
+        started.elapsed()
+    );
+}

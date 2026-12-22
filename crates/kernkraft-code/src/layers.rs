@@ -10,7 +10,7 @@
 //! Max Brunsfeld), which works on whole texts only.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,8 @@ pub(crate) struct Deadline {
     started: Instant,
     /// Time spent on what is done once for all documents.
     uncounted: Cell<Duration>,
+    /// Whether some work was found out of time, and so left undone.
+    stopped: Cell<bool>,
 }
 
 impl Deadline {
@@ -35,11 +37,21 @@ impl Deadline {
         Self {
             started: Instant::now(),
             uncounted: Cell::default(),
+            stopped: Cell::default(),
         }
     }
 
+    /// Whether the time is up. Asked only where there is work left, which is then not done.
     pub(crate) fn passed(&self) -> bool {
-        self.started.elapsed() > BUDGET + self.uncounted.get()
+        if self.started.elapsed() > BUDGET + self.uncounted.get() {
+            self.stopped.set(true);
+        }
+        self.stopped.get()
+    }
+
+    /// Whether any work was left undone.
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped.get()
     }
 
     /// The queries of language id `id`; compiling them does not count.
@@ -130,6 +142,20 @@ struct Inner {
     current: bool,
 }
 
+/// Inner texts by [`Inner::key`].
+type Kept = HashMap<(&'static str, usize), Inner>;
+
+/// The language of an inner text and the byte it starts at.
+fn key(config: &Config, ranges: &[Range]) -> (&'static str, usize) {
+    (config.id, ranges.first().map_or(0, |r| r.start_byte))
+}
+
+impl Inner {
+    fn key(&self) -> (&'static str, usize) {
+        key(self.config, &self.ranges)
+    }
+}
+
 impl TreeColours {
     pub(crate) fn new(config: &'static Config) -> Self {
         Self {
@@ -218,6 +244,8 @@ impl TreeColours {
                 self.locals = Some(Locals::new(queries, &tree, text, to, &deadline));
             }
         }
+        // Definitions read only in part are not kept.
+        let part_of_locals = deadline.stopped();
         let range = from..to;
         let locals = self.locals.as_mut();
         // The nested pieces of every tree, each with how deep its tree is in the others.
@@ -226,13 +254,19 @@ impl TreeColours {
         all.extend(found.into_iter().map(|piece| (0, piece)));
 
         // The other languages, level by level: each may hold more of them.
-        let mut kept = std::mem::take(&mut self.inner);
+        let mut kept: Kept = std::mem::take(&mut self.inner)
+            .into_iter()
+            .map(|inner| (inner.key(), inner))
+            .collect();
         let mut level = inner_texts(self.config, &tree, text, &[], range.clone(), &deadline);
         for depth in 1.. {
             if level.is_empty() || deadline.passed() {
                 break;
             }
             for (config, ranges) in std::mem::take(&mut level) {
+                if deadline.passed() {
+                    break;
+                }
                 let Some(inner) = inner(&mut kept, config, ranges, text, &deadline) else {
                     continue;
                 };
@@ -248,6 +282,13 @@ impl TreeColours {
                 level.extend(more);
                 self.inner.push(inner);
             }
+        }
+        if deadline.stopped() {
+            // Kept, so that the next question gets further than this one.
+            self.inner.extend(kept.into_values());
+        }
+        if part_of_locals {
+            self.locals = None;
         }
         flattened(in_order(all), range)
     }
@@ -273,20 +314,13 @@ fn in_order(mut all: Vec<(usize, Piece)>) -> Vec<Piece> {
 /// The parsed text of `ranges` in the language of `config`: one of `kept` where it is the same
 /// text, else parsed, from the tree of the text as it was where `kept` has it.
 fn inner(
-    kept: &mut Vec<Inner>,
+    kept: &mut Kept,
     config: &'static Config,
     ranges: Vec<Range>,
     text: &str,
     deadline: &Deadline,
 ) -> Option<Inner> {
-    let start = ranges.first()?.start_byte;
-    let known = kept
-        .iter()
-        .position(|k| {
-            std::ptr::eq(k.config, config) && k.ranges.first().map(|r| r.start_byte) == Some(start)
-        })
-        .map(|i| kept.swap_remove(i));
-    if let Some(known) = known {
+    if let Some(known) = kept.remove(&key(config, &ranges)) {
         if known.current && known.ranges == ranges {
             return Some(known);
         }
@@ -375,8 +409,14 @@ fn winner<'tree>(
 }
 
 /// The class of `node`, the definition of a local variable.
-pub(crate) fn class_of_node(config: &Config, tree: &Tree, text: &str, node: Node) -> Option<Class> {
-    let captures = captures(config, tree, text, node.byte_range(), &Deadline::new());
+pub(crate) fn class_of_node(
+    config: &Config,
+    tree: &Tree,
+    text: &str,
+    node: Node,
+    deadline: &Deadline,
+) -> Option<Class> {
+    let captures = captures(config, tree, text, node.byte_range(), deadline);
     let first = captures.iter().position(|c| c.node == node)?;
     let (chosen, _) = winner(config, &captures[first..], true, &mut HashSet::new());
     config.classes[chosen.index as usize]
@@ -407,7 +447,8 @@ fn layer(
         }
         let node = capture.node;
         let local = locals.as_mut().and_then(|locals| {
-            locals.of(node, references.contains(&node.id()), config, tree, text)
+            let refers = references.contains(&node.id());
+            locals.of(node, refers, config, tree, text, deadline)
         });
         let (chosen, read) = winner(config, &captures[at..], local.is_some(), &mut replaced);
         at += read;

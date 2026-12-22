@@ -128,7 +128,8 @@ impl Locals {
         locals
     }
 
-    /// What `node`, a use of a name or not (`refers`), is.
+    /// What `node`, a use of a name or not (`refers`), is. None too when finding the class of
+    /// its definition would pass the deadline.
     pub(crate) fn of(
         &mut self,
         node: Node,
@@ -136,6 +137,7 @@ impl Locals {
         config: &Config,
         tree: &Tree,
         text: &str,
+        deadline: &Deadline,
     ) -> Option<Local> {
         let range = node.byte_range();
         if self.places.contains(&(range.start, range.end)) {
@@ -146,13 +148,24 @@ impl Locals {
         }
         let found = self.definition_of(text.get(range.clone())?, range.start)?;
         let definition = &mut self.definitions[found];
-        let place = definition.range.clone();
-        let class = *definition.class.get_or_insert_with(|| {
-            let node = tree
-                .root_node()
-                .descendant_for_byte_range(place.start, place.end)?;
-            class_of_node(config, tree, text, node)
-        });
+        let class = match definition.class {
+            Some(known) => known,
+            None => {
+                if deadline.passed() {
+                    return None;
+                }
+                let place = &definition.range;
+                let class = tree
+                    .root_node()
+                    .descendant_for_byte_range(place.start, place.end)
+                    .and_then(|node| class_of_node(config, tree, text, node, deadline));
+                if deadline.stopped() {
+                    return None;
+                }
+                definition.class = Some(class);
+                class
+            }
+        };
         class.map(Local::Use)
     }
 

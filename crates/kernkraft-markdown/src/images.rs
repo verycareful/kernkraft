@@ -12,13 +12,14 @@
 //! fails to load, so the page puts its labelled placeholder there.
 
 use std::collections::HashMap;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::OFlags;
 
 use crate::html_images::img_sources;
 use crate::parse::{Kind, NodeId, Tree, ROOT};
@@ -284,27 +285,29 @@ enum Unread {
     TooLarge,
 }
 
-/// The bytes of the regular file at `path`, at most `max`. Opened without
-/// blocking, so a FIFO or a device is refused at once rather than waited
-/// on, and checked on the handle before it is read.
+/// The bytes of the regular file at `path`, at most `max`. The path is first
+/// opened with `O_PATH`, which gives a handle without opening the file itself
+/// (open(2)), so a device or a FIFO is refused without being touched. The
+/// file is then read through that handle, so it is the one that was checked.
 fn read_image(path: &Path, max: u64) -> Result<Vec<u8>, Unread> {
-    let file = OpenOptions::new()
+    let found = OpenOptions::new()
         .read(true)
-        .custom_flags((OFlags::NONBLOCK | OFlags::NOCTTY).bits() as i32)
+        .custom_flags(OFlags::PATH.bits() as i32)
         .open(path)
         .map_err(|_| Unread::Missing)?;
-    let meta = file.metadata().map_err(|_| Unread::Missing)?;
+    let meta = found.metadata().map_err(|_| Unread::Missing)?;
     if !meta.is_file() {
         return Err(Unread::Missing);
     }
     if meta.len() > max {
         return Err(Unread::TooLarge);
     }
-    let flags = fcntl_getfl(&file).map_err(|_| Unread::Missing)?;
-    fcntl_setfl(&file, flags - OFlags::NONBLOCK).map_err(|_| Unread::Missing)?;
+    // proc(5): opening this link opens what the descriptor refers to,
+    // whatever `path` names by now.
+    let file =
+        File::open(format!("/proc/self/fd/{}", found.as_raw_fd())).map_err(|_| Unread::Missing)?;
     let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0) + 1);
-    (&file)
-        .take(max.saturating_add(1))
+    file.take(max.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| Unread::Missing)?;
     // The file grew after it was measured.

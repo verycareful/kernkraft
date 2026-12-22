@@ -202,6 +202,44 @@ fn fifo_image_is_not_read() {
     assert_eq!(kinds(&out), [(ProblemKind::ImageMissing, (1, 1))]);
 }
 
+/// inotify(7) reports every open of a file but one with `O_PATH`, which does
+/// not reach the driver behind a device.
+#[test]
+fn a_special_file_is_refused_without_being_opened() {
+    use rustix::fs::inotify::{add_watch, init, CreateFlags, WatchFlags};
+
+    let dir = TempDir::new().unwrap();
+    let fifo = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::os::unix::fs::symlink(&fifo, dir.path().join("x.png")).unwrap();
+    let watcher = init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+    add_watch(&watcher, &fifo, WatchFlags::OPEN).unwrap();
+    let mut events = [0u8; 256];
+
+    let out = render_in(dir.path(), "![i](x.png)\n");
+
+    assert_eq!(kinds(&out), [(ProblemKind::ImageMissing, (1, 1))]);
+    assert_eq!(
+        rustix::io::read(&watcher, &mut events),
+        Err(rustix::io::Errno::AGAIN),
+        "the FIFO was opened"
+    );
+    // The watch does see an ordinary open. Opened for both, a FIFO does not
+    // wait for its other end.
+    drop(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap(),
+    );
+    assert!(rustix::io::read(&watcher, &mut events).unwrap() > 0);
+}
+
 #[test]
 fn no_base_dir() {
     let out = common::rendered("![i](pic.png)\n");

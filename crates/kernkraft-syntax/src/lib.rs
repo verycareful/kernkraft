@@ -13,6 +13,7 @@
 //! disk or the network: an XML document's external entities are refused.
 //! Checking never panics on any input.
 
+mod entities;
 mod json;
 mod offsets;
 mod toml;

@@ -3,15 +3,13 @@
 
 //! XML 1.0, read by roxmltree. It reads no file and no address: an
 //! external entity is an error, never a fetch. Internal entities are
-//! expanded with roxmltree's own limits on depth and count, and the tree is
-//! capped, so an entity that expands without end is an error too.
+//! expanded within a limit counted beforehand (see `entities`), and within
+//! roxmltree's own limits on depth and count.
 
 use roxmltree::{Document, ParsingOptions};
 
+use crate::entities::{past_limit, MAX_ADDED};
 use crate::offsets::line_char_column;
-
-/// The most nodes a checked document may expand to.
-const NODES_LIMIT: u32 = 10_000_000;
 
 /// The deepest elements may nest. roxmltree recurses once per level, so a
 /// few kilobytes of opening tags would otherwise overflow a thread's stack
@@ -28,9 +26,19 @@ pub(crate) fn check(text: &str) -> Option<(usize, usize, String)> {
             format!("elements nested more than {DEPTH_LIMIT} deep"),
         ));
     }
+    if let Some(at) = past_limit(text) {
+        return Some((
+            at,
+            at,
+            format!("entities expand to over {MAX_ADDED} bytes more than the text itself"),
+        ));
+    }
     let options = ParsingOptions {
         allow_dtd: true,
-        nodes_limit: NODES_LIMIT,
+        // A node takes at least a byte of the text or of what entities add
+        // to it, at most `past_limit`'s limit.
+        nodes_limit: u32::try_from(text.len().saturating_mul(2).saturating_add(MAX_ADDED))
+            .unwrap_or(u32::MAX),
     };
     let err = Document::parse_with_options(text, options).err()?;
     // roxmltree counts rows by line feeds and columns in characters.

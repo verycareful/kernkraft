@@ -94,3 +94,50 @@ fn only_open_elements_count_toward_depth() {
     );
     assert!(ranges(&text).is_empty(), "{:?}", ranges(&text));
 }
+
+/// Whatever an entity holds, using it over and over is an error at the use that goes past the
+/// limit, not a tree of gigabytes: many elements, one long text, or one element of many
+/// attributes.
+#[test]
+fn a_small_file_does_not_expand_into_a_large_one() {
+    let attributes: String = (0..500).map(|i| format!("b{i}='' ")).collect();
+    for held in [
+        "<a/>".repeat(1_000),
+        "x".repeat(4_000),
+        format!("<a {attributes}/>"),
+    ] {
+        let uses = 2_000;
+        let head = format!("<!DOCTYPE r [<!ENTITY e \"{held}\">]>\n<r>");
+        let text = format!("{head}{}</r>", "&e;".repeat(uses));
+        let found = check(Format::Xml, &text);
+        assert_eq!(found.len(), 1, "{:?}", &held[..8]);
+        assert!(found[0].message.contains("expand"), "{:?}", found[0]);
+        assert!(found[0].from > head.len() && text[found[0].from..].starts_with("&e;"));
+    }
+}
+
+/// The same entity through others, declared in any order, after a comment that has a quote and
+/// declares it too, small.
+#[test]
+fn expansion_is_counted_through_other_entities() {
+    let dtd = format!(
+        "<!-- <!ENTITY a \"-->\n<!ENTITY c \"{}\"><!ENTITY b '{}'><!ENTITY a \"{}\">",
+        "&b;".repeat(100),
+        "&a;".repeat(100),
+        "<x/>".repeat(100)
+    );
+    let text = format!("<!DOCTYPE r [{dtd}]>\n<r>{}</r>", "&c;".repeat(2));
+    let found = check(Format::Xml, &text);
+    assert_eq!(found.len(), 1);
+    assert!(found[0].message.contains("expand"), "{:?}", found[0]);
+}
+
+/// A long document that names a short entity everywhere stays valid.
+#[test]
+fn many_uses_of_a_short_entity_are_valid() {
+    let text = format!(
+        "<!DOCTYPE r [<!ENTITY kern \"Kern Desktop\">]>\n<r>{}</r>",
+        "<p>&kern; &amp; &#233;</p>\n".repeat(50_000)
+    );
+    assert_eq!(ranges(&text), []);
+}

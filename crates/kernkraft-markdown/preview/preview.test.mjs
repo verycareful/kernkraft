@@ -170,6 +170,17 @@ test("theme_sets_the_text_size_and_ignores_a_bad_one", () => {
   assert.equal(document.documentElement.style.getPropertyValue("--text-size"), "20px");
 });
 
+test("theme_sets_text_and_code_fonts_and_ignores_unsafe_ones", () => {
+  const { document, preview } = page({});
+  const style = document.documentElement.style;
+  preview.setTheme({ dark: false, textFont: '"Noto Sans", system-ui', codeFont: "Fira Code" });
+  assert.equal(style.getPropertyValue("--text-font"), '"Noto Sans", system-ui, "Outfit", sans-serif');
+  assert.equal(style.getPropertyValue("--code-font"), 'Fira Code, "IBM Plex Mono", monospace');
+  preview.setTheme({ dark: false, textFont: "x; background: url(y)", codeFont: "a}b" });
+  assert.equal(style.getPropertyValue("--text-font"), '"Noto Sans", system-ui, "Outfit", sans-serif');
+  assert.equal(style.getPropertyValue("--code-font"), 'Fira Code, "IBM Plex Mono", monospace');
+});
+
 test("page_has_no_inline_script_or_style", () => {
   const html = read("preview.html");
   const { document } = parseHTML(html);

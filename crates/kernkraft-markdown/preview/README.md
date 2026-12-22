@@ -36,10 +36,13 @@ it through `window.kernPreview`:
   always about the last body.
 - `setStrings({ imageMissing })` sets the label of an image that cannot load,
   in the app's language; call it before `show`.
-- `setTheme({ dark, background, text, muted, accent, surface, border, fontSize })`
-  sets the colours (CSS colour strings), the code and diagram themes, and the
-  body's text size in CSS pixels (16 when not given; headings and code scale
-  with it).
+- `setTheme({ dark, background, text, muted, accent, surface, border, fontSize,
+  textFont, codeFont })` sets the colours (CSS colour strings), the code and
+  diagram themes, the body's text size in CSS pixels (16 when not given;
+  headings and code scale with it), and the font families for text and code as
+  CSS lists of names (Outfit and IBM Plex Mono stay the default and fallback;
+  a value with anything but names, spaces, commas, quotes, dots, hyphens and
+  underscores is ignored).
 - `find(query, { matchCase, wholeWord })` marks every match and returns
   `{ total }`; `findStep(1)` or `findStep(-1)` moves to the next or previous
   one and returns `{ current, total }`; `findClear()` removes the marks.

@@ -18,7 +18,9 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: var(--text-size, 16px)/1.6 "Outfit", sans-serif;
+  font-size: var(--text-size, 16px);
+  line-height: 1.6;
+  font-family: var(--text-font, "Outfit", sans-serif);
   word-wrap: break-word;
 }
 .markdown-body { padding: 16px 18px 48px; max-width: 980px; margin: 0 auto; }
@@ -58,7 +60,7 @@ blockquote { margin-inline: 0; padding: 0 1em; color: var(--muted); border-inlin
 blockquote > :last-child { margin-bottom: 0; }
 
 code, kbd, pre, samp, tt {
-  font-family: "IBM Plex Mono", monospace;
+  font-family: var(--code-font, "IBM Plex Mono", monospace);
   font-size: 85%;
 }
 code { padding: .2em .4em; background: var(--surface); border-radius: 6px; }
@@ -81,7 +83,7 @@ summary { cursor: pointer; font-weight: 600; }
 details[open] > summary { margin-bottom: 8px; }
 
 [data-math-style="display"] { display: block; overflow-x: auto; overflow-y: hidden; margin: 0 0 16px; text-align: center; }
-.math-error { color: #cf222e; font-family: "IBM Plex Mono", monospace; white-space: pre-wrap; }
+.math-error { color: #cf222e; font-family: var(--code-font, "IBM Plex Mono", monospace); white-space: pre-wrap; }
 .diagram-error { margin: -8px 0 16px; color: #cf222e; font-size: 85%; white-space: pre-wrap; }
 
 .mermaid-diagram { margin: 0 0 16px; text-align: center; padding: 8px 0; }

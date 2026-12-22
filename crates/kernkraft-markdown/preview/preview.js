@@ -253,6 +253,15 @@
     Object.keys(names).forEach(function (key) {
       if (typeof theme[key] === "string") root.style.setProperty(names[key], theme[key]);
     });
+    // Font families for text and code, as an app's own CSS gives them; the page's bundled faces
+    // stay the default and the fallback. A value that is not a plain list of names is ignored.
+    var fonts = { textFont: "--text-font", codeFont: "--code-font" };
+    Object.keys(fonts).forEach(function (key) {
+      var value = theme[key];
+      if (typeof value === "string" && /^[\p{L}\p{N} ,'"._-]{1,300}$/u.test(value)) {
+        root.style.setProperty(fonts[key], value + ", " + (key === "textFont" ? '"Outfit", sans-serif' : '"IBM Plex Mono", monospace'));
+      }
+    });
     // The body's text size in CSS pixels; headings and code scale with it.
     if (typeof theme.fontSize === "number" && isFinite(theme.fontSize) && theme.fontSize > 0) {
       root.style.setProperty("--text-size", theme.fontSize + "px");

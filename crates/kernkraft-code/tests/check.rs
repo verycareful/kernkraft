@@ -142,6 +142,28 @@ fn css_range_conditions_are_not_marked() {
     assert!(!check("css", "a { color: red; \n").is_empty());
 }
 
+/// Each comparison in the condition is an error of its own to the grammar. Reading the text above
+/// it again for each would take minutes.
+#[test]
+fn a_long_css_condition_is_read_once() {
+    let text = format!(
+        "@media {}(a) {{ b {{ c: d }} }}",
+        "(a > 1) and ".repeat(40_000)
+    );
+    let started = std::time::Instant::now();
+    assert_eq!(check("css", &text), vec![]);
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_css_error_after_a_condition_is_found() {
+    let text = "@media (width >= 600px) { a { color: red; } } }\n";
+    let errors = check("css", text);
+    assert!(!errors.is_empty());
+    let end = text.rfind('}').unwrap_or_default();
+    assert!(errors.iter().all(|e| e.from >= end), "{errors:?}");
+}
+
 #[test]
 fn ruby_one_line_methods_are_not_marked() {
     for line in [

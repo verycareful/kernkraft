@@ -28,19 +28,18 @@ const UNCHECKED: &[&str] = &[
 /// (`@media (width >= 600px)`), which every current browser supports.
 const CONDITION_RULES: &[&str] = &["@media", "@container", "@supports"];
 
-/// Whether byte `at` of CSS `text` lies in the condition of one of [`CONDITION_RULES`]: from
-/// the at-keyword to its `{`.
-fn in_condition(text: &str, at: usize) -> bool {
-    let Some(before) = text.get(..at) else {
-        return false;
-    };
-    let rest = &text[at..];
-    if CONDITION_RULES.iter().any(|rule| rest.starts_with(rule)) {
-        return true;
-    }
+/// The end of the condition of one of [`CONDITION_RULES`] that byte `at` of CSS `text` lies in,
+/// or none. A condition runs from the at-keyword to its `{`.
+fn condition_end(text: &str, at: usize) -> Option<usize> {
+    let (before, rest) = (text.get(..at)?, text.get(at..)?);
+    let opens = |part: &str| CONDITION_RULES.iter().any(|rule| part.starts_with(rule));
     let start = before.rfind(['{', '}', ';']).map_or(0, |i| i + 1);
-    let segment = before[start..].trim_start();
-    CONDITION_RULES.iter().any(|rule| segment.starts_with(rule))
+    if !opens(rest) && !opens(before[start..].trim_start()) {
+        return None;
+    }
+    let end = at + rest.find(['{', '}', ';']).unwrap_or(rest.len());
+    // An error may start at the `{` itself.
+    Some(end.max(at + 1))
 }
 
 /// The byte after the line of Ruby `text` that byte `at` lies on, if that line defines a one-line
@@ -88,8 +87,8 @@ fn body_after_def(rest: &str) -> Option<&str> {
     (name_end > 0 && !body.starts_with(['=', '~', '>'])).then(|| body.trim_start())
 }
 
-/// `text`, where it is Ruby that has any, with the body of each one-line method that is a command call on its own line
-/// replaced by a number of the same length. With several arguments
+/// `text`, where it is Ruby that has any, with the body of each one-line method that is a
+/// command call on its own line replaced by a number of the same length. With several arguments
 /// (`def a = raise Error, "no"`) the grammar gives up on the whole class around the method,
 /// not only on its line, and errors elsewhere in the class would be lost.
 fn without_command_bodies(language: &str, text: &str) -> Option<String> {
@@ -164,7 +163,7 @@ fn is_whole_command(body: &str) -> bool {
 /// which every further error is one of the same.
 fn accepted_to(language: &str, text: &str, at: usize) -> Option<usize> {
     match language {
-        "css" => in_condition(text, at).then_some(at + 1),
+        "css" => condition_end(text, at),
         "ruby" => one_line_method_end(text, at),
         _ => None,
     }
@@ -173,7 +172,8 @@ fn accepted_to(language: &str, text: &str, at: usize) -> Option<usize> {
 /// The longest symbol reported for unexpected text, in characters.
 const SYMBOL_CHARS: usize = 24;
 
-/// The syntax errors of `text`, whose trees are `trees`, at most [`MAX_ERRORS`], in order. None are reported when parsing the text takes too long.
+/// The syntax errors of `text`, whose trees are `trees`, at most [`MAX_ERRORS`], in order. None
+/// are reported when parsing the text takes too long.
 pub(crate) fn errors(text: &str, index: &Utf16Index, trees: &mut TreeColours) -> Vec<CodeError> {
     let language = trees.config().id;
     if UNCHECKED.contains(&language) {

@@ -46,6 +46,7 @@ mod pug;
 mod q;
 mod rpm;
 mod sas;
+mod scala;
 mod sieve;
 mod simple;
 mod smalltalk;
@@ -128,6 +129,7 @@ pub const LEGACY_LANGUAGES: &[&str] = &[
     "rpm-changes",
     "rpm-spec",
     "sas",
+    "scala",
     "sieve",
     "smalltalk",
     "solr",
@@ -487,6 +489,7 @@ pub(crate) fn spans(id: &str, text: &str, to: usize) -> Option<Vec<(usize, usize
         "tiki-wiki" => run(&tiki::Tiki, text, to),
         "pug" => run(&pug::Pug, text, to),
         "liquid" => run(&liquid::Liquid, text, to),
+        "scala" => run(&scala::Scala, text, to),
         _ => return None,
     })
 }

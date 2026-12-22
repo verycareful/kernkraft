@@ -66,7 +66,6 @@ pub const SUBLIME_LANGUAGES: &[(&str, &str)] = &[
     ("puppet", "Puppet"),
     ("r", "R"),
     ("sass", "Sass"),
-    ("scala", "Scala"),
     ("scheme", "Lisp"),
     ("scss", "SCSS"),
     ("sml", "SML"),

@@ -51,12 +51,6 @@ fn each_language_colours_its_sample() {
             Class::Heading,
         ),
         ("dockerfile", "FROM alpine\n", "FROM", Class::Keyword),
-        (
-            "scala",
-            "// note\nval s = \"hi\"\n",
-            "// note",
-            Class::Comment,
-        ),
         ("dart", "// note\nvar s = 'hi';\n", "'hi'", Class::String),
         (
             "makefile",

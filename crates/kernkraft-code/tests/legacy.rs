@@ -719,6 +719,36 @@ fn squirrel() {
 }
 
 #[test]
+fn scala() {
+    expect(
+        "scala",
+        "/* a /* nested */ note */\nobject Kern { val n: Int = 0x1F; @inline def s = \"\"\"hi\"\"\" }\n",
+        &[
+            ("/* a /* nested */ note */", Class::Comment),
+            ("object", Class::Keyword),
+            ("Kern", Class::Function),
+            ("val", Class::Keyword),
+            ("n", Class::Function),
+            ("Int", Class::Type),
+            ("0x1F", Class::Number),
+            ("@inline", Class::Attribute),
+            ("def", Class::Keyword),
+            ("s", Class::Function),
+            ("\"\"\"hi\"\"\"", Class::String),
+        ],
+    );
+}
+
+/// bat's Scala syntax never returned on these lines; the port must.
+#[test]
+fn scala_annotation_after_a_type_ascription_returns() {
+    for line in ["a: b @+", ":a@~", ":a@!", "val x = a: b @~"] {
+        let spans = highlight("scala", line, 0, line.len());
+        assert!(spans.iter().all(|s| s.end <= line.len()), "{line}");
+    }
+}
+
+#[test]
 fn haxe() {
     expect(
         "haxe",

@@ -194,6 +194,15 @@ test("a_fractional_line_scrolls_that_far_into_its_block_and_the_top_says_how_far
   assert.deepEqual(to, [300]);
   rect = { top: -100, bottom: 300, height: 400 };
   assert.equal(preview.topLine(), 2);
+  // Measured once: a scroll moves the top through the kept positions.
+  rect = { top: 9999, bottom: 9999, height: 1 };
+  window.scrollY = 200;
+  assert.equal(preview.topLine(), 4);
+  // A new body is measured again.
+  await preview.show({ body: '<p data-sourcepos="1:1-1:3">c</p>' });
+  document.querySelector("p").getBoundingClientRect = () => ({ top: 0, bottom: 20, height: 20 });
+  window.scrollY = 0;
+  assert.equal(preview.topLine(), 1);
 });
 
 test("page_has_no_inline_script_or_style", () => {

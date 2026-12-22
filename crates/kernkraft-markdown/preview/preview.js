@@ -206,6 +206,7 @@
   }
 
   function show(page) {
+    placed = null;
     var mine = ++generation;
     var stale = function () {
       return mine !== generation;
@@ -366,13 +367,32 @@
     }
   }
 
+  // Where each block sits in the page, measured once and kept until the body or the page's size
+  // changes (a new body, a picture or diagram that loads, a narrower window), so a scroll costs
+  // no measuring of every block on each frame.
+  var placed = null;
+  function placements() {
+    if (placed) return placed;
+    var y = window.scrollY || 0;
+    placed = blocks().map(function (block) {
+      var rect = block.el.getBoundingClientRect ? block.el.getBoundingClientRect() : null;
+      return { line: block.line, end: block.end, top: rect ? rect.top + y : 0, height: rect ? rect.height : 0 };
+    });
+    return placed;
+  }
+  if (typeof window.ResizeObserver === "function") {
+    new window.ResizeObserver(function () { placed = null; }).observe(document.documentElement);
+  }
+  window.addEventListener("resize", function () { placed = null; });
+
   // The source line at the top of the page, with how far into its block the top is.
   function topLine() {
-    var list = blocks();
+    var list = placements();
+    var y = window.scrollY || 0;
     for (var i = 0; i < list.length; i++) {
-      var rect = list[i].el.getBoundingClientRect ? list[i].el.getBoundingClientRect() : null;
-      if (rect && rect.bottom > 0) {
-        var into = rect.top < 0 && rect.height > 0 ? Math.min(-rect.top / rect.height, 1) : 0;
+      var top = list[i].top - y;
+      if (top + list[i].height > 0) {
+        var into = top < 0 && list[i].height > 0 ? Math.min(-top / list[i].height, 1) : 0;
         return list[i].line + into * (list[i].end + 1 - list[i].line);
       }
     }

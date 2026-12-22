@@ -95,3 +95,11 @@ fn errors_stop_at_the_cap_and_bad_input_is_safe() {
     let _ = check("javascript", &deep);
     let _ = check("python", "\u{feff}\0\0é😀 def ( : \"\n\t[");
 }
+
+#[test]
+fn a_parse_that_runs_too_long_stops() {
+    let text = "<div>".repeat(200_000);
+    let started = std::time::Instant::now();
+    let _ = kernkraft_code::check("html", &text);
+    assert!(started.elapsed().as_secs() < 15, "{:?}", started.elapsed());
+}

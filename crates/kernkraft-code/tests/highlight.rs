@@ -296,3 +296,11 @@ fn a_very_long_line_is_left_plain_for_bat_syntaxes() {
     assert!(spans.is_empty(), "{}", spans.len());
     assert!(started.elapsed().as_secs() < 5);
 }
+
+#[test]
+fn deep_unbalanced_nesting_stops_at_the_time_limit() {
+    let text = "(".repeat(200_000);
+    let started = std::time::Instant::now();
+    let _ = highlight("rust", &text, 0, 100);
+    assert!(started.elapsed().as_secs() < 15, "{:?}", started.elapsed());
+}

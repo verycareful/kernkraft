@@ -4,8 +4,10 @@
 //! Colours from tree-sitter, for the languages it has a grammar for here:
 //! each grammar's own highlight query, its capture names mapped to [`Class`].
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use tree_sitter::Language;
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
@@ -244,46 +246,75 @@ fn injected(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The highlight configuration of language id `id`, built once.
+/// How many languages tree-sitter colours here.
+const COUNT: usize = TREE_SITTER_LANGUAGES.len();
+
+/// The highlight configuration of language id `id`, built the first time it is asked for:
+/// building every language's queries at once took over a second on the first call.
 pub(crate) fn configuration(id: &str) -> Option<&'static HighlightConfiguration> {
-    static CONFIGS: OnceLock<HashMap<&'static str, HighlightConfiguration>> = OnceLock::new();
-    CONFIGS
-        .get_or_init(|| {
-            let names: Vec<&str> = CAPTURES.iter().map(|(name, _)| *name).collect();
-            let mut configs = HashMap::new();
-            for &id in TREE_SITTER_LANGUAGES {
-                let Some(g) = grammar(id) else { continue };
-                // Captures for spelling (`@spell`) sit beside the colour on one pattern, and
-                // tree-sitter-highlight would take one of the two; they are for editors that
-                // check spelling, so they go.
-                let highlights = g.highlights.replace(" @nospell", "").replace(" @spell", "");
-                // A query that does not compile leaves the language plain rather than failing every file.
-                if let Ok(mut config) = HighlightConfiguration::new(
-                    g.language,
-                    id,
-                    &highlights,
-                    g.injections,
-                    &g.locals,
-                ) {
-                    config.configure(&names);
-                    configs.insert(id, config);
-                }
+    static CONFIGS: [OnceLock<Option<HighlightConfiguration>>; COUNT] =
+        [const { OnceLock::new() }; COUNT];
+    let at = TREE_SITTER_LANGUAGES
+        .iter()
+        .position(|&known| known == id)?;
+    let id = TREE_SITTER_LANGUAGES[at];
+    CONFIGS[at].get_or_init(|| build(id)).as_ref()
+}
+
+fn build(id: &'static str) -> Option<HighlightConfiguration> {
+    let names: Vec<&str> = CAPTURES.iter().map(|(name, _)| *name).collect();
+    let g = grammar(id)?;
+    // Captures for spelling (`@spell`) sit beside the colour on one pattern, and
+    // tree-sitter-highlight would take one of the two; they are for editors that check
+    // spelling, so they go.
+    let highlights = g.highlights.replace(" @nospell", "").replace(" @spell", "");
+    // A query that does not compile leaves the language plain rather than failing every file.
+    let mut config =
+        HighlightConfiguration::new(g.language, id, &highlights, g.injections, &g.locals).ok()?;
+    config.configure(&names);
+    Some(config)
+}
+
+/// How long tree-sitter may work on one call; past it, what is done so far stands. Deep,
+/// unbalanced nesting makes highlighting quadratic, and tree-sitter checks this flag as it goes.
+pub(crate) const BUDGET: Duration = Duration::from_millis(1_500);
+
+/// Runs `work` with a flag that turns non-zero once [`BUDGET`] has passed.
+fn with_deadline<R>(work: impl FnOnce(&AtomicUsize) -> R) -> R {
+    let flag = Arc::new(AtomicUsize::new(0));
+    let (done, wait) = mpsc::channel::<()>();
+    let watch = Arc::clone(&flag);
+    // Without a watcher thread the work simply has no deadline.
+    let _ = std::thread::Builder::new()
+        .name("kernkraft-code-deadline".into())
+        .spawn(move || {
+            if let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(BUDGET) {
+                watch.store(1, Ordering::Relaxed);
             }
-            configs
-        })
-        .get(id)
+        });
+    let out = work(&flag);
+    drop(done);
+    out
 }
 
 /// The coloured byte ranges of `text` in language id `id`, innermost class
 /// winning, in order; none when tree-sitter does not colour the language.
 pub(crate) fn spans(id: &str, text: &str) -> Option<Vec<(usize, usize, Class)>> {
     let config = configuration(id)?;
+    Some(with_deadline(|flag| colour(config, text, flag)))
+}
+
+fn colour(
+    config: &HighlightConfiguration,
+    text: &str,
+    flag: &AtomicUsize,
+) -> Vec<(usize, usize, Class)> {
     let mut highlighter = Highlighter::new();
-    let events = highlighter
-        .highlight(config, text.as_bytes(), None, None, |name| {
-            injected(name).and_then(configuration)
-        })
-        .ok()?;
+    let Ok(events) = highlighter.highlight(config, text.as_bytes(), None, Some(flag), |name| {
+        injected(name).and_then(configuration)
+    }) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     let mut stack: Vec<Class> = Vec::new();
     for event in events {
@@ -310,7 +341,7 @@ pub(crate) fn spans(id: &str, text: &str) -> Option<Vec<(usize, usize, Class)>> 
             Err(_) => break,
         }
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]

@@ -6,7 +6,10 @@
 //! is reported as unexpected. Each app words the message from the kind and the symbol.
 //! Only the languages tree-sitter parses here are checked.
 
-use tree_sitter::{Node, Parser};
+use std::ops::ControlFlow;
+use std::time::Instant;
+
+use tree_sitter::{Node, ParseOptions, ParseState, Parser};
 
 use crate::highlight::Utf16Index;
 use crate::tree;
@@ -54,7 +57,22 @@ pub fn check(language: &str, text: &str) -> Vec<CodeError> {
     if parser.set_language(&config.language).is_err() {
         return Vec::new();
     }
-    let Some(tree) = parser.parse(text, None) else {
+    // Deeply nested broken text can take seconds to parse; past the budget, nothing is
+    // reported rather than holding the caller.
+    let started = Instant::now();
+    let mut progress = |_: &ParseState| {
+        if started.elapsed() > tree::BUDGET {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let bytes = text.as_bytes();
+    let Some(tree) = parser.parse_with_options(
+        &mut |at, _| bytes.get(at..).unwrap_or_default(),
+        None,
+        Some(ParseOptions::new().progress_callback(&mut progress)),
+    ) else {
         return Vec::new();
     };
     let index = Utf16Index::new(text);

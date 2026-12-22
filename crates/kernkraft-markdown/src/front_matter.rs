@@ -125,7 +125,8 @@ pub(crate) fn front_matter(block: &str) -> (String, Option<Problem>) {
 /// table row, where a few dozen are many; this only keeps aliases from filling the memory.
 const MAX_NODES: usize = 10_000;
 /// The most bytes of scalars front matter may hold once its aliases are
-/// expanded. It goes into the page's body, as [`MAX_NODES`] does.
+/// expanded: far more than any table row shows, and little beside the images
+/// a body may hold ([`crate::Limits`]).
 const MAX_BYTES: usize = 1 << 20;
 
 /// Whether `yaml`, with every alias expanded, stays within [`MAX_NODES`] and

@@ -10,7 +10,8 @@
 use std::collections::HashMap;
 
 /// How many bytes entities may add to a document beyond its own length. A
-/// tree takes some ten times its text, so this much is safe on a phone.
+/// tree took up to 18 times its expanded text, measured with the shortest
+/// elements, so this much adds some 20 MB, which a phone has.
 pub(crate) const MAX_ADDED: usize = 1 << 20;
 
 /// How deep roxmltree lets entities name one another; deeper is its error.

@@ -16,7 +16,9 @@ use super::refs::take_definitions;
 use super::scan::{html_block_end, html_block_start};
 use super::{AlertKind, Extensions, Kind, NodeId, Pos, Tree, ROOT};
 
+/// Columns from one tab stop to the next (CommonMark 0.31.2, section 2.2).
 const TAB_STOP: usize = 4;
+/// Columns of indentation that make a line indented code (section 4.4).
 const CODE_INDENT: usize = 4;
 
 /// Parse-time state of a block, beside its node.

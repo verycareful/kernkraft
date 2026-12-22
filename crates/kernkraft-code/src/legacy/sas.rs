@@ -9,6 +9,8 @@ use super::{is_word, re, test, Mode, Stream};
 
 pub(crate) struct Sas;
 
+// Where a word of the table is a keyword, one bit each, so that a word can
+// have several.
 const IN_DATA_STEP: u8 = 1;
 const IN_PROC: u8 = 2;
 const IN_MACRO: u8 = 4;

@@ -80,7 +80,8 @@ Maintainers set labels when triaging. Suggesting them in a report is welcome.
 - **Type**: `bug`, `enhancement`, `documentation`, `performance`, `regression`,
   `question`, `api`.
 - **Crate**: `crate:fs`, `crate:pdf`, `crate:text`, `crate:xdg-apps`, `crate:thumb`,
-  `crate:bus`, `crate:theme`, `crate:volumes`, `crate:tauri`.
+  `crate:bus`, `crate:theme`, `crate:volumes`, `crate:markdown`, `crate:syntax`,
+  `crate:code`, `crate:tauri`.
 - **Kind**: `round-trip` (an edited file differs from the original outside the edit)
   and `malformed-input` (a panic or wrong result on a damaged or hostile file).
 - **Severity**, on bugs only, exactly one:
@@ -130,8 +131,19 @@ start. Then run from the repository root:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features --no-fail-fast
+cargo clippy -p kernkraft-code -p kernkraft-jni --no-default-features --all-targets -- -D warnings
+cargo test -p kernkraft-code -p kernkraft-jni --no-default-features --no-fail-fast
 scripts/check-boundary.sh
 scripts/check-headers.sh
+```
+
+The two lines with `--no-default-features` cover the build without the tree-sitter
+grammars. A change to the Markdown preview page also needs its script's tests, which
+take Node 22, from `crates/kernkraft-markdown/preview`:
+
+```
+npm ci --ignore-scripts --no-audit --no-fund
+node --test preview.test.mjs
 ```
 
 ### Changes that also touch Kern Desktop

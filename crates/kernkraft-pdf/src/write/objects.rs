@@ -5,6 +5,7 @@
 //! of them written in the file (7.3.10, 7.3.8) or kept for an object
 //! stream (7.5.7).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::io::Write as _;
 use std::sync::Arc;
@@ -12,18 +13,30 @@ use std::sync::Arc;
 use kernkraft_fs::Progress;
 
 use super::{new_id, SECTION_KEYS};
-use crate::crypt::{Decryptor, IvSource};
+use crate::crypt::{CryptMethod, Decryptor, IvSource};
 use crate::doc::{Content, DocObject, DocStream, Document, Origin, StreamData};
-use crate::file::{Location, XrefEntry};
+use crate::file::{Location, Version, XrefEntry};
 use crate::filter::flate_encode;
 use crate::syntax::{
-    write_indirect_object, write_object, Dictionary, Name, Object, ObjectId, Value,
+    write_indirect_object, write_object, Dictionary, Name, Object, ObjectId, Span, Value,
 };
-use crate::PdfError;
+use crate::{Diagnostics, PdfError};
 
 const LENGTH_KEY: &[u8] = b"Length";
 const METADATA_KEY: &[u8] = b"Metadata";
 const ENCRYPT_KEY: &[u8] = b"Encrypt";
+const FILTER_KEY: &[u8] = b"Filter";
+const FLATE_DECODE: &[u8] = b"FlateDecode";
+
+/// Entries of a stream dictionary (Table 5) that keep the stream as it is
+/// stored: it has a filter, its data is in another file, or it carries
+/// decoding parameters, which would come to apply to a filter it is given.
+/// `DP` is `DecodeParms` as inline images abbreviate it (Table 93), which
+/// some readers take in any stream.
+const KEEP_STORED_KEYS: [&[u8]; 4] = [FILTER_KEY, b"F", b"DecodeParms", b"DP"];
+
+/// What naming the filter of a deflated stream adds to its dictionary.
+const FILTER_ENTRY: &[u8] = b"/Filter /FlateDecode ";
 
 /// 7.5.2: the header line, then a comment of bytes above 127 so that
 /// programs that sniff a file's type take it for binary.
@@ -112,6 +125,11 @@ pub(super) struct Writer<'a> {
     /// How many bytes of the file lie before `out`: 0 for a file written
     /// whole, the length of the file an update is appended to.
     pub(super) start: u64,
+    /// Whether the file is made small: objects that lie directly in the
+    /// document's file may go in an object stream too, streams stored
+    /// without a filter are deflated, and the cross-reference stream is
+    /// predicted where that is smaller.
+    pub(super) small: bool,
 }
 
 impl<'a> Writer<'a> {
@@ -140,12 +158,12 @@ impl<'a> Writer<'a> {
             encryption_dictionary,
             next_number: document.next_object_number(),
             start: 0,
+            small: false,
         })
     }
 
-    /// 7.5.2: the version the file's header named.
-    pub(super) fn header(&mut self) {
-        let version = self.document.file().version();
+    /// 7.5.2: the header, naming `version`.
+    pub(super) fn header(&mut self, version: Version) {
         let _ = writeln!(self.out, "%PDF-{}.{}", version.major, version.minor);
         self.out.extend_from_slice(BINARY_COMMENT);
     }
@@ -166,27 +184,35 @@ impl<'a> Writer<'a> {
 
     /// Writes `object`, or keeps it for an object stream when `streams`
     /// is set and it may go in one: not a stream, generation 0, not the
-    /// encryption dictionary (7.5.7), and not an object that is written as
-    /// it lies in the file.
+    /// encryption dictionary (7.5.7), and, unless the file is made small,
+    /// not an object that is written as it lies in the file.
+    ///
+    /// A string in an object stream has no encryption but the stream's
+    /// (7.5.7). Where the file encrypts strings and not streams, only an
+    /// object that was in an object stream goes in one.
     pub(super) fn place(
         &mut self,
         object: &DocObject,
         streams: bool,
     ) -> Result<Placement, PdfError> {
-        let in_file = matches!(
-            object.origin,
+        let may_move = match object.origin {
+            Origin::File {
+                location: Location::ObjectStream { .. },
+                ..
+            } => true,
             Origin::File {
                 location: Location::File(_),
                 ..
-            }
-        );
+            } => self.small && !self.object_streams_expose_strings(),
+            _ => !self.object_streams_expose_strings(),
+        };
         if let Content::Object(value) = &object.content {
             let compressible = streams
-                && !in_file
+                && may_move
                 && object.id.generation == 0
                 && Some(object.id) != self.encryption_dictionary;
             if compressible {
-                let bytes = match self.original_compressed_bytes(object)? {
+                let bytes = match self.original_value_bytes(object)? {
                     Some(bytes) => bytes,
                     None => {
                         let mut bytes = Vec::new();
@@ -202,6 +228,15 @@ impl<'a> Writer<'a> {
         Ok(Placement::File { offset })
     }
 
+    /// Whether strings are encrypted and object streams are not.
+    fn object_streams_expose_strings(&self) -> bool {
+        self.decryptor.as_ref().is_some_and(|decryptor| {
+            let encryption = decryptor.encryption();
+            encryption.stream_method() == CryptMethod::Identity
+                && encryption.string_method() != CryptMethod::Identity
+        })
+    }
+
     /// Writes `object` in the file, as [`Self::place`] does for one that
     /// is not put in an object stream, and gives its offset.
     pub(super) fn write_at_end(&mut self, object: &DocObject) -> Result<u64, PdfError> {
@@ -211,18 +246,17 @@ impl<'a> Writer<'a> {
     }
 
     fn write_in_file(&mut self, object: &DocObject) -> Result<(), PdfError> {
+        if let (true, Content::Stream(stream)) = (self.small, &object.content) {
+            if let Some(deflated) = self.deflated(object.id, stream)? {
+                return self.write_stream(object.id, &deflated);
+            }
+        }
         if let Origin::File {
             location: Location::File(span),
             verbatim: true,
         } = object.origin
         {
-            let len =
-                usize::try_from(span.end - span.start).map_err(|_| PdfError::OutOfBounds {
-                    offset: span.start,
-                    len: span.end - span.start,
-                    size: self.document.file().source().len(),
-                })?;
-            let bytes = self.document.file().source().read(span.start, len)?;
+            let bytes = self.file_bytes(span)?;
             self.out.extend_from_slice(&bytes);
             self.out.push(b'\n');
             return Ok(());
@@ -248,6 +282,84 @@ impl<'a> Writer<'a> {
             }
             Content::Stream(stream) => self.write_stream(object.id, stream),
         }
+    }
+
+    /// `stream`, object `id`, with its data deflated; `None` when it is
+    /// written as stored: it is the document's metadata or has one of
+    /// [`KEEP_STORED_KEYS`], its data cannot be decrypted whole, or
+    /// deflating does not make it smaller.
+    fn deflated(&self, id: ObjectId, stream: &DocStream) -> Result<Option<DocStream>, PdfError> {
+        if Some(id) == self.metadata
+            || KEEP_STORED_KEYS
+                .iter()
+                .any(|key| stream.dictionary.get(key).is_some())
+        {
+            return Ok(None);
+        }
+        let stored = match &stream.data {
+            StreamData::Memory(plain) => Cow::Borrowed(&**plain),
+            StreamData::File(span) => self.file_bytes(*span)?,
+        };
+        let plain = match (&stream.data, &self.decryptor) {
+            (StreamData::File(span), Some(decryptor)) => {
+                let mut damage = Diagnostics::new();
+                let plain = match decryptor.decrypt_stream(
+                    id,
+                    &stream.dictionary,
+                    &stored,
+                    span.start,
+                    &mut damage,
+                ) {
+                    Ok(plain) => plain,
+                    Err(PdfError::AttachmentsLocked) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                if !damage.is_empty() {
+                    return Ok(None);
+                }
+                Cow::Owned(plain.into_owned())
+            }
+            _ => stored,
+        };
+        let encoded = flate_encode(&plain)?;
+        if encoded.len() + FILTER_ENTRY.len() >= plain.len() {
+            return Ok(None);
+        }
+        let mut dictionary = stream.dictionary.clone();
+        dictionary.insert(Name::new(FILTER_KEY), name(FLATE_DECODE));
+        Ok(Some(DocStream {
+            dictionary,
+            data: StreamData::Memory(encoded.into()),
+        }))
+    }
+
+    /// The bytes of the document's file at `span`.
+    fn file_bytes(&self, span: Span) -> Result<Cow<'a, [u8]>, PdfError> {
+        let source = self.document.file().source();
+        let len = span.end - span.start;
+        let len = usize::try_from(len).map_err(|_| PdfError::OutOfBounds {
+            offset: span.start,
+            len,
+            size: source.len(),
+        })?;
+        source.read(span.start, len)
+    }
+
+    /// The bytes of the value of `object` where it was read, in the file or
+    /// in an object stream, when they say what the value is: it was read
+    /// without anything tolerated, and nothing in it was decrypted.
+    fn original_value_bytes(&self, object: &DocObject) -> Result<Option<Vec<u8>>, PdfError> {
+        if let Origin::File {
+            location: Location::File(_),
+            verbatim: true,
+        } = object.origin
+        {
+            return match object.object().and_then(Object::span) {
+                Some(span) => Ok(Some(self.file_bytes(span)?.into_owned())),
+                None => Ok(None),
+            };
+        }
+        self.original_compressed_bytes(object)
     }
 
     /// The bytes of `object` in the decoded data of the object stream it
@@ -286,19 +398,7 @@ impl<'a> Writer<'a> {
     fn write_stream(&mut self, id: ObjectId, stream: &DocStream) -> Result<(), PdfError> {
         let mut dictionary = stream.dictionary.clone();
         let data = match &stream.data {
-            StreamData::File(span) => {
-                let len =
-                    usize::try_from(span.end - span.start).map_err(|_| PdfError::OutOfBounds {
-                        offset: span.start,
-                        len: span.end - span.start,
-                        size: self.document.file().source().len(),
-                    })?;
-                self.document
-                    .file()
-                    .source()
-                    .read(span.start, len)?
-                    .into_owned()
-            }
+            StreamData::File(span) => self.file_bytes(*span)?.into_owned(),
             StreamData::Memory(plain) => match &self.decryptor {
                 Some(decryptor) => {
                     decryptor.encrypt_stream(id, &dictionary, plain, self.metadata, self.ivs)?
@@ -379,7 +479,7 @@ impl<'a> Writer<'a> {
             dictionary.insert(Name::new(b"Type".as_slice()), name(b"ObjStm"));
             dictionary.insert(Name::new(b"N".as_slice()), integer(chunk.len()));
             dictionary.insert(Name::new(b"First".as_slice()), integer(first));
-            dictionary.insert(Name::new(b"Filter".as_slice()), name(b"FlateDecode"));
+            dictionary.insert(Name::new(FILTER_KEY), name(FLATE_DECODE));
             let offset = self.offset();
             self.stream_object(id, dictionary, &data)?;
             entries.push((

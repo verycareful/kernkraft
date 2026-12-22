@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The `Java_dev_kern_pdfbridge_KernkraftPdf_*` symbols. Each reads its
+//! The `Java_dev_kern_pdfbridge_KernkraftPdf_*` and
+//! `Java_dev_kern_markdownbridge_KernkraftMarkdown_*` symbols. Each reads its
 //! request string, calls the function of this crate that does the work and
 //! returns its answer as a Java string. The work, and every panic net, is
 //! in the functions they call: these are shells.
@@ -13,8 +14,11 @@ use jni::{Env, EnvUnowned};
 use kernkraft_pdf_engine::WireError;
 
 use crate::bridge::bridge;
+use crate::code;
 use crate::guard::respond;
+use crate::markdown;
 use crate::stateless;
+use crate::syntax;
 
 /// Reads `request` and gives the answer of `operation` to it. A request
 /// string the JVM cannot give is answered as `BadRequest`. An answer the JVM
@@ -180,3 +184,59 @@ fn direct(env: &Env<'_>, buffer: &JByteBuffer<'_>) -> Result<(*mut u8, usize), W
     let capacity = env.get_direct_buffer_capacity(buffer).map_err(not_direct)?;
     Ok((address, capacity))
 }
+
+// Renders Markdown for the preview; see the markdown module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeRender,
+    markdown::render
+);
+
+// The Markdown syntax in a source, for the editor's colouring; see the
+// markdown module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeSourceSpans,
+    markdown::spans
+);
+
+// Syntax errors in JSON, TOML, YAML and XML for the text editor; see the
+// syntax module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeSyntaxCheck,
+    syntax::check
+);
+
+// The language of a code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeLanguage,
+    code::language
+);
+
+// Opens a code file's text; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeOpen,
+    code::open
+);
+
+// Makes changes to an open code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeEdit,
+    code::edit
+);
+
+// The colours of a range of an open code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeHighlight,
+    code::highlight
+);
+
+// The syntax errors of an open code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeCheck,
+    code::check
+);
+
+// Closes an open code file; see the code module.
+export!(
+    Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeClose,
+    code::close
+);

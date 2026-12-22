@@ -17,8 +17,11 @@ body:
       label: Crate
       options:
         - kernkraft-bus
+        - kernkraft-code
         - kernkraft-fs
+        - kernkraft-markdown
         - kernkraft-pdf
+        - kernkraft-syntax
         - kernkraft-tauri
         - kernkraft-text
         - kernkraft-theme

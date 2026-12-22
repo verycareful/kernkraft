@@ -3,8 +3,8 @@
 
 //! The plugin's state: the XDG base directories, the MIME database, the
 //! trash, the undo journal, the running operations, the folder watches, the
-//! thumbnail queue, the theme, the volume watcher and the open PDF documents,
-//! shared by every command.
+//! thumbnail queue, the theme, the volume watcher and the open PDF and
+//! code documents, shared by every command.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -13,6 +13,7 @@ use kernkraft_fs::{base_dirs, BaseDirs, Trash};
 use kernkraft_xdg_apps::{AppRegistry, MimeDb};
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::code_cmds::CodeState;
 use crate::error::{PluginError, WireError};
 use crate::journal::SharedJournal;
 use crate::ops::Registry;
@@ -76,6 +77,7 @@ pub(crate) struct Inner<R: Runtime> {
     pub theme: Mutex<ThemeState>,
     pub volumes: Mutex<VolumesState>,
     pub pdf: PdfState,
+    pub code: CodeState,
 }
 
 impl<R: Runtime> Kernkraft<R> {
@@ -108,6 +110,7 @@ impl<R: Runtime> Kernkraft<R> {
             theme: Mutex::new(ThemeState::default()),
             volumes: Mutex::new(VolumesState::default()),
             pdf: PdfState::default(),
+            code: CodeState::default(),
         }))
     }
 
@@ -127,19 +130,26 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// Cancels the operations, drops the folder watches and the queued
-    /// thumbnails and closes the PDF documents started from window `label`,
-    /// or all of them for `None`.
+    /// thumbnails and closes the PDF and code documents started from window
+    /// `label`, or all of them for `None`.
     /// A worker blocked on a conflict prompt is released. For `None` (the
     /// app exiting) the thumbnail workers, the theme watcher and the volume watcher stop too.
     pub(crate) fn shutdown(&self, label: Option<&str>) {
         self.cancel_from(label);
         self.thumbs_shutdown(label);
-        self.pdf_shutdown(label);
+        self.close_documents(label);
         if label.is_none() {
             self.theme_shutdown();
             self.volumes_shutdown();
         }
         self.watches_shutdown(label);
+    }
+
+    /// Closes the PDF and code documents opened from window `label`, or from
+    /// any window for `None`, and stops the PDF work it started.
+    pub(crate) fn close_documents(&self, label: Option<&str>) {
+        self.pdf_shutdown(label);
+        self.code_shutdown(label);
     }
 }
 

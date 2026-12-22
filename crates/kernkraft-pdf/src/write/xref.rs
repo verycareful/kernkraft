@@ -25,6 +25,13 @@ pub(super) const FREE_HEAD_GENERATION: u16 = u16::MAX;
 pub(super) const TYPE_FREE: u8 = 0;
 pub(super) const TYPE_IN_USE: u8 = 1;
 pub(super) const TYPE_COMPRESSED: u8 = 2;
+/// The `Predictor` value of data predicted row by row as PNG does
+/// (Table 10), each row naming its own function.
+const PNG_PREDICTOR: usize = 15;
+/// The tag of a row of differences from the row above (RFC 2083, 6.4).
+const PNG_UP: u8 = 2;
+/// The bytes the entry that names the predictor adds to the dictionary.
+const PARAMETERS_BYTES: usize = b"/DecodeParms << /Predictor 15 /Columns 10 >> ".len();
 /// The width of the type field.
 pub(super) const TYPE_WIDTH: usize = 1;
 
@@ -151,6 +158,25 @@ pub(super) fn pack(entries: &[XrefEntry]) -> (Vec<u8>, usize, usize) {
     (data, second, third)
 }
 
+/// `data`, rows of `row` bytes, each as its differences from the row above
+/// after the tag that says so. Entries that differ little from one to the
+/// next deflate to far less this way, others to a little more.
+fn predicted(data: &[u8], row: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / row);
+    let mut above = vec![0; row];
+    for current in data.chunks_exact(row) {
+        out.push(PNG_UP);
+        out.extend(
+            current
+                .iter()
+                .zip(&above)
+                .map(|(b, up)| b.wrapping_sub(*up)),
+        );
+        above.copy_from_slice(current);
+    }
+    out
+}
+
 /// 7.5.8: the cross-reference stream, which is never encrypted (7.5.8.2)
 /// and carries the trailer's entries in its dictionary.
 pub(super) fn stream(
@@ -169,7 +195,14 @@ pub(super) fn stream(
     ));
     let entries = all_entries(writer.document, entries);
     let (data, second, third) = pack(&entries);
-    let encoded = flate_encode(&data)?;
+    let row = TYPE_WIDTH + second + third;
+    let plain = flate_encode(&data)?;
+    let differences = if writer.small {
+        Some(flate_encode(&predicted(&data, row))?)
+            .filter(|encoded| encoded.len() + PARAMETERS_BYTES < plain.len())
+    } else {
+        None
+    };
     let mut dictionary = Dictionary::new();
     dictionary.insert(Name::new(b"Type".as_slice()), name(b"XRef"));
     for (key, value) in with_size(entries.len(), trailer).iter() {
@@ -184,7 +217,16 @@ pub(super) fn stream(
         ])),
     );
     dictionary.insert(Name::new(b"Filter".as_slice()), name(b"FlateDecode"));
-    writer.stream_object(id, dictionary, &encoded)?;
+    if differences.is_some() {
+        let mut parameters = Dictionary::new();
+        parameters.insert(Name::new(b"Predictor".as_slice()), integer(PNG_PREDICTOR));
+        parameters.insert(Name::new(b"Columns".as_slice()), integer(row));
+        dictionary.insert(
+            Name::new(b"DecodeParms".as_slice()),
+            Object::new(Value::Dictionary(parameters)),
+        );
+    }
+    writer.stream_object(id, dictionary, differences.as_ref().unwrap_or(&plain))?;
     end_of_file(&mut writer.out, xref_offset);
     Ok(writer.out)
 }
@@ -192,6 +234,16 @@ pub(super) fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RFC 2083, 6.4: the first row is taken against a row of zeros, and
+    /// differences are modulo 256.
+    #[test]
+    fn rows_are_differences_from_the_row_above() {
+        assert_eq!(
+            predicted(&[1, 250, 1, 4, 0, 5], 2),
+            [2, 1, 250, 2, 0, 10, 2, 255, 1]
+        );
+    }
 
     #[test]
     fn widths() {

@@ -345,6 +345,16 @@ impl From<kernkraft_text::TextError> for WireError {
     }
 }
 
+impl From<kernkraft_markdown::MarkdownError> for WireError {
+    fn from(e: kernkraft_markdown::MarkdownError) -> WireError {
+        use kernkraft_markdown::MarkdownError;
+        match &e {
+            MarkdownError::Io { path, .. } => WireError::new("Io", e.to_string(), Some(path)),
+            _ => WireError::new("Internal", e.to_string(), None),
+        }
+    }
+}
+
 impl From<AppsError> for WireError {
     fn from(e: AppsError) -> WireError {
         WireError::from(&e)

@@ -19,6 +19,14 @@
 //! after it started `kernkraft://launch-failed`.
 //! PDF documents are opened into sessions the plugin holds (the `pdf_*`
 //! commands; see `pdf_cmds`), which go with the window that opened them.
+//! Markdown renders to the preview page's body (`markdown_render`), and
+//! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
+//! Code files are named (`code_language`), and an open one is told of each
+//! edit, coloured and checked (`code_open`, `code_edit`, `code_highlight`,
+//! `code_check`, `code_close`), with positions in UTF-16 code units. It
+//! goes with the window that opened it.
+//! The preview page and its scripts are served from memory under the
+//! [`PREVIEW_SCHEME`] URI scheme, with the page's content policy.
 //! The same operations are methods of [`Kernkraft`], reached from Rust with
 //! [`KernkraftExt::kernkraft`].
 //!
@@ -26,12 +34,15 @@
 //! `tauri`. The core crates never do.
 
 mod apps_cmds;
+mod code_cmds;
 mod commands;
 mod error;
 mod fs_cmds;
 mod journal;
+mod markdown_cmds;
 mod ops;
 mod pdf_cmds;
+mod preview_scheme;
 mod search_cmds;
 mod state;
 mod text_cmds;
@@ -47,13 +58,19 @@ include!("command_list.rs");
 pub use apps_cmds::{
     LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, EVENT_LAUNCH_FAILED,
 };
+pub use code_cmds::{
+    WireChecked, WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireHighlights,
+    WireSpan,
+};
 pub use error::{PluginError, WireDetails, WireError, WireItemError, WireMove};
 pub use fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUserDir, WireUserDirs};
+pub use markdown_cmds::{WireDiagnostic, WireProblem, WireRendered};
 pub use ops::{
     OpConflictEvent, OpDoneEvent, OpId, OpProgressEvent, WireDone, WireProperties, WireReport,
     EVENT_OP_CONFLICT, EVENT_OP_DONE, EVENT_OP_PROGRESS, PROGRESS_INTERVAL_MS,
 };
 pub use pdf_cmds::WirePdfSource;
+pub use preview_scheme::{preview_response, PREVIEW_CSP, PREVIEW_SCHEME};
 pub use search_cmds::{SearchHitEvent, WireScanDone, EVENT_SEARCH_HIT, SEARCH_BATCH, SEARCH_FLUSH};
 pub use state::{Config, Kernkraft, KernkraftExt};
 pub use text_cmds::{WireExpect, WireReadOnly, WireStamp, WireText};
@@ -150,7 +167,16 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::volume_eject,
             commands::search,
             commands::documents,
+            commands::markdown_render,
+            commands::syntax_check,
+            commands::code_language,
+            commands::code_open,
+            commands::code_edit,
+            commands::code_highlight,
+            commands::code_check,
+            commands::code_close,
         ])
+        .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {
             app.manage(Kernkraft::new(app.clone(), config));
             Ok(())

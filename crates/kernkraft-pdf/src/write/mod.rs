@@ -13,12 +13,16 @@
 //! tolerated something, is written in the canonical form of
 //! [`write_object`](crate::syntax::write_object).
 //!
-//! The cross-reference takes the form the file had: a file with object
-//! streams or a cross-reference stream is written with a cross-reference
-//! stream (7.5.8), the objects that were compressed and the new ones that
-//! can be put in object streams (7.5.7); any other file is written with a
-//! table (7.5.4). An encrypted file stays encrypted with the same key and
-//! the same first file identifier (7.6, 14.4).
+//! [`rewrite`] keeps the form the file had: a file with object streams or
+//! a cross-reference stream is written with a cross-reference stream
+//! (7.5.8), the objects that were compressed and the new ones that can be
+//! put in object streams (7.5.7); any other file is written with a table
+//! (7.5.4). [`compact`] makes the file small, whatever form it had: a
+//! cross-reference stream, every object that may go in an object stream in
+//! one, and the streams stored without a filter deflated.
+//!
+//! An encrypted file stays encrypted with the same key and the same first
+//! file identifier (7.6, 14.4).
 //!
 //! The same document and options always give the same bytes: the second
 //! file identifier and the initialization vectors of AES come from the
@@ -35,7 +39,7 @@ use kernkraft_fs::{write_bytes_atomic, Expect, FileStamp, Progress};
 
 use crate::crypt::{IvSource, SEED_BYTES};
 use crate::doc::Document;
-use crate::file::{SectionForm, XrefEntry};
+use crate::file::{SectionForm, Version, XrefEntry};
 use crate::syntax::{Dictionary, Name, Object, ObjectId, PdfString, Value};
 use crate::PdfError;
 pub(crate) use incremental::{incremental, Tail, Update};
@@ -65,6 +69,10 @@ const SECTION_KEYS: [&[u8]; 13] = [
     b"DL",
 ];
 
+/// The version that has object streams and cross-reference streams (7.5.7,
+/// 7.5.8), the least a compacted copy names.
+const OBJECT_STREAM_VERSION: Version = Version { major: 1, minor: 5 };
+
 /// The bytes of a file identifier this writer makes (14.4 asks for 16, the
 /// size of an MD5 digest).
 const ID_BYTES: usize = 16;
@@ -82,20 +90,57 @@ pub struct WriteOptions {
     pub seed: [u8; SEED_BYTES],
 }
 
-/// The bytes of `document` written as a new file. `progress` counts
-/// objects; a cancelled write is [`PdfError::Cancelled`].
+/// The form a file is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// The one the document's file had.
+    Source,
+    /// The smallest this writer makes without decoding a filtered stream.
+    Small,
+}
+
+/// The bytes of `document` written as a new, small file: its objects in
+/// object streams (7.5.7), and each stream stored without a filter deflated
+/// where that is smaller. Three kinds of stream keep their data as stored:
+/// one that has a filter, the document's metadata (14.3.2), which other
+/// programs read as plain text, and one whose data is in another file. The
+/// copy names version 1.5 when the document's file names an older one.
+///
+/// `progress` counts objects; a cancelled write is [`PdfError::Cancelled`].
 pub fn compact(
     document: &Document,
     options: &WriteOptions,
     progress: &dyn Progress,
 ) -> Result<Vec<u8>, PdfError> {
-    let (bytes, numbers) = write_whole(document, options, progress)?;
+    write_dense(document, options, Form::Small, progress)
+}
+
+/// The bytes of `document` written as a new file of the form its own file
+/// had, its streams as stored. `progress` counts objects; a cancelled write
+/// is [`PdfError::Cancelled`].
+pub fn rewrite(
+    document: &Document,
+    options: &WriteOptions,
+    progress: &dyn Progress,
+) -> Result<Vec<u8>, PdfError> {
+    write_dense(document, options, Form::Source, progress)
+}
+
+/// The bytes of `document`, with dense object numbers when its own are
+/// sparse.
+fn write_dense(
+    document: &Document,
+    options: &WriteOptions,
+    form: Form,
+    progress: &dyn Progress,
+) -> Result<Vec<u8>, PdfError> {
+    let (bytes, numbers) = write_whole(document, options, form, progress)?;
     let highest = numbers.last().map_or(0, |id| id.number);
     if !renumber::is_sparse(highest, numbers.len(), bytes.len()) {
         return Ok(bytes);
     }
     let dense = renumber::dense(document, &numbers)?;
-    Ok(write_whole(&dense, options, progress)?.0)
+    Ok(write_whole(&dense, options, form, progress)?.0)
 }
 
 /// The bytes of `document` with its objects under their own numbers, and
@@ -103,11 +148,12 @@ pub fn compact(
 fn write_whole(
     document: &Document,
     options: &WriteOptions,
+    form: Form,
     progress: &dyn Progress,
 ) -> Result<(Vec<u8>, Vec<ObjectId>), PdfError> {
     let trailer = document.trailer();
     let numbers = reachable(document, trailer, progress)?;
-    let streams = uses_object_streams(document);
+    let streams = form == Form::Small || uses_object_streams(document);
     let mut ivs = IvSource::new(options.seed);
     let mut writer = Writer::new(document, &mut ivs)?;
     // The writer's own objects (object streams, the cross-reference
@@ -116,7 +162,12 @@ fn write_whole(
         .last()
         .map_or(1, |id| id.number.saturating_add(1))
         .max(1);
-    writer.header();
+    writer.small = form == Form::Small;
+    let version = document.file().version();
+    writer.header(match form {
+        Form::Source => version,
+        Form::Small => version.max(OBJECT_STREAM_VERSION),
+    });
     let total = numbers.len() as u64;
     let mut placed = Vec::with_capacity(numbers.len());
     for (done, id) in numbers.iter().enumerate() {
@@ -162,6 +213,19 @@ pub fn save_compact(
     progress: &dyn Progress,
 ) -> Result<FileStamp, PdfError> {
     let bytes = compact(document, options, progress)?;
+    Ok(write_bytes_atomic(path, expect, &bytes)?)
+}
+
+/// Writes `document` as [`rewrite`] does to `path`, atomically as far as
+/// `expect` allows. Returns the new stamp.
+pub fn save_rewrite(
+    document: &Document,
+    path: &Path,
+    expect: Expect<'_>,
+    options: &WriteOptions,
+    progress: &dyn Progress,
+) -> Result<FileStamp, PdfError> {
+    let bytes = rewrite(document, options, progress)?;
     Ok(write_bytes_atomic(path, expect, &bytes)?)
 }
 

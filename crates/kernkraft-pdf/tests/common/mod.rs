@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::syntax::{Object, ObjectId, Value};
-use kernkraft_pdf::write::{compact, WriteOptions};
+use kernkraft_pdf::write::{rewrite, WriteOptions};
 
 use super::pdf_fixture::{stream, table_file, Fixture, OPTIONS};
 
@@ -310,9 +310,9 @@ pub fn features(tag: &str) -> Fixture {
     table_file(&borrowed, "/Root 1 0 R")
 }
 
-/// The bytes of `document` written as a compacted copy.
+/// The bytes of `document` written as a new file.
 pub fn saved(document: &Document) -> Vec<u8> {
-    compact(
+    rewrite(
         document,
         &WriteOptions { seed: SEED },
         &kernkraft_fs::NoProgress,
@@ -320,10 +320,10 @@ pub fn saved(document: &Document) -> Vec<u8> {
     .expect("the document is written")
 }
 
-/// `document` written as a compacted copy and read again, as a user
+/// `document` written as a new file and read again, as a user
 /// would save and reopen it.
 pub fn reopen(document: &Document) -> Document {
-    let bytes = compact(
+    let bytes = rewrite(
         document,
         &WriteOptions { seed: SEED },
         &kernkraft_fs::NoProgress,

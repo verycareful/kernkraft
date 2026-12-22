@@ -10,6 +10,7 @@
 #[path = "../pdf_fixture/mod.rs"]
 mod pdf_fixture;
 
+mod compact;
 mod encrypted;
 mod objects;
 mod renumber;
@@ -19,7 +20,7 @@ mod xref;
 use kernkraft_fs::NoProgress;
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::syntax::{Name, Object, ObjectId, PdfString, Value};
-use kernkraft_pdf::write::{compact, WriteOptions};
+use kernkraft_pdf::write::{compact, rewrite, WriteOptions};
 
 pub use pdf_fixture::*;
 
@@ -40,9 +41,16 @@ pub fn name(text: &str) -> Object {
     Object::new(Value::Name(Name::new(text.as_bytes())))
 }
 
-/// `document` written and opened again with `password`.
-pub fn rewritten(document: &Document, password: &str) -> (Vec<u8>, Document) {
+/// `document` compacted and opened again with `password`.
+pub fn compacted(document: &Document, password: &str) -> (Vec<u8>, Document) {
     let bytes = compact(document, &SEED, &NoProgress).unwrap();
+    let reopened = Document::from_bytes(bytes.clone(), &OPTIONS, password).unwrap();
+    (bytes, reopened)
+}
+
+/// `document` written in its file's form and opened again with `password`.
+pub fn rewritten(document: &Document, password: &str) -> (Vec<u8>, Document) {
+    let bytes = rewrite(document, &SEED, &NoProgress).unwrap();
     let reopened = Document::from_bytes(bytes.clone(), &OPTIONS, password).unwrap();
     (bytes, reopened)
 }

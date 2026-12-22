@@ -59,6 +59,13 @@ jobs:
         timeout-minutes: 10
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      # The build a small Android package uses.
+      - name: Without the tree-sitter grammars
+        timeout-minutes: 10
+        run: |
+          cargo clippy -p kernkraft-code -p kernkraft-jni --no-default-features --all-targets -- -D warnings
+          cargo test -p kernkraft-code -p kernkraft-jni --no-default-features --no-fail-fast
+
       # Some tests need a mount namespace of their own: the volume watcher's
       # (to mount and unmount a tmpfs in, or to watch while nothing is
       # mounted) and kernkraft-fs's same_filesystem tests (bind mounts,
@@ -123,6 +130,34 @@ jobs:
             --target aarch64-linux-android
             --target armv7-linux-androideabi
             --target x86_64-linux-android
+
+  # The Markdown preview page's script, tested on linkedom's DOM with
+  # Node's own test runner. linkedom is the bundle's only package, installed
+  # from its lockfile with install scripts off; it is never served or
+  # shipped. The tests take under a second and the install a few; the step
+  # limits are guards against a hang, not measurements.
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/kernkraft-markdown/preview
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+
+      - uses: actions/setup-node@v5
+        timeout-minutes: 5
+        with:
+          node-version: 22
+
+      - name: Test packages
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Preview script tests
+        timeout-minutes: 5
+        run: node --test preview.test.mjs
 
   # The tests of kernkraft-fs that need root to set up: a file of another user,
   # a capability attribute, a vfat image on a loop device. Cargo runs as the

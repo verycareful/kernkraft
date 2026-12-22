@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use kernkraft_fs::{Expect, Progress};
 use kernkraft_pdf::doc::Document;
-use kernkraft_pdf::write::save_compact;
+use kernkraft_pdf::write::{save_compact, save_rewrite};
 use kernkraft_pdf::{extract, merge, parse_ranges, split_ranges};
 use serde::Deserialize;
 
@@ -110,7 +110,13 @@ pub fn extract_pages(engine: &Engine, request: ExtractRequest) -> Result<Vec<Pat
 pub fn compact_file(engine: &Engine, request: CompactFileRequest) -> Result<PathBuf, WireError> {
     let running = engine.jobs.begin(request.job, None)?;
     let document = request.source.open(engine.options())?;
-    save_new(&document, &request.out, &running)?;
+    save_compact(
+        &document,
+        &request.out,
+        Expect::Nothing,
+        &write_options()?,
+        &running,
+    )?;
     Ok(request.out)
 }
 
@@ -164,7 +170,7 @@ pub fn split_by_ranges(engine: &Engine, request: SplitRequest) -> Result<Vec<Pat
 }
 
 fn save_new(document: &Document, path: &Path, progress: &dyn Progress) -> Result<(), WireError> {
-    save_compact(document, path, Expect::Nothing, &write_options()?, progress)?;
+    save_rewrite(document, path, Expect::Nothing, &write_options()?, progress)?;
     Ok(())
 }
 

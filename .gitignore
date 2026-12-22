@@ -4,6 +4,9 @@
 # Rust
 /target/
 
+# The preview bundle's test packages (installed by npm ci, never shipped)
+/crates/kernkraft-markdown/preview/node_modules/
+
 # Local only: never published
 # Claude working memory, loaded each session but not shipped.
 CLAUDE.md

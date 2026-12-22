@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-syntax-check"
+description = "Enables the syntax_check command without any pre-configured scope."
+commands.allow = ["syntax_check"]
+
+[[permission]]
+identifier = "deny-syntax-check"
+description = "Denies the syntax_check command without any pre-configured scope."
+commands.deny = ["syntax_check"]

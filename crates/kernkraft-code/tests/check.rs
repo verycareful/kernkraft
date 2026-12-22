@@ -137,3 +137,75 @@ fn css_range_conditions_are_not_marked() {
     // A real error elsewhere is still found.
     assert!(!kernkraft_code::check("css", "a { color: red; \n").is_empty());
 }
+
+#[test]
+fn ruby_one_line_methods_are_not_marked() {
+    for line in [
+        "def a = puts \"hi\"",
+        "def a() = puts \"hi\"",
+        "def a(x, y = (1)) = puts x, y",
+        "def a?(x)= puts x",
+        "def self.a = puts \"hi\"",
+        "def ==(other) = puts other",
+        "private def a = puts \"hi\"",
+        "def a = raise ArgumentError, \"no\"",
+        "def a = render json: x, status: 1",
+        "def a = é.fetch :b, 1",
+    ] {
+        let text = format!("class C\n  {line}\n  def b\n    1\n  end\nend\n");
+        assert_eq!(check("ruby", &text), vec![], "{line}");
+    }
+}
+
+#[test]
+fn ruby_is_still_checked_around_a_one_line_method() {
+    // The error is on the last line, not the method's.
+    let text = "def a = puts \"hi\"\nx = ) 1\n";
+    let errors = check("ruby", text);
+    let line = text.find("x =").unwrap_or_default();
+    assert!(!errors.is_empty());
+    assert!(errors.iter().all(|e| e.from >= line), "{errors:?}");
+    // None of these is a one-line method.
+    for text in [
+        "def a(x = ) 1)\nend\n",
+        "def a=(v) ) 1\nend\n",
+        "undef a = ) 1\n",
+        "x = ) 1\n",
+        "def a == ) 1\nend\n",
+    ] {
+        assert!(!check("ruby", text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_one_line_method_hides_no_error_elsewhere_in_its_class() {
+    let text = "class C\n  def a = raise Foo, \"é\"\n  def b\n    x = ) 1\n  end\nend\n";
+    let errors = check("ruby", text);
+    let units = |part: &str| {
+        let at = text.find(part).unwrap_or_default();
+        text[..at].encode_utf16().count()
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.symbol == ")" && e.from == units(") 1")),
+        "{errors:?}"
+    );
+    assert!(errors.iter().all(|e| e.from >= units("x =")), "{errors:?}");
+}
+
+#[test]
+fn ruby_bodies_that_go_on_in_the_next_line_are_not_marked() {
+    for body in [
+        "foo(\n    1,\n    2\n  )",
+        "if x\n    1\n  else\n    2\n  end",
+        "@a ||= begin\n    1\n  end",
+        "[\n    1,\n  ]",
+        "\"one\n  two\"",
+    ] {
+        let text = format!("class C\n  def a = {body}\n\n  def b\n    1\n  end\nend\n");
+        assert_eq!(check("ruby", &text), vec![], "{body}");
+    }
+    let text = "x = \"def a = puts 1, 2\"\n# def a = puts 1, 2\n";
+    assert_eq!(check("ruby", text), vec![]);
+}

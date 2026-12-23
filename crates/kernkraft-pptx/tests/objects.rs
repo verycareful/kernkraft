@@ -10,7 +10,8 @@ mod common;
 
 use common::{xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    Changed, Depth, Edge, EditSession, End, MergeKind, NewGeometry, ObjectOp, Op, SlideId,
+    Changed, ColourChoice, Depth, Edge, EditSession, End, MergeKind, NewEffects, NewFill,
+    NewGeometry, NewLine, ObjectOp, Op, PictureChange, Shadow, SlideId, Tone,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -359,7 +360,18 @@ fn random_object_changes_undone_give_the_first_model() {
         let id = 2 + below(14) as u32;
         let other = 2 + below(14) as u32;
         let at = rect(below(200) as f64, below(200) as f64, 30.0, 20.0);
-        let op = match below(11) {
+        let op = match below(13) {
+            11 => ObjectOp::SetFill {
+                shapes: vec![id],
+                fill: NewFill::Solid {
+                    colour: ColourChoice::Rgb(below(100) as u32),
+                    transparency: 0.0,
+                },
+            },
+            12 => ObjectOp::SetEffects {
+                shapes: vec![id],
+                effects: NewEffects::default(),
+            },
             9 => ObjectOp::InsertShape {
                 geometry: NewGeometry::Preset("rect".to_owned()),
                 at,
@@ -546,4 +558,168 @@ fn shapes_are_merged() {
         // The first shape's fill stays.
         assert_eq!(slide.matches("FF0000").count(), ids.len(), "{how:?}");
     }
+}
+
+fn theme(name: &str) -> ColourChoice {
+    ColourChoice::Theme(name.to_owned())
+}
+
+#[test]
+fn fills_lines_and_effects_are_written_in_their_places() {
+    let children = boxed(3, 0, 0, 10, 10, "");
+    let mut edit = session(&group(2, "", [0, 0, 10, 10], [0, 0, 10, 10], &children));
+    let fill = |fill| ObjectOp::SetFill {
+        shapes: vec![2],
+        fill,
+    };
+    // A group's fill goes to what it holds.
+    apply(
+        &mut edit,
+        fill(NewFill::Solid {
+            colour: theme("accent2"),
+            transparency: 0.25,
+        }),
+    );
+    apply(
+        &mut edit,
+        ObjectOp::SetLine {
+            shapes: vec![3],
+            line: NewLine {
+                fill: Some(NewFill::Solid {
+                    colour: ColourChoice::Rgb(0x00FF00),
+                    transparency: 0.0,
+                }),
+                width: Some(3.0),
+                dash: Some("dash".to_owned()),
+                start: None,
+                end: Some("triangle".to_owned()),
+            },
+        },
+    );
+    apply(
+        &mut edit,
+        ObjectOp::SetEffects {
+            shapes: vec![3],
+            effects: NewEffects {
+                shadow: Some(Shadow {
+                    colour: ColourChoice::Rgb(0),
+                    transparency: 0.5,
+                    blur: 4.0,
+                    distance: 3.0,
+                    direction: 45.0,
+                }),
+                ..NewEffects::default()
+            },
+        },
+    );
+    let slide = xml(&edit);
+    let expected = "</a:prstGeom><a:solidFill><a:schemeClr val=\"accent2\"><a:alpha val=\"75000\"/></a:schemeClr></a:solidFill>\
+        <a:ln w=\"38100\"><a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill><a:prstDash val=\"dash\"/>\
+        <a:tailEnd type=\"triangle\"/></a:ln><a:effectLst><a:outerShdw blurRad=\"50800\" dist=\"38100\" dir=\"2700000\" \
+        algn=\"ctr\" rotWithShape=\"0\"><a:srgbClr val=\"000000\"><a:alpha val=\"50000\"/></a:srgbClr></a:outerShdw></a:effectLst></p:spPr>";
+    assert!(slide.contains(expected), "{slide}");
+    apply(
+        &mut edit,
+        fill(NewFill::Gradient {
+            stops: vec![(0.0, theme("accent1")), (1.0, theme("accent2"))],
+            angle: 90.0,
+        }),
+    );
+    let slide = xml(&edit);
+    assert!(slide.contains("<a:gs pos=\"100000\">"));
+    assert!(slide.contains("<a:lin ang=\"5400000\" scaled=\"1\"/>"));
+    assert!(!slide.contains("75000"));
+    apply(&mut edit, fill(NewFill::None));
+    assert!(xml(&edit).contains("</a:prstGeom><a:noFill/><a:ln"));
+    apply(&mut edit, fill(NewFill::Inherited));
+    assert!(xml(&edit).contains("</a:prstGeom><a:ln"));
+}
+
+/// A session with one picture of 400 by 200 dots, 72 by 36 points on the slide.
+fn pictured() -> (EditSession, u32) {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(400, 200, |x, y| image::Rgba([x as u8, y as u8, 0, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let mut edit = session("");
+    let id = apply(
+        &mut edit,
+        ObjectOp::InsertPicture {
+            data: bytes.into_inner().into(),
+            at: rect(0.0, 0.0, 72.0, 36.0),
+        },
+    )
+    .shapes[0];
+    (edit, id)
+}
+
+#[test]
+fn a_picture_is_cropped_and_recoloured() {
+    let (mut edit, id) = pictured();
+    let picture = |change| ObjectOp::SetPicture { shape: id, change };
+    let crop = |left| PictureChange::Crop {
+        left,
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+    };
+    apply(&mut edit, picture(crop(0.25)));
+    assert_eq!(place(&edit, id), [18, 0, 54, 36]);
+    assert!(xml(&edit).contains("<a:srcRect l=\"25000\"/>"));
+    apply(&mut edit, picture(crop(0.5)));
+    assert_eq!(place(&edit, id), [36, 0, 36, 36]);
+    apply(
+        &mut edit,
+        picture(PictureChange::Light {
+            brightness: 0.2,
+            contrast: -0.1,
+        }),
+    );
+    apply(&mut edit, picture(PictureChange::Transparency(0.5)));
+    apply(
+        &mut edit,
+        picture(PictureChange::Recolour(Some(Tone::Grayscale))),
+    );
+    let slide = xml(&edit);
+    for expected in [
+        "<a:lum bright=\"20000\" contrast=\"-10000\"/>",
+        "<a:alphaModFix amt=\"50000\"/>",
+        "<a:grayscl/>",
+    ] {
+        assert!(slide.contains(expected), "{expected} in {slide}");
+    }
+    apply(&mut edit, picture(PictureChange::Recolour(None)));
+    assert!(!xml(&edit).contains("grayscl"));
+}
+
+#[test]
+fn compressing_keeps_what_is_shown_at_the_resolution_asked() {
+    let (mut edit, id) = pictured();
+    apply(
+        &mut edit,
+        ObjectOp::SetPicture {
+            shape: id,
+            change: PictureChange::Crop {
+                left: 0.5,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            },
+        },
+    );
+    apply(
+        &mut edit,
+        ObjectOp::CompressPictures {
+            shapes: Vec::new(),
+            dpi: 96,
+        },
+    );
+    // Half an inch by half an inch at 96 dots.
+    let data = edit.picture_data(SLIDE, id).unwrap();
+    let small = image::load_from_memory(&data).unwrap();
+    assert_eq!((small.width(), small.height()), (48, 48));
+    assert!(!xml(&edit).contains("srcRect"));
+    edit.undo().unwrap();
+    let data = edit.picture_data(SLIDE, id).unwrap();
+    assert_eq!(image::load_from_memory(&data).unwrap().width(), 400);
 }

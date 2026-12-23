@@ -6,8 +6,12 @@
 //! points and written back in the units of the group that holds the object.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::sync::Arc;
 
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{ImageFormat, ImageReader};
 use kernkraft_drawing::{
     carry, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, PathFill, Size,
 };
@@ -19,7 +23,7 @@ use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::PptxError;
 
-use super::{Changed, Drafts, EditSession, TextTarget};
+use super::{Changed, ColourChoice, Drafts, EditSession, TextTarget};
 
 /// Angles are stored in 60000ths of a degree (20.1.10.3).
 const ANGLE_UNITS: f64 = 60_000.0;
@@ -30,6 +34,14 @@ const SLIVER: f64 = 10.0 / EMU_PER_POINT;
 const MOST_COLUMNS: usize = 75;
 const MOST_ROWS: usize = 75;
 /// Medium Style 2, Accent 1: what PowerPoint gives a new table.
+const POINTS_PER_INCH: f64 = 72.0;
+/// What a stored picture is written again at: PowerPoint's own default for
+/// JPEG.
+const JPEG_QUALITY: u8 = 90;
+/// The most dots a picture is taken apart for, as when it is drawn.
+const MOST_PIXELS: u64 = 1 << 26;
+/// The widest line `ST_LineWidth` allows, in points (20.1.10.35).
+const MOST_LINE: f64 = 1584.0;
 const DEFAULT_TABLE_STYLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
 /// Where an object goes among those that share its parent.
@@ -84,6 +96,93 @@ pub enum MergeKind {
     Subtract,
 }
 
+/// What a shape or a line is painted with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NewFill {
+    /// Nothing of the object's own: the theme's or the layout's.
+    Inherited,
+    None,
+    Solid {
+        colour: ColourChoice,
+        /// From 0, solid, to 1, unseen.
+        transparency: f64,
+    },
+    /// Stops from 0 to 1 along a line turned `angle` degrees.
+    Gradient {
+        stops: Vec<(f64, ColourChoice)>,
+        angle: f64,
+    },
+    /// An `ST_PresetPatternVal` such as `pct50`.
+    Pattern {
+        preset: String,
+        foreground: ColourChoice,
+        background: ColourChoice,
+    },
+}
+
+/// Changes to a line. `None` leaves a property as it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewLine {
+    pub fill: Option<NewFill>,
+    /// In points.
+    pub width: Option<f64>,
+    /// An `ST_PresetLineDashVal` such as `dash`.
+    pub dash: Option<String>,
+    /// An `ST_LineEndType` such as `triangle`, at the line's start.
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shadow {
+    pub colour: ColourChoice,
+    pub transparency: f64,
+    /// Blur and distance in points, direction in degrees.
+    pub blur: f64,
+    pub distance: f64,
+    pub direction: f64,
+}
+
+/// An object's effects; all `None` is no effect at all.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewEffects {
+    pub shadow: Option<Shadow>,
+    /// Colour and radius in points.
+    pub glow: Option<(ColourChoice, f64)>,
+    /// Radius in points.
+    pub soft_edge: Option<f64>,
+    pub reflection: bool,
+}
+
+/// How a picture's colours are changed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tone {
+    Grayscale,
+    /// Faded, to stand behind text.
+    Washout,
+    /// Between black and a colour.
+    Duotone(ColourChoice),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PictureChange {
+    /// The shares of the whole picture cut from each side. The box shrinks or
+    /// grows so that what stays does not move.
+    Crop {
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+    },
+    /// Both from -1 to 1.
+    Light {
+        brightness: f64,
+        contrast: f64,
+    },
+    Transparency(f64),
+    Recolour(Option<Tone>),
+}
+
 /// A change to the objects of one slide. Rectangles and distances are in slide
 /// points; objects are named by their ids.
 #[derive(Debug, Clone)]
@@ -109,6 +208,30 @@ pub enum ObjectOp {
         preset: String,
         from: End,
         to: End,
+    },
+    SetFill {
+        shapes: Vec<u32>,
+        fill: NewFill,
+    },
+    SetLine {
+        shapes: Vec<u32>,
+        line: NewLine,
+    },
+    /// Replaces the objects' own effects.
+    SetEffects {
+        shapes: Vec<u32>,
+        effects: NewEffects,
+    },
+    SetPicture {
+        shape: u32,
+        change: PictureChange,
+    },
+    /// Stores pictures no finer than `dpi` dots to the inch at the size they
+    /// are shown, without what is cropped away. No shapes named means every
+    /// picture of the slide.
+    CompressPictures {
+        shapes: Vec<u32>,
+        dpi: u32,
     },
     /// Replaces shapes by what they cover together; the first named gives
     /// its look and text.
@@ -201,6 +324,11 @@ impl ObjectOp {
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
             ObjectOp::Merge { .. } => "mergeShapes",
+            ObjectOp::SetFill { .. } => "fill",
+            ObjectOp::SetLine { .. } => "line",
+            ObjectOp::SetEffects { .. } => "effects",
+            ObjectOp::SetPicture { .. } => "picture",
+            ObjectOp::CompressPictures { .. } => "compressPictures",
             ObjectOp::Resize { .. } => "resize",
             ObjectOp::Rotate { .. } => "rotate",
             ObjectOp::Flip { .. } => "flip",
@@ -218,6 +346,8 @@ impl ObjectOp {
         }
     }
 }
+
+mod paint;
 
 /// An object and the groups that hold it, the outermost first.
 #[derive(Clone)]
@@ -1252,6 +1382,84 @@ pub(super) fn custom(path: &Path, width: f64, height: f64) -> String {
 }
 
 impl EditSession {
+    /// The bytes of the picture object `shape` shows.
+    pub fn picture_data(&self, slide: SlideId, shape: u32) -> Result<Vec<u8>, PptxError> {
+        let name = self.deck.slide_part(slide)?.clone();
+        let part = self.deck.part(&name)?;
+        let doc = &part.doc;
+        let tree = shapes::tree(doc).ok_or(PptxError::NoShape(shape))?;
+        let (found, _) = shapes::find(doc, tree, shape).ok_or(PptxError::NoShape(shape))?;
+        let target = blip(doc, found.node)
+            .and_then(|b| xml::related(doc, b, "embed"))
+            .and_then(|id| part.target(id))
+            .ok_or_else(|| PptxError::BadValue("not a picture".to_owned()))?;
+        Ok(self.deck.package.part(target)?.into_owned())
+    }
+
+    /// Stores the slide's pictures again, no finer than asked.
+    fn compress(
+        &mut self,
+        drafts: &mut Drafts,
+        changed: &mut Changed,
+        slide: SlideId,
+        ids: &[u32],
+        dpi: u32,
+    ) -> Result<(), PptxError> {
+        if dpi == 0 {
+            return Err(PptxError::BadValue("no dots to the inch".to_owned()));
+        }
+        // Each picture with its size on the slide, in inches, and its crop.
+        let mut shown = Vec::new();
+        self.on_tree(drafts, changed, slide, |tree| {
+            for found in tree.all() {
+                let named = ids.is_empty() || ids.contains(&found.shape.id);
+                if !named || found.shape.kind != ShapeKind::Picture {
+                    continue;
+                }
+                let frame = tree.placed(&found)?;
+                let embed = blip(tree.doc, found.shape.node)
+                    .and_then(|b| xml::related(tree.doc, b, "embed"));
+                if let Some(embed) = embed {
+                    let inches = (
+                        frame.rect.width / POINTS_PER_INCH,
+                        frame.rect.height / POINTS_PER_INCH,
+                    );
+                    let crop = crop_of(tree.doc, found.shape.node);
+                    shown.push((found, embed.to_owned(), inches, crop));
+                }
+            }
+            Ok(Vec::new())
+        })?;
+        for (found, embed, inches, crop) in shown {
+            let part = self.drafted(drafts, slide)?;
+            let Some(target) = part.target(&embed).cloned() else {
+                continue;
+            };
+            let data = self.deck.package.part(&target)?.into_owned();
+            let dots = (inches.0 * f64::from(dpi), inches.1 * f64::from(dpi));
+            let Some(smaller) = smaller(&data, crop, dots)? else {
+                continue;
+            };
+            let embed = self.picture(drafts, slide, &smaller)?;
+            self.on_tree(drafts, changed, slide, |tree| {
+                let blip = blip(tree.doc, found.shape.node).ok_or(PptxError::BadPosition)?;
+                let relationships = super::RELATIONSHIPS[usize::from(xml::is_strict(tree.doc))];
+                let name = Name {
+                    namespace: Some(relationships),
+                    prefix: "r",
+                    local: "embed",
+                };
+                tree.doc.set_attr(blip, name, &embed)?;
+                let fill = xml::child(tree.doc, found.shape.node, "blipFill");
+                if let Some(source) = fill.and_then(|f| xml::a_child(tree.doc, f, "srcRect")) {
+                    tree.doc.remove(source)?;
+                }
+                Ok(vec![found.top])
+            })?;
+        }
+        Ok(())
+    }
+
     /// The places of the slide's top level placeholders, which may say none.
     pub(super) fn inherited(&mut self, slide: SlideId) -> Result<HashMap<u32, Frame>, PptxError> {
         let name: PartName = self.deck.slide_part(slide)?.clone();
@@ -1331,6 +1539,9 @@ impl EditSession {
         drafts: &mut Drafts,
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
+        if let ObjectOp::CompressPictures { shapes, dpi } = op {
+            return self.compress(drafts, changed, slide, shapes, *dpi);
+        }
         let (width, height) = self.deck.size();
         let picture = match op {
             ObjectOp::InsertPicture { data, .. } => Some(self.picture(drafts, slide, data)?),
@@ -1458,6 +1669,48 @@ fn object(
             }
             made.extend(merged);
         }
+        ObjectOp::SetFill { shapes, fill } => {
+            let element = paint::fill(fill)?;
+            for found in tree.drawn(shapes)? {
+                if let Ok(properties) = tree.geometry_holder(&found) {
+                    let node = match &element {
+                        Some(element) => Some(tree.build_one(element)?),
+                        None => None,
+                    };
+                    tree.put(properties, paint::SHAPE_ORDER, "noFill", node)?;
+                    tops.push(found.top);
+                }
+            }
+        }
+        ObjectOp::SetLine { shapes, line } => {
+            for found in tree.drawn(shapes)? {
+                if let Ok(properties) = tree.geometry_holder(&found) {
+                    tree.line(properties, line)?;
+                    tops.push(found.top);
+                }
+            }
+        }
+        ObjectOp::SetEffects { shapes, effects } => {
+            let element = paint::effects(effects)?;
+            for found in tree.drawn(shapes)? {
+                if let Ok(properties) = tree.geometry_holder(&found) {
+                    let node = tree.build_one(&element)?;
+                    tree.put(properties, paint::SHAPE_ORDER, "effectLst", Some(node))?;
+                    tops.push(found.top);
+                }
+            }
+        }
+        ObjectOp::SetPicture { shape, change } => {
+            let found = tree.find(*shape)?;
+            tree.picture(&found, change)?;
+            if matches!(change, PictureChange::Crop { .. }) {
+                moved.push(found);
+            } else {
+                tops.push(found.top);
+            }
+        }
+        // Done by the session, which holds the pictures.
+        ObjectOp::CompressPictures { .. } => {}
         ObjectOp::Move { shapes, by } => {
             for found in tree.found(shapes)? {
                 // A connector moved alone lets go of what it joined.
@@ -1659,4 +1912,288 @@ fn object(
     let ids = tree.within(&moved);
     tops.extend(tree.follow(&ids)?);
     Ok(tops)
+}
+
+/// The `blip` of a picture object (19.3.1.4).
+fn blip(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
+    xml::a_child(doc, xml::child(doc, node, "blipFill")?, "blip")
+}
+
+/// The shares cut from the left, top, right and bottom of a picture.
+fn crop_of(doc: &XmlDoc, node: NodeId) -> [f64; 4] {
+    let source = xml::child(doc, node, "blipFill").and_then(|f| xml::a_child(doc, f, "srcRect"));
+    ["l", "t", "r", "b"].map(|side| {
+        source
+            .and_then(|s| xml::number::<f64>(doc, s, side))
+            .map_or(0.0, |v| v / paint::WHOLE)
+    })
+}
+
+/// The picture without what is cropped away and with no more dots than
+/// `dots` across and down, or `None` where that changes nothing. Only PNG and
+/// JPEG are stored again.
+fn smaller(data: &[u8], crop: [f64; 4], dots: (f64, f64)) -> Result<Option<Vec<u8>>, PptxError> {
+    let bad = |why: image::ImageError| PptxError::BadValue(format!("a picture: {why}"));
+    let format = match image::guess_format(data) {
+        Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg)) => format,
+        _ => return Ok(None),
+    };
+    let reader = || ImageReader::with_format(Cursor::new(data), format);
+    let (width, height) = reader().into_dimensions().map_err(bad)?;
+    if u64::from(width) * u64::from(height) > MOST_PIXELS {
+        return Ok(None);
+    }
+    let [left, top, right, bottom] = crop;
+    // A negative crop shows more than the picture: there is nothing to cut.
+    if crop.iter().any(|&c| c < 0.0) || left + right >= 1.0 || top + bottom >= 1.0 {
+        return Ok(None);
+    }
+    let at = |share: f64, whole: u32| (share * f64::from(whole)).round() as u32;
+    let (x, y) = (at(left, width), at(top, height));
+    let kept = (
+        at(1.0 - left - right, width).max(1),
+        at(1.0 - top - bottom, height).max(1),
+    );
+    let scale = (dots.0 / f64::from(kept.0))
+        .max(dots.1 / f64::from(kept.1))
+        .min(1.0);
+    if scale >= 1.0 && kept == (width, height) {
+        return Ok(None);
+    }
+    let size = (at(scale, kept.0).max(1), at(scale, kept.1).max(1));
+    let picture = reader()
+        .decode()
+        .map_err(bad)?
+        .crop_imm(x, y, kept.0, kept.1)
+        .resize_exact(size.0, size.1, FilterType::Lanczos3);
+    let mut out = Cursor::new(Vec::new());
+    match format {
+        ImageFormat::Jpeg => picture
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY))
+            .map_err(bad)?,
+        _ => picture.write_to(&mut out, format).map_err(bad)?,
+    }
+    let out = out.into_inner();
+    // Cropped parts go even where the new file is no shorter.
+    Ok((out.len() < data.len() || kept != (width, height)).then_some(out))
+}
+
+impl Tree<'_> {
+    /// The named objects, a group standing for all it holds.
+    fn drawn(&self, ids: &[u32]) -> Result<Vec<Found>, PptxError> {
+        let found = self.found(ids)?;
+        let held = self.within(&found);
+        Ok(self
+            .all()
+            .into_iter()
+            .filter(|f| held.contains(&f.shape.id) && f.shape.kind != ShapeKind::Group)
+            .collect())
+    }
+
+    /// Puts `node` where the order of `parent`'s children has `name`, in place
+    /// of whatever stands in the same place; with no node, only takes away.
+    pub fn put(
+        &mut self,
+        parent: NodeId,
+        order: &[&[&str]],
+        name: &str,
+        node: Option<NodeId>,
+    ) -> Result<(), PptxError> {
+        let rank = |local: &str| order.iter().position(|group| group.contains(&local));
+        let wanted = rank(name).ok_or(PptxError::BadPosition)?;
+        let old: Vec<NodeId> = self
+            .doc
+            .children(parent)
+            .filter(|&c| rank(xml::local(self.doc, c)) == Some(wanted))
+            .collect();
+        for one in old {
+            self.doc.remove(one)?;
+        }
+        if let Some(node) = node {
+            let at = self
+                .doc
+                .children(parent)
+                .take_while(|&c| rank(xml::local(self.doc, c)).is_some_and(|r| r < wanted))
+                .count();
+            self.doc.insert(parent, at, node)?;
+        }
+        Ok(())
+    }
+
+    fn line(&mut self, properties: NodeId, new: &NewLine) -> Result<(), PptxError> {
+        let line = match xml::a_child(self.doc, properties, "ln") {
+            Some(line) => line,
+            None => {
+                let line = self.build_one("<a:ln/>")?;
+                self.put(properties, paint::SHAPE_ORDER, "ln", Some(line))?;
+                line
+            }
+        };
+        if let Some(width) = new.width {
+            if !(0.0..=MOST_LINE).contains(&width) {
+                return Err(PptxError::BadValue(format!("a line {width} points wide")));
+            }
+            self.set(line, "w", emu(width))?;
+        }
+        if let Some(fill) = &new.fill {
+            let node = match paint::fill(fill)? {
+                Some(element) => Some(self.build_one(&element)?),
+                None => None,
+            };
+            self.put(line, paint::LINE_ORDER, "noFill", node)?;
+        }
+        for (value, element, attribute) in [
+            (&new.dash, "prstDash", "val"),
+            (&new.start, "headEnd", "type"),
+            (&new.end, "tailEnd", "type"),
+        ] {
+            if let Some(value) = value {
+                let value = paint::token(value)?;
+                let node = self.build_one(&format!("<a:{element} {attribute}=\"{value}\"/>"))?;
+                self.put(line, paint::LINE_ORDER, element, Some(node))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces the effects of `names` in a `blip` with `new`; they stand
+    /// before its extensions (20.1.8.13).
+    fn blip_effect(
+        &mut self,
+        blip: NodeId,
+        names: &[&str],
+        new: Option<String>,
+    ) -> Result<(), PptxError> {
+        let old: Vec<NodeId> = self
+            .doc
+            .children(blip)
+            .filter(|&c| names.contains(&xml::local(self.doc, c)))
+            .collect();
+        for one in old {
+            self.doc.remove(one)?;
+        }
+        if let Some(new) = new {
+            let element = self.build_one(&new)?;
+            let at = self
+                .doc
+                .children(blip)
+                .take_while(|&c| xml::local(self.doc, c) != "extLst")
+                .count();
+            self.doc.insert(blip, at, element)?;
+        }
+        Ok(())
+    }
+
+    fn picture(&mut self, found: &Found, change: &PictureChange) -> Result<(), PptxError> {
+        let node = found.shape.node;
+        let blip =
+            blip(self.doc, node).ok_or_else(|| PptxError::BadValue("not a picture".to_owned()))?;
+        match change {
+            PictureChange::Crop {
+                left,
+                top,
+                right,
+                bottom,
+            } => {
+                let new = [*left, *top, *right, *bottom];
+                if new.iter().any(|c| !(0.0..1.0).contains(c))
+                    || left + right >= 1.0
+                    || top + bottom >= 1.0
+                {
+                    return Err(PptxError::BadValue("a crop".to_owned()));
+                }
+                let old = crop_of(self.doc, node);
+                let frame = self.local(found)?;
+                self.write_crop(node, new)?;
+                self.write_frame(node, ShapeKind::Picture, cropped(frame, old, new))?;
+            }
+            PictureChange::Light {
+                brightness,
+                contrast,
+            } => {
+                let new = format!(
+                    "<a:lum bright=\"{}\" contrast=\"{}\"/>",
+                    paint::share(*brightness)?,
+                    paint::share(*contrast)?
+                );
+                self.blip_effect(blip, &["lum"], Some(new))?;
+            }
+            PictureChange::Transparency(value) => {
+                let new = format!("<a:alphaModFix amt=\"{}\"/>", paint::share(1.0 - value)?);
+                self.blip_effect(blip, &["alphaModFix"], Some(new))?;
+            }
+            PictureChange::Recolour(tone) => {
+                const TONES: [&str; 3] = ["grayscl", "duotone", "biLevel"];
+                let new = match tone {
+                    // A washout is a change of light, so it takes that too.
+                    Some(Tone::Washout) => {
+                        self.blip_effect(blip, &["lum"], None)?;
+                        Some("<a:lum bright=\"70000\" contrast=\"-70000\"/>".to_owned())
+                    }
+                    Some(Tone::Grayscale) => Some("<a:grayscl/>".to_owned()),
+                    Some(Tone::Duotone(colour)) => Some(format!(
+                        "<a:duotone><a:prstClr val=\"black\"/>{}</a:duotone>",
+                        paint::colour(colour, 0.0)?
+                    )),
+                    None => None,
+                };
+                self.blip_effect(blip, &TONES, new)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_crop(&mut self, node: NodeId, shares: [f64; 4]) -> Result<(), PptxError> {
+        let fill = xml::child(self.doc, node, "blipFill").ok_or(PptxError::BadPosition)?;
+        if let Some(old) = xml::a_child(self.doc, fill, "srcRect") {
+            self.doc.remove(old)?;
+        }
+        if shares.iter().all(|&s| s == 0.0) {
+            return Ok(());
+        }
+        let source = self.build_one("<a:srcRect/>")?;
+        for (side, value) in ["l", "t", "r", "b"].into_iter().zip(shares) {
+            if value != 0.0 {
+                self.set(source, side, paint::share(value)?)?;
+            }
+        }
+        let at = self
+            .doc
+            .children(fill)
+            .position(|c| xml::local(self.doc, c) == "blip")
+            .map_or(0, |i| i + 1);
+        Ok(self.doc.insert(fill, at, source)?)
+    }
+}
+
+/// The box of a picture whose crop goes from `old` to `new`: what is still
+/// shown does not move.
+fn cropped(frame: Frame, old: [f64; 4], new: [f64; 4]) -> Frame {
+    let r = frame.rect;
+    let whole = (
+        r.width / (1.0 - old[0] - old[2]),
+        r.height / (1.0 - old[1] - old[3]),
+    );
+    let [dl, dt, dr, db] = [0, 1, 2, 3].map(|i| new[i] - old[i]);
+    let mirror = |flip: bool| if flip { -1.0 } else { 1.0 };
+    let dx = whole.0 * (dl - dr) / 2.0 * mirror(frame.flip_horizontal);
+    let dy = whole.1 * (dt - db) / 2.0 * mirror(frame.flip_vertical);
+    let (sin, cos) = frame.rotation.to_radians().sin_cos();
+    let centre = (
+        r.x + r.width / 2.0 + cos * dx - sin * dy,
+        r.y + r.height / 2.0 + sin * dx + cos * dy,
+    );
+    let size = (
+        whole.0 * (1.0 - new[0] - new[2]),
+        whole.1 * (1.0 - new[1] - new[3]),
+    );
+    Frame {
+        rect: Rect {
+            x: centre.0 - size.0 / 2.0,
+            y: centre.1 - size.1 / 2.0,
+            width: size.0,
+            height: size.1,
+        },
+        ..frame
+    }
 }

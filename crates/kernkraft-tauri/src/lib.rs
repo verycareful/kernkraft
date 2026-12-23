@@ -19,6 +19,8 @@
 //! after it started `kernkraft://launch-failed`.
 //! PDF documents are opened into sessions the plugin holds (the `pdf_*`
 //! commands; see `pdf_cmds`), which go with the window that opened them.
+//! PowerPoint decks are opened the same way (the `slides_*` commands; see
+//! `slides_cmds`).
 //! Markdown renders to the preview page's body (`markdown_render`), and
 //! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
 //! Code files are named (`code_language`), and an open one is told of each
@@ -44,6 +46,7 @@ mod ops;
 mod pdf_cmds;
 mod preview_scheme;
 mod search_cmds;
+mod slides_cmds;
 mod state;
 mod text_cmds;
 mod theme_cmds;
@@ -178,6 +181,17 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::code_highlight,
             commands::code_check,
             commands::code_close,
+            commands::slides_open,
+            commands::slides_close,
+            commands::slides_slide,
+            commands::slides_render,
+            commands::slides_thumbnail,
+            commands::slides_text,
+            commands::slides_search,
+            commands::slides_cancel,
+            commands::slides_set_system_fonts,
+            commands::slides_set_limits,
+            commands::slides_try_gpu_again,
         ])
         .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {

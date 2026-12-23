@@ -80,6 +80,17 @@ Allows every kernkraft command
 - `allow-code-highlight`
 - `allow-code-check`
 - `allow-code-close`
+- `allow-slides-open`
+- `allow-slides-close`
+- `allow-slides-slide`
+- `allow-slides-render`
+- `allow-slides-thumbnail`
+- `allow-slides-text`
+- `allow-slides-search`
+- `allow-slides-cancel`
+- `allow-slides-set-system-fonts`
+- `allow-slides-set-limits`
+- `allow-slides-try-gpu-again`
 
 ## Permission Table
 
@@ -1490,6 +1501,292 @@ Enables the set_default_app command without any pre-configured scope.
 <td>
 
 Denies the set_default_app command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-cancel`
+
+</td>
+<td>
+
+Enables the slides_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-cancel`
+
+</td>
+<td>
+
+Denies the slides_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-close`
+
+</td>
+<td>
+
+Enables the slides_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-close`
+
+</td>
+<td>
+
+Denies the slides_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-open`
+
+</td>
+<td>
+
+Enables the slides_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-open`
+
+</td>
+<td>
+
+Denies the slides_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-render`
+
+</td>
+<td>
+
+Enables the slides_render command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-render`
+
+</td>
+<td>
+
+Denies the slides_render command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-search`
+
+</td>
+<td>
+
+Enables the slides_search command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-search`
+
+</td>
+<td>
+
+Denies the slides_search command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-set-limits`
+
+</td>
+<td>
+
+Enables the slides_set_limits command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-set-limits`
+
+</td>
+<td>
+
+Denies the slides_set_limits command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-set-system-fonts`
+
+</td>
+<td>
+
+Enables the slides_set_system_fonts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-set-system-fonts`
+
+</td>
+<td>
+
+Denies the slides_set_system_fonts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-slide`
+
+</td>
+<td>
+
+Enables the slides_slide command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-slide`
+
+</td>
+<td>
+
+Denies the slides_slide command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-text`
+
+</td>
+<td>
+
+Enables the slides_text command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-text`
+
+</td>
+<td>
+
+Denies the slides_text command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-thumbnail`
+
+</td>
+<td>
+
+Enables the slides_thumbnail command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-thumbnail`
+
+</td>
+<td>
+
+Denies the slides_thumbnail command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-try-gpu-again`
+
+</td>
+<td>
+
+Enables the slides_try_gpu_again command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-try-gpu-again`
+
+</td>
+<td>
+
+Denies the slides_try_gpu_again command without any pre-configured scope.
 
 </td>
 </tr>

@@ -543,14 +543,14 @@ fn one_path(mut made: Vec<PathBuf>) -> Result<WirePath, WireError> {
 }
 
 /// The font files found, and how many folders could not be searched.
-struct FontFiles {
-    files: Vec<PathBuf>,
-    unreadable: usize,
+pub(crate) struct FontFiles {
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) unreadable: usize,
 }
 
 /// The font files in the font folders of `base`. A folder that does not
 /// exist is not an error; one that exists and cannot be read is counted.
-fn font_files(base: &BaseDirs) -> FontFiles {
+pub(crate) fn font_files(base: &BaseDirs) -> FontFiles {
     let mut roots: Vec<PathBuf> = vec![base.home.join(".fonts"), base.data.join("fonts")];
     roots.extend(base.data_dirs.iter().map(|dir| dir.join("fonts")));
     let mut found = FontFiles {
@@ -608,7 +608,7 @@ fn is_font_file(path: &Path) -> bool {
 const FRAME_LENGTH_BYTES: usize = std::mem::size_of::<u32>();
 
 /// `answer` as JSON behind its length, then `picture`.
-fn render_frame(answer: &Fields, picture: &[u8]) -> Result<Vec<u8>, WireError> {
+pub(crate) fn render_frame(answer: &Fields, picture: &[u8]) -> Result<Vec<u8>, WireError> {
     let answer = serde_json::to_vec(answer).map_err(|error| {
         WireError::from(PluginError::Internal(format!(
             "the render answer is not JSON: {error}"

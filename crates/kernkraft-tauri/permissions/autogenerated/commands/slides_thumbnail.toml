@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-thumbnail"
+description = "Enables the slides_thumbnail command without any pre-configured scope."
+commands.allow = ["slides_thumbnail"]
+
+[[permission]]
+identifier = "deny-slides-thumbnail"
+description = "Denies the slides_thumbnail command without any pre-configured scope."
+commands.deny = ["slides_thumbnail"]

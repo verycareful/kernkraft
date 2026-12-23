@@ -16,6 +16,7 @@ links = "kernkraft-tauri"
 kernkraft-fs.workspace = true
 kernkraft-pdf.workspace = true
 kernkraft-pdf-engine.workspace = true
+kernkraft-slides-engine.workspace = true
 kernkraft-text.workspace = true
 kernkraft-xdg-apps.workspace = true
 kernkraft-thumb.workspace = true
@@ -39,6 +40,9 @@ tauri-plugin.workspace = true
 [dev-dependencies]
 tauri = { workspace = true, features = ["test"] }
 toml = "1"
+# The deck builder of kernkraft-pptx's tests, shared by the slides tests.
+kernkraft-pptx.workspace = true
+zip.workspace = true
 tempfile.workspace = true
 
 [lints]

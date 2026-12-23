@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Decks, over `kernkraft-slides-engine`. A deck opened from a window
+//! belongs to it and is closed with it. `slides_render` and
+//! `slides_thumbnail` answer one frame, as `pdf_render` does: a 32-bit
+//! little-endian length, that many bytes of the engine's JSON answer
+//! (`width`, `height`, `left`, `top`, `backend`), then premultiplied RGBA8,
+//! row by row from the top.
+//!
+//! The painter starts with the first deck opened, so an application that
+//! runs as one instance starts it only in the instance that stays.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use kernkraft_fs::BaseDirs;
+use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
+use kernkraft_slides_engine::{
+    Engine, FontsRequest, HandleRequest, Memory, OpenRequest, RenderRequest, SearchOptions,
+    SearchRequest, SlideRequest, ThumbnailRequest,
+};
+use serde_json::json;
+use tauri::Runtime;
+
+use crate::error::WireError;
+use crate::pdf_cmds::{font_files, render_frame};
+use crate::state::{lock, Kernkraft};
+use crate::wire::WirePath;
+
+/// The folder under the cache directory where the painter keeps its crash
+/// flag.
+const PAINTER_FOLDER: &str = "kernkraft/slides-painter";
+
+/// The open decks, and the window each belongs to.
+pub(crate) struct SlidesState {
+    engine: Engine,
+    owners: Mutex<HashMap<i64, String>>,
+}
+
+impl SlidesState {
+    pub(crate) fn new(base: Option<&BaseDirs>) -> SlidesState {
+        // With no cache directory the painter cannot keep its flag, takes no
+        // GPU, and the backend it reports says why.
+        let folder = base.map_or_else(PathBuf::new, |b| b.cache.join(PAINTER_FOLDER));
+        SlidesState {
+            engine: Engine::new(folder, Memory::default()),
+            owners: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl<R: Runtime> Kernkraft<R> {
+    fn slides(&self) -> &Engine {
+        &self.0.slides.engine
+    }
+
+    /// Opens the deck at `path`. The answer has `handle`, `slides`, `width`,
+    /// `height`, `readOnly`, `replacedFonts`, `problems` and `backend`.
+    /// `origin` is the window the deck belongs to.
+    pub fn slides_open(
+        &self,
+        path: WirePath,
+        job: Option<JobId>,
+        origin: Option<String>,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        let fields = self.slides().open(OpenRequest { path, job })?;
+        if let (Some(label), Some(handle)) = (origin, fields.get("handle").and_then(|h| h.as_i64()))
+        {
+            lock(&self.0.slides.owners).insert(handle, label);
+        }
+        Ok(fields)
+    }
+
+    pub fn slides_close(&self, handle: i64) -> Result<Fields, WireError> {
+        lock(&self.0.slides.owners).remove(&handle);
+        Ok(self.slides().close(HandleRequest { handle }))
+    }
+
+    /// A slide's `background`, `layers`, `notes`, `replacedFonts` and
+    /// `problems`.
+    pub fn slides_slide(&self, handle: i64, slide: u32) -> Result<Fields, WireError> {
+        Ok(self.slides().slide(SlideRequest { handle, slide })?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn slides_render(
+        &self,
+        handle: i64,
+        slide: u32,
+        layer: u64,
+        revision: u64,
+        scale: f64,
+        area: Option<[f64; 4]>,
+        job: Option<JobId>,
+    ) -> Result<Vec<u8>, WireError> {
+        let (answer, picture) = self.slides().render(RenderRequest {
+            handle,
+            slide,
+            layer,
+            revision,
+            scale,
+            area,
+            job,
+        })?;
+        render_frame(&answer, &picture)
+    }
+
+    pub fn slides_thumbnail(
+        &self,
+        handle: i64,
+        slide: u32,
+        width: u32,
+        job: Option<JobId>,
+    ) -> Result<Vec<u8>, WireError> {
+        let (answer, picture) = self.slides().thumbnail(ThumbnailRequest {
+            handle,
+            slide,
+            width,
+            job,
+        })?;
+        render_frame(&answer, &picture)
+    }
+
+    pub fn slides_text(&self, handle: i64, slide: u32) -> Result<Fields, WireError> {
+        Ok(self.slides().text(SlideRequest { handle, slide })?)
+    }
+
+    pub fn slides_search(
+        &self,
+        handle: i64,
+        query: String,
+        match_case: bool,
+        job: Option<JobId>,
+    ) -> Result<Fields, WireError> {
+        Ok(self.slides().search(SearchRequest {
+            handle,
+            query,
+            options: SearchOptions { match_case },
+            job,
+        })?)
+    }
+
+    pub fn slides_cancel(&self, job: JobId) -> Result<Fields, WireError> {
+        Ok(self.slides().cancel(JobRequest { job }))
+    }
+
+    /// Uses the installed fonts for every open deck and those opened after.
+    pub fn slides_set_system_fonts(&self) -> Result<Fields, WireError> {
+        let found = font_files(self.base()?);
+        let open: Vec<i64> = lock(&self.0.slides.owners).keys().copied().collect();
+        let mut fields = self
+            .slides()
+            .set_system_fonts(FontsRequest { paths: found.files }, &open)?;
+        fields.insert("unreadable_dirs".to_owned(), json!(found.unreadable));
+        Ok(fields)
+    }
+
+    pub fn slides_set_limits(&self, memory: Memory) -> Result<Fields, WireError> {
+        Ok(self.slides().set_limits(memory))
+    }
+
+    pub fn slides_try_gpu_again(&self) -> Result<Fields, WireError> {
+        Ok(self.slides().try_gpu_again()?)
+    }
+
+    /// Closes the decks opened from window `label`, or all for `None`.
+    pub(crate) fn slides_shutdown(&self, label: Option<&str>) {
+        let handles: Vec<i64> = {
+            let mut owners = lock(&self.0.slides.owners);
+            let handles: Vec<i64> = owners
+                .iter()
+                .filter(|(_, owner)| label.is_none() || Some(owner.as_str()) == label)
+                .map(|(handle, _)| *handle)
+                .collect();
+            for handle in &handles {
+                owners.remove(handle);
+            }
+            handles
+        };
+        for handle in handles {
+            self.slides().close(HandleRequest { handle });
+        }
+    }
+}

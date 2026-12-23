@@ -18,6 +18,7 @@ use crate::error::{PluginError, WireError};
 use crate::journal::SharedJournal;
 use crate::ops::Registry;
 use crate::pdf_cmds::PdfState;
+use crate::slides_cmds::SlidesState;
 use crate::theme_cmds::ThemeState;
 use crate::thumb_cmds::Thumbs;
 use crate::volumes_cmds::VolumesState;
@@ -78,6 +79,7 @@ pub(crate) struct Inner<R: Runtime> {
     pub volumes: Mutex<VolumesState>,
     pub pdf: PdfState,
     pub code: CodeState,
+    pub slides: SlidesState,
 }
 
 impl<R: Runtime> Kernkraft<R> {
@@ -95,6 +97,7 @@ impl<R: Runtime> Kernkraft<R> {
                 .collect::<Vec<_>>()),
             (None, None) => Err(WireError::from(PluginError::NoHome)),
         };
+        let slides = SlidesState::new(base.as_ref());
         let mime = mime_dirs.and_then(|dirs| MimeDb::load(&dirs).map_err(WireError::from));
         Kernkraft(Arc::new(Inner {
             app,
@@ -111,6 +114,7 @@ impl<R: Runtime> Kernkraft<R> {
             volumes: Mutex::new(VolumesState::default()),
             pdf: PdfState::default(),
             code: CodeState::default(),
+            slides,
         }))
     }
 
@@ -130,7 +134,7 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// Cancels the operations, drops the folder watches and the queued
-    /// thumbnails and closes the PDF and code documents started from window
+    /// thumbnails and closes the PDF, code and deck documents started from window
     /// `label`, or all of them for `None`.
     /// A worker blocked on a conflict prompt is released. For `None` (the
     /// app exiting) the thumbnail workers, the theme watcher and the volume watcher stop too.
@@ -145,11 +149,13 @@ impl<R: Runtime> Kernkraft<R> {
         self.watches_shutdown(label);
     }
 
-    /// Closes the PDF and code documents opened from window `label`, or from
-    /// any window for `None`, and stops the PDF work it started.
+    /// Closes the PDF and code documents and decks opened from window
+    /// `label`, or from any window for `None`, and stops the PDF work it
+    /// started.
     pub(crate) fn close_documents(&self, label: Option<&str>) {
         self.pdf_shutdown(label);
         self.code_shutdown(label);
+        self.slides_shutdown(label);
     }
 }
 

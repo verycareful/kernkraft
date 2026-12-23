@@ -849,3 +849,121 @@ pub(crate) async fn code_close<R: Runtime>(
     let kk = app.kernkraft();
     blocking(move || kk.code_close(handle)).await
 }
+
+#[tauri::command]
+pub(crate) async fn slides_open<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    path: WirePath,
+    job: Option<u64>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    let origin = origin(&window);
+    opening(kk, window, move |kk| kk.slides_open(path, job, origin)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_close<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_close(handle)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_slide<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_slide(handle, slide)).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn slides_render<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    layer: u64,
+    revision: u64,
+    scale: f64,
+    area: Option<[f64; 4]>,
+    job: Option<u64>,
+) -> Result<tauri::ipc::Response, WireError> {
+    let kk = app.kernkraft();
+    let picture =
+        blocking(move || kk.slides_render(handle, slide, layer, revision, scale, area, job))
+            .await?;
+    Ok(tauri::ipc::Response::new(picture))
+}
+
+#[tauri::command]
+pub(crate) async fn slides_thumbnail<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    width: u32,
+    job: Option<u64>,
+) -> Result<tauri::ipc::Response, WireError> {
+    let kk = app.kernkraft();
+    let picture = blocking(move || kk.slides_thumbnail(handle, slide, width, job)).await?;
+    Ok(tauri::ipc::Response::new(picture))
+}
+
+#[tauri::command]
+pub(crate) async fn slides_text<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_text(handle, slide)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_search<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    query: String,
+    match_case: bool,
+    job: Option<u64>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_search(handle, query, match_case, job)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_cancel<R: Runtime>(
+    app: AppHandle<R>,
+    job: u64,
+) -> Result<Fields, WireError> {
+    app.kernkraft().slides_cancel(job)
+}
+
+#[tauri::command]
+pub(crate) async fn slides_set_system_fonts<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_set_system_fonts()).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_set_limits<R: Runtime>(
+    app: AppHandle<R>,
+    memory: kernkraft_slides_engine::Memory,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_set_limits(memory)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_try_gpu_again<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_try_gpu_again()).await
+}

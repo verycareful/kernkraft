@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-search"
+description = "Enables the slides_search command without any pre-configured scope."
+commands.allow = ["slides_search"]
+
+[[permission]]
+identifier = "deny-slides-search"
+description = "Denies the slides_search command without any pre-configured scope."
+commands.deny = ["slides_search"]

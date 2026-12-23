@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! WMF ([MS-WMF]) and EMF ([MS-EMF]) pictures,
+//! WMF ([MS-WMF]), EMF ([MS-EMF]) and EMF+ ([MS-EMFPLUS]) pictures,
 //! turned into drawing steps. A picture comes from a document nobody
 //! vouches for, so every count in it is checked against the bytes there are
 //! and against [`Limits`].
@@ -10,9 +10,11 @@ mod bytes;
 mod dib;
 mod draw;
 mod emf;
+mod emfplus;
 mod error;
 mod gdi;
 mod output;
+mod symbol;
 mod text;
 mod wmf;
 

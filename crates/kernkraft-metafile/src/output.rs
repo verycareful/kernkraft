@@ -165,6 +165,24 @@ fn level_box(path: &Path) -> Option<Rect> {
     })
 }
 
+/// The map that undoes `map`, unless it flattens the plane.
+pub(crate) fn inverse(map: &Transform) -> Option<Transform> {
+    let determinant = map.xx * map.yy - map.xy * map.yx;
+    if !determinant.is_normal() {
+        return None;
+    }
+    let (xx, xy) = (map.yy / determinant, -map.xy / determinant);
+    let (yx, yy) = (-map.yx / determinant, map.xx / determinant);
+    Some(affine(
+        xx,
+        yx,
+        xy,
+        yy,
+        -(xx * map.x0 + xy * map.y0),
+        -(yx * map.x0 + yy * map.y0),
+    ))
+}
+
 /// The clip in force, in picture space: what lies inside every path.
 #[derive(Clone, Default)]
 pub(crate) struct Clip(Rc<Vec<Path>>);
@@ -176,6 +194,18 @@ impl Clip {
 
     pub fn replace(&mut self, path: Path) {
         self.0 = Rc::new(vec![path]);
+    }
+
+    /// Both shapes as one, wound the same way so that where they overlap
+    /// stays inside.
+    pub fn union(a: &Path, b: &Path) -> Path {
+        let mut path = a.clone();
+        if area(a).signum() == area(b).signum() {
+            path.segments.extend(b.segments.iter().copied());
+        } else {
+            path.segments.extend(reversed(b).segments);
+        }
+        path
     }
 
     pub fn intersect(&mut self, path: Path) -> Result<(), MetafileError> {

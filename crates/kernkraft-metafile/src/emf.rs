@@ -14,6 +14,7 @@ use kernkraft_typeset::fonts::FontSet;
 use crate::bytes::Bytes;
 use crate::dib::{self, Alpha, Fault};
 use crate::draw::{Arc3, Source, SRC_COPY};
+use crate::emfplus::{self, Plus};
 use crate::gdi::{stock, Box4, Brush, Font, Gdi, Object, Pen, MM_PER_INCH, POINTS_PER_INCH};
 use crate::output::{affine, map_path, size_of, then, Output};
 use crate::text::{Content, TextRun};
@@ -110,6 +111,8 @@ fn region(r: Bytes<'_>, at: usize) -> Result<Vec<Box4>, MetafileError> {
 struct Player<'a> {
     gdi: Gdi<'a>,
     objects: Vec<Option<Object>>,
+    plus: Option<Plus>,
+    most_bytes: usize,
 }
 
 pub(crate) fn play(
@@ -153,6 +156,8 @@ pub(crate) fn play(
     let mut player = Player {
         gdi: Gdi::new(out, fonts, to_picture, per_mm),
         objects: vec![None; handles],
+        plus: None,
+        most_bytes: limits.bytes,
     };
     let mut at = header.len();
     while at < file.len() {
@@ -163,6 +168,7 @@ pub(crate) fn play(
         player.one(kind, r)?;
         at += r.len();
     }
+    player.gdi.silent = false;
     player.gdi.flush()?;
     Ok(player.gdi.out.finish())
 }
@@ -774,8 +780,17 @@ impl Player<'_> {
         Ok(())
     }
 
-    /// `EMR_COMMENT` (2.3.3): private data, which changes nothing.
-    fn comment(&mut self, _r: Bytes<'_>) -> Result<(), MetafileError> {
+    /// `EMR_COMMENT` (2.3.3): EMF+ records, or private data, which changes
+    /// nothing.
+    fn comment(&mut self, r: Bytes<'_>) -> Result<(), MetafileError> {
+        let size = r.u32(8)? as usize;
+        if size >= 4 && r.u32(12)? == emfplus::IDENTIFIER {
+            let records = Bytes(r.slice(16, size - 4)?);
+            let most = self.most_bytes;
+            self.plus
+                .get_or_insert_with(|| Plus::new(most))
+                .play(&mut self.gdi, records)?;
+        }
         Ok(())
     }
 }

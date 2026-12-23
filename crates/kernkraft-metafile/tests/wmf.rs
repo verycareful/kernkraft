@@ -459,3 +459,31 @@ fn a_compressed_metafile_is_unpacked() {
     let picture = draw(&packed.finish().unwrap()).unwrap();
     assert_eq!(at(&painted(&picture, 1.0), 50, 40), RED);
 }
+
+#[test]
+fn symbol_text_without_the_symbol_font_shows_the_same_characters() {
+    let mut data = shorts(&[-20, 0, 0, 0, 400]);
+    data.extend([0, 0, 0, 2, 0, 0, 0, 0]);
+    let mut name = [0u8; 32];
+    name[..6].copy_from_slice(b"Symbol");
+    data.extend(name);
+    let mut text = words(&[4]);
+    // Alpha, beta, the summation sign and "less than or equal".
+    text.extend([b'a', b'b', 0xE5, 0xA3]);
+    text.extend(shorts(&[50, 10]));
+    let records = [meta(FONT, &data), select(0), meta(TEXT_OUT, &text)];
+    let picture = draw(&wmf(100, 100, 1, &records)).unwrap();
+    let ids: Vec<u16> = flat(&picture.steps)
+        .iter()
+        .flat_map(|step| match step {
+            Step::Glyphs { glyphs, .. } => glyphs.iter().map(|g| g.id.0).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(ids.len(), 4);
+    assert!(ids.iter().all(|&id| id != 0), "{ids:?}");
+    assert_eq!(
+        picture.skipped[0].what,
+        "the Symbol font, its characters drawn from another font"
+    );
+}

@@ -14,6 +14,7 @@ use kernkraft_typeset::shape::Features;
 
 use crate::gdi::{Box4, Gdi};
 use crate::output::{affine, map_path, size_of, then};
+use crate::symbol;
 use crate::MetafileError;
 
 /// Shaped advances are in thousandths of the size.
@@ -31,6 +32,8 @@ const DEFAULT: u8 = 1;
 const SYMBOL: u8 = 2;
 /// Where symbol fonts keep their characters in the private use area.
 const SYMBOL_AREA: u32 = 0xF000;
+const SYMBOL_FAMILY: &str = "Symbol";
+const SYMBOL_STAND_IN: &str = "Times New Roman";
 /// Windows code page 1252 from 0x80 to 0x9F, where it differs from Latin-1.
 const CP1252: [char; 32] = [
     '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
@@ -194,6 +197,32 @@ impl Gdi<'_> {
         text
     }
 
+    /// The family and characters to set `text` with: its own, or for a
+    /// Symbol font that is not here, the Unicode characters it would show in
+    /// a font close to its design.
+    fn substituted(&mut self, family: &str, text: &str) -> Result<(String, String), MetafileError> {
+        if family.eq_ignore_ascii_case(SYMBOL_FAMILY) {
+            let choice = self.fonts.choose(&FontRequest {
+                family,
+                bold: false,
+                italic: false,
+                text: "\u{F061}",
+                language: None,
+            })?;
+            let there = match choice.first() {
+                Some((_, id, _)) => self.fonts.face(*id)?.family().eq_ignore_ascii_case(family),
+                None => false,
+            };
+            if !there {
+                self.out
+                    .skip("the Symbol font, its characters drawn from another font");
+                let text = text.chars().map(symbol::unicode).collect();
+                return Ok((SYMBOL_STAND_IN.to_string(), text));
+            }
+        }
+        Ok((family.to_string(), text.to_string()))
+    }
+
     /// Places the glyphs from the left, at `size`, and gives the line's width.
     fn place(
         &mut self,
@@ -208,7 +237,8 @@ impl Gdi<'_> {
             .map(|a| a.iter().map(|p| p.0).sum::<f64>());
         match &run.content {
             Content::Text(text) => {
-                let shaped = shape(self.fonts, &font.family, bold, italic, text)?;
+                let (family, text) = self.substituted(&font.family, text)?;
+                let shaped = shape(self.fonts, &family, bold, italic, &text)?;
                 // The pen before each byte of the text, from the advances of
                 // its UTF-16 units.
                 let pens = run.advances.as_ref().map(|advances| {

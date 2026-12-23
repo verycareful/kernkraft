@@ -45,7 +45,7 @@ const GEOMETRIC: [&[(f64, f64)]; 4] = [
 ];
 
 /// The 8 by 8 rows of the six hatch styles ([MS-WMF] 2.1.1.12).
-const HATCHES: [[u8; 8]; 6] = [
+pub(crate) const HATCHES: [[u8; 8]; 6] = [
     [0, 0, 0, 0xFF, 0, 0, 0, 0],
     [0x08; 8],
     [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01],

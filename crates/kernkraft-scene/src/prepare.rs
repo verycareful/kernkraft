@@ -8,30 +8,24 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use kernkraft_font::{Program, Segment as GlyphSegment};
-use tiny_skia::{FillRule as SkiaRule, Path as SkiaPath, PathBuilder};
+use skia_safe::{Image, Path as SkiaPath, PathBuilder, PathFillType, Point as SkiaPoint};
 
+use crate::brush::Picture;
 use crate::error::SceneError;
 use crate::geometry::{self, Point, Rect, Transform};
 use crate::paint::Paint;
 use crate::path::{FillRule, Path, Segment};
-use crate::sample::Picture;
 use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Glyph, Step};
 use crate::stroke::outlines;
 use crate::Face;
 
-pub(crate) struct Outlined {
-    pub path: SkiaPath,
-    pub rule: SkiaRule,
-}
-
 pub(crate) enum Node {
     /// What any of the outlines covers, filled with one paint.
     Shape {
-        outlines: Vec<Outlined>,
+        outlines: Vec<SkiaPath>,
         paint: Paint,
-        /// The picture of a tiled paint, made ready by the first tile that
-        /// needs it.
-        tile: OnceCell<Option<Picture>>,
+        /// The picture of a repeated paint, made ready when first drawn.
+        tile: OnceCell<Option<Image>>,
         bounds: Rect,
     },
     Image {
@@ -39,8 +33,8 @@ pub(crate) enum Node {
         placement: Transform,
         crop: Crop,
         adjust: Adjust,
-        /// Made ready by the first tile that needs it, so that a large photo
-        /// is converted once for each painting.
+        /// Made ready when first drawn, so that a large photo is converted
+        /// once for each painting.
         picture: OnceCell<Option<Picture>>,
         bounds: Rect,
     },
@@ -48,7 +42,7 @@ pub(crate) enum Node {
         nodes: Vec<Node>,
         opacity: f64,
         blend: BlendMode,
-        clip: Option<Outlined>,
+        clip: Option<SkiaPath>,
         effects: Vec<Effect>,
         bounds: Rect,
     },
@@ -93,51 +87,50 @@ fn finite_map(t: &Transform) -> Result<(), SceneError> {
     finite(&[t.xx, t.xy, t.x0, t.yx, t.yy, t.y0])
 }
 
-/// The path for the rasteriser, or none if it holds nothing.
-pub(crate) fn skia(path: &Path) -> Option<SkiaPath> {
-    let mut builder = PathBuilder::new();
-    let at = |p: Point| (p.0 as f32, p.1 as f32);
+/// The path for the rasteriser, or none if it holds nothing to fill.
+pub(crate) fn skia(path: &Path, rule: FillRule) -> Option<SkiaPath> {
+    let mut builder = PathBuilder::new_with_fill_type(match rule {
+        FillRule::NonZero => PathFillType::Winding,
+        FillRule::EvenOdd => PathFillType::EvenOdd,
+    });
+    let at = |p: Point| SkiaPoint::new(p.0 as f32, p.1 as f32);
     for segment in &path.segments {
         match *segment {
-            Segment::MoveTo(p) => builder.move_to(at(p).0, at(p).1),
-            Segment::LineTo(p) => builder.line_to(at(p).0, at(p).1),
-            Segment::QuadTo(c, p) => builder.quad_to(at(c).0, at(c).1, at(p).0, at(p).1),
-            Segment::CubicTo(a, b, p) => {
-                builder.cubic_to(at(a).0, at(a).1, at(b).0, at(b).1, at(p).0, at(p).1);
-            }
+            Segment::MoveTo(p) => builder.move_to(at(p)),
+            Segment::LineTo(p) => builder.line_to(at(p)),
+            Segment::QuadTo(c, p) => builder.quad_to(at(c), at(p)),
+            Segment::CubicTo(a, b, p) => builder.cubic_to(at(a), at(b), at(p)),
             Segment::Close => builder.close(),
-        }
+        };
     }
-    builder.finish()
+    filled(builder.detach())
+}
+
+/// `path` if it has an area to fill and every point of it is a number.
+pub(crate) fn filled(path: SkiaPath) -> Option<SkiaPath> {
+    (path.count_verbs() > 1 && path.is_finite()).then_some(path)
 }
 
 fn box_of(path: &SkiaPath) -> Rect {
     let b = path.bounds();
     Rect {
-        x: f64::from(b.left()),
-        y: f64::from(b.top()),
+        x: f64::from(b.left),
+        y: f64::from(b.top),
         width: f64::from(b.width()),
         height: f64::from(b.height()),
     }
 }
 
-fn shape(outlines: Vec<Outlined>, paint: &Paint) -> Option<Node> {
+fn shape(outlines: Vec<SkiaPath>, paint: &Paint) -> Option<Node> {
     let bounds = outlines
         .iter()
-        .fold(None, |all, o| geometry::union(all, Some(box_of(&o.path))))?;
+        .fold(None, |all, o| geometry::union(all, Some(box_of(o))))?;
     Some(Node::Shape {
         outlines,
         paint: paint.clone(),
         tile: OnceCell::new(),
         bounds,
     })
-}
-
-fn rule_of(rule: FillRule) -> SkiaRule {
-    match rule {
-        FillRule::NonZero => SkiaRule::Winding,
-        FillRule::EvenOdd => SkiaRule::EvenOdd,
-    }
 }
 
 pub(crate) fn prepare(steps: &[Step]) -> Result<Vec<Node>, SceneError> {
@@ -148,10 +141,7 @@ pub(crate) fn prepare(steps: &[Step]) -> Result<Vec<Node>, SceneError> {
                 if !path.is_finite() {
                     return Err(SceneError::BadGeometry);
                 }
-                skia(path).and_then(|path| {
-                    let rule = rule_of(*rule);
-                    shape(vec![Outlined { path, rule }], paint)
-                })
+                skia(path, *rule).and_then(|path| shape(vec![path], paint))
             }
             Step::Stroke {
                 path,
@@ -171,10 +161,7 @@ pub(crate) fn prepare(steps: &[Step]) -> Result<Vec<Node>, SceneError> {
                 transform,
             } => {
                 finite_map(transform)?;
-                glyph_outlines(face, glyphs, transform)?.and_then(|path| {
-                    let rule = SkiaRule::Winding;
-                    shape(vec![Outlined { path, rule }], paint)
-                })
+                glyph_outlines(face, glyphs, transform)?.and_then(|path| shape(vec![path], paint))
             }
             Step::Image {
                 image,
@@ -234,17 +221,14 @@ fn group(
         Some(path) if !path.is_finite() => return Err(SceneError::BadGeometry),
         Some(path) => {
             // A clip with no area leaves nothing.
-            let Some(path) = skia(path) else {
+            let Some(path) = skia(path, FillRule::NonZero) else {
                 return Ok(None);
             };
             let Some(inside) = geometry::overlap(object, box_of(&path)) else {
                 return Ok(None);
             };
             object = inside;
-            Some(Outlined {
-                path,
-                rule: SkiaRule::Winding,
-            })
+            Some(path)
         }
     };
     for effect in effects {
@@ -363,5 +347,5 @@ fn glyph_outlines(
             }
         }
     }
-    Ok(skia(&path))
+    Ok(skia(&path, FillRule::NonZero))
 }

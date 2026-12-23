@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Coverage, paints, groups, pictures, glyphs, bounds, tiles and cancelling.
+//! Coverage, paints, groups, pictures, glyphs, bounds and cancelling.
 //! Expected values are worked out by hand from the geometry.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -114,8 +114,8 @@ fn a_pattern_and_a_tile_repeat() {
             Paint::Tile {
                 image: image.clone(),
                 placement: Transform {
-                    xx: 8.0,
-                    yy: 8.0,
+                    xx: 10.0,
+                    yy: 10.0,
                     ..Transform::default()
                 },
                 mirror_x,
@@ -123,8 +123,9 @@ fn a_pattern_and_a_tile_repeat() {
             },
         )])
     };
-    assert_eq!(at(&tile(false), 9, 0), [255, 0, 0, 255]);
-    assert_eq!(at(&tile(true), 9, 0), [0, 0, 255, 255]);
+    // Pixel 12 is the middle of a copy's first pixel, so nothing is mixed in.
+    assert_eq!(at(&tile(false), 12, 0), [255, 0, 0, 255]);
+    assert_eq!(at(&tile(true), 12, 0), [0, 0, 255, 255]);
 }
 
 #[test]
@@ -325,7 +326,9 @@ fn bounds_contain_every_painted_pixel() {
         let bounds = layer.bounds;
         layer.bounds = rect(-200.0, -200.0, 480.0, 480.0);
         let mut out = Pixels::default();
-        paint(&layer, 1.0, &mut out, &kernkraft_fs::NoProgress).unwrap();
+        Painter::new()
+            .paint(&layer, 1.0, &mut out, &kernkraft_fs::NoProgress)
+            .unwrap();
         let columns = bounds.x.floor() as i64..(bounds.x + bounds.width).ceil() as i64;
         let rows = bounds.y.floor() as i64..(bounds.y + bounds.height).ceil() as i64;
         let mut seen = 0;
@@ -345,7 +348,7 @@ fn bounds_contain_every_painted_pixel() {
 }
 
 #[test]
-fn tiles_join_without_seams() {
+fn a_moved_picture_is_painted_the_same() {
     let scene = |shift: f64| {
         let shadow = Effect::OuterShadow {
             blur: 20.0,
@@ -387,22 +390,24 @@ impl Progress for CancelAfter {
 }
 
 #[test]
-fn cancel_stops_within_one_tile() {
-    let side = f64::from(TILE) * 3.0;
-    let layer = Layer::new(LayerId(1), vec![square(0.0, 0.0, side, Rgba::BLACK)]).unwrap();
+fn cancel_stops_before_the_next_step() {
+    let squares = (0..4).map(|i| square(f64::from(i) * 10.0, 0.0, 8.0, Rgba::BLACK));
+    let layer = Layer::new(LayerId(1), squares.collect()).unwrap();
     let cancel = CancelAfter {
         after: 2,
         asked: AtomicUsize::new(0),
     };
-    let result = paint(&layer, 1.0, &mut Pixels::default(), &cancel);
+    let mut out = Pixels::default();
+    let result = Painter::new().paint(&layer, 1.0, &mut out, &cancel);
     assert!(matches!(result, Err(SceneError::Cancelled)));
     assert_eq!(cancel.asked.load(Ordering::SeqCst), 3);
+    assert_eq!(out, Pixels::default());
 }
 
 #[test]
 fn what_cannot_be_painted_is_an_error() {
     let layer = Layer::new(LayerId(1), vec![square(0.0, 0.0, 1e6, Rgba::BLACK)]).unwrap();
-    let result = paint(
+    let result = Painter::new().paint(
         &layer,
         1.0,
         &mut Pixels::default(),
@@ -411,4 +416,136 @@ fn what_cannot_be_painted_is_an_error() {
     assert!(matches!(result, Err(SceneError::TooLarge)));
     let endless = Layer::new(LayerId(1), vec![square(0.0, 0.0, f64::NAN, Rgba::BLACK)]);
     assert!(matches!(endless, Err(SceneError::BadGeometry)));
+}
+
+#[test]
+fn a_pictures_colours_are_adjusted() {
+    let painted_as = |rgb: [u8; 3], adjust| {
+        let image = Arc::new(Bitmap {
+            width: 1,
+            height: 1,
+            rgba: vec![rgb[0], rgb[1], rgb[2], 255],
+        });
+        let out = painted(vec![Step::Image {
+            image,
+            placement: Transform {
+                xx: 4.0,
+                yy: 4.0,
+                ..Transform::default()
+            },
+            crop: Crop::default(),
+            adjust,
+        }]);
+        at(&out, 1, 1)
+    };
+    // The share of red in the lightness of a grey (ITU-R BT.709) is 0.2126.
+    let grey = painted_as(
+        [255, 0, 0],
+        Adjust {
+            grey: true,
+            ..Adjust::default()
+        },
+    );
+    for channel in &grey[..3] {
+        near(*channel, 54, 1);
+    }
+    let lighter = painted_as(
+        [0, 0, 0],
+        Adjust {
+            brightness: 0.5,
+            ..Adjust::default()
+        },
+    );
+    near(lighter[0], 128, 1);
+    // Twice as far from the middle: 0.25 below it becomes 0.5 below.
+    let harder = painted_as(
+        [64, 192, 128],
+        Adjust {
+            contrast: 1.0,
+            ..Adjust::default()
+        },
+    );
+    near(harder[0], 0, 1);
+    near(harder[1], 255, 1);
+    near(harder[2], 128, 2);
+}
+
+#[test]
+fn overlapping_parts_of_a_line_are_painted_once() {
+    let mut path = Path::new();
+    path.move_to((0.0, 20.0));
+    path.line_to((100.0, 20.0));
+    let end = LineEnd {
+        kind: EndKind::Oval,
+        width: EndSize::Medium,
+        length: EndSize::Medium,
+    };
+    let out = painted(vec![Step::Stroke {
+        path,
+        paint: Paint::Solid(Rgba {
+            a: 128,
+            ..Rgba::BLACK
+        }),
+        stroke: Stroke {
+            width: 4.0,
+            tail: Some(end),
+            ..Stroke::default()
+        },
+    }]);
+    // The line runs into the middle of its end.
+    assert_eq!(at(&out, 97, 20)[3], 128);
+    assert_eq!(at(&out, 50, 20)[3], 128);
+    assert_eq!(at(&out, 103, 20)[3], 128);
+}
+
+#[test]
+fn a_shaped_gradient_is_placed_as_its_shape_at_any_scale() {
+    let whole = rect(10.0, 20.0, 101.0, 101.0);
+    let out = painted_at(
+        vec![fill(
+            Path::rect(whole),
+            Paint::Rect {
+                inner: rect(60.5, 70.5, 0.0, 0.0),
+                outer: whole,
+                stops: black_to_white(Space::Srgb),
+            },
+        )],
+        2.0,
+    );
+    // Pixel (171, 191) is at (85.75, 95.75) of the layer: half way out.
+    near(at(&out, 171, 191)[0], 128, 2);
+    near(at(&out, 121, 141)[0], 0, 2);
+}
+
+#[test]
+fn skia_reads_no_font() {
+    let fonts = FontSet::new(Vec::new(), Arc::default());
+    let chosen = fonts
+        .choose(&FontRequest {
+            family: "Calibri",
+            bold: false,
+            italic: false,
+            text: "Kern",
+            language: None,
+        })
+        .unwrap();
+    let face = fonts.face(chosen[0].1).unwrap();
+    let (data, index) = face.program();
+    let program = kernkraft_font::Program::parse(data, index).unwrap();
+    let glyphs = "Kern".chars().zip(0..).map(|(letter, place)| Glyph {
+        id: program.glyph_by_unicode(letter).unwrap(),
+        x: f64::from(place) * 30.0,
+        y: 40.0,
+        size: 40.0,
+        turn_about: None,
+    });
+    let out = painted(vec![Step::Glyphs {
+        face: face.clone(),
+        glyphs: glyphs.collect(),
+        paint: Paint::Solid(Rgba::BLACK),
+        transform: Transform::default(),
+    }]);
+    assert!(out.data.iter().any(|&v| v > 0));
+    // Glyphs that Skia draws from a font are held in its font cache.
+    assert_eq!(skia_safe::graphics::font_cache_used(), 0);
 }

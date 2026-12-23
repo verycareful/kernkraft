@@ -122,3 +122,74 @@ fn reflection_fades_between_its_stops() {
     near(at(&out, 5, 19)[3], 59, 2);
     assert_eq!(at(&out, 5, 20)[3], 0);
 }
+
+#[test]
+fn a_shadow_takes_the_alpha_of_its_colour() {
+    let out = affected(
+        10.0,
+        Effect::OuterShadow {
+            blur: 0.0,
+            distance: 20.0,
+            direction: 0.0,
+            colour: Rgba { a: 102, ..RED },
+            transform: Transform::default(),
+        },
+    );
+    // Premultiplied: the colour at the share the shadow has.
+    assert_eq!(at(&out, 25, 5), [102, 0, 0, 102]);
+}
+
+#[test]
+fn a_skewed_shadow_is_cast() {
+    // x' = x + y: the square's shadow leans to the right.
+    let out = affected(
+        10.0,
+        Effect::OuterShadow {
+            blur: 0.0,
+            distance: 20.0,
+            direction: 90.0,
+            colour: RED,
+            transform: Transform {
+                xy: 1.0,
+                ..Transform::default()
+            },
+        },
+    );
+    assert_eq!(at(&out, 15, 28), [255, 0, 0, 255]);
+    assert_eq!(at(&out, 2, 28)[3], 0);
+}
+
+#[test]
+fn a_group_with_effects_fades_as_a_whole() {
+    let shadow = Effect::OuterShadow {
+        blur: 0.0,
+        distance: 5.0,
+        direction: 0.0,
+        colour: Rgba::BLACK,
+        transform: Transform::default(),
+    };
+    let out = painted(vec![grouped(
+        vec![square(0.0, 0.0, 10.0, Rgba::WHITE)],
+        0.5,
+        BlendMode::Normal,
+        None,
+        vec![shadow],
+    )]);
+    // Where the square is over its own shadow, the shadow does not show.
+    let [r, g, b, a] = at(&out, 7, 5);
+    for value in [r, g, b, a] {
+        near(value, 128, 1);
+    }
+    near(at(&out, 12, 5)[3], 128, 1);
+}
+
+#[test]
+fn a_soft_edge_keeps_a_see_through_shapes_alpha_inside() {
+    let out = painted(vec![with_effect(
+        vec![square(0.0, 0.0, 40.0, Rgba { a: 102, ..RED })],
+        Effect::SoftEdge { radius: 8.0 },
+    )]);
+    near(at(&out, 20, 20)[3], 102, 1);
+    // Half a pixel inside the edge the blur covers 0.57, so 0.15 is kept.
+    near(at(&out, 0, 20)[3], 15, 2);
+}

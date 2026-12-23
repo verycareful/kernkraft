@@ -4,11 +4,14 @@
 //! Lines: width, ends, joins, the preset dashes, compound lines and line end
 //! shapes (ECMA-376 Part 1, 20.1.10.31 to 20.1.10.35 and 20.1.10.49).
 
-use tiny_skia::{FillRule, LineCap, LineJoin, Path as SkiaPath, StrokeDash};
+use skia_safe::{
+    path_utils, Matrix, Paint as SkiaPaint, PaintCap, PaintJoin, PaintStyle, Path as SkiaPath,
+    PathBuilder, PathEffect,
+};
 
 use crate::geometry::{Point, Rect};
-use crate::path::{Path, Polyline};
-use crate::prepare::{skia, Outlined};
+use crate::path::{FillRule, Path, Polyline};
+use crate::prepare::{filled, skia};
 
 /// How far, in layer units, the straight pieces of a curve may stray from it
 /// when a line has to be cut into pieces: a tenth of a pixel at five pixels
@@ -187,7 +190,7 @@ pub struct Stroke {
 }
 
 /// The areas a line covers, each to be filled; the line is their union.
-pub(crate) fn outlines(path: &Path, stroke: &Stroke) -> Vec<Outlined> {
+pub(crate) fn outlines(path: &Path, stroke: &Stroke) -> Vec<SkiaPath> {
     let width = stroke.width;
     if width <= 0.0 {
         return Vec::new();
@@ -204,7 +207,7 @@ pub(crate) fn outlines(path: &Path, stroke: &Stroke) -> Vec<Outlined> {
         for line in lines.iter().filter(|l| !l.closed) {
             with_ends(line, stroke, &mut areas);
         }
-        areas.extend(skia(path).and_then(|p| widened(&p, width, stroke)));
+        areas.extend(skia(path, FillRule::NonZero).and_then(|p| widened(&p, width, stroke)));
     } else {
         for line in lines {
             let mut points = line.points.clone();
@@ -224,38 +227,33 @@ pub(crate) fn outlines(path: &Path, stroke: &Stroke) -> Vec<Outlined> {
                 if line.closed {
                     through.close();
                 }
-                areas.extend(skia(&through).and_then(|p| widened(&p, share * width, stroke)));
+                let through = skia(&through, FillRule::NonZero);
+                areas.extend(through.and_then(|p| widened(&p, share * width, stroke)));
             }
         }
     }
     areas
-        .into_iter()
-        .map(|path| Outlined {
-            path,
-            rule: FillRule::Winding,
-        })
-        .collect()
 }
 
 /// The outline of `path` drawn `width` wide with the line's dashes, caps and
 /// joins.
 fn widened(path: &SkiaPath, width: f64, stroke: &Stroke) -> Option<SkiaPath> {
-    let (line_join, miter_limit) = match stroke.join {
-        Join::Round => (LineJoin::Round, 0.0),
-        Join::Bevel => (LineJoin::Bevel, 0.0),
-        Join::Miter { limit } => (LineJoin::Miter, limit as f32),
-    };
-    let style = tiny_skia::Stroke {
-        width: width as f32,
-        miter_limit,
-        line_cap: match stroke.cap {
-            Cap::Flat => LineCap::Butt,
-            Cap::Round => LineCap::Round,
-            Cap::Square => LineCap::Square,
-        },
-        line_join,
-        dash: None,
-    };
+    let mut style = SkiaPaint::default();
+    style.set_style(PaintStyle::Stroke);
+    style.set_stroke_width(width as f32);
+    style.set_stroke_cap(match stroke.cap {
+        Cap::Flat => PaintCap::Butt,
+        Cap::Round => PaintCap::Round,
+        Cap::Square => PaintCap::Square,
+    });
+    style.set_stroke_join(match stroke.join {
+        Join::Round => PaintJoin::Round,
+        Join::Bevel => PaintJoin::Bevel,
+        Join::Miter { .. } => PaintJoin::Miter,
+    });
+    if let Join::Miter { limit } = stroke.join {
+        style.set_stroke_miter(limit as f32);
+    }
     // Dash lengths go by the whole line's width, for every line of a compound.
     let lengths: Vec<f32> = stroke
         .dash
@@ -263,11 +261,15 @@ fn widened(path: &SkiaPath, width: f64, stroke: &Stroke) -> Option<SkiaPath> {
         .iter()
         .map(|&l| l as f32)
         .collect();
-    // A dash list the rasteriser refuses (all zero) leaves the line solid.
-    match StrokeDash::new(lengths, 0.0) {
-        Some(dash) => path.dash(&dash, PRECISION)?.stroke(&style, PRECISION),
-        None => path.stroke(&style, PRECISION),
+    // A dash list Skia refuses (none, or all zero) leaves the line solid.
+    if let Some(dash) = PathEffect::dash(&lengths, 0.0) {
+        style.set_path_effect(dash);
     }
+    let mut outline = PathBuilder::new();
+    let precise = Matrix::scale((PRECISION, PRECISION));
+    path_utils::fill_path_with_paint(path, &style, &mut outline, None, precise)
+        .then(|| outline.detach())
+        .and_then(filled)
 }
 
 /// Adds the shapes of an open line's ends to `areas` and returns the points
@@ -329,11 +331,12 @@ fn with_ends(line: &Polyline, stroke: &Stroke, areas: &mut Vec<SkiaPath>) -> Vec
                     dash: Dash::Solid,
                     ..stroke.clone()
                 };
-                areas.extend(skia(&wings).and_then(|p| widened(&p, stroke.width, &solid)));
+                let wings = skia(&wings, FillRule::NonZero);
+                areas.extend(wings.and_then(|p| widened(&p, stroke.width, &solid)));
                 continue;
             }
         };
-        areas.extend(skia(&shape));
+        areas.extend(skia(&shape, FillRule::NonZero));
         if matches!(end.kind, EndKind::Triangle | EndKind::Stealth) {
             if at_start {
                 trim_start(&mut points, length / 2.0);

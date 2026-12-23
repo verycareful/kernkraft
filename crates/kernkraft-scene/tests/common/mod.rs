@@ -7,7 +7,7 @@
 
 use kernkraft_fs::NoProgress;
 use kernkraft_scene::{
-    paint, BlendMode, Effect, FillRule, Layer, LayerId, Paint, Path, Pixels, Rect, Rgba, Step,
+    BlendMode, Effect, FillRule, Layer, LayerId, Paint, Painter, Path, Pixels, Rect, Rgba, Step,
 };
 
 pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
@@ -62,7 +62,9 @@ pub fn painted(steps: Vec<Step>) -> Pixels {
 pub fn painted_at(steps: Vec<Step>, scale: f64) -> Pixels {
     let layer = Layer::new(LayerId(1), steps).unwrap();
     let mut out = Pixels::default();
-    paint(&layer, scale, &mut out, &NoProgress).unwrap();
+    Painter::new()
+        .paint(&layer, scale, &mut out, &NoProgress)
+        .unwrap();
     out
 }
 

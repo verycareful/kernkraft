@@ -12,6 +12,8 @@ pub enum SceneError {
     TooLarge,
     #[error("a coordinate or size is not a finite number")]
     BadGeometry,
+    #[error("Skia could not make {0}")]
+    Skia(&'static str),
     #[error("a font could not be read")]
     Font(#[from] kernkraft_font::FontError),
 }

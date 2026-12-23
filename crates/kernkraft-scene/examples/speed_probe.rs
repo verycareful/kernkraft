@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 use kernkraft_font::FontList;
 use kernkraft_fs::NoProgress;
 use kernkraft_scene::{
-    paint, Adjust, Bitmap, BlendMode, Cap, Compound, Crop, Dash, Effect, Fade, FillRule, Glyph,
-    Join, Layer, LayerId, Paint, Path, Pixels, Rect, Rgba, Space, Step, Stops, Stroke, Transform,
+    Adjust, Bitmap, BlendMode, Cap, Compound, Crop, Dash, Effect, Fade, FillRule, Glyph, Join,
+    Layer, LayerId, Paint, Painter, Path, Pixels, Rect, Rgba, Space, Step, Stops, Stroke,
+    Transform,
 };
 use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::frame::{Frame, Insets};
@@ -386,9 +387,9 @@ fn fonts() -> FontSet {
     FontSet::new(Vec::new(), Arc::new(FontList::default()))
 }
 
-fn paint_all(layers: &[Layer], scale: f64, out: &mut Pixels) -> Outcome<()> {
+fn paint_all(painter: &mut Painter, layers: &[Layer], scale: f64, out: &mut Pixels) -> Outcome<()> {
     for layer in layers {
-        paint(layer, scale, out, &NoProgress)?;
+        painter.paint(layer, scale, out, &NoProgress)?;
     }
     Ok(())
 }
@@ -438,6 +439,7 @@ fn sampled<const N: usize>(
 /// the whole phrase, then lays the box out and paints its layer. The parts are
 /// the whole, the layout, the layer's steps and bounds, and the painting.
 fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
+    let mut painter = Painter::new();
     let fonts = fonts();
     let mut out = Pixels::default();
     let base = item
@@ -445,7 +447,7 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
         .last()
         .map(|p| p.runs[0].text.clone())
         .unwrap_or_default();
-    paint(&box_layer(1, &item, &fonts)?, scale, &mut out, &NoProgress)?;
+    painter.paint(&box_layer(1, &item, &fonts)?, scale, &mut out, &NoProgress)?;
     sampled(|i| {
         if let Some(last) = item.paragraphs.last_mut() {
             let letters = i % TYPED.len() + 1;
@@ -456,7 +458,7 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
         let laid = milliseconds(start);
         let layer = Layer::new(LayerId(1), box_steps(&item, &set, &fonts)?)?;
         let built = milliseconds(start);
-        paint(&layer, scale, &mut out, &NoProgress)?;
+        painter.paint(&layer, scale, &mut out, &NoProgress)?;
         let all = milliseconds(start);
         Ok([all, laid, built - laid, all - built])
     })
@@ -466,6 +468,7 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
 /// move, grow and change colour, and five boxes whose text grows with them.
 /// Each frame rebuilds and repaints those ten.
 fn morph(scale: f64) -> Outcome<Timed> {
+    let mut painter = Painter::new();
     let fonts = fonts();
     let boxes = many_boxes();
     let mut out = Pixels::default();
@@ -499,7 +502,7 @@ fn morph(scale: f64) -> Outcome<Timed> {
                 let set = layout(&morphed.paragraphs, &morphed.frame, &fonts)?;
                 box_steps(&morphed, &set, &fonts)?
             };
-            paint(
+            painter.paint(
                 &Layer::new(LayerId(n as u64), steps)?,
                 scale,
                 &mut out,
@@ -538,13 +541,14 @@ fn measure(width: f64, height: f64, image: &Arc<Bitmap>) -> Outcome<Vec<Row>> {
         rows.push(("  of which painting".to_owned(), painted, None));
     }
 
+    let mut painter = Painter::new();
     let fonts = fonts();
     for (slide, name) in SLIDES {
         let layers = slide_layers(slide, image, &fonts)?;
         let mut out = Pixels::default();
         let [all] = sampled(|_| {
             let start = Instant::now();
-            paint_all(&layers, scale * ZOOM, &mut out)?;
+            paint_all(&mut painter, &layers, scale * ZOOM, &mut out)?;
             Ok([milliseconds(start)])
         })?;
         rows.push((
@@ -566,7 +570,8 @@ fn measure(width: f64, height: f64, image: &Arc<Bitmap>) -> Outcome<Vec<Row>> {
             let start = Instant::now();
             // Fonts are read anew, as when a deck is first opened.
             let fonts = self::fonts();
-            paint_all(&slide_layers(slide, image, &fonts)?, scale, &mut out)?;
+            let layers = slide_layers(slide, image, &fonts)?;
+            paint_all(&mut painter, &layers, scale, &mut out)?;
             Ok([milliseconds(start)])
         })?;
         rows.push((format!("first paint, {name}"), all, Some(FIRST_TARGET)));

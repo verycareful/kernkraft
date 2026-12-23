@@ -18,7 +18,6 @@ kernkraft-typeset.workspace = true
 skia-bindings.workspace = true
 skia-safe.workspace = true
 thiserror.workspace = true
-tiny-skia.workspace = true
 
 # The check that only a pinned Skia is linked (build.rs, build/pin.rs).
 [build-dependencies]

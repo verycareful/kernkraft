@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_metafile::{read, Limits, MetafileError, Picture};
-use kernkraft_scene::{paint, Layer, LayerId, Pixels, Step};
+use kernkraft_scene::{Layer, LayerId, Painter, Pixels, Step};
 use kernkraft_typeset::fonts::FontSet;
 
 pub fn fonts() -> FontSet {
@@ -126,7 +126,9 @@ pub fn painted(picture: &Picture, scale: f64) -> Pixels {
         data: vec![0; width as usize * height as usize * 4],
     };
     let mut drawn = empty(0, 0);
-    paint(&layer, scale, &mut drawn, &kernkraft_fs::NoProgress).unwrap();
+    Painter::new()
+        .paint(&layer, scale, &mut drawn, &kernkraft_fs::NoProgress)
+        .unwrap();
     let mut canvas = empty(
         (picture.width * scale).round() as u32,
         (picture.height * scale).round() as u32,

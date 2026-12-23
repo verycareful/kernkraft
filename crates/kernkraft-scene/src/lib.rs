@@ -11,6 +11,7 @@
 //! `y` down, and angles in degrees clockwise.
 
 mod backend;
+mod boolean;
 mod brush;
 mod crash;
 mod effects;
@@ -29,6 +30,7 @@ mod stroke;
 mod walk;
 
 pub use backend::{Api, Backend, CpuReason, PainterOptions};
+pub use boolean::{combine, extent, pieces, PathOp};
 pub use error::SceneError;
 pub use geometry::{Point, Rect, Transform};
 pub use kernkraft_typeset::fonts::Face;

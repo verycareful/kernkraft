@@ -9,7 +9,9 @@
 mod common;
 
 use common::{xfrm, Builder, Slide, RED};
-use kernkraft_pptx::{Changed, Depth, Edge, EditSession, NewGeometry, ObjectOp, Op, SlideId};
+use kernkraft_pptx::{
+    Changed, Depth, Edge, EditSession, End, MergeKind, NewGeometry, ObjectOp, Op, SlideId,
+};
 
 const SLIDE: SlideId = SlideId(256);
 
@@ -354,9 +356,18 @@ fn random_object_changes_undone_give_the_first_model() {
         state % n
     };
     for _ in 0..600 {
-        let id = 2 + below(10) as u32;
-        let other = 2 + below(10) as u32;
-        let op = match below(9) {
+        let id = 2 + below(14) as u32;
+        let other = 2 + below(14) as u32;
+        let at = rect(below(200) as f64, below(200) as f64, 30.0, 20.0);
+        let op = match below(11) {
+            9 => ObjectOp::InsertShape {
+                geometry: NewGeometry::Preset("rect".to_owned()),
+                at,
+            },
+            10 => ObjectOp::Merge {
+                shapes: vec![id, other],
+                how: MergeKind::Union,
+            },
             0 => ObjectOp::Move {
                 shapes: vec![id],
                 by: (below(9) as f64 - 4.0, 2.0),
@@ -402,5 +413,137 @@ fn random_object_changes_undone_give_the_first_model() {
         kernkraft_opc::Package::from_bytes(first, &kernkraft_opc::Limits::default()).unwrap();
     for (name, bytes) in edit.changed_parts() {
         assert_eq!(bytes, package.part(name).unwrap().as_ref());
+    }
+}
+
+fn rect(x: f64, y: f64, width: f64, height: f64) -> kernkraft_scene::Rect {
+    kernkraft_scene::Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// A picture of one colour, as the bytes of a PNG.
+fn png() -> std::sync::Arc<[u8]> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner().into()
+}
+
+#[test]
+fn an_inserted_object_has_ids_unused_in_the_slide() {
+    let children = boxed(9, 0, 0, 10, 10, "");
+    let shapes =
+        boxed(7, 0, 0, 10, 10, "") + &group(8, "", [0, 0, 10, 10], [0, 0, 10, 10], &children);
+    let mut edit = session(&shapes);
+    let at = rect(100.0, 100.0, 80.0, 40.0);
+    let mut ids = Vec::new();
+    for op in [
+        ObjectOp::InsertShape {
+            geometry: NewGeometry::Preset("ellipse".to_owned()),
+            at,
+        },
+        ObjectOp::InsertTextBox { at },
+        ObjectOp::InsertTable {
+            rows: 2,
+            columns: 3,
+            at,
+        },
+        ObjectOp::InsertConnector {
+            preset: "straightConnector1".to_owned(),
+            from: End::At(0.0, 0.0),
+            to: End::At(10.0, 10.0),
+        },
+        ObjectOp::InsertPicture { data: png(), at },
+    ] {
+        ids.extend(apply(&mut edit, op).shapes);
+    }
+    assert_eq!(ids, [10, 11, 12, 13, 14]);
+    let slide = xml(&edit);
+    assert_eq!(slide.matches("<a:gridCol ").count(), 3);
+    assert_eq!(slide.matches("<a:tr ").count(), 2);
+    assert_eq!(number(from(&slide, 12), "<a:gridCol", "w"), 338_667);
+    for id in ids {
+        assert_eq!(slide.matches(&format!("cNvPr id=\"{id}\"")).count(), 1);
+    }
+    // The slide still draws: the background and every object on it.
+    let drawn = edit.deck_mut().layers(SLIDE).unwrap();
+    assert_eq!(drawn.layers.len(), 8);
+}
+
+#[test]
+fn a_new_connector_is_joined_at_its_sites() {
+    let shapes = boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "");
+    let mut edit = session(&shapes);
+    let id = apply(
+        &mut edit,
+        ObjectOp::InsertConnector {
+            preset: "straightConnector1".to_owned(),
+            from: End::Site { shape: 2, site: 3 },
+            to: End::Site { shape: 3, site: 1 },
+        },
+    )
+    .shapes[0];
+    assert_eq!(place(&edit, id), [20, 10, 80, 0]);
+    assert!(from(&xml(&edit), id).contains("<a:stCxn id=\"2\" idx=\"3\""));
+}
+
+#[test]
+fn pasting_the_same_picture_twice_stores_it_once() {
+    let mut edit = session("");
+    let at = rect(0.0, 0.0, 40.0, 20.0);
+    for _ in 0..2 {
+        apply(&mut edit, ObjectOp::InsertPicture { data: png(), at });
+    }
+    let slide = xml(&edit);
+    let embeds: Vec<&str> = slide
+        .split("r:embed=\"")
+        .skip(1)
+        .map(|rest| &rest[..rest.find('"').unwrap()])
+        .collect();
+    assert_eq!(embeds.len(), 2);
+    assert_eq!(embeds[0], embeds[1]);
+    // The same relationship means the same part.
+    assert_eq!(edit.deck().media_parts(), 1);
+}
+
+/// Two squares of 20 points that share a quarter.
+fn overlapping() -> EditSession {
+    session(&(boxed(2, 0, 0, 20, 20, RED) + &boxed(3, 10, 10, 20, 20, "")))
+}
+
+#[test]
+fn shapes_are_merged() {
+    for (how, expected) in [
+        (MergeKind::Union, vec![[0, 0, 30, 30]]),
+        (MergeKind::Combine, vec![[0, 0, 30, 30]]),
+        (MergeKind::Intersect, vec![[10, 10, 10, 10]]),
+        (MergeKind::Subtract, vec![[0, 0, 20, 20]]),
+        (
+            MergeKind::Fragment,
+            vec![[0, 0, 20, 20], [10, 10, 10, 10], [10, 10, 20, 20]],
+        ),
+    ] {
+        let mut edit = overlapping();
+        let ids = apply(
+            &mut edit,
+            ObjectOp::Merge {
+                shapes: vec![2, 3],
+                how,
+            },
+        )
+        .shapes;
+        assert_eq!(order(&edit), ids, "{how:?}");
+        let mut places: Vec<_> = ids.iter().map(|&id| place(&edit, id)).collect();
+        places.sort_unstable();
+        assert_eq!(places, expected, "{how:?}");
+        let slide = xml(&edit);
+        assert_eq!(slide.matches("<a:custGeom>").count(), ids.len(), "{how:?}");
+        // The first shape's fill stays.
+        assert_eq!(slide.matches("FF0000").count(), ids.len(), "{how:?}");
     }
 }

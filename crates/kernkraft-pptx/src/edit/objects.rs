@@ -6,12 +6,13 @@
 //! points and written back in the units of the group that holds the object.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use kernkraft_drawing::{
-    carry, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, Size,
+    carry, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, PathFill, Size,
 };
-use kernkraft_opc::{Limits, Name, NodeId, PartName, XmlDoc};
-use kernkraft_scene::{Path, Point, Rect, Segment};
+use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
+use kernkraft_scene::{combine, extent, pieces, Path, PathOp, Point, Rect, Segment};
 
 use crate::deck::SlideId;
 use crate::shapes::{self, Shape, ShapeKind};
@@ -22,6 +23,14 @@ use super::{Changed, Drafts, EditSession, TextTarget};
 
 /// Angles are stored in 60000ths of a degree (20.1.10.3).
 const ANGLE_UNITS: f64 = 60_000.0;
+/// A merged piece thinner than this, in points, is rounding left over: it is
+/// ten EMUs.
+const SLIVER: f64 = 10.0 / EMU_PER_POINT;
+/// The most columns and rows PowerPoint's own command makes a table of.
+const MOST_COLUMNS: usize = 75;
+const MOST_ROWS: usize = 75;
+/// Medium Style 2, Accent 1: what PowerPoint gives a new table.
+const DEFAULT_TABLE_STYLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
 /// Where an object goes among those that share its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,10 +60,62 @@ pub enum NewGeometry {
     Custom(Path),
 }
 
+/// Where an end of a new connector is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum End {
+    At(f64, f64),
+    /// Joined to a connection site of an object.
+    Site {
+        shape: u32,
+        site: usize,
+    },
+}
+
+/// How shapes are made into one, as PowerPoint names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeKind {
+    Union,
+    /// What one shape covers and no other, an odd number of times over.
+    Combine,
+    /// Every region the shapes cut one another into, each a shape.
+    Fragment,
+    Intersect,
+    /// The first shape less the others.
+    Subtract,
+}
+
 /// A change to the objects of one slide. Rectangles and distances are in slide
 /// points; objects are named by their ids.
 #[derive(Debug, Clone)]
 pub enum ObjectOp {
+    InsertShape {
+        geometry: NewGeometry,
+        at: Rect,
+    },
+    InsertTextBox {
+        at: Rect,
+    },
+    /// A PNG, JPEG, GIF, BMP or TIFF, kept as it is.
+    InsertPicture {
+        data: Arc<[u8]>,
+        at: Rect,
+    },
+    InsertTable {
+        rows: usize,
+        columns: usize,
+        at: Rect,
+    },
+    InsertConnector {
+        preset: String,
+        from: End,
+        to: End,
+    },
+    /// Replaces shapes by what they cover together; the first named gives
+    /// its look and text.
+    Merge {
+        shapes: Vec<u32>,
+        how: MergeKind,
+    },
     Move {
         shapes: Vec<u32>,
         by: (f64, f64),
@@ -134,6 +195,12 @@ impl ObjectOp {
     pub(super) fn name(&self) -> &'static str {
         match self {
             ObjectOp::Move { .. } => "move",
+            ObjectOp::InsertShape { .. } => "insertShape",
+            ObjectOp::InsertTextBox { .. } => "insertTextBox",
+            ObjectOp::InsertPicture { .. } => "insertPicture",
+            ObjectOp::InsertTable { .. } => "insertTable",
+            ObjectOp::InsertConnector { .. } => "insertConnector",
+            ObjectOp::Merge { .. } => "mergeShapes",
             ObjectOp::Resize { .. } => "resize",
             ObjectOp::Rotate { .. } => "rotate",
             ObjectOp::Flip { .. } => "flip",
@@ -833,6 +900,145 @@ impl Tree<'_> {
         Ok(followed)
     }
 
+    /// The id and name of the next object made.
+    pub fn next(&self, kind: &str) -> (u32, String) {
+        let id = self.highest_id() + 1;
+        (id, format!("{kind} {}", id - 1))
+    }
+
+    /// Puts a new object on top of the slide's, at `frame`.
+    pub fn add(&mut self, node: NodeId, kind: ShapeKind, frame: Frame) -> Result<(), PptxError> {
+        let at = self
+            .doc
+            .children(self.root)
+            .position(|c| xml::local(self.doc, c) == "extLst")
+            .unwrap_or_else(|| self.doc.children(self.root).count());
+        self.doc.insert(self.root, at, node)?;
+        self.write_frame(node, kind, frame)
+    }
+
+    /// The area a shape covers on the slide.
+    fn area(&self, found: &Found) -> Result<Path, PptxError> {
+        if found.shape.kind != ShapeKind::Shape {
+            return Err(PptxError::Unsupported(
+                "merging what is not a shape".to_owned(),
+            ));
+        }
+        let frame = self.placed(found)?;
+        let size = Size {
+            width: frame.rect.width,
+            height: frame.rect.height,
+        };
+        let properties = self.geometry_holder(found)?;
+        let own = Geometry::read(self.doc, properties)?;
+        let (geometry, adjust) =
+            own.unwrap_or_else(|| (Geometry::Preset("rect".to_owned()), Default::default()));
+        let mut area = Path::default();
+        for one in outline(&geometry, size, &adjust)?.paths {
+            if one.fill == PathFill::None {
+                continue;
+            }
+            let segments = one.path.segments.iter().map(|&s| {
+                let on = |p| apply(frame, p);
+                match s {
+                    Segment::MoveTo(p) => Segment::MoveTo(on(p)),
+                    Segment::LineTo(p) => Segment::LineTo(on(p)),
+                    Segment::QuadTo(c, p) => Segment::QuadTo(on(c), on(p)),
+                    Segment::CubicTo(c, d, p) => Segment::CubicTo(on(c), on(d), on(p)),
+                    Segment::Close => Segment::Close,
+                }
+            });
+            let path = Path {
+                segments: segments.collect(),
+            };
+            area = combine(&area, &path, PathOp::Union)?;
+        }
+        Ok(area)
+    }
+
+    /// Makes one or several freeforms of what the shapes cover, and gives
+    /// their ids and the objects whose connectors let go.
+    fn merge(&mut self, ids: &[u32], how: MergeKind) -> Result<(Vec<u32>, Vec<u32>), PptxError> {
+        let found = self.found(ids)?;
+        if found.len() < 2 {
+            return Err(PptxError::BadValue("merging takes two shapes".to_owned()));
+        }
+        let parent = self.shared_parent(&found)?;
+        let mut areas = Vec::new();
+        for one in &found {
+            areas.push(self.area(one)?);
+        }
+        let (first, rest) = areas.split_first().ok_or(PptxError::BadPosition)?;
+        let folded = |op| {
+            rest.iter()
+                .try_fold(first.clone(), |all, one| combine(&all, one, op))
+        };
+        let results = match how {
+            MergeKind::Union => vec![folded(PathOp::Union)?],
+            MergeKind::Combine => vec![folded(PathOp::Xor)?],
+            MergeKind::Intersect => vec![folded(PathOp::Intersect)?],
+            MergeKind::Subtract => vec![folded(PathOp::Subtract)?],
+            MergeKind::Fragment => fragments(&areas)?,
+        };
+        let results: Vec<(Path, Rect)> = results
+            .into_iter()
+            .filter_map(|path| extent(&path).map(|r| (path, r)))
+            .filter(|(_, r)| r.width > SLIVER && r.height > SLIVER)
+            .collect();
+        if results.is_empty() {
+            return Err(PptxError::BadValue("nothing is left".to_owned()));
+        }
+        let model = found[0].shape.node;
+        let at = self
+            .doc
+            .children(parent)
+            .position(|c| c == model)
+            .ok_or(PptxError::BadPosition)?;
+        let mut made = Vec::new();
+        for (at, (path, r)) in (at..).zip(results) {
+            let (id, name) = self.next("Freeform");
+            let from = self.doc.clone();
+            let node = self.doc.import(&from, model);
+            self.doc.insert(parent, at, node)?;
+            let who = identity(self.doc, node).ok_or(PptxError::BadPosition)?;
+            self.set(who, "id", id)?;
+            self.set(who, "name", name)?;
+            // The text stays with the first of the pieces.
+            if let Some(text) = xml::child(self.doc, node, "txBody") {
+                if !made.is_empty() {
+                    self.doc.remove(text)?;
+                }
+            }
+            let new = Found {
+                groups: found[0].groups.clone(),
+                shape: shapes::read(self.doc, node).ok_or(PptxError::BadPosition)?,
+                top: found[0].top,
+            };
+            self.place(&new, plain_frame(r))?;
+            let own = path.segments.iter().map(|&s| {
+                let on = |p: (f64, f64)| (p.0 - r.x, p.1 - r.y);
+                match s {
+                    Segment::MoveTo(p) => Segment::MoveTo(on(p)),
+                    Segment::LineTo(p) => Segment::LineTo(on(p)),
+                    Segment::QuadTo(c, p) => Segment::QuadTo(on(c), on(p)),
+                    Segment::CubicTo(c, d, p) => Segment::CubicTo(on(c), on(d), on(p)),
+                    Segment::Close => Segment::Close,
+                }
+            });
+            let own = Path {
+                segments: own.collect(),
+            };
+            self.set_geometry(&new, &NewGeometry::Custom(own))?;
+            made.push(id);
+        }
+        let gone = self.within(&found);
+        for one in &found {
+            self.doc.remove(one.shape.node)?;
+        }
+        let loosed = self.forget(&gone)?;
+        Ok((made, loosed))
+    }
+
     fn geometry_holder(&self, found: &Found) -> Result<NodeId, PptxError> {
         xml::child(self.doc, found.shape.node, "spPr")
             .ok_or_else(|| PptxError::BadValue("an object with no outline".to_owned()))
@@ -928,6 +1134,69 @@ impl Tree<'_> {
         }
         Ok(())
     }
+}
+
+/// A box neither turned nor mirrored.
+fn plain_frame(rect: Rect) -> Frame {
+    Frame {
+        rect,
+        rotation: 0.0,
+        flip_horizontal: false,
+        flip_vertical: false,
+    }
+}
+
+/// The `p:style` of a new object: the line's and the fill's colour, index in
+/// the theme's styles and tint, and the text's colour, as PowerPoint writes
+/// them.
+fn style(refs: [(&str, &str, &str); 2], text: &str) -> String {
+    let [(line, line_at, line_tint), (fill, fill_at, fill_tint)] = refs;
+    format!(
+        "<p:style><a:lnRef idx=\"{line_at}\"><a:schemeClr val=\"{line}\">{line_tint}</a:schemeClr></a:lnRef>\
+         <a:fillRef idx=\"{fill_at}\"><a:schemeClr val=\"{fill}\">{fill_tint}</a:schemeClr></a:fillRef>\
+         <a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef>\
+         <a:fontRef idx=\"minor\"><a:schemeClr val=\"{text}\"/></a:fontRef></p:style>"
+    )
+}
+
+/// A table of equal columns and rows in the look PowerPoint gives a new one.
+fn table(id: u32, name: &str, rows: usize, columns: usize, at: Rect) -> Result<String, PptxError> {
+    if rows == 0 || columns == 0 || rows > MOST_ROWS || columns > MOST_COLUMNS {
+        return Err(PptxError::BadValue(format!("a {rows} by {columns} table")));
+    }
+    let width = emu(at.width / columns as f64);
+    let height = emu(at.height / rows as f64);
+    let grid = format!("<a:gridCol w=\"{width}\"/>").repeat(columns);
+    let cell = "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc>";
+    let row = format!("<a:tr h=\"{height}\">{}</a:tr>", cell.repeat(columns));
+    Ok(format!(
+        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"{name}\"/>\
+         <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>\
+         <p:xfrm/><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\">\
+         <a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"><a:tableStyleId>{DEFAULT_TABLE_STYLE}</a:tableStyleId></a:tblPr>\
+         <a:tblGrid>{grid}</a:tblGrid>{}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
+        row.repeat(rows)
+    ))
+}
+
+/// Every region the areas cut one another into, one path a piece.
+fn fragments(areas: &[Path]) -> Result<Vec<Path>, PptxError> {
+    let mut regions: Vec<Path> = Vec::new();
+    let mut covered = Path::default();
+    for area in areas {
+        let mut next = Vec::new();
+        for region in &regions {
+            next.push(combine(region, area, PathOp::Intersect)?);
+            next.push(combine(region, area, PathOp::Subtract)?);
+        }
+        next.push(combine(area, &covered, PathOp::Subtract)?);
+        regions = next
+            .into_iter()
+            .filter(|p| !p.segments.is_empty())
+            .collect();
+        covered = combine(&covered, area, PathOp::Union)?;
+    }
+    Ok(regions.iter().flat_map(pieces).collect())
 }
 
 /// A point of a box, turned and mirrored with it, on the slide.
@@ -1030,6 +1299,31 @@ impl EditSession {
         Ok(())
     }
 
+    /// Keeps the picture and relates the slide's draft to it.
+    fn picture(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        data: &[u8],
+    ) -> Result<String, PptxError> {
+        let (extension, content_type) = match image::guess_format(data) {
+            Ok(image::ImageFormat::Png) => ("png", "image/png"),
+            Ok(image::ImageFormat::Jpeg) => ("jpeg", "image/jpeg"),
+            Ok(image::ImageFormat::Gif) => ("gif", "image/gif"),
+            Ok(image::ImageFormat::Bmp) => ("bmp", "image/bmp"),
+            Ok(image::ImageFormat::Tiff) => ("tiff", "image/tiff"),
+            _ => return Err(PptxError::Unsupported("a picture of this kind".to_owned())),
+        };
+        let name = self.deck.add_media(data, extension, content_type)?;
+        let part = self.drafted(drafts, slide)?;
+        let base = super::RELATIONSHIPS[usize::from(xml::is_strict(&part.doc))];
+        Ok(super::relate(
+            part,
+            format!("{base}/image"),
+            Target::Part(name),
+        ))
+    }
+
     pub(super) fn draft_object(
         &mut self,
         slide: SlideId,
@@ -1038,10 +1332,21 @@ impl EditSession {
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
         let (width, height) = self.deck.size();
+        let picture = match op {
+            ObjectOp::InsertPicture { data, .. } => Some(self.picture(drafts, slide, data)?),
+            _ => None,
+        };
         let mut resized = Vec::new();
         let mut made = Vec::new();
         self.on_tree(drafts, changed, slide, |tree| {
-            object(tree, op, (width, height), &mut resized, &mut made)
+            object(
+                tree,
+                op,
+                (width, height),
+                &mut resized,
+                &mut made,
+                picture.as_deref(),
+            )
         })?;
         // A box that grows or shrinks with its text is fitted anew.
         for (shape, top) in resized {
@@ -1064,6 +1369,7 @@ fn object(
     slide: (f64, f64),
     resized: &mut Vec<(u32, u32)>,
     made: &mut Vec<u32>,
+    picture: Option<&str>,
 ) -> Result<Vec<u32>, PptxError> {
     let mut tops = Vec::new();
     let mut moved: Vec<Found> = Vec::new();
@@ -1073,6 +1379,85 @@ fn object(
         Ok::<_, PptxError>(())
     };
     match op {
+        ObjectOp::InsertShape { geometry, at } => {
+            let (id, name) = tree.next("Shape");
+            let node = tree.build_one(&format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+                 <p:spPr/>{}<p:txBody><a:bodyPr rtlCol=\"0\" anchor=\"ctr\"/><a:lstStyle/>\
+                 <a:p><a:pPr algn=\"ctr\"/></a:p></p:txBody></p:sp>",
+                style([("accent1", "2", "<a:shade val=\"15000\"/>"), ("accent1", "1", "")], "lt1")
+            ))?;
+            tree.add(node, ShapeKind::Shape, plain_frame(*at))?;
+            let found = tree.find(id)?;
+            tree.set_geometry(&found, geometry)?;
+            made.push(id);
+            tops.push(id);
+        }
+        ObjectOp::InsertTextBox { at } => {
+            let (id, name) = tree.next("TextBox");
+            let node = tree.build_one(&format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>\
+                 <p:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>\
+                 <p:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"><a:spAutoFit/></a:bodyPr><a:lstStyle/><a:p/></p:txBody></p:sp>"
+            ))?;
+            tree.add(node, ShapeKind::Shape, plain_frame(*at))?;
+            made.push(id);
+            tops.push(id);
+        }
+        // The picture's part and relationship are made before the tree is.
+        ObjectOp::InsertPicture { at, .. } => {
+            let (id, name) = tree.next("Picture");
+            let embed = picture.ok_or(PptxError::BadPosition)?;
+            let node = tree.build_one(&format!(
+                "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"{name}\"/>\
+                 <p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
+                 <p:blipFill><a:blip r:embed=\"{embed}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+                 <p:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
+            ))?;
+            tree.add(node, ShapeKind::Picture, plain_frame(*at))?;
+            made.push(id);
+            tops.push(id);
+        }
+        ObjectOp::InsertTable { rows, columns, at } => {
+            let (id, name) = tree.next("Table");
+            let node = tree.build_one(&table(id, &name, *rows, *columns, *at)?)?;
+            tree.add(node, ShapeKind::Frame, plain_frame(*at))?;
+            made.push(id);
+            tops.push(id);
+        }
+        ObjectOp::InsertConnector { preset, from, to } => {
+            let (id, name) = tree.next("Connector");
+            let mut joined = String::new();
+            let mut at = [(0.0, 0.0); 2];
+            for (i, (end, element)) in [(from, "stCxn"), (to, "endCxn")].into_iter().enumerate() {
+                at[i] = match *end {
+                    End::At(x, y) => (x, y),
+                    End::Site { shape, site } => {
+                        joined += &format!("<a:{element} id=\"{shape}\" idx=\"{site}\"/>");
+                        tree.site(shape, site)?
+                    }
+                };
+            }
+            let node = tree.build_one(&format!(
+                "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/>\
+                 <p:cNvCxnSpPr>{joined}</p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/>{}</p:cxnSp>",
+                style([("accent1", "1", ""), ("accent1", "0", "")], "tx1")
+            ))?;
+            tree.add(node, ShapeKind::Connector, between(at[0], at[1]))?;
+            let found = tree.find(id)?;
+            tree.set_geometry(&found, &NewGeometry::Preset(preset.clone()))?;
+            made.push(id);
+            tops.push(id);
+        }
+        ObjectOp::Merge { shapes, how } => {
+            tops.extend(tree.found(shapes)?.iter().map(|f| f.top));
+            let (merged, loosed) = tree.merge(shapes, *how)?;
+            tops.extend(loosed);
+            for id in &merged {
+                tops.push(tree.find(*id)?.top);
+            }
+            made.extend(merged);
+        }
         ObjectOp::Move { shapes, by } => {
             for found in tree.found(shapes)? {
                 // A connector moved alone lets go of what it joined.

@@ -35,8 +35,9 @@ use store::Store;
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Changed, ColourChoice, CopiedStyle, Depth, Edge, EditSession,
-    FindOptions, LineSpacing, LinkTarget, List, Move, NewGeometry, ObjectOp, Op, ParagraphChange,
-    RunStyle, SelectionStyle, State, TextCaret, TextPosition, TextQuad, TextRange, TextTarget,
+    End, FindOptions, LineSpacing, LinkTarget, List, MergeKind, Move, NewGeometry, ObjectOp, Op,
+    ParagraphChange, RunStyle, SelectionStyle, State, TextCaret, TextPosition, TextQuad, TextRange,
+    TextTarget,
 };
 pub use error::PptxError;
 
@@ -104,6 +105,9 @@ pub struct SlideDrawing {
     pub layers: Vec<Layer>,
     pub texts: Vec<ShapeText>,
 }
+
+/// Where PowerPoint keeps pictures.
+const MEDIA: &str = "/ppt/media/";
 
 pub struct Deck {
     package: Package,
@@ -345,6 +349,45 @@ impl Deck {
         self.with_canvas(target.slide, &problems, |canvas, part| {
             canvas.shape_frame(part, target.shape)
         })
+    }
+
+    /// How many pictures, sounds and films the deck holds.
+    pub fn media_parts(&self) -> usize {
+        self.package
+            .parts()
+            .filter(|p| p.as_str().starts_with(MEDIA))
+            .count()
+    }
+
+    /// The part holding `data`: one the deck has, else a new one.
+    pub(crate) fn add_media(
+        &mut self,
+        data: &[u8],
+        extension: &str,
+        content_type: &str,
+    ) -> Result<PartName, PptxError> {
+        let held: Vec<PartName> = self
+            .package
+            .parts()
+            .filter(|p| p.as_str().starts_with(MEDIA))
+            .cloned()
+            .collect();
+        for name in &held {
+            if self.package.part(name)?.as_ref() == data {
+                return Ok(name.clone());
+            }
+        }
+        let mut number = held.len() + 1;
+        let name = loop {
+            let name = PartName::new(&format!("{MEDIA}image{number}.{extension}"))?;
+            if self.package.part(&name).is_err() {
+                break name;
+            }
+            number += 1;
+        };
+        self.package
+            .set_part(name.clone(), content_type, data.to_vec())?;
+        Ok(name)
     }
 
     /// The bytes the kept drawn slides and their pictures hold.

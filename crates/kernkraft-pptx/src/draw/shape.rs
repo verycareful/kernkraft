@@ -296,7 +296,12 @@ impl<'c> Canvas<'c> {
                 );
             }
         }
+        // The background shows through, with anything that lies between.
         if xml::flag(&part.doc, shape.node, "useBgFill") == Some(true) {
+            self.report(format!(
+                "{}: filled with the background, shown as see-through",
+                shape.name
+            ));
             looks.fill = (Fill::None, self.palette());
         }
         self.sp_drawn(

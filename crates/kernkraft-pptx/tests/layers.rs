@@ -310,3 +310,14 @@ fn effects_not_drawn_are_said() {
         ["3-D effects are not drawn", "effects on text are not drawn"]
     );
 }
+
+#[test]
+fn a_background_fill_not_drawn_is_said() {
+    let through = shape(2, "", &xfrm(0, 0, 10, 10), "").replace("<p:sp>", "<p:sp useBgFill=\"1\">");
+    let mut deck = Builder::new(vec![Slide::with(&through)]).open();
+    deck.layers(FIRST).unwrap();
+    assert_eq!(
+        deck.problems()[0].what,
+        "Shape 2: filled with the background, shown as see-through"
+    );
+}

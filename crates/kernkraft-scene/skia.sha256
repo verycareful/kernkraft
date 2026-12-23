@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+#
+# The compiled Skia each target links: the SHA-256 and name of the archive
+# published with rust-skia 0.159.0, one line for each target. The build refuses
+# any other file. Taken on 2026-12-23 from the first download of each.
+49fbe9d7354c3bdf3a9a1bb3b2c1f8042f55edbc24147ed8e6a9be91322b3542  skia-binaries-3efd44b091e3bab76a56-aarch64-linux-android-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz
+880152311656a5d581e8e2f4f975838404ff87712031bddf9b139dc4c8061464  skia-binaries-3efd44b091e3bab76a56-x86_64-linux-android-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz
+e94a3248d34e90b351f6221f68c6e0bf009ebfb9b4ed4b2092bc901af3b84b98  skia-binaries-3efd44b091e3bab76a56-x86_64-unknown-linux-gnu-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz

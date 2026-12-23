@@ -18,7 +18,7 @@ pub struct StyleRef {
 }
 
 impl StyleRef {
-    fn read(doc: &XmlDoc, node: NodeId) -> Result<StyleRef, DrawingError> {
+    pub(crate) fn read(doc: &XmlDoc, node: NodeId) -> Result<StyleRef, DrawingError> {
         Ok(StyleRef {
             index: xml::needed(doc, node, "idx", |t| t.parse().ok())?,
             colour: Colour::inside(doc, node)?,

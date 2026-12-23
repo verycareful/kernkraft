@@ -19,6 +19,7 @@ use crate::line::Line;
 use crate::theme::Theme;
 
 pub use body::BodyProperties;
+pub(crate) use body::{anchor, direction};
 pub use read::read_text;
 pub use render::{set_text, text_steps, TextPlace};
 

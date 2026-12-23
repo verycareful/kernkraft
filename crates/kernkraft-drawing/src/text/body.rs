@@ -168,7 +168,7 @@ impl BodyProperties {
     }
 }
 
-fn anchor(text: &str) -> Option<Anchor> {
+pub(crate) fn anchor(text: &str) -> Option<Anchor> {
     Some(match text {
         "t" | "just" | "dist" => Anchor::Top,
         "ctr" => Anchor::Middle,
@@ -177,7 +177,7 @@ fn anchor(text: &str) -> Option<Anchor> {
     })
 }
 
-fn direction(text: &str) -> Option<Direction> {
+pub(crate) fn direction(text: &str) -> Option<Direction> {
     Some(match text {
         "horz" => Direction::Horizontal,
         "vert" => Direction::Vertical,

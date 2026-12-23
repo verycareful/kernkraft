@@ -5,6 +5,7 @@
 //! refused before anything moves.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::write::{escape_text, escape_value};
 use super::{Attribute, Content, Element, Name, NodeId, XmlDoc};
@@ -202,11 +203,26 @@ impl XmlDoc {
         Ok(())
     }
 
+    /// Changes the local name of an element, keeping its prefix, attributes
+    /// and content.
+    pub fn rename(&mut self, node: NodeId, local: &str) -> Result<(), OpcError> {
+        check_name(local)?;
+        let element = self.element_mut(node);
+        local.clone_into(&mut element.local);
+        if element.end_tag.is_some() {
+            element.end_tag = Some(match element.prefix.as_str() {
+                "" => format!("</{local}>"),
+                prefix => format!("</{prefix}:{local}>"),
+            });
+        }
+        Ok(())
+    }
+
     /// A new element, not yet anywhere in the document.
     pub fn create_element(&mut self, name: Name<'_>) -> Result<NodeId, OpcError> {
         check(name)?;
         let id = NodeId(self.elements.len());
-        self.elements.push(Element {
+        self.elements.push(Arc::new(Element {
             parent: None,
             namespace: name.namespace.map(str::to_owned),
             prefix: name.prefix.to_owned(),
@@ -215,7 +231,7 @@ impl XmlDoc {
             tail: String::new(),
             content: Vec::new(),
             end_tag: None,
-        });
+        }));
         Ok(id)
     }
 
@@ -315,11 +331,11 @@ impl XmlDoc {
     /// Copies an element of another document, with all that is inside it. The
     /// copy is detached: [`XmlDoc::insert`] puts it in place.
     pub fn import(&mut self, from: &XmlDoc, node: NodeId) -> NodeId {
-        let mut copy = from.element(node).clone();
+        let mut copy = Element::clone(from.element(node));
         copy.parent = None;
         let id = NodeId(self.elements.len());
         let content = std::mem::take(&mut copy.content);
-        self.elements.push(copy);
+        self.elements.push(Arc::new(copy));
         let content = content
             .into_iter()
             .map(|c| match c {

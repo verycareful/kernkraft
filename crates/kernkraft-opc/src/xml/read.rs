@@ -5,6 +5,8 @@
 //! XML namespaces; the tree is then taken from the same characters, piece by
 //! piece, so that each piece can be written back as it was.
 
+use std::sync::Arc;
+
 use roxmltree::Document;
 
 use super::{Attribute, Content, Element, Encoding, NodeId, XmlDoc};
@@ -111,7 +113,7 @@ fn tree(text: &str, encoding: Encoding) -> Result<XmlDoc, OpcError> {
             let (mut element, length, empty) = start_tag(rest)?;
             element.parent = parent;
             let id = NodeId(doc.elements.len());
-            doc.elements.push(element);
+            doc.elements.push(Arc::new(element));
             resolve(&mut doc, id);
             match parent {
                 Some(parent) => doc.element_mut(parent).content.push(Content::Element(id)),

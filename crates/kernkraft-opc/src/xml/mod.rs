@@ -48,7 +48,7 @@ pub struct XmlDoc {
     /// What stands before the root element, and after it.
     prolog: String,
     epilog: String,
-    elements: Vec<Element>,
+    elements: Vec<Arc<Element>>,
     root: NodeId,
 }
 
@@ -65,6 +65,29 @@ struct Element {
     content: Vec<Content>,
     /// The end tag as written; `None` for an element written `<a/>`.
     end_tag: Option<String>,
+}
+
+impl Element {
+    /// The bytes the element and what it holds beside elements take.
+    fn bytes(&self) -> usize {
+        let attributes: usize = self
+            .attributes
+            .iter()
+            .map(|a| std::mem::size_of::<Attribute>() + a.raw.len() + a.value.len())
+            .sum();
+        let content: usize = self
+            .content
+            .iter()
+            .map(|c| {
+                std::mem::size_of::<Content>()
+                    + match c {
+                        Content::Element(_) => 0,
+                        Content::Other { raw, .. } => 2 * raw.len(),
+                    }
+            })
+            .sum();
+        std::mem::size_of::<Element>() + attributes + content
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -132,8 +155,29 @@ impl XmlDoc {
         &self.elements[node.0]
     }
 
+    /// Copies the element first where a clone of the document shares it.
     fn element_mut(&mut self, node: NodeId) -> &mut Element {
-        &mut self.elements[node.0]
+        Arc::make_mut(&mut self.elements[node.0])
+    }
+
+    /// The bytes this document holds that `other`, a clone of it or the one
+    /// it was cloned from, does not share: its table of elements and each
+    /// element that either edited or added.
+    pub fn bytes_beyond(&self, other: &XmlDoc) -> usize {
+        let table = self.elements.len() * std::mem::size_of::<Arc<Element>>();
+        let own: usize = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(at, element)| {
+                !other
+                    .elements
+                    .get(*at)
+                    .is_some_and(|theirs| Arc::ptr_eq(element, theirs))
+            })
+            .map(|(_, element)| element.bytes())
+            .sum();
+        table + own
     }
 
     pub fn name(&self, node: NodeId) -> Name<'_> {

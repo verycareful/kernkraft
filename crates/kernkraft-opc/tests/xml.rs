@@ -342,3 +342,28 @@ fn what_is_not_xml_is_refused_and_cut_input_never_panics() {
         let _ = parse_bytes(&ODD.as_bytes()[..at]);
     }
 }
+
+#[test]
+fn a_clone_shares_what_was_not_edited() {
+    let source: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"<a><b x=\"1\"/><c>text</c></a>"[..]);
+    let before = XmlDoc::parse(source, &Limits::default()).unwrap();
+    let mut after = before.clone();
+    let table = after.bytes_beyond(&before);
+    let c = after.children(after.root()).nth(1).unwrap();
+    after.set_text(c, "other").unwrap();
+    assert!(after.bytes_beyond(&before) > table);
+    assert!(after.bytes_beyond(&before) < table + 512);
+}
+
+#[test]
+fn a_renamed_element_is_written_under_its_new_name() {
+    let source: std::sync::Arc<[u8]> =
+        std::sync::Arc::from(&b"<x:a xmlns:x=\"u\"><x:end b=\"1\"><x:c/></x:end></x:a>"[..]);
+    let mut doc = XmlDoc::parse(source, &Limits::default()).unwrap();
+    let end = doc.children(doc.root()).next().unwrap();
+    doc.rename(end, "rPr").unwrap();
+    assert_eq!(
+        doc.to_bytes(),
+        b"<x:a xmlns:x=\"u\"><x:rPr b=\"1\"><x:c/></x:rPr></x:a>"
+    );
+}

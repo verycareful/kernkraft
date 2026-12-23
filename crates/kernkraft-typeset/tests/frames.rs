@@ -266,3 +266,55 @@ fn grow_changes_the_shape_height() {
     frame.direction = Direction::Vertical;
     near(set_in(&lines(3), &frame).size, (3.0 * LINE, 20.0));
 }
+
+/// The autofit slide PowerPoint fitted itself: 24 point Calibri in a box 600
+/// by 150 points, which it stores at 70% with a reduction of 20%. At that
+/// scale the lines are PowerPoint's own.
+#[test]
+#[ignore = "needs the reference decks: KERN_REFERENCE_DIR"]
+fn a_stored_shrink_sets_powerpoints_lines() {
+    let Some(reference) = std::env::var_os("KERN_REFERENCE_DIR") else {
+        eprintln!("skipped: KERN_REFERENCE_DIR is not set");
+        return;
+    };
+    let path = std::path::Path::new(&reference).join("made-calibri/text/text.json");
+    let dump: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    // The slide's second shape is the fitted box, after its title.
+    let shape = dump["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|shape| shape["slide"] == 4)
+        .nth(1)
+        .unwrap();
+    let theirs: Vec<&str> = shape["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    let mut text = run(&theirs.concat());
+    text.size = 24.0;
+    let paragraphs = [Paragraph {
+        runs: vec![text],
+        style: ParagraphStyle::default(),
+    }];
+    let mut frame = Frame::new(600.0, 150.0);
+    frame.insets = Insets {
+        left: 7.2,
+        top: 3.6,
+        right: 7.2,
+        bottom: 3.6,
+    };
+    frame.autofit = Autofit::Shrink {
+        font_scale: 70.0,
+        line_reduction: 20.0,
+    };
+    let set = set_in(&paragraphs, &frame);
+    let ours: Vec<&str> = set
+        .lines
+        .iter()
+        .map(|line| &paragraphs[0].runs[0].text[line.range.clone()])
+        .collect();
+    assert_eq!(ours, theirs);
+}

@@ -3,7 +3,7 @@
 
 //! EMF+ ([MS-EMFPLUS]): GDI+'s records, carried in the comments of an EMF.
 //! Where a picture has them they are what is drawn, and its GDI records
-//! count only after `EmfPlusGetDC` (2.3.3.3).
+//! count only after `EmfPlusGetDC` (2.3.3.2).
 
 mod objects;
 mod read;
@@ -60,7 +60,7 @@ pub(crate) struct Plus {
     most_bytes: usize,
 }
 
-/// Pixels in a `UnitType` (2.1.1.33) at `dpi` pixels to the inch.
+/// Pixels in a `UnitType` (2.1.1.32) at `dpi` pixels to the inch.
 fn unit_pixels(unit: u32, dpi: f64) -> f64 {
     match unit {
         3 => dpi / POINTS_PER_INCH,

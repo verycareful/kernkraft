@@ -758,7 +758,7 @@ impl Player<'_> {
         Ok(())
     }
 
-    /// `EMR_POLYDRAW` (2.3.5.21): points with their kinds.
+    /// `EMR_POLYDRAW` (2.3.5.20): points with their kinds.
     fn poly_draw(&mut self, r: Bytes<'_>, short: bool) -> Result<(), MetafileError> {
         const CLOSE: u8 = 1;
         const LINE: u8 = 2;

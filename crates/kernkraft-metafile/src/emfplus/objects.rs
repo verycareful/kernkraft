@@ -23,7 +23,7 @@ const HAS_TRANSFORM: u32 = 0x02;
 const PRESET_COLOURS: u32 = 0x04;
 const BLEND_H: u32 = 0x08;
 const BLEND_V: u32 = 0x10;
-/// The dash patterns of the `LineStyle` values from dash (2.1.1.18), in pen
+/// The dash patterns of the `LineStyle` values from dash (2.1.1.19), in pen
 /// widths.
 const DASHES: [&[(f64, f64)]; 4] = [
     &[(3.0, 1.0)],
@@ -80,7 +80,7 @@ pub(crate) enum Region {
     Path(Path),
     Empty,
     Infinite,
-    /// `RegionNodeDataType` (2.1.1.27) 1 to 5 over two children.
+    /// `RegionNodeDataType` (2.1.1.26) 1 to 5 over two children.
     Node(u32, Box<Region>, Box<Region>),
 }
 
@@ -127,7 +127,7 @@ pub(crate) enum Object {
     Format(StringFormat),
 }
 
-/// The object of type `kind` ([MS-EMFPLUS] 2.1.1.22) in `data`, or nothing,
+/// The object of type `kind` ([MS-EMFPLUS] 2.1.1.21) in `data`, or nothing,
 /// reported, for one that is not drawn.
 pub(crate) fn read(
     kind: u16,
@@ -558,7 +558,7 @@ fn pixels(data: Bytes<'_>, most: u64) -> Result<Bitmap, Fault> {
     if u64::from(width) * u64::from(height) > most {
         return Err(Fault::Fatal(MetafileError::TooLarge("bitmap pixels")));
     }
-    // `PixelFormat` (2.1.1.25): bits to a pixel in its second byte.
+    // `PixelFormat` (2.1.1.24): bits to a pixel in its second byte.
     let bits = (format >> 8 & 0xFF) as usize;
     if !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32) {
         return Err(Fault::Unsupported("a bitmap of an unknown pixel format"));

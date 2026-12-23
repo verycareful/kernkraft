@@ -53,7 +53,7 @@ fn byte(share: f64) -> u8 {
 }
 
 impl LinearRgba {
-    fn from_srgb([r, g, b]: [f64; 3]) -> LinearRgba {
+    pub(crate) fn from_srgb([r, g, b]: [f64; 3]) -> LinearRgba {
         LinearRgba {
             r: decode(r),
             g: decode(g),

@@ -174,6 +174,12 @@ impl XmlDoc {
             .collect()
     }
 
+    /// The namespace `prefix` stands for at `node`, where it is bound: for a
+    /// value that names prefixes, as `mc:Choice` does.
+    pub fn namespace_of(&self, node: NodeId, prefix: &str) -> Option<&str> {
+        self.bound(node, prefix)
+    }
+
     /// The namespace `prefix` stands for at `node`, where it is bound.
     fn bound(&self, node: NodeId, prefix: &str) -> Option<&str> {
         if prefix == "xml" {

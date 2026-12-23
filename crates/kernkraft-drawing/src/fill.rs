@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{
-    Adjust, Bitmap, BlendMode, Crop, FillRule, Paint, Path, Rect, Rgba, Segment, Space, Step,
-    Stops, Transform,
+    Bitmap, BlendMode, Crop, FillRule, Paint, Path, Rect, Rgba, Segment, Space, Step, Stops,
+    Transform,
 };
 
 use crate::colour::{Colour, LinearRgba, Palette};
 use crate::frame::{Picture, Surroundings};
 use crate::pattern_table::PATTERNS;
+use crate::picture::PictureEffects;
 use crate::xml;
 use crate::DrawingError;
 
@@ -132,6 +133,8 @@ pub struct PictureFill {
     /// Dots to the inch that give the picture its size; `None` for its own.
     pub dpi: Option<f64>,
     pub turns_with_shape: bool,
+    /// What is done to the picture's colours.
+    pub effects: PictureEffects,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -266,6 +269,7 @@ fn picture(doc: &XmlDoc, node: NodeId) -> Result<Option<PictureFill>, DrawingErr
             .filter(|&d| d > 0)
             .map(f64::from),
         turns_with_shape: xml::optional(doc, node, "rotWithShape", xml::boolean)?.unwrap_or(true),
+        effects: PictureEffects::read(doc, blip)?,
     }))
 }
 
@@ -522,7 +526,7 @@ fn stretched(
     let picture = fetched(fill, around)?;
     let (frame, back) = around.frame.laid(fill.turns_with_shape);
     let image = Step::Image {
-        image: picture.image,
+        image: fill.effects.recoloured(&picture.image, &around.palette)?,
         placement: onto(to.of(frame), &back),
         crop: Crop {
             left: fill.source.left,
@@ -530,7 +534,7 @@ fn stretched(
             right: fill.source.right,
             bottom: fill.source.bottom,
         },
-        adjust: Adjust::default(),
+        adjust: fill.effects.adjust(),
     };
     Ok(Step::Group {
         steps: vec![image],
@@ -548,7 +552,7 @@ fn tiled(fill: &PictureFill, around: &Surroundings<'_>) -> Result<Option<Paint>,
         // On a line or a glyph, one copy of a stretched picture covers the box.
         PictureMode::Stretch { to } => {
             return Ok(Some(Paint::Tile {
-                image: picture.image,
+                image: fill.effects.baked(&picture.image, &around.palette)?,
                 placement: onto(to.of(frame), &back),
                 mirror_x: false,
                 mirror_y: false,
@@ -582,7 +586,7 @@ fn tiled(fill: &PictureFill, around: &Surroundings<'_>) -> Result<Option<Paint>,
         height,
     };
     Ok(Some(Paint::Tile {
-        image: cropped(&picture.image, cut)?,
+        image: cropped(&fill.effects.baked(&picture.image, &around.palette)?, cut)?,
         placement: onto(first, &back),
         mirror_x,
         mirror_y,

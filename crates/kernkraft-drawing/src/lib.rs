@@ -13,7 +13,9 @@ mod fill;
 mod frame;
 mod geometry;
 mod line;
+mod mc;
 mod pattern_table;
+mod picture;
 mod preset_colours;
 mod style;
 mod text;
@@ -32,6 +34,8 @@ pub use geometry::{
     GuideFault, Handle, Outline, OutlinePath, PathFill, Size,
 };
 pub use line::{line_step, EndStyle, Line};
+pub use mc::alternate_children;
+pub use picture::{picture_steps, PictureEffects, Recolour};
 pub use style::{ShapeStyle, StyleRef, ThemeFont};
 pub use text::{
     read_text, set_text, text_steps, BodyProperties, BulletLook, Inherited, Link, Look, Strike,

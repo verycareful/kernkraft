@@ -529,7 +529,6 @@ fn lines_break_where_powerpoint_breaks_them() {
 fn what_is_not_laid_out_is_said() {
     let fails =
         |paragraph: Paragraph| layout(&[paragraph], &Frame { width: WIDE }, &fonts()).unwrap_err();
-    assert_eq!(fails(plain("a\tb")), TypesetError::Unsupported("tab stops"));
     let mut small = run("a");
     small.caps = Caps::Small;
     assert_eq!(

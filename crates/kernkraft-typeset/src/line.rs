@@ -46,6 +46,16 @@ pub struct Glyph {
     pub cluster: usize,
     /// The run of the paragraph the glyph is of.
     pub run: usize,
+    /// Whether the glyph is of the paragraph's bullet or number, which is
+    /// none of its text.
+    pub bullet: bool,
+}
+
+/// Where the picture of a paragraph's bullet stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureBullet {
+    pub paragraph: usize,
+    pub rect: Rect,
 }
 
 /// Paragraphs set in a frame.
@@ -53,6 +63,7 @@ pub struct Glyph {
 pub struct TextLayout {
     pub lines: Vec<Line>,
     pub glyphs: Vec<Glyph>,
+    pub pictures: Vec<PictureBullet>,
     /// From the top of the first line to the bottom of the last.
     pub height: f64,
 }

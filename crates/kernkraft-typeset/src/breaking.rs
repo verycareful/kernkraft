@@ -15,6 +15,7 @@ use unicode_script::{Script, UnicodeScript};
 use crate::cjk::has_cjk;
 use crate::items::Text;
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
+use crate::tabs::Stops;
 use crate::TypesetError;
 
 /// The punctuation that may hang past the margin: the ideographic and
@@ -51,6 +52,7 @@ pub(crate) struct Breaks<'t> {
     /// The width of the hyphen a line broken at each soft hyphen ends with.
     hyphens: Vec<(usize, f64)>,
     hanging_punctuation: bool,
+    stops: &'t Stops,
 }
 
 impl<'t> Breaks<'t> {
@@ -58,6 +60,7 @@ impl<'t> Breaks<'t> {
         text: &Text<'t>,
         latin_break: bool,
         hanging_punctuation: bool,
+        stops: &'t Stops,
     ) -> Result<Breaks<'t>, TypesetError> {
         let shown = text.as_str();
         let mut groups: Vec<(usize, f64)> = Vec::new();
@@ -108,6 +111,7 @@ impl<'t> Breaks<'t> {
             opportunities,
             hyphens,
             hanging_punctuation,
+            stops,
         })
     }
 
@@ -117,14 +121,22 @@ impl<'t> Breaks<'t> {
         at(range.end) - at(range.start)
     }
 
+    /// The width of `range` when it starts `lead` from the edge tab stops are
+    /// measured from.
+    fn measured(&self, range: &Range<usize>, lead: f64) -> f64 {
+        self.stops
+            .lay(self.text, range, lead, |part| self.span(&part))
+            .0
+    }
+
     /// The end of what takes up width on the line `line`, and the width of
     /// that, a hyphen at a soft hyphen included.
-    pub(crate) fn content(&self, line: &Range<usize>, available: f64) -> (usize, f64) {
+    pub(crate) fn content(&self, line: &Range<usize>, available: f64, lead: f64) -> (usize, f64) {
         let held = &self.text[line.clone()];
         let trimmed =
             held.trim_end_matches(|c| HANGING_SPACES.contains(&c) || HARD_BREAKS.contains(&c));
         let mut end = line.start + trimmed.len();
-        let mut width = self.span(&(line.start..end));
+        let mut width = self.measured(&(line.start..end), lead);
         if trimmed.ends_with(SOFT_HYPHEN) && trimmed.len() == held.len() {
             let at = end - SOFT_HYPHEN.len_utf8();
             if let Ok(found) = self.hyphens.binary_search_by_key(&at, |&(at, _)| at) {
@@ -135,7 +147,7 @@ impl<'t> Breaks<'t> {
             if let Some(last) = trimmed.chars().next_back() {
                 if HANGING_PUNCTUATION.contains(&last) {
                     end -= last.len_utf8();
-                    width = self.span(&(line.start..end));
+                    width = self.measured(&(line.start..end), lead);
                 }
             }
         }
@@ -146,13 +158,13 @@ impl<'t> Breaks<'t> {
     /// `available` to fill: those it fits at, the furthest last. A line that
     /// fits nowhere is cut inside its first word, after at least one group
     /// of characters.
-    pub(crate) fn ends(&self, start: usize, available: f64) -> Vec<usize> {
+    pub(crate) fn ends(&self, start: usize, available: f64, lead: f64) -> Vec<usize> {
         let mut found = Vec::new();
         let first = self.opportunities.partition_point(|o| o.at <= start);
         let mut limit = self.text.len();
         for opportunity in &self.opportunities[first..] {
             if !fits(
-                self.content(&(start..opportunity.at), available).1,
+                self.content(&(start..opportunity.at), available, lead).1,
                 available,
             ) {
                 limit = opportunity.at;
@@ -164,25 +176,25 @@ impl<'t> Breaks<'t> {
             }
         }
         if found.is_empty() {
-            found.push(self.inside(start, limit, available));
+            found.push(self.inside(start, limit, available, lead));
         }
         found
     }
 
     /// Where a word too wide for its line, which starts at `start` and may
     /// next end at `limit`, is cut.
-    fn inside(&self, start: usize, limit: usize, available: f64) -> usize {
+    fn inside(&self, start: usize, limit: usize, available: f64, lead: f64) -> usize {
         let from = self.starts.partition_point(|&s| s <= start);
         let mut end = limit;
         for (index, &at) in self.starts[from..].iter().enumerate() {
             if at >= limit {
                 break;
             }
-            if index > 0 && !fits(self.span(&(start..at)), available) {
+            if index > 0 && !fits(self.measured(&(start..at), lead), available) {
                 break;
             }
             end = at;
-            if !fits(self.span(&(start..at)), available) {
+            if !fits(self.measured(&(start..at), lead), available) {
                 break;
             }
         }

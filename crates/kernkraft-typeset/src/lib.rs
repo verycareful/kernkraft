@@ -9,6 +9,7 @@
 
 mod bidi;
 mod breaking;
+pub mod bullet;
 pub mod cjk;
 pub mod eot;
 mod error;
@@ -18,8 +19,10 @@ pub mod line;
 pub mod line_break;
 pub mod mirror;
 mod mirrored_table;
+pub mod number;
 pub mod paragraph;
 pub mod script;
 pub mod shape;
+pub mod tabs;
 
 pub use error::TypesetError;

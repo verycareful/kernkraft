@@ -50,7 +50,6 @@ impl Shown {
             let from = shown.text.len();
             for c in run.text.chars() {
                 match run.caps {
-                    _ if c == '\t' => return Err(TypesetError::Unsupported("tab stops")),
                     Caps::Small => return Err(TypesetError::Unsupported("small capitals")),
                     Caps::None => shown.push(c, offset),
                     Caps::All if c == 'i' && writes_dotted_i(run) => shown.push('\u{130}', offset),
@@ -232,7 +231,10 @@ impl<'a> Text<'a> {
         let raise = run.baseline / 100.0 * run.size;
         let mut shaped: Vec<Shaped> = Vec::with_capacity(glyphs.len());
         for (index, glyph) in glyphs.iter().enumerate() {
-            if text[glyph.cluster..].chars().next().is_some_and(hidden) {
+            let first = text[glyph.cluster..].chars().next();
+            // A tab is not drawn, but holds the place its stop gives it.
+            let tab = first == Some('\t');
+            if !tab && first.is_some_and(hidden) {
                 continue;
             }
             // Letter spacing follows the last glyph of a character's group.
@@ -245,7 +247,11 @@ impl<'a> Text<'a> {
                 cluster: offset + glyph.cluster,
                 run: item.run,
                 size,
-                advance: glyph.advance * points + if last { spacing } else { 0.0 },
+                advance: if tab {
+                    0.0
+                } else {
+                    glyph.advance * points + if last { spacing } else { 0.0 }
+                },
                 x_offset: glyph.x_offset * points,
                 rise: glyph.y_offset * points + raise,
             });

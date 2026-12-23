@@ -37,6 +37,8 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Store {
     budget: usize,
+    /// Whether the painting under way may keep shadows and reflections.
+    pub casting: bool,
     held: usize,
     clock: u64,
     entries: HashMap<Box<[u8]>, Entry>,

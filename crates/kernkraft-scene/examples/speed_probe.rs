@@ -2,13 +2,15 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! A throwaway measure of how fast slides are laid out and painted: three
-//! slides built by hand, timed at a phone's and a desktop's screen size.
+//! slides built by hand, timed at the screen size of the device it runs on, on
+//! Vulkan, on OpenGL ES and on the CPU.
 //!
 //! It runs as a plain program, so copying the pictures to a screen, decoding a
 //! photo and reading a file are not in its numbers. Everything runs on one
 //! thread.
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,9 +18,9 @@ use std::time::{Duration, Instant};
 use kernkraft_font::FontList;
 use kernkraft_fs::NoProgress;
 use kernkraft_scene::{
-    Adjust, Bitmap, BlendMode, Cap, Compound, Crop, Dash, Effect, Fade, FillRule, Glyph, Join,
-    Layer, LayerId, Paint, Painter, PainterOptions, Path, Pixels, Rect, Rgba, Space, Step, Stops,
-    Stroke, Transform,
+    Adjust, Api, Backend, Bitmap, BlendMode, Cap, Compound, Crop, Dash, Effect, Fade, FillRule,
+    Glyph, Join, Layer, LayerId, Paint, Painter, PainterOptions, Path, Pixels, Rect, Rgba, Space,
+    Step, Stops, Stroke, Transform,
 };
 use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::frame::{Frame, Insets};
@@ -30,20 +32,27 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 /// The label of the build, so that a table cannot be taken for another's.
 const LABEL: &str = include_str!("../../../VERSION");
 
-/// What the GPU may keep between paintings: Skia's own default.
+/// What a painter may keep between paintings: the size of Skia's own cache.
 const CACHE: usize = 256 << 20;
 
 /// A 16:9 slide in points (12192000 by 6858000 EMU, ECMA-376-1 19.2.1.36).
 const SLIDE: (f64, f64) = (960.0, 540.0);
-/// The screens measured, in pixels: a phone held upright and a desktop.
-const SCREENS: [(&str, f64, f64); 2] =
-    [("1080x2340", 1080.0, 2340.0), ("2560x1440", 2560.0, 1440.0)];
+/// The screen measured, in pixels: a phone held upright, or a desktop's.
+const PHONE: bool = cfg!(target_os = "android");
+const SCREEN: (f64, f64) = if PHONE {
+    (1080.0, 2340.0)
+} else {
+    (2560.0, 1440.0)
+};
 /// The design's targets in milliseconds, phone then desktop.
 const TYPED_TARGET: (f64, f64) = (50.0, 30.0);
 const ZOOM_TARGET: (f64, f64) = (300.0, 150.0);
 const MORPH_TARGET: (f64, f64) = (1000.0 / 30.0, 1000.0 / 60.0);
 const FIRST_TARGET: (f64, f64) = (2500.0, 1000.0);
 const ZOOM: f64 = 2.0;
+/// Each zoomed or first painting is this much larger than the one before, so
+/// that no shadow kept from it stands in: a real zoom changes the scale.
+const STEP: f64 = 1e-4;
 
 /// A measure stops after this many samples or this much time, whichever comes
 /// first, but takes at least [`FEWEST`].
@@ -373,6 +382,7 @@ enum Slide {
     Photo,
 }
 
+/// In the order of [`Slide`].
 const SLIDES: [(Slide, &str); 3] = [
     (Slide::Boxes, "40 boxes"),
     (Slide::Large, "large box, effects"),
@@ -391,19 +401,70 @@ fn fonts() -> FontSet {
     FontSet::new(Vec::new(), Arc::new(FontList::default()))
 }
 
-/// The painter an app would have. Its crash flag goes in the folder the probe
-/// is run from, which a phone lets a plain program write to.
-fn painter() -> Painter {
-    Painter::new(PainterOptions {
-        state_dir: ".".into(),
-        cache_bytes: CACHE,
-        allow_software_gpu: false,
-    })
+/// A painter as an app would have it, over one of the three things that paint.
+#[derive(Clone, Copy)]
+enum Over {
+    Vulkan,
+    OpenGlEs,
+    Cpu,
 }
 
-fn paint_all(painter: &mut Painter, layers: &[Layer], scale: f64, out: &mut Pixels) -> Outcome<()> {
+impl Over {
+    fn name(self) -> &'static str {
+        match self {
+            Over::Vulkan => "Vulkan",
+            Over::OpenGlEs => "OpenGL ES",
+            Over::Cpu => "CPU",
+        }
+    }
+
+    /// The folder for the painter's crash flag, beside the program, which a
+    /// phone lets it write to. The CPU's can never be made, which is how a
+    /// painter is held to the CPU.
+    fn folder(self) -> Outcome<PathBuf> {
+        let program = std::env::current_exe()?;
+        let folder = program.parent().ok_or("the program has no folder")?;
+        Ok(match self {
+            Over::Vulkan => folder.join("kern-probe-vulkan"),
+            Over::OpenGlEs => folder.join("kern-probe-opengl"),
+            Over::Cpu => "/dev/null/painter".into(),
+        })
+    }
+
+    fn painter(self) -> Outcome<Painter> {
+        let options = PainterOptions {
+            state_dir: self.folder()?,
+            cache_bytes: CACHE,
+            allow_software_gpu: false,
+        };
+        Ok(match self {
+            Over::OpenGlEs => Painter::over_opengl(options),
+            Over::Vulkan | Over::Cpu => Painter::new(options),
+        })
+    }
+
+    /// Whether `painter` paints with what was asked for, and not with what it
+    /// fell back to.
+    fn holds(self, painter: &Painter) -> bool {
+        match (self, painter.backend()) {
+            (Over::Vulkan, Backend::Gpu { api, .. }) => *api == Api::Vulkan,
+            (Over::OpenGlEs, Backend::Gpu { api, .. }) => *api != Api::Vulkan,
+            (Over::Cpu, Backend::Cpu(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Paints each layer as its own picture, as an app stacks them.
+fn paint_each(
+    painter: &mut Painter,
+    layers: &[Layer],
+    scale: f64,
+    area: Option<Rect>,
+    out: &mut Pixels,
+) -> Outcome<()> {
     for layer in layers {
-        painter.paint(from_ref(layer), scale, None, out, &NoProgress)?;
+        painter.paint(from_ref(layer), scale, area, out, &NoProgress)?;
     }
     Ok(())
 }
@@ -431,29 +492,24 @@ fn summary(samples: &mut [f64]) -> Timed {
     }
 }
 
-/// Runs `once` until enough samples are taken. Each run returns its parts in
-/// milliseconds.
-fn sampled<const N: usize>(
-    mut once: impl FnMut(usize) -> Outcome<[f64; N]>,
-) -> Outcome<[Timed; N]> {
-    let mut samples: [Vec<f64>; N] = std::array::from_fn(|_| Vec::new());
+/// Runs `once`, which returns what it took in milliseconds, until enough
+/// samples are taken.
+fn sampled(mut once: impl FnMut(usize) -> Outcome<f64>) -> Outcome<Timed> {
+    let mut samples = Vec::new();
     let started = Instant::now();
     for i in 0..MOST {
         if i >= FEWEST && started.elapsed() >= BUDGET {
             break;
         }
-        for (all, one) in samples.iter_mut().zip(once(i)?) {
-            all.push(one);
-        }
+        samples.push(once(i)?);
     }
-    Ok(samples.map(|mut s| summary(&mut s)))
+    Ok(summary(&mut samples))
 }
 
 /// Types one more letter into the box's last paragraph, starting over after
-/// the whole phrase, then lays the box out and paints its layer. The parts are
-/// the whole, the layout, the layer's steps and bounds, and the painting.
-fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
-    let mut painter = painter();
+/// the whole phrase, then lays the box out and paints its layer. What the
+/// shape casts is kept from the letter before, as in an app.
+fn typed(painter: &mut Painter, mut item: TextBox, scale: f64) -> Outcome<Timed> {
     let fonts = fonts();
     let mut out = Pixels::default();
     let base = item
@@ -470,20 +526,42 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
         }
         let start = Instant::now();
         let set = layout(&item.paragraphs, &item.frame, &fonts)?;
-        let laid = milliseconds(start);
         let layer = Layer::new(LayerId(1), box_steps(&item, &set, &fonts)?)?;
-        let built = milliseconds(start);
         painter.paint(&[layer], scale, None, &mut out, &NoProgress)?;
-        let all = milliseconds(start);
-        Ok([all, laid, built - laid, all - built])
+        Ok(milliseconds(start))
+    })
+}
+
+/// The part of the slide, in layer units, that the screen shows of its middle
+/// at `scale`.
+fn on_screen(scale: f64) -> Rect {
+    let width = (SCREEN.0 / scale).min(SLIDE.0);
+    let height = (SCREEN.1 / scale).min(SLIDE.1);
+    Rect {
+        x: (SLIDE.0 - width) / 2.0,
+        y: (SLIDE.1 - height) / 2.0,
+        width,
+        height,
+    }
+}
+
+/// Sharpens a slide after a zoom: every layer painted anew at twice the scale,
+/// whole or only what the screen shows.
+fn zoomed(painter: &mut Painter, layers: &[Layer], scale: f64, part: bool) -> Outcome<Timed> {
+    let mut out = Pixels::default();
+    sampled(|i| {
+        let scale = scale * ZOOM * (1.0 + i as f64 * STEP);
+        let area = part.then(|| on_screen(scale));
+        let start = Instant::now();
+        paint_each(painter, layers, scale, area, &mut out)?;
+        Ok(milliseconds(start))
     })
 }
 
 /// Ten of the forty objects change shape on every frame: five shapes that
 /// move, grow and change colour, and five boxes whose text grows with them.
-/// Each frame rebuilds and repaints those ten.
-fn morph(scale: f64) -> Outcome<Timed> {
-    let mut painter = painter();
+/// Each frame rebuilds those ten and paints them together, as one picture.
+fn morph(painter: &mut Painter, scale: f64) -> Outcome<Timed> {
     let fonts = fonts();
     let boxes = many_boxes();
     let mut out = Pixels::default();
@@ -491,6 +569,7 @@ fn morph(scale: f64) -> Outcome<Timed> {
     for f in 0..MORPH_FRAMES {
         let t = f as f64 / (MORPH_FRAMES - 1) as f64;
         let start = Instant::now();
+        let mut layers = Vec::with_capacity(MORPHED);
         for (n, item) in boxes.iter().step_by(boxes.len() / MORPHED).enumerate() {
             let grown = 1.0 + 0.6 * t;
             let origin = (item.origin.0 + 60.0 * t, item.origin.1 + 20.0 * t);
@@ -517,113 +596,186 @@ fn morph(scale: f64) -> Outcome<Timed> {
                 let set = layout(&morphed.paragraphs, &morphed.frame, &fonts)?;
                 box_steps(&morphed, &set, &fonts)?
             };
-            painter.paint(
-                &[Layer::new(LayerId(n as u64), steps)?],
-                scale,
-                None,
-                &mut out,
-                &NoProgress,
-            )?;
+            layers.push(Layer::new(LayerId(n as u64), steps)?);
         }
+        painter.paint(&layers, scale, None, &mut out, &NoProgress)?;
         samples.push(milliseconds(start));
     }
     Ok(summary(&mut samples))
 }
 
-/// A line of the table: what was measured, its times, and its targets, phone
-/// then desktop.
-type Row = (String, Timed, Option<(f64, f64)>);
-
-fn measure(width: f64, height: f64, image: &Arc<Bitmap>) -> Outcome<Vec<Row>> {
-    let scale = (width / SLIDE.0).min(height / SLIDE.1);
-    let mut rows = Vec::new();
-
-    let small = many_boxes().remove(17);
-    let [all, ..] = typed(small, scale)?;
-    rows.push((
-        "typed letter, small box".to_owned(),
-        all,
-        Some(TYPED_TARGET),
-    ));
-    for (effects, name) in [(false, "plain"), (true, "with effects")] {
-        let [all, laid, built, painted] = typed(large_box(effects), scale)?;
-        rows.push((
-            format!("typed letter, large box, {name}"),
-            all,
-            Some(TYPED_TARGET),
-        ));
-        rows.push(("  of which layout".to_owned(), laid, None));
-        rows.push(("  of which steps and bounds".to_owned(), built, None));
-        rows.push(("  of which painting".to_owned(), painted, None));
-    }
-
-    let mut painter = painter();
-    let fonts = fonts();
-    for (slide, name) in SLIDES {
-        let layers = slide_layers(slide, image, &fonts)?;
-        let mut out = Pixels::default();
-        let [all] = sampled(|_| {
-            let start = Instant::now();
-            paint_all(&mut painter, &layers, scale * ZOOM, &mut out)?;
-            Ok([milliseconds(start)])
-        })?;
-        rows.push((
-            format!("all layers at 2x zoom, {name}"),
-            all,
-            Some(ZOOM_TARGET),
-        ));
-    }
-
-    rows.push((
-        "Morph frame, 10 objects".to_owned(),
-        morph(scale)?,
-        Some(MORPH_TARGET),
-    ));
-
-    for (slide, name) in SLIDES {
-        let mut out = Pixels::default();
-        let [all] = sampled(|_| {
-            let start = Instant::now();
-            // Fonts are read anew, as when a deck is first opened.
-            let fonts = self::fonts();
-            let layers = slide_layers(slide, image, &fonts)?;
-            paint_all(&mut painter, &layers, scale, &mut out)?;
-            Ok([milliseconds(start)])
-        })?;
-        rows.push((format!("first paint, {name}"), all, Some(FIRST_TARGET)));
-    }
-    Ok(rows)
+/// The first painting of a slide with nothing of it kept: fonts read anew, a
+/// photo decoded anew and, by the change of scale, no shadow to reuse.
+fn first_paint(
+    painter: &mut Painter,
+    slide: Slide,
+    image: &Arc<Bitmap>,
+    scale: f64,
+) -> Outcome<Timed> {
+    let mut out = Pixels::default();
+    sampled(|i| {
+        let image = Arc::new(Bitmap::clone(image));
+        let start = Instant::now();
+        let fonts = fonts();
+        let layers = slide_layers(slide, &image, &fonts)?;
+        let scale = scale * (1.0 + i as f64 * STEP);
+        paint_each(painter, &layers, scale, None, &mut out)?;
+        Ok(milliseconds(start))
+    })
 }
 
-fn main() -> Outcome<()> {
-    println!("speed probe, label {}", LABEL.trim());
-    println!("painted by {:?}", painter().backend());
-    println!("milliseconds, median / 95th percentile; one thread; no screen copy, photo decoding or file reading");
-    let image = photo();
-    for (i, (screen, width, height)) in SCREENS.into_iter().enumerate() {
-        let (device, scale) = (
-            ["phone", "desktop"][i],
-            (width / SLIDE.0).min(height / SLIDE.1),
-        );
-        println!("\n{screen} ({device} targets, {scale:.3} pixels to the point)");
-        println!(
-            "{:<44} {:>9} {:>9} {:>8}",
-            "measure", "median", "p95", "target"
-        );
-        for (name, timed, target) in measure(width, height, &image)? {
-            let target = target.map(|(phone, desktop)| [phone, desktop][i]);
-            let (shown, verdict) = match target {
-                Some(t) => (
-                    format!("{t:.0}"),
-                    if timed.p95 <= t { "ok" } else { "MISS" },
-                ),
-                None => (String::new(), ""),
+/// What one row of the table measures.
+#[derive(Clone, Copy)]
+enum Measure {
+    TypedSmall,
+    Typed { effects: bool },
+    Zoom { slide: Slide, part: bool },
+    Morph,
+    First(Slide),
+}
+
+impl Measure {
+    fn all() -> Vec<Measure> {
+        let mut all = vec![
+            Measure::TypedSmall,
+            Measure::Typed { effects: false },
+            Measure::Typed { effects: true },
+        ];
+        for part in [true, false] {
+            all.extend(SLIDES.map(|(slide, _)| Measure::Zoom { slide, part }));
+        }
+        all.push(Measure::Morph);
+        all.extend(SLIDES.map(|(slide, _)| Measure::First(slide)));
+        all
+    }
+
+    fn name(self) -> String {
+        let named = |slide: Slide| SLIDES[slide as usize].1;
+        match self {
+            Measure::TypedSmall => "typed letter, small box".to_owned(),
+            Measure::Typed { effects: false } => "typed letter, large box, plain".to_owned(),
+            Measure::Typed { effects: true } => "typed letter, large box, effects".to_owned(),
+            Measure::Zoom { slide, part: true } => format!("2x zoom, on screen, {}", named(slide)),
+            Measure::Zoom { slide, part: false } => {
+                format!("2x zoom, whole slide, {}", named(slide))
+            }
+            Measure::Morph => "Morph frame, 10 objects together".to_owned(),
+            Measure::First(slide) => format!("first paint, {}", named(slide)),
+        }
+    }
+
+    /// The design's target in milliseconds for this device.
+    fn target(self) -> f64 {
+        let (phone, desktop) = match self {
+            Measure::TypedSmall | Measure::Typed { .. } => TYPED_TARGET,
+            Measure::Zoom { .. } => ZOOM_TARGET,
+            Measure::Morph => MORPH_TARGET,
+            Measure::First(_) => FIRST_TARGET,
+        };
+        if PHONE {
+            phone
+        } else {
+            desktop
+        }
+    }
+
+    fn run(self, painter: &mut Painter, image: &Arc<Bitmap>, scale: f64) -> Outcome<Timed> {
+        match self {
+            Measure::TypedSmall => typed(painter, many_boxes().remove(17), scale),
+            Measure::Typed { effects } => typed(painter, large_box(effects), scale),
+            Measure::Zoom { slide, part } => {
+                let fonts = fonts();
+                let layers = slide_layers(slide, image, &fonts)?;
+                zoomed(painter, &layers, scale, part)
+            }
+            Measure::Morph => morph(painter, scale),
+            Measure::First(slide) => first_paint(painter, slide, image, scale),
+        }
+    }
+}
+
+/// Prints one table: a row for each measure, a column for each painter, the
+/// painters taking turns at each row so that a warming device slows them
+/// alike.
+fn table(painters: &mut [(Over, Painter)], image: &Arc<Bitmap>, scale: f64) -> Outcome<()> {
+    print!("\n{:<44} {:>7}", "measure", "target");
+    for (over, _) in painters.iter() {
+        print!(" {:>21}", over.name());
+    }
+    println!();
+    for (row, measure) in Measure::all().into_iter().enumerate() {
+        let target = measure.target();
+        let mut cells = vec![String::new(); painters.len()];
+        // Who goes first changes from row to row.
+        for turn in 0..painters.len() {
+            let at = (row + turn) % painters.len();
+            let (over, painter) = &mut painters[at];
+            let timed = measure.run(painter, image, scale)?;
+            let verdict = if timed.p95 <= target { "  " } else { " !" };
+            cells[at] = if over.holds(painter) {
+                format!("{:>8.1} ({:>7.1}){verdict}", timed.p95, timed.median)
+            } else {
+                format!("lost: {:?}", painter.backend())
             };
+        }
+        print!("{:<44} {target:>7.0}", measure.name());
+        for cell in cells {
+            print!(" {cell:>21}");
+        }
+        println!();
+    }
+    Ok(())
+}
+
+/// The painters of `overs` that work here, each told on a line.
+fn painters(overs: &[Over]) -> Outcome<Vec<(Over, Painter)>> {
+    let mut held = Vec::new();
+    for &over in overs {
+        let start = Instant::now();
+        let painter = over.painter()?;
+        let taken = milliseconds(start);
+        if over.holds(&painter) {
             println!(
-                "{name:<44} {:>9.1} {:>9.1} {shown:>8} {verdict}",
-                timed.median, timed.p95
+                "{}: {:?}, started in {taken:.1} ms",
+                over.name(),
+                painter.backend()
+            );
+            held.push((over, painter));
+        } else {
+            println!(
+                "{}: not measured, the painter took {:?}",
+                over.name(),
+                painter.backend()
             );
         }
     }
+    Ok(held)
+}
+
+fn main() -> Outcome<()> {
+    let (width, height) = SCREEN;
+    let scale = (width / SLIDE.0).min(height / SLIDE.1);
+    let device = if PHONE { "phone" } else { "desktop" };
+    println!("speed test, label {}", LABEL.trim());
+    println!("{width}x{height} ({device} targets), {scale:.3} pixels to the point");
+    println!("milliseconds: 95th percentile (median); ! is over the target");
+    println!("not measured: the copy to the screen, photo decoding, file reading");
+    for over in [Over::Vulkan, Over::OpenGlEs] {
+        // A run that died while painting leaves a flag that would hold the next
+        // one to the CPU.
+        let _ = std::fs::remove_dir_all(over.folder()?);
+    }
+    let image = photo();
+    table(
+        &mut painters(&[Over::Vulkan, Over::OpenGlEs])?,
+        &image,
+        scale,
+    )?;
+    table(&mut painters(&[Over::Cpu])?, &image, scale)?;
+    for over in [Over::Vulkan, Over::OpenGlEs] {
+        // Nothing is left behind; a folder that was never made is not there.
+        let _ = std::fs::remove_dir_all(over.folder()?);
+    }
+    println!("\ndone");
     Ok(())
 }

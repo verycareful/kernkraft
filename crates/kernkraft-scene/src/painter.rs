@@ -80,6 +80,8 @@ pub struct Painter {
     /// Decoded pictures, shadows and reflections of paintings before. On a GPU
     /// its pictures are the GPU's, so it is emptied before the GPU is let go.
     store: RefCell<Store>,
+    /// Whether Vulkan is tried before OpenGL ES.
+    vulkan: bool,
     gpu: Option<Gpu>,
     backend: Backend,
 }
@@ -89,10 +91,21 @@ impl Painter {
     /// there, so this cannot fail. After a run that died while painting on the
     /// GPU, this one starts on the CPU.
     pub fn new(options: PainterOptions) -> Painter {
+        Painter::open(options, true)
+    }
+
+    /// As [`Painter::new`], with OpenGL ES taken and Vulkan never tried: for
+    /// measuring one against the other on a device that has both.
+    pub fn over_opengl(options: PainterOptions) -> Painter {
+        Painter::open(options, false)
+    }
+
+    fn open(options: PainterOptions, vulkan: bool) -> Painter {
         let mut painter = Painter {
             options,
             flag: None,
             store: RefCell::default(),
+            vulkan,
             gpu: None,
             backend: Backend::Cpu(CpuReason::AfterCrash),
         };
@@ -170,7 +183,7 @@ impl Painter {
         let Some(flag) = &self.flag else { return };
         let found = flag.set().and_then(|()| {
             let cache = self.options.cache_bytes - self.options.cache_bytes / 2;
-            let found = Gpu::open(self.options.allow_software_gpu, cache);
+            let found = Gpu::open(self.vulkan, self.options.allow_software_gpu, cache);
             flag.clear()?;
             Ok(found)
         });
@@ -185,7 +198,8 @@ impl Painter {
     }
 
     /// Paints `layers`, the first lowest, as one picture at `scale` pixels to
-    /// the layer unit. `area`, in layer units, paints only the whole pixels
+    /// the layer unit. Several layers are taken for objects changing together:
+    /// they use kept shadows and reflections and keep none. `area`, in layer units, paints only the whole pixels
     /// that hold its part of the picture, each the same as in the whole.
     /// `cancel` is asked before each drawing step. `out` holds no picture
     /// after an error.
@@ -203,14 +217,20 @@ impl Painter {
         }
         let mut nodes = Vec::new();
         let mut bounds = None;
+        let mut drawing = 0;
         for layer in layers {
             let own = prepare::prepare(&layer.steps)?;
             // A layer that draws nothing has no place in the picture.
             if !own.is_empty() {
+                drawing += 1;
                 bounds = geometry::union(bounds, Some(layer.bounds));
                 nodes.extend(own);
             }
         }
+        // Objects painted together are changing together, as in a Morph, and
+        // what they cast would be new again in the next frame: keeping it would
+        // cost a texture each time and push out what is used again.
+        self.store.get_mut().casting = drawing <= 1;
         let to_pixels = geometry::scaling(scale);
         let Some(whole) = shown(bounds, area, &to_pixels)? else {
             return Ok(());
@@ -503,6 +523,26 @@ mod tests {
         painted(&mut painter, &slide(20.0, 2.0));
         assert_eq!(painted(&mut painter, &layer), expected);
         assert_eq!(effects_made(&painter), 2);
+    }
+
+    #[test]
+    fn objects_painted_together_use_kept_shadows_and_keep_none() {
+        let layers = [slide(20.0, 2.0), slide(24.0, 2.0)];
+        let mut painter = keeping(ROOM);
+        let mut together = Pixels::default();
+        painter
+            .paint(&layers, 2.0, None, &mut together, &NoProgress)
+            .expect("one picture");
+        assert_eq!(effects_made(&painter), 0);
+        // What one object's own painting kept is used when they move together.
+        painted(&mut painter, &layers[0]);
+        assert_eq!(effects_made(&painter), 2);
+        let mut again = Pixels::default();
+        painter
+            .paint(&layers, 2.0, None, &mut again, &NoProgress)
+            .expect("one picture");
+        assert_eq!(effects_made(&painter), 2);
+        assert_eq!(again, together);
     }
 
     #[test]

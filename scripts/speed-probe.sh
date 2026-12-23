@@ -18,6 +18,9 @@ TARGET=aarch64-linux-android
 ON_PHONE=/data/local/tmp/kern-speed-probe
 
 build=(cargo build --release -p kernkraft-scene --example speed_probe)
+# kernkraft-scene links a pinned Skia, one archive for each target.
+skia="$(scripts/fetch-skia.sh)"
+export "${skia?}"
 outputs="local/outputs/$(cat VERSION)"
 mkdir -p "$outputs"
 out="$outputs/$(date +%Y-%m-%d-%H%M)-speed-${1:-}.txt"
@@ -30,6 +33,8 @@ desktop)
 phone)
     : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK folder}"
     linker="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/$TARGET$MIN_API-clang"
+    skia="$(scripts/fetch-skia.sh "$TARGET")"
+    export "${skia?}"
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
         CC_aarch64_linux_android="$linker" \
         "${build[@]}" --target "$TARGET"

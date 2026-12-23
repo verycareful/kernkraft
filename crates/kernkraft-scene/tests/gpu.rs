@@ -625,3 +625,27 @@ fn a_gpu_paints_a_part_as_it_paints_the_whole() {
     };
     passed(&output);
 }
+
+#[test]
+fn a_painter_asked_for_opengl_does_not_try_vulkan() {
+    let Some(output) = in_child(
+        "a_painter_asked_for_opengl_does_not_try_vulkan",
+        &SOFTWARE_ONLY,
+    ) else {
+        let state = tempfile::tempdir().unwrap();
+        let painter = Painter::over_opengl(PainterOptions {
+            state_dir: state.path().to_owned(),
+            cache_bytes: 1 << 26,
+            allow_software_gpu: true,
+        });
+        assert!(matches!(
+            painter.backend(),
+            Backend::Gpu {
+                api: Api::OpenGlEs { vulkan_refused },
+                ..
+            } if vulkan_refused == "not asked for"
+        ));
+        return;
+    };
+    passed(&output);
+}

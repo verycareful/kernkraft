@@ -93,7 +93,7 @@ impl Walk<'_> {
     /// `cast`. A picture of it made before for the same `key` is laid down
     /// instead. One is made and kept only where the canvas shows all of it, so
     /// that a kept picture is never a cut one and painting a part of a slide
-    /// stays quick.
+    /// stays quick, and only while the store takes them.
     pub fn kept(
         &self,
         mut key: Key,
@@ -118,6 +118,9 @@ impl Walk<'_> {
         {
             self.lay(&image, (x as i64 + left, y as i64 + top));
             return Ok(());
+        }
+        if !store.borrow().casting {
+            return direct(self);
         }
         let Ok(region) = Region::around(cast.within) else {
             return direct(self);

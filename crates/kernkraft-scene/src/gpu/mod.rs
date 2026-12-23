@@ -64,9 +64,15 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    /// Vulkan, else OpenGL ES, else why the CPU has to paint.
-    pub fn open(allow_software: bool, cache_bytes: usize) -> Result<Gpu, CpuReason> {
-        let refused = match vulkan::open(allow_software) {
+    /// Vulkan, else OpenGL ES, else why the CPU has to paint. Without
+    /// `vulkan`, OpenGL ES alone is tried.
+    pub fn open(vulkan: bool, allow_software: bool, cache_bytes: usize) -> Result<Gpu, CpuReason> {
+        let tried = if vulkan {
+            vulkan::open(allow_software)
+        } else {
+            Err(Refusal::Broken("not asked for".to_owned()))
+        };
+        let refused = match tried {
             Ok((device, context, chip)) => {
                 return Ok(Gpu::new(
                     context,

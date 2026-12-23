@@ -9,6 +9,7 @@ use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{FillRule, Path, Rect, Step};
 use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::frame::{Autofit, Overflow};
+use kernkraft_typeset::line::TextLayout;
 
 use crate::colour::{Colour, Palette};
 use crate::fill::{fill_step, Fill};
@@ -41,6 +42,16 @@ pub struct DrawnTable {
     /// The box of each cell that is not covered by a merge, with its row and
     /// column.
     pub cells: Vec<(usize, usize, Rect)>,
+    /// The text of each cell that has some, as set.
+    pub texts: Vec<CellText>,
+}
+
+/// A cell's set text and the box it stands in.
+pub struct CellText {
+    pub row: usize,
+    pub column: usize,
+    pub rect: Rect,
+    pub layout: TextLayout,
 }
 
 /// The style of this id in a table style list, if it is there.
@@ -462,6 +473,7 @@ pub fn table_steps(
         }
     }
     steps.extend(borders(&table, &cells, around, &ys, across, right_to_left)?);
+    let mut texts = Vec::new();
     for cell in &cells {
         let Some(text) = &cell.text else {
             continue;
@@ -475,6 +487,12 @@ pub fn table_steps(
             &TextPlace::upright(rect),
             around,
         )?);
+        texts.push(CellText {
+            row: cell.row,
+            column: cell.column,
+            rect,
+            layout,
+        });
     }
     let boxes = cells.iter().map(|c| (c.row, c.column, boxed(c))).collect();
     Ok(DrawnTable {
@@ -482,6 +500,7 @@ pub fn table_steps(
         columns,
         rows,
         cells: boxes,
+        texts,
     })
 }
 

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! The shapes of a shape tree, as far as every kind of shape is read alike
+//! (ECMA-376 Part 1, 19.3.1).
+
+use kernkraft_drawing::{alternate_children, Frame};
+use kernkraft_opc::{NodeId, XmlDoc};
+use kernkraft_scene::Rect;
+
+use crate::xml;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    Shape,
+    Connector,
+    Picture,
+    Group,
+    Frame,
+    ContentPart,
+}
+
+/// What a placeholder says of the one it takes its looks from (19.3.1.36).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeholder {
+    /// `ST_PlaceholderType`, `obj` where unsaid.
+    pub kind: String,
+    pub index: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Shape {
+    pub node: NodeId,
+    pub kind: ShapeKind,
+    pub id: u32,
+    pub name: String,
+    pub alt: String,
+    pub hidden: bool,
+    pub placeholder: Option<Placeholder>,
+}
+
+/// The shapes directly inside a tree or group. Newer content is replaced by
+/// its fallback: Kern draws none of the extensions yet.
+pub fn children(doc: &XmlDoc, tree: NodeId) -> Vec<Shape> {
+    alternate_children(doc, tree, &[])
+        .into_iter()
+        .filter_map(|node| read(doc, node))
+        .collect()
+}
+
+fn read(doc: &XmlDoc, node: NodeId) -> Option<Shape> {
+    let (kind, non_visual) = match xml::local(doc, node) {
+        "sp" => (ShapeKind::Shape, "nvSpPr"),
+        "cxnSp" => (ShapeKind::Connector, "nvCxnSpPr"),
+        "pic" => (ShapeKind::Picture, "nvPicPr"),
+        "grpSp" => (ShapeKind::Group, "nvGrpSpPr"),
+        "graphicFrame" => (ShapeKind::Frame, "nvGraphicFramePr"),
+        "contentPart" => (ShapeKind::ContentPart, "nvContentPartPr"),
+        _ => return None,
+    };
+    let non_visual = xml::child(doc, node, non_visual);
+    let common = non_visual.and_then(|n| xml::child(doc, n, "cNvPr"));
+    let text = |name| {
+        common
+            .and_then(|c| xml::attr(doc, c, name))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let placeholder = non_visual
+        .and_then(|n| xml::path(doc, n, &["nvPr", "ph"]))
+        .map(|ph| Placeholder {
+            kind: xml::attr(doc, ph, "type").unwrap_or("obj").to_owned(),
+            index: xml::number(doc, ph, "idx").unwrap_or(0),
+        });
+    Some(Shape {
+        node,
+        kind,
+        id: common.and_then(|c| xml::number(doc, c, "id")).unwrap_or(0),
+        name: text("name"),
+        alt: text("descr"),
+        hidden: common
+            .and_then(|c| xml::flag(doc, c, "hidden"))
+            .unwrap_or(false),
+        placeholder,
+    })
+}
+
+/// The shape tree of a slide, layout, master or notes root.
+pub fn tree(doc: &XmlDoc) -> Option<NodeId> {
+    xml::path(doc, doc.root(), &["cSld", "spTree"])
+}
+
+/// Where an `xfrm` element puts its shape, in points. `None` where it lacks
+/// the offset or extent.
+pub fn frame(doc: &XmlDoc, xfrm: NodeId) -> Option<Frame> {
+    let off = xml::a_child(doc, xfrm, "off")?;
+    let ext = xml::a_child(doc, xfrm, "ext")?;
+    Some(Frame {
+        rect: Rect {
+            x: xml::points(doc, off, "x")?,
+            y: xml::points(doc, off, "y")?,
+            width: xml::points(doc, ext, "cx")?,
+            height: xml::points(doc, ext, "cy")?,
+        },
+        rotation: xml::degrees(doc, xfrm, "rot").unwrap_or(0.0),
+        flip_horizontal: xml::flag(doc, xfrm, "flipH").unwrap_or(false),
+        flip_vertical: xml::flag(doc, xfrm, "flipV").unwrap_or(false),
+    })
+}
+
+/// The plain text of a `txBody`: paragraphs on lines of their own, breaks
+/// as line breaks.
+pub fn plain_text(doc: &XmlDoc, body: NodeId) -> String {
+    let mut paragraphs = Vec::new();
+    for p in doc.children(body).filter(|&c| xml::local(doc, c) == "p") {
+        let mut text = String::new();
+        for run in doc.children(p) {
+            match xml::local(doc, run) {
+                "r" | "fld" => {
+                    if let Some(t) = xml::a_child(doc, run, "t") {
+                        text.push_str(&doc.text(t));
+                    }
+                }
+                "br" => text.push('\n'),
+                _ => {}
+            }
+        }
+        paragraphs.push(text);
+    }
+    paragraphs.join("\n")
+}

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Graphic frames (19.3.1.21): tables, and the stored pictures of what Kern
+//! does not draw yet.
+
+use kernkraft_drawing::{
+    alternate_children, table_steps, table_style, turn_of, turned, Frame, Surroundings,
+    TableSource, TextContext,
+};
+use kernkraft_opc::{NodeId, XmlDoc};
+use kernkraft_scene::{Rect, Transform};
+
+use crate::deck::{load, Part};
+use crate::shapes::{self, ShapeKind};
+use crate::xml;
+use crate::{Kind, PptxError};
+
+use super::{translation, Canvas, Local, LocalText, Source};
+
+/// The first element called `name` at or under `node`, in any namespace.
+fn find(doc: &XmlDoc, node: NodeId, name: &str) -> Option<NodeId> {
+    if xml::local(doc, node) == name {
+        return Some(node);
+    }
+    doc.children(node).find_map(|c| find(doc, c, name))
+}
+
+impl Canvas<'_> {
+    pub fn graphic(
+        &self,
+        source: Source<'_>,
+        node: NodeId,
+        size: Frame,
+    ) -> Result<(Local, Kind), PptxError> {
+        let doc = &source.part.doc;
+        let data =
+            xml::a_child(doc, node, "graphic").and_then(|g| xml::a_child(doc, g, "graphicData"));
+        let Some(data) = data else {
+            self.report("a frame holds nothing".to_owned());
+            return Ok((self.outline("Object", size)?, Kind::Other));
+        };
+        let uri = xml::attr(doc, data, "uri").unwrap_or_default();
+        if uri.ends_with("/table") {
+            if let Some(table) = xml::a_child(doc, data, "tbl") {
+                return Ok((self.table(source.part, table, size)?, Kind::Table));
+            }
+        }
+        if uri.ends_with("/diagram") {
+            if let Some(drawn) = self.diagram(source, data)? {
+                return Ok((drawn, Kind::Diagram));
+            }
+            return Ok((self.stand_in("SmartArt", size)?, Kind::Diagram));
+        }
+        if uri.ends_with("/ole") {
+            let picture = alternate_children(doc, data, &[])
+                .into_iter()
+                .filter(|&c| xml::local(doc, c) == "oleObj")
+                .find_map(|object| xml::child(doc, object, "pic"));
+            if let Some(picture) = picture {
+                return Ok((self.pic(source, picture, size, None)?.0, Kind::Object));
+            }
+            return Ok((self.stand_in("Object", size)?, Kind::Object));
+        }
+        if uri.ends_with("/chart") || uri.ends_with("/chartex") {
+            return Ok((self.stand_in("Chart", size)?, Kind::Chart));
+        }
+        Ok((self.stand_in("Object", size)?, Kind::Other))
+    }
+
+    fn stand_in(&self, what: &str, size: Frame) -> Result<Local, PptxError> {
+        self.report(format!("{what}: shown as an outline"));
+        self.outline(what, size)
+    }
+
+    fn table(&self, part: &Part, table: NodeId, size: Frame) -> Result<Local, PptxError> {
+        let doc = &part.doc;
+        let id = xml::a_child(doc, table, "tblPr")
+            .and_then(|p| xml::a_child(doc, p, "tableStyleId"))
+            .map(|n| doc.text(n));
+        let styles = match self.presentation.part.of_kind("/tableStyles") {
+            Some(name) => Some(load(self.package, name, self.limits)?),
+            None => None,
+        };
+        let style = id.as_deref().and_then(|id| {
+            let styles = styles.as_ref()?;
+            Some((&styles.doc, table_style(&styles.doc, id.trim())?))
+        });
+        if let (Some(id), None) = (&id, style) {
+            self.report(format!("table style {}: not drawn", id.trim()));
+        }
+        let pictures = |id: &str| self.picture(part, id);
+        let number = self.slide_number;
+        let now = self.now;
+        let fields = |kind: &str| crate::fields::text(kind, number, now);
+        let inherited: Vec<_> = self.default_text().into_iter().collect();
+        let around = Surroundings {
+            palette: self.palette(),
+            frame: size,
+            group: None,
+            pictures: &pictures,
+        };
+        let drawn = table_steps(
+            &TableSource {
+                doc,
+                table,
+                style,
+                inherited: &inherited,
+            },
+            &TextContext {
+                theme: self.theme,
+                fields: &fields,
+                pictures: &pictures,
+            },
+            self.fonts,
+            &around,
+        )?;
+        let texts = drawn
+            .texts
+            .into_iter()
+            .map(|cell| LocalText {
+                at: translation(cell.rect.x, cell.rect.y),
+                cell: Some((cell.row, cell.column)),
+                layout: cell.layout,
+            })
+            .collect();
+        Ok(Local {
+            steps: drawn.steps,
+            texts,
+        })
+    }
+
+    /// The drawing PowerPoint keeps of a diagram, if the file has it
+    /// (MS-ODRAWXML, `dataModelExt`).
+    fn diagram(&self, source: Source<'_>, data: NodeId) -> Result<Option<Local>, PptxError> {
+        let doc = &source.part.doc;
+        let model = doc
+            .children(data)
+            .find(|&c| xml::local(doc, c) == "relIds")
+            .and_then(|r| xml::related(doc, r, "dm"))
+            .and_then(|id| source.part.target(id));
+        let Some(model) = model else {
+            return Ok(None);
+        };
+        let model = load(self.package, model, self.limits)?;
+        let drawing = find(&model.doc, model.doc.root(), "dataModelExt")
+            .and_then(|e| xml::attr(&model.doc, e, "relId"))
+            .and_then(|id| source.part.target(id));
+        let Some(drawing) = drawing else {
+            return Ok(None);
+        };
+        let drawing = load(self.package, drawing, self.limits)?;
+        let Some(tree) = xml::child(&drawing.doc, drawing.doc.root(), "spTree") else {
+            return Ok(None);
+        };
+        let within = Source {
+            part: &drawing,
+            origin: source.origin,
+        };
+        let mut out = Local::default();
+        for shape in shapes::children(&drawing.doc, tree) {
+            if shape.hidden || shape.kind != ShapeKind::Shape {
+                continue;
+            }
+            let Some(own) = self.frame_of(within, &shape)? else {
+                continue;
+            };
+            let inside = Frame {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    ..own.rect
+                },
+                ..own
+            };
+            let local = self.local(within, &shape, inside, None)?.0;
+            let shift = translation(own.rect.x, own.rect.y);
+            let turn = turn_of(&own);
+            let moved = turned(local.steps, &shift);
+            out.steps.extend(turned(moved, &turn));
+            out.texts.extend(local.texts.into_iter().map(|t| LocalText {
+                at: Transform {
+                    x0: t.at.x0 + own.rect.x,
+                    y0: t.at.y0 + own.rect.y,
+                    ..t.at
+                },
+                ..t
+            }));
+        }
+        Ok(Some(out))
+    }
+}

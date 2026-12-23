@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-pptx"
+description = "PresentationML: decks read, and slides turned into layers of drawing steps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kernkraft-drawing.workspace = true
+kernkraft-font.workspace = true
+kernkraft-fs.workspace = true
+kernkraft-metafile.workspace = true
+kernkraft-opc.workspace = true
+kernkraft-scene.workspace = true
+kernkraft-typeset.workspace = true
+image = { workspace = true, features = ["bmp"] }
+jiff.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
+
+[lints]
+workspace = true

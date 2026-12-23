@@ -42,7 +42,7 @@ pub use line::{line_step, EndStyle, Line};
 pub use mc::alternate_children;
 pub use picture::{picture_steps, PictureEffects, Recolour};
 pub use style::{ShapeStyle, StyleRef, ThemeFont};
-pub use table::{table_steps, table_style, DrawnTable, TableSource};
+pub use table::{table_steps, table_style, CellText, DrawnTable, TableSource};
 pub use text::{
     read_text, set_text, text_steps, BodyProperties, BulletLook, Inherited, Link, Look, Strike,
     StyleText, Text, TextContext, TextPlace, TextSource, Underline,

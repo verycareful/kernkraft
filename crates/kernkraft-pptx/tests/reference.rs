@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Tests over decks that cannot be published, taken from the folder that
+//! `KERN_REFERENCE_DIR` names. They are ignored by default.
+
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use kernkraft_fs::NoProgress;
+use kernkraft_opc::{Limits, OpcError, Package, PartName};
+use kernkraft_pptx::{Deck, OpenOptions, PptxError, SlideId};
+
+fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            walk(&path, found);
+        } else if path
+            .extension()
+            .is_some_and(|e| ["pptx", "pptm", "ppsx", "potx"].iter().any(|x| e == *x))
+        {
+            found.push(path);
+        }
+    }
+}
+
+fn decks() -> Vec<PathBuf> {
+    let Some(folder) = std::env::var_os("KERN_REFERENCE_DIR") else {
+        println!("skipped: KERN_REFERENCE_DIR is not set");
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    walk(Path::new(&folder), &mut found);
+    found.sort();
+    found
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn every_reference_deck_opens() {
+    let mut failed = Vec::new();
+    for path in decks() {
+        let mut deck = match Deck::open(&path, &OpenOptions::default(), &NoProgress) {
+            Ok(deck) => deck,
+            Err(PptxError::Package(OpcError::Encrypted)) => continue,
+            Err(error) => {
+                failed.push(format!("{}: {error}", path.display()));
+                continue;
+            }
+        };
+        let ids: Vec<SlideId> = deck.slides().map(|s| s.id).collect();
+        for id in &ids {
+            if let Err(error) = deck.layers(*id) {
+                failed.push(format!("{} slide {}: {error}", path.display(), id.0));
+            }
+        }
+        let mut said: Vec<&str> = deck.problems().iter().map(|p| p.what.as_str()).collect();
+        let count = said.len();
+        said.sort_unstable();
+        said.dedup();
+        said.truncate(12);
+        println!(
+            "{}: {} slides, {count} problems {said:?}",
+            path.display(),
+            ids.len()
+        );
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn google_slides_deck_round_trips() {
+    let limits = Limits::default();
+    let app = PartName::new("/docProps/app.xml").unwrap();
+    let mut seen = 0;
+    for path in decks() {
+        let Ok(package) = Package::open(&path, &limits, &NoProgress) else {
+            continue;
+        };
+        let by_google = package
+            .part(&app)
+            .is_ok_and(|b| String::from_utf8_lossy(&b).contains("Google"));
+        if !by_google {
+            continue;
+        }
+        seen += 1;
+        let written = Package::from_bytes(package.to_bytes().unwrap(), &limits).unwrap();
+        let names: Vec<&PartName> = package.parts().collect();
+        assert_eq!(names, written.parts().collect::<Vec<_>>());
+        for name in names {
+            assert!(
+                package.part(name).unwrap() == written.part(name).unwrap(),
+                "{} differs in {}",
+                name.as_str(),
+                path.display()
+            );
+        }
+    }
+    println!("decks written by Google Slides: {seen}");
+}

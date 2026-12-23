@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-metafile"
+description = "WMF and EMF pictures, turned into drawing steps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+image.workspace = true
+kernkraft-font.workspace = true
+kernkraft-scene.workspace = true
+kernkraft-thumb.workspace = true
+kernkraft-typeset.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+kernkraft-opc.workspace = true
+flate2.workspace = true
+kernkraft-fs.workspace = true
+
+[lints]
+workspace = true

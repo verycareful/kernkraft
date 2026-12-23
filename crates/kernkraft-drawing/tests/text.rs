@@ -258,6 +258,8 @@ fn text_with_nothing_said_has_the_defaults() {
     assert_eq!((run.size, run.font.family.as_str()), (18.0, "Carlito"));
     assert_eq!(text.paragraphs[0].style.align, Align::Left);
     assert!(text.paragraphs[0].style.bullet.is_none());
+    // PowerPoint does not kern text that names no size to kern from.
+    assert!(!run.kern);
 }
 
 #[test]

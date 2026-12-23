@@ -34,8 +34,9 @@ const RELATIONSHIPS: [&str; 2] = [
 const HUNDREDTHS: f64 = 100.0;
 /// The size of text that says none: `sz` of 1800 (21.1.2.3.9).
 const DEFAULT_SIZE: f64 = 18.0;
-/// The size from which a presentation kerns when nothing says.
-const DEFAULT_KERN: f64 = 12.0;
+/// Text that names no size to kern from is not kerned: PowerPoint breaks
+/// its lines so, whatever 21.1.2.3.9 says of an omitted `kern`.
+const DEFAULT_KERN: f64 = f64::INFINITY;
 /// The character a line break within a paragraph is set as (UAX #14 BK).
 const BREAK: &str = "\u{b}";
 

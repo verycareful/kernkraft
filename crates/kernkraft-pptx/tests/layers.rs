@@ -271,3 +271,24 @@ fn table_cells_and_fields_give_their_lines() {
     assert_eq!(drawing.texts[0].cell, Some((0, 0)));
     assert_eq!(lines(&drawing), ["Cell", "1"]);
 }
+
+#[test]
+fn a_fill_overlay_is_laid_over_the_fill() {
+    let properties = format!(
+        "{}{RED}<a:effectLst><a:fillOverlay blend=\"mult\"><a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></a:fillOverlay></a:effectLst>",
+        xfrm(0, 0, 10, 10)
+    );
+    let mut deck = Builder::new(vec![Slide::with(&shape(2, "", &properties, ""))]).open();
+    let drawing = deck.layers(FIRST).unwrap();
+    let [Step::Group { steps, .. }] = drawing.layers[1].scene.steps.as_slice() else {
+        panic!("not one group");
+    };
+    assert!(matches!(steps[0], Step::Fill { .. }));
+    assert!(matches!(
+        steps[1],
+        Step::Group {
+            blend: kernkraft_scene::BlendMode::Multiply,
+            ..
+        }
+    ));
+}

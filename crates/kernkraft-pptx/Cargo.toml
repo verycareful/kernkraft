@@ -24,6 +24,7 @@ jiff.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 zip.workspace = true
 
 [lints]

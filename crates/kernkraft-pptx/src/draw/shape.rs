@@ -196,6 +196,54 @@ impl<'c> Canvas<'c> {
         })
     }
 
+    /// `steps` with the fill overlay of the shape's effects laid over its
+    /// fill (20.1.8.29), and what else its effects ask that is not drawn
+    /// reported.
+    fn overlaid(
+        &self,
+        mut steps: Vec<Step>,
+        levels: &[(&XmlDoc, NodeId)],
+        outline: &Outline,
+        around: &Surroundings<'_>,
+    ) -> Result<Vec<Step>, PptxError> {
+        for &(doc, properties) in levels {
+            if xml::a_child(doc, properties, "effectDag").is_some() {
+                self.report("an effect graph is not drawn".to_owned());
+            }
+            let Some(list) = xml::a_child(doc, properties, "effectLst") else {
+                continue;
+            };
+            if xml::a_child(doc, list, "prstShdw").is_some() {
+                self.report("a preset shadow is not drawn".to_owned());
+            }
+            let Some(overlay) = xml::a_child(doc, list, "fillOverlay") else {
+                break;
+            };
+            let Some(fill) = Fill::inside(doc, overlay)? else {
+                break;
+            };
+            let blend = match xml::attr(doc, overlay, "blend") {
+                Some("mult") => BlendMode::Multiply,
+                Some("screen") => BlendMode::Screen,
+                Some("darken") => BlendMode::Darken,
+                Some("lighten") => BlendMode::Lighten,
+                _ => BlendMode::Normal,
+            };
+            let over = shape_steps(outline, &fill, None, around)?;
+            steps.push(Step::Group {
+                steps: over,
+                opacity: 1.0,
+                blend,
+                clip: None,
+                effects: Vec::new(),
+            });
+            // The overlay blends with the shape's fill, not with what is
+            // behind the shape.
+            return Ok(vec![group(steps, None)]);
+        }
+        Ok(steps)
+    }
+
     fn effected(
         &self,
         steps: Vec<Step>,
@@ -271,6 +319,12 @@ impl<'c> Canvas<'c> {
             pictures,
         };
         let mut steps = shape_steps(&outline, fill, None, &around)?;
+        steps = self.overlaid(
+            steps,
+            &levels.properties().collect::<Vec<_>>(),
+            &outline,
+            &around,
+        )?;
         if let Some((line, palette)) = &looks.line {
             let around = Surroundings {
                 palette: *palette,

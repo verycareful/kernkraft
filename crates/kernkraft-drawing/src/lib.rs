@@ -12,6 +12,7 @@ mod error;
 mod fill;
 mod frame;
 mod geometry;
+mod group;
 mod line;
 mod mc;
 mod pattern_table;
@@ -34,6 +35,7 @@ pub use geometry::{
     outline, preset_names, shape_steps, Adjustments, Axis, Connection, CustomGeometry, Geometry,
     GuideFault, Handle, Outline, OutlinePath, PathFill, Size,
 };
+pub use group::{carry, turn_of, turned, GroupTransform};
 pub use line::{line_step, EndStyle, Line};
 pub use mc::alternate_children;
 pub use picture::{picture_steps, PictureEffects, Recolour};

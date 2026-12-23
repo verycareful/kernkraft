@@ -19,6 +19,7 @@ use skrifa::{FontRef, MetadataProvider};
 use crate::colour::Colour;
 use crate::fill::{fill_step, paint, Fill};
 use crate::frame::{Frame, Surroundings};
+use crate::group::composed;
 use crate::line::line_step;
 use crate::text::{Look, Strike, Text, Underline};
 use crate::DrawingError;
@@ -54,6 +55,22 @@ impl TextPlace {
     }
 }
 
+impl TextPlace {
+    /// Text in `rect`, mirrored: for a shape whose picture is mirrored as a
+    /// whole, so that its text reads the right way round.
+    pub fn mirrored(rect: Rect) -> TextPlace {
+        TextPlace {
+            rect,
+            transform: Transform {
+                xx: -1.0,
+                x0: rect.x + rect.width,
+                y0: rect.y,
+                ..Transform::default()
+            },
+        }
+    }
+}
+
 /// The text set in a rectangle of this size.
 pub fn set_text(text: &Text, rect: Rect, fonts: &FontSet) -> Result<TextLayout, DrawingError> {
     let frame = text.body.frame(rect.width, rect.height);
@@ -66,15 +83,16 @@ pub fn set_text(text: &Text, rect: Rect, fonts: &FontSet) -> Result<TextLayout, 
 
 /// From line space to the layer.
 fn line_space(layout: &TextLayout, place: &TextPlace) -> Transform {
-    let (a, b) = (layout.to_box, place.transform);
-    Transform {
-        xx: b.xx * a.xx + b.xy * a.yx,
-        xy: b.xx * a.xy + b.xy * a.yy,
-        x0: b.xx * a.x0 + b.xy * a.y0 + b.x0,
-        yx: b.yx * a.xx + b.yy * a.yx,
-        yy: b.yx * a.xy + b.yy * a.yy,
-        y0: b.yx * a.x0 + b.yy * a.y0 + b.y0,
-    }
+    let a = layout.to_box;
+    let line = Transform {
+        xx: a.xx,
+        xy: a.xy,
+        x0: a.x0,
+        yx: a.yx,
+        yy: a.yy,
+        y0: a.y0,
+    };
+    composed(&line, &place.transform)
 }
 
 /// A rectangle of line space, in the layer.

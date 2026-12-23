@@ -14,6 +14,7 @@ use kernkraft_scene::{
 
 use crate::colour::{Colour, LinearRgba, Palette};
 use crate::frame::{Picture, Surroundings};
+use crate::group::{moved_paint, turn_of, turned, undone};
 use crate::pattern_table::PATTERNS;
 use crate::picture::PictureEffects;
 use crate::xml;
@@ -316,13 +317,52 @@ pub fn fill_step(
     rule: FillRule,
     around: &Surroundings<'_>,
 ) -> Result<Option<Step>, DrawingError> {
+    let counter = still(fill, around);
     let (fill, around) = around.inherited(fill);
     if let Fill::Picture(picture) = fill {
         if let PictureMode::Stretch { to } = picture.mode {
-            return stretched(picture, to, path, &around).map(Some);
+            let step = stretched(picture, to, path, &around)?;
+            return Ok(Some(match counter {
+                Some(back) => counter_picture(step, &back),
+                None => step,
+            }));
         }
     }
-    Ok(paint(fill, &path, &around)?.map(|paint| Step::Fill { path, paint, rule }))
+    Ok(paint(fill, &path, &around)?.map(|paint| Step::Fill {
+        paint: match counter {
+            Some(back) => moved_paint(paint, &back),
+            None => paint,
+        },
+        path,
+        rule,
+    }))
+}
+
+/// A group's fill stays still under a child that is turned or mirrored: the
+/// map that the child's turn then undoes, where one is needed.
+fn still(fill: &Fill, around: &Surroundings<'_>) -> Option<Transform> {
+    (matches!(fill, Fill::Group) && around.group.is_some() && around.frame.turned(false))
+        .then(|| undone(&turn_of(&around.frame)))
+}
+
+/// A stretched picture's place moved, and not the shape it is cut to.
+fn counter_picture(step: Step, by: &Transform) -> Step {
+    match step {
+        Step::Group {
+            steps,
+            opacity,
+            blend,
+            clip,
+            effects,
+        } => Step::Group {
+            steps: turned(steps, by),
+            opacity,
+            blend,
+            clip,
+            effects,
+        },
+        other => other,
+    }
 }
 
 /// The paint of `fill` for the shape whose outline is `path`, or `None`
@@ -333,6 +373,10 @@ pub fn paint(
     path: &Path,
     around: &Surroundings<'_>,
 ) -> Result<Option<Paint>, DrawingError> {
+    if let Some(back) = still(fill, around) {
+        let (fill, around) = around.inherited(fill);
+        return Ok(paint(fill, path, &around)?.map(|p| moved_paint(p, &back)));
+    }
     let (fill, around) = around.inherited(fill);
     Ok(match fill {
         Fill::None | Fill::Group => None,

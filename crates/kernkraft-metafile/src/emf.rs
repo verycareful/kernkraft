@@ -29,6 +29,8 @@ const STOCK: u32 = 0x8000_0000;
 const RGN_AND: u32 = 1;
 const RGN_DIFF: u32 = 4;
 const RGN_COPY: u32 = 5;
+/// The most lengths a user's dash pattern has in GDI (`ExtCreatePen`).
+const MOST_DASH_LENGTHS: usize = 16;
 /// `ExtTextOutOptions` (2.1.11).
 const ETO_OPAQUE: u32 = 0x0002;
 const ETO_CLIPPED: u32 = 0x0004;
@@ -430,7 +432,13 @@ impl Player<'_> {
         const BS_NULL: u32 = 1;
         let handle = r.u32(8)?;
         let style = r.u32(28)?;
-        let entries = r.count(r.u32(48)? as usize, 52, 4)?;
+        let mut entries = r.count(r.u32(48)? as usize, 52, 4)?;
+        if entries > MOST_DASH_LENGTHS {
+            self.gdi
+                .out
+                .skip("a dash pattern of more than 16 lengths, cut short");
+            entries = MOST_DASH_LENGTHS;
+        }
         let dashes = (0..entries)
             .map(|i| r.u32(52 + 4 * i).map(f64::from))
             .collect::<Result<_, _>>()?;
@@ -545,7 +553,7 @@ impl Player<'_> {
             37 | 48 => {
                 let handle = r.u32(8)?;
                 match self.object(handle) {
-                    Some(object) => self.gdi.select(&object),
+                    Some(object) => self.gdi.select(&object)?,
                     None => self.gdi.out.skip("a selection of an object never made"),
                 }
             }
@@ -639,10 +647,12 @@ impl Player<'_> {
             26 => {
                 let (x, y) = point(r, 8)?;
                 let map = self.gdi.map();
-                self.gdi
+                let moved = self
+                    .gdi
                     .dc
                     .clip
                     .moved(map.xx * x + map.xy * y, map.yx * x + map.yy * y);
+                self.gdi.out.count(moved)?;
             }
             27 => self.gdi.move_to(point(r, 8)?),
             29 | 30 => {

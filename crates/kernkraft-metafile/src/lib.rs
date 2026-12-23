@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! WMF ([MS-WMF]), EMF ([MS-EMF]) and EMF+ ([MS-EMFPLUS]) pictures,
+//! WMF ([MS-WMF]), EMF ([MS-EMF]), EMF+ ([MS-EMFPLUS]) and SVG pictures,
 //! turned into drawing steps. A picture comes from a document nobody
 //! vouches for, so every count in it is checked against the bytes there are
 //! and against [`Limits`].
@@ -14,6 +14,7 @@ mod emfplus;
 mod error;
 mod gdi;
 mod output;
+mod svg;
 mod symbol;
 mod text;
 mod wmf;
@@ -67,8 +68,9 @@ pub struct Picture {
     pub skipped: Vec<Skipped>,
 }
 
-/// Reads a WMF or EMF picture, compressed (`.wmz`, `.emz`) or
-/// not. Text is set in the faces `fonts` chooses.
+/// Reads a WMF, EMF or SVG picture, compressed (`.wmz`, `.emz`, `.svgz`) or
+/// not. Metafile text is set in the faces `fonts`
+/// chooses; an SVG's, in the fonts installed.
 pub fn read(bytes: &[u8], fonts: &FontSet, limits: &Limits) -> Result<Picture, MetafileError> {
     let unpacked;
     let mut bytes = bytes;
@@ -83,6 +85,8 @@ pub fn read(bytes: &[u8], fonts: &FontSet, limits: &Limits) -> Result<Picture, M
         wmf::play(bytes, fonts, limits)
     } else if emf::is_header(bytes) {
         emf::play(bytes, fonts, limits)
+    } else if svg::is_markup(bytes) {
+        svg::draw(bytes, limits)
     } else {
         Err(MetafileError::Unknown)
     }

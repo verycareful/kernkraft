@@ -20,4 +20,4 @@ mod render;
 
 pub use cache::{file_uri, lookup, thumb_path, Lookup, ThumbSize, FAIL_DIR};
 pub use error::ThumbError;
-pub use render::{can_thumbnail, generate};
+pub use render::{can_thumbnail, draw_svg_bytes, generate, SvgImage};

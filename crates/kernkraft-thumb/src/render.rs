@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use image::metadata::Orientation;
@@ -440,7 +441,7 @@ fn raster_within_limits(data: &[u8]) -> bool {
 /// to a PNG, JPEG, GIF or WebP file inside `dir`; everything else (URLs of
 /// any scheme, absolute paths elsewhere, `..` escapes, nested SVG, by path or `data:`) is
 /// refused and the element is left out.
-fn href_resolver(dir: PathBuf) -> ImageHrefResolver<'static> {
+fn href_resolver(dir: Option<PathBuf>, refused: Arc<AtomicUsize>) -> ImageHrefResolver<'static> {
     let inner_data = ImageHrefResolver::default_data_resolver();
     // Only PNG, JPEG, GIF and WebP reach usvg, judged by the content and not
     // by the declared type. usvg would parse a nested SVG with no depth or
@@ -456,11 +457,21 @@ fn href_resolver(dir: PathBuf) -> ImageHrefResolver<'static> {
         },
     );
     let for_files = Arc::clone(&data);
+    let count = move |image: Option<usvg::ImageKind>, refused: &AtomicUsize| {
+        if image.is_none() {
+            refused.fetch_add(1, Ordering::Relaxed);
+        }
+        image
+    };
+    let refused_files = Arc::clone(&refused);
     ImageHrefResolver {
-        resolve_data: Box::new(move |mime, bytes, opts| data(mime, bytes, opts)),
+        resolve_data: Box::new(move |mime, bytes, opts| count(data(mime, bytes, opts), &refused)),
         resolve_string: Box::new(move |href, opts| {
-            let bytes = read_inside(&dir, href)?;
-            for_files("", Arc::new(bytes), opts)
+            let image = dir
+                .as_deref()
+                .and_then(|dir| read_inside(dir, href))
+                .and_then(|bytes| for_files("", Arc::new(bytes), opts));
+            count(image, &refused_files)
         }),
     }
 }
@@ -1064,6 +1075,67 @@ fn render_svg(path: &Path, fit: u32) -> Result<Rendered, ThumbError> {
     File::open(path)
         .and_then(|f| f.take(MAX_INPUT_BYTES + 1).read_to_end(&mut data))
         .map_err(|e| ThumbError::io(path, e))?;
+    let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let target = Target {
+        side: fit,
+        enlarge: false,
+    };
+    Ok(guarded_svg(path, data, Some(dir), target)?.image)
+}
+
+/// An SVG drawn from bytes alone.
+pub struct SvgImage {
+    /// The document's size, in CSS pixels.
+    pub width: f64,
+    pub height: f64,
+    /// The size of `rgba`, straight alpha, rows from the top.
+    pub image_width: u32,
+    pub image_height: u32,
+    pub rgba: Vec<u8>,
+    /// How many pictures it points to were left out.
+    pub refused: usize,
+}
+
+/// Draws the SVG `data` with its longer side `side` pixels. Nothing outside
+/// `data` is read: what it points to by path or address is left out and
+/// counted.
+pub fn draw_svg_bytes(data: &[u8], side: u32) -> Result<SvgImage, ThumbError> {
+    let target = Target {
+        side: side.clamp(1, MAX_SIDE),
+        enlarge: true,
+    };
+    let drawn = guarded_svg(Path::new("SVG"), data.to_vec(), None, target)?;
+    Ok(SvgImage {
+        width: drawn.size.0,
+        height: drawn.size.1,
+        image_width: drawn.image.width,
+        image_height: drawn.image.height,
+        rgba: drawn.image.rgba,
+        refused: drawn.refused,
+    })
+}
+
+/// How large to draw: within `side` pixels each way, or filling it when
+/// `enlarge`.
+#[derive(Clone, Copy)]
+struct Target {
+    side: u32,
+    enlarge: bool,
+}
+
+struct Drawn {
+    image: Rendered,
+    size: (f64, f64),
+    refused: usize,
+}
+
+/// Checks `data` and draws it. `path` names it in errors.
+fn guarded_svg(
+    path: &Path,
+    data: Vec<u8>,
+    dir: Option<PathBuf>,
+    target: Target,
+) -> Result<Drawn, ThumbError> {
     if data.len() as u64 > MAX_INPUT_BYTES {
         return Err(ThumbError::decode(path, "SVG larger than the size limit"));
     }
@@ -1079,17 +1151,22 @@ fn render_svg(path: &Path, fit: u32) -> Result<Rendered, ThumbError> {
     let worker = std::thread::Builder::new()
         .name("kernkraft-svg".to_string())
         .stack_size(RENDER_STACK_BYTES)
-        .spawn(move || draw_svg(&owned_path, &data, fit))
+        .spawn(move || draw_svg(&owned_path, &data, dir, target))
         .map_err(|e| ThumbError::io(path, e))?;
     worker
         .join()
         .unwrap_or_else(|_| Err(ThumbError::decode(path, "the SVG renderer panicked")))
 }
 
-fn draw_svg(path: &Path, data: &[u8], fit: u32) -> Result<Rendered, ThumbError> {
-    let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+fn draw_svg(
+    path: &Path,
+    data: &[u8],
+    dir: Option<PathBuf>,
+    target: Target,
+) -> Result<Drawn, ThumbError> {
+    let refused = Arc::new(AtomicUsize::new(0));
     let options = usvg::Options {
-        image_href_resolver: href_resolver(dir),
+        image_href_resolver: href_resolver(dir, Arc::clone(&refused)),
         fontdb: fonts(),
         ..usvg::Options::default()
     };
@@ -1097,7 +1174,11 @@ fn draw_svg(path: &Path, data: &[u8], fit: u32) -> Result<Rendered, ThumbError> 
 
     let size = tree.size();
     let (w, h) = (size.width(), size.height());
-    let scale = (fit as f32 / w).min(fit as f32 / h).min(1.0);
+    let fit = target.side;
+    let mut scale = (fit as f32 / w).min(fit as f32 / h);
+    if !target.enlarge {
+        scale = scale.min(1.0);
+    }
     let out_w = ((w * scale).round() as u32).clamp(1, fit);
     let out_h = ((h * scale).round() as u32).clamp(1, fit);
     let mut pixmap =
@@ -1113,10 +1194,14 @@ fn draw_svg(path: &Path, data: &[u8], fit: u32) -> Result<Rendered, ThumbError> 
         let c = pixel.demultiply();
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
-    Ok(Rendered {
-        width: out_w,
-        height: out_h,
-        rgba,
+    Ok(Drawn {
+        image: Rendered {
+            width: out_w,
+            height: out_h,
+            rgba,
+        },
+        size: (f64::from(w), f64::from(h)),
+        refused: refused.load(Ordering::Relaxed),
     })
 }
 

@@ -730,9 +730,11 @@ impl Plus {
             0x4035 => {
                 let (x, y) = (data.f32(0)?, data.f32(4)?);
                 let map = self.map(gdi);
-                self.state
+                let moved = self
+                    .state
                     .clip
                     .moved(map.xx * x + map.xy * y, map.yx * x + map.yy * y);
+                gdi.out.count(moved)?;
             }
             0x4036 => self.driver_string(gdi, flags, data)?,
             0x4037 => gdi.out.skip("a path stroked and filled at once"),

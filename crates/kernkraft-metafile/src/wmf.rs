@@ -280,9 +280,11 @@ fn one(gdi: &mut Gdi<'_>, table: &mut Table, r: &Record<'_>) -> Result<(), Metaf
         0x0220 => {
             let (x, y) = r.yx(0)?;
             let map = gdi.map();
-            gdi.dc
+            let moved = gdi
+                .dc
                 .clip
                 .moved(map.xx * x + map.xy * y, map.yx * x + map.yy * y);
+            gdi.out.count(moved)?;
         }
         0x0416 => {
             let path = gdi.region(&[r.rectangle(0)?]);
@@ -336,7 +338,7 @@ fn one(gdi: &mut Gdi<'_>, table: &mut Table, r: &Record<'_>) -> Result<(), Metaf
         0x012D => {
             let index = r.word(0)?;
             match table.get(index) {
-                Some(object) => gdi.select(object),
+                Some(object) => gdi.select(object)?,
                 None => gdi.out.skip("a selection of an object never made"),
             }
         }
@@ -390,7 +392,7 @@ fn one(gdi: &mut Gdi<'_>, table: &mut Table, r: &Record<'_>) -> Result<(), Metaf
         }
         0x0234 => {
             if let Some(object) = table.get(r.word(0)?) {
-                gdi.select(object);
+                gdi.select(object)?;
             }
         }
         0x0142 => {
@@ -407,7 +409,7 @@ fn one(gdi: &mut Gdi<'_>, table: &mut Table, r: &Record<'_>) -> Result<(), Metaf
         }
         0x06FF => table.add(Object::Region(Rc::new(scans(r.data)?)))?,
         0x012C => match table.get(r.word(0)?).cloned() {
-            Some(object @ Object::Region(_)) => gdi.select(&object),
+            Some(object @ Object::Region(_)) => gdi.select(&object)?,
             // No region selects the whole picture (2.3.4.9).
             _ => gdi.dc.clip.reset(),
         },

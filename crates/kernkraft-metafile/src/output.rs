@@ -183,9 +183,10 @@ pub(crate) fn inverse(map: &Transform) -> Option<Transform> {
     ))
 }
 
-/// The clip in force, in picture space: what lies inside every path.
+/// The clip in force, in picture space: what lies inside every path. The
+/// paths are shared, so a saved or changed state copies none of them.
 #[derive(Clone, Default)]
-pub(crate) struct Clip(Rc<Vec<Path>>);
+pub(crate) struct Clip(Rc<Vec<Rc<Path>>>);
 
 impl Clip {
     pub fn reset(&mut self) {
@@ -193,7 +194,7 @@ impl Clip {
     }
 
     pub fn replace(&mut self, path: Path) {
-        self.0 = Rc::new(vec![path]);
+        self.0 = Rc::new(vec![Rc::new(path)]);
     }
 
     /// Both shapes as one, wound the same way so that where they overlap
@@ -214,19 +215,19 @@ impl Clip {
             if let Some(old) = level_box(last) {
                 let x = old.x.max(new.x);
                 let y = old.y.max(new.y);
-                *last = Path::rect(Rect {
+                *last = Rc::new(Path::rect(Rect {
                     x,
                     y,
                     width: ((old.x + old.width).min(new.x + new.width) - x).max(0.0),
                     height: ((old.y + old.height).min(new.y + new.height) - y).max(0.0),
-                });
+                }));
                 return Ok(());
             }
         }
         if paths.len() >= CLIP_DEPTH {
             return Err(MetafileError::TooLarge("clips inside one another"));
         }
-        paths.push(path);
+        paths.push(Rc::new(path));
         Ok(())
     }
 
@@ -243,10 +244,27 @@ impl Clip {
         self.intersect(path)
     }
 
-    pub fn moved(&mut self, x: f64, y: f64) {
+    /// Moves the clip, and says how many segments that took.
+    pub fn moved(&mut self, x: f64, y: f64) -> usize {
         for path in Rc::make_mut(&mut self.0) {
-            *path = map_path(path, &moving(x, y));
+            *path = Rc::new(map_path(path, &moving(x, y)));
         }
+        self.segments()
+    }
+
+    fn segments(&self) -> usize {
+        self.0.iter().map(|path| path.segments.len()).sum()
+    }
+}
+
+/// What a paint adds to a step: the outline and the colours it carries.
+fn weight(paint: &Paint) -> usize {
+    match paint {
+        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } | Paint::Rect { stops, .. } => {
+            stops.list.len()
+        }
+        Paint::PathGradient { outline, stops, .. } => outline.segments.len() + stops.list.len(),
+        Paint::Solid(_) | Paint::Pattern { .. } | Paint::Tile { .. } => 0,
     }
 }
 
@@ -292,7 +310,8 @@ impl Output {
         }
     }
 
-    fn count(&mut self, segments: usize) -> Result<(), MetafileError> {
+    /// Counts work on paths against the segment limit.
+    pub fn count(&mut self, segments: usize) -> Result<(), MetafileError> {
         self.segments = self.segments.saturating_add(segments);
         if self.segments > self.limits.segments {
             return Err(MetafileError::TooLarge("path segments"));
@@ -333,6 +352,18 @@ impl Output {
         Ok(held)
     }
 
+    /// Keeps a step under its clip. The clip is written out again wherever it
+    /// changes, so it is counted there.
+    fn push(&mut self, clip: &Clip, step: Step) -> Result<(), MetafileError> {
+        let changed = self
+            .items
+            .last()
+            .is_none_or(|(last, _)| !Rc::ptr_eq(&last.0, &clip.0));
+        self.count(1 + if changed { clip.segments() } else { 0 })?;
+        self.items.push((clip.clone(), step));
+        Ok(())
+    }
+
     pub fn fill(
         &mut self,
         clip: &Clip,
@@ -341,9 +372,8 @@ impl Output {
         rule: FillRule,
     ) -> Result<(), MetafileError> {
         let path = self.held(path)?;
-        self.items
-            .push((clip.clone(), Step::Fill { path, paint, rule }));
-        Ok(())
+        self.count(weight(&paint))?;
+        self.push(clip, Step::Fill { path, paint, rule })
     }
 
     pub fn stroke(
@@ -365,15 +395,15 @@ impl Output {
                 stroke.dash = Dash::Solid;
             }
         }
-        self.items.push((
-            clip.clone(),
+        self.count(weight(&paint))?;
+        self.push(
+            clip,
             Step::Stroke {
                 path,
                 paint,
                 stroke,
             },
-        ));
-        Ok(())
+        )
     }
 
     pub fn glyphs(
@@ -401,18 +431,19 @@ impl Output {
                 && at.0.abs() <= -around.x
                 && at.1.abs() <= -around.y
         });
-        if !glyphs.is_empty() {
-            self.items.push((
-                clip.clone(),
-                Step::Glyphs {
-                    face,
-                    glyphs,
-                    paint,
-                    transform,
-                },
-            ));
+        if glyphs.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.count(weight(&paint))?;
+        self.push(
+            clip,
+            Step::Glyphs {
+                face,
+                glyphs,
+                paint,
+                transform,
+            },
+        )
     }
 
     /// A picture placed so that `placement` takes the unit square to it, its
@@ -452,8 +483,7 @@ impl Output {
                 effects: Vec::new(),
             };
         }
-        self.items.push((clip.clone(), step));
-        Ok(())
+        self.push(clip, step)
     }
 
     /// The steps grouped under their clips, all of them within the picture.
@@ -473,7 +503,7 @@ impl Output {
                 run.push(step);
             }
             for path in clip.0.iter().rev() {
-                run = vec![group(run, path.clone())];
+                run = vec![group(run, Path::clone(path))];
             }
             steps.extend(run);
         }

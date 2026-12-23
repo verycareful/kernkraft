@@ -31,6 +31,8 @@ const DASHES: [&[(f64, f64)]; 4] = [
     &[(3.0, 1.0), (1.0, 1.0)],
     &[(3.0, 1.0), (1.0, 1.0), (1.0, 1.0)],
 ];
+/// The most lengths of a dash pattern kept, as GDI's pens have.
+const MOST_DASH_LENGTHS: usize = 16;
 /// The most colours a gradient may list.
 const MOST_STOPS: usize = 1024;
 
@@ -370,7 +372,10 @@ fn pen(data: Bytes<'_>, out: &mut Output) -> Result<Option<Pen>, MetafileError> 
     let mut pattern = Vec::new();
     if flags & 0x100 != 0 {
         let count = data.count(data.u32(at)? as usize, at + 4, 4)?;
-        for i in 0..count {
+        if count > MOST_DASH_LENGTHS {
+            out.skip("a dash pattern of more than 16 lengths, cut short");
+        }
+        for i in 0..count.min(MOST_DASH_LENGTHS) {
             pattern.push(data.f32(at + 4 + 4 * i)?.max(0.0));
         }
         at += 4 + 4 * count;
@@ -643,7 +648,8 @@ fn pixels(data: Bytes<'_>, most: u64) -> Result<Bitmap, Fault> {
 /// `EmfPlusFont` (2.2.1.3).
 fn font(data: Bytes<'_>) -> Result<Font, MetafileError> {
     let style = data.u32(12)?;
-    let length = data.u32(20)? as usize;
+    // A face name has 32 units in GDI (`LF_FACESIZE`), the last a zero.
+    let length = (data.u32(20)? as usize).min(32);
     Ok(Font {
         size: data.f32(4)?,
         unit: data.u32(8)?,

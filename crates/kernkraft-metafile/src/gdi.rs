@@ -285,7 +285,7 @@ impl<'a> Gdi<'a> {
         }
     }
 
-    pub fn select(&mut self, object: &Object) {
+    pub fn select(&mut self, object: &Object) -> Result<(), MetafileError> {
         match object {
             Object::Pen(pen) => self.dc.pen = pen.clone(),
             Object::Brush(brush) => self.dc.brush = brush.clone(),
@@ -294,10 +294,12 @@ impl<'a> Gdi<'a> {
             // A region selected is the clip region ([MS-WMF] 2.3.4.10).
             Object::Region(boxes) => {
                 let path = self.region(boxes);
+                self.out.count(path.segments.len())?;
                 self.dc.clip.replace(path);
             }
             Object::Other => {}
         }
+        Ok(())
     }
 
     /// A `ColorRef` ([MS-WMF] 2.2.2.8), or a `PaletteIndex` of the selected

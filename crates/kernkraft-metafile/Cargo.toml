@@ -3,7 +3,7 @@
 
 [package]
 name = "kernkraft-metafile"
-description = "WMF, EMF and EMF+ pictures, turned into drawing steps"
+description = "WMF, EMF, EMF+ and SVG pictures, turned into drawing steps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

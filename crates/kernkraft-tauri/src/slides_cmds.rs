@@ -19,8 +19,8 @@ use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     CaretRequest, ComposeRequest, EditRequest, Engine, FindRequest, FontsRequest, HandleRequest,
-    HitRequest, Memory, MoveRequest, OpenRequest, RangeRequest, RenderRequest, SearchOptions,
-    SearchRequest, SlideRequest, TargetRequest, ThumbnailRequest,
+    HitLayerRequest, HitRequest, Memory, MoveRequest, OpenRequest, RangeRequest, RenderRequest,
+    SearchOptions, SearchRequest, SlideRequest, TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -184,6 +184,11 @@ impl<R: Runtime> Kernkraft<R> {
     /// The place in a text nearest a point.
     pub fn slides_hit(&self, request: HitRequest) -> Result<Fields, WireError> {
         Ok(self.slides().hit(request)?)
+    }
+
+    /// The text body of a layer, and the place in it, nearest a point.
+    pub fn slides_hit_layer(&self, request: HitLayerRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().hit_layer(request)?)
     }
 
     /// The boxes over a selection.

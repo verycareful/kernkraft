@@ -1008,6 +1008,15 @@ pub(crate) async fn slides_hit<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_hit_layer<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HitLayerRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_hit_layer(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_selection<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::RangeRequest,

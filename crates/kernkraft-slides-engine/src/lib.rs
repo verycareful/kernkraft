@@ -25,8 +25,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub use editing::{
-    CaretRequest, ComposeRequest, EditRequest, FindRequest, HitRequest, MoveRequest, RangeRequest,
-    TargetRequest,
+    CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
+    MoveRequest, RangeRequest, TargetRequest,
 };
 use painting::PaintThread;
 

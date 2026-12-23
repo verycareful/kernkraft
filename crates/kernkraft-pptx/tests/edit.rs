@@ -564,3 +564,41 @@ fn random_operations_undone_give_the_first_model() {
     }
     assert_eq!(compared, 1);
 }
+
+#[test]
+fn a_point_of_a_layer_names_its_cell_or_grouped_shape() {
+    let cell = |text: &str| {
+        format!(
+            "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{}</a:p></a:txBody><a:tcPr/></a:tc>",
+            run("", text)
+        )
+    };
+    // Two columns of 100 pt at the slide's top left.
+    let table = format!(
+        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"3\" name=\"T\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+         <p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"2540000\" cy=\"370840\"/></p:xfrm><a:graphic>\
+         <a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblGrid><a:gridCol w=\"1270000\"/><a:gridCol w=\"1270000\"/></a:tblGrid>\
+         <a:tr h=\"370840\">{}{}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
+        cell("left"),
+        cell("right")
+    );
+    let group = format!(
+        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"4\" name=\"G\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+         <p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"2540000\"/><a:ext cx=\"5080000\" cy=\"1270000\"/>\
+         <a:chOff x=\"0\" y=\"2540000\"/><a:chExt cx=\"5080000\" cy=\"1270000\"/></a:xfrm></p:grpSpPr>{}{}</p:grpSp>",
+        common::shape(5, "", &xfrm(0, 200, 190, 100), "one"),
+        common::shape(6, "", &xfrm(200, 200, 200, 100), "two"),
+    );
+    let mut edit = session(&format!("{table}{group}"));
+    let layers = edit.deck_mut().layers(SLIDE).unwrap();
+    let layer = |shape: u32| {
+        let found = layers.layers.iter().find(|l| l.shape == shape).unwrap();
+        found.scene.id.0
+    };
+    let (table, group) = (layer(3), layer(4));
+    let (hit, at, _) = edit.hit_layer(SLIDE, table, 199.0, 8.0).unwrap();
+    assert_eq!((hit.shape, hit.cell, at.offset), (3, Some((0, 1)), 5));
+    let (hit, at, _) = edit.hit_layer(SLIDE, group, 201.0, 208.0).unwrap();
+    assert_eq!((hit.shape, hit.cell, at.offset), (6, None, 0));
+    assert!(edit.hit_layer(SLIDE, 12345, 0.0, 0.0).is_err());
+}

@@ -95,6 +95,7 @@ Allows every kernkraft command
 - `allow-slides-paragraphs`
 - `allow-slides-caret`
 - `allow-slides-hit`
+- `allow-slides-hit-layer`
 - `allow-slides-selection`
 - `allow-slides-move-caret`
 - `allow-slides-selection-style`
@@ -1748,6 +1749,32 @@ Enables the slides_hit command without any pre-configured scope.
 <td>
 
 Denies the slides_hit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-hit-layer`
+
+</td>
+<td>
+
+Enables the slides_hit_layer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-hit-layer`
+
+</td>
+<td>
+
+Denies the slides_hit_layer command without any pre-configured scope.
 
 </td>
 </tr>

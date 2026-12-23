@@ -95,6 +95,7 @@ permissions = [
     "allow-slides-paragraphs",
     "allow-slides-caret",
     "allow-slides-hit",
+    "allow-slides-hit-layer",
     "allow-slides-selection",
     "allow-slides-move-caret",
     "allow-slides-selection-style",

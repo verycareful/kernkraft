@@ -233,6 +233,16 @@ pub struct HitRequest {
     pub y: f64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HitLayerRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub layer: u64,
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Movement {
@@ -681,6 +691,23 @@ impl Engine {
             Ok(object(
                 json!({ "at": at, "upstream": affinity == Affinity::Upstream }),
             ))
+        })
+    }
+
+    /// The body of a layer, and the place in it, nearest a point: what a
+    /// click on a table or a group lands in.
+    pub fn hit_layer(&self, request: HitLayerRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let (to, at, affinity) = session
+                .edit
+                .hit_layer(SlideId(request.slide), request.layer, request.x, request.y)
+                .map_err(|e| wire(&e))?;
+            let at = Texts::default().position(&session.edit, to, at)?;
+            Ok(object(json!({
+                "target": target_fields(to),
+                "at": at,
+                "upstream": affinity == Affinity::Upstream,
+            })))
         })
     }
 

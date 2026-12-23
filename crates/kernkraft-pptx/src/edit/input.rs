@@ -13,7 +13,7 @@ use kernkraft_typeset::paragraph::Align;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::deck::{Part, SlideId};
-use crate::draw::BodyText;
+use crate::draw::{BodyText, Placed};
 use crate::shapes::{self, ShapeKind};
 use crate::xml;
 use crate::PptxError;
@@ -301,6 +301,43 @@ impl EditSession {
         let set = self.set(target)?;
         let (x, y) = undo(&set.map, (x, y)).ok_or(PptxError::BadPosition)?;
         set.layout.hit(x, y).ok_or(PptxError::BadPosition)
+    }
+
+    /// The body and the place in it nearest a point, among all the bodies of
+    /// a layer: the cells of a table, or the shapes of a group.
+    pub fn hit_layer(
+        &mut self,
+        slide: SlideId,
+        layer: u64,
+        x: f64,
+        y: f64,
+    ) -> Result<(TextTarget, TextPosition, Affinity), PptxError> {
+        let mut nearest: Option<(f64, Placed, (f64, f64))> = None;
+        for found in self.deck.layer_texts(slide, layer)? {
+            let Some((bx, by)) = undo(&found.body.map, (x, y)) else {
+                continue;
+            };
+            let (width, height) = found.body.size;
+            let away = (-bx)
+                .max(bx - width)
+                .max(0.0)
+                .hypot((-by).max(by - height).max(0.0));
+            if nearest.as_ref().is_none_or(|(least, ..)| away < *least) {
+                nearest = Some((away, found, (bx, by)));
+            }
+        }
+        let (_, found, (bx, by)) = nearest.ok_or(PptxError::BadPosition)?;
+        let (at, affinity) = found
+            .body
+            .layout
+            .hit(bx, by)
+            .ok_or(PptxError::BadPosition)?;
+        let target = TextTarget {
+            slide,
+            shape: found.shape,
+            cell: found.cell,
+        };
+        Ok((target, at, affinity))
     }
 
     pub fn selection(&mut self, range: TextRange) -> Result<Vec<TextQuad>, PptxError> {

@@ -435,6 +435,39 @@ impl Canvas<'_> {
         }
     }
 
+    /// Every text of the slide's top level object whose layer is `layer`,
+    /// each with its shape and cell.
+    pub fn layer_texts(&self, slide: &Part, layer: u64) -> Result<Vec<Placed>, PptxError> {
+        let Some(tree) = shapes::tree(&slide.doc) else {
+            return Ok(Vec::new());
+        };
+        let found = shapes::children(&slide.doc, tree)
+            .into_iter()
+            .find(|s| Self::layer_of(s.id) == layer);
+        let Some(top) = found else {
+            return Ok(Vec::new());
+        };
+        let mut ids = vec![top.id];
+        if top.kind == ShapeKind::Group {
+            ids.clear();
+            let mut groups = vec![top.node];
+            while let Some(group) = groups.pop() {
+                for shape in shapes::children(&slide.doc, group) {
+                    if shape.kind == ShapeKind::Group {
+                        groups.push(shape.node);
+                    } else {
+                        ids.push(shape.id);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for id in ids {
+            out.extend(self.shape_texts(slide, id)?);
+        }
+        Ok(out)
+    }
+
     /// The text of the slide's shape `id`, or of its table's cell. `None`
     /// where the slide shows no such text.
     pub fn body_text(
@@ -443,20 +476,29 @@ impl Canvas<'_> {
         id: u32,
         cell: Option<(usize, usize)>,
     ) -> Result<Option<BodyText>, PptxError> {
+        Ok(self
+            .shape_texts(slide, id)?
+            .into_iter()
+            .find(|placed| placed.cell == cell)
+            .map(|placed| placed.body))
+    }
+
+    /// The texts of the slide's shape `id`: its own, or one for each cell.
+    fn shape_texts(&self, slide: &Part, id: u32) -> Result<Vec<Placed>, PptxError> {
         let source = Source {
             part: slide,
             origin: Origin::Slide,
         };
         let doc = &slide.doc;
         let Some(tree) = shapes::tree(doc) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         for shape in shapes::children(doc, tree) {
             let found = if shape.kind == ShapeKind::Group {
-                self.grouped_text(source, shape.node, &mut Vec::new(), id, cell)?
+                self.grouped_texts(source, shape.node, &mut Vec::new(), id)?
             } else if shape.id == id {
                 let Some(frame) = self.frame_of(source, &shape)? else {
-                    return Ok(None);
+                    break;
                 };
                 let size = Frame {
                     rect: Rect {
@@ -468,27 +510,28 @@ impl Canvas<'_> {
                 };
                 let (local, _) = self.local(source, &shape, size, None)?;
                 let shift = translation(frame.rect.x, frame.rect.y);
-                pick(local, cell, &shift)
+                Some(placed(local, id, shape.id, &shift))
             } else {
                 None
             };
             if let Some(mut found) = found {
-                found.top = shape.id;
-                return Ok(Some(found));
+                for text in &mut found {
+                    text.body.top = shape.id;
+                }
+                return Ok(found);
             }
         }
-        Ok(None)
+        Ok(Vec::new())
     }
 
-    /// As [`Canvas::body_text`] for a shape inside the group at `node`.
-    fn grouped_text(
+    /// As [`Canvas::shape_texts`] for a shape inside the group at `node`.
+    fn grouped_texts(
         &self,
         source: Source<'_>,
         node: NodeId,
         outer: &mut Vec<GroupTransform>,
         id: u32,
-        cell: Option<(usize, usize)>,
-    ) -> Result<Option<BodyText>, PptxError> {
+    ) -> Result<Option<Vec<Placed>>, PptxError> {
         let doc = &source.part.doc;
         let properties = xml::child(doc, node, "grpSpPr");
         let Some(xfrm) = properties.and_then(|p| xml::a_child(doc, p, "xfrm")) else {
@@ -504,22 +547,22 @@ impl Canvas<'_> {
         let mut found = None;
         for shape in shapes::children(doc, node) {
             if shape.kind == ShapeKind::Group {
-                found = self.grouped_text(source, shape.node, outer, id, cell)?;
+                found = self.grouped_texts(source, shape.node, outer, id)?;
             } else if shape.id == id {
                 if let Some(own) = self.frame_of(source, &shape)? {
-                    let placed = outer.iter().rev().fold(own, carry);
+                    let place = outer.iter().rev().fold(own, carry);
                     let size = Frame {
                         rect: Rect {
                             x: 0.0,
                             y: 0.0,
-                            ..placed.rect
+                            ..place.rect
                         },
-                        ..placed
+                        ..place
                     };
                     let (local, _) = self.local(source, &shape, size, None)?;
-                    let shift = translation(placed.rect.x, placed.rect.y);
-                    let moved = composed(&shift, &turn_of(&placed));
-                    found = pick(local, cell, &moved);
+                    let shift = translation(place.rect.x, place.rect.y);
+                    let moved = composed(&shift, &turn_of(&place));
+                    found = Some(placed(local, id, id, &moved));
                 }
             }
             if found.is_some() {
@@ -531,16 +574,30 @@ impl Canvas<'_> {
     }
 }
 
-/// The local text of `cell`, carried into the layer by `by`.
-fn pick(local: Local, cell: Option<(usize, usize)>, by: &Transform) -> Option<BodyText> {
-    let found = local.texts.into_iter().find(|t| t.cell == cell)?;
-    Some(BodyText {
-        map: composed(&found.at, by),
-        text: found.text,
-        layout: found.layout,
-        size: found.size,
-        top: 0,
-    })
+/// A text body of a shape or of one of its cells.
+pub struct Placed {
+    pub shape: u32,
+    pub cell: Option<(usize, usize)>,
+    pub body: BodyText,
+}
+
+/// The local texts of a shape, carried into the layer by `by`.
+fn placed(local: Local, shape: u32, top: u32, by: &Transform) -> Vec<Placed> {
+    local
+        .texts
+        .into_iter()
+        .map(|found| Placed {
+            shape,
+            cell: found.cell,
+            body: BodyText {
+                map: composed(&found.at, by),
+                text: found.text,
+                layout: found.layout,
+                size: found.size,
+                top,
+            },
+        })
+        .collect()
 }
 
 /// Draws the slide whose part is `slide`.

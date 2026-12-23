@@ -100,6 +100,7 @@ pub const COMMANDS: &[&str] = &[
     "slides_paragraphs",
     "slides_caret",
     "slides_hit",
+    "slides_hit_layer",
     "slides_selection",
     "slides_move_caret",
     "slides_selection_style",

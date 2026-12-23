@@ -27,7 +27,7 @@ use kernkraft_scene::Rect;
 use kernkraft_typeset::fonts::{FontSet, Replaced};
 
 use deck::{Part, Presentation};
-use draw::{BodyText, Canvas};
+use draw::{BodyText, Canvas, Placed};
 use media::Media;
 use parts::Parts;
 use store::Store;
@@ -321,6 +321,18 @@ impl Deck {
         let problems = RefCell::new(Vec::new());
         self.with_canvas(target.slide, &problems, |canvas, part| {
             canvas.body_text(part, target.shape, target.cell)
+        })
+    }
+
+    /// Every text body of one top level object of a slide.
+    pub(crate) fn layer_texts(
+        &mut self,
+        slide: SlideId,
+        layer: u64,
+    ) -> Result<Vec<Placed>, PptxError> {
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(slide, &problems, |canvas, part| {
+            canvas.layer_texts(part, layer)
         })
     }
 

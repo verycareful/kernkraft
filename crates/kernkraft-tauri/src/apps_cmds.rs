@@ -460,9 +460,10 @@ impl<R: Runtime> Kernkraft<R> {
     /// (`kernkraft_xdg_apps::run_service_action`). Its service menu is read
     /// again first: `UntrustedServiceMenu` when the file is neither
     /// executable nor owned by root now, `ServiceActionNotOffered` when it
-    /// does not apply to `paths`, and `UnknownServiceAction` when there is no
-    /// such action. `terminal` is the user's Terminal setting, as for
-    /// [`Kernkraft::launch_app`].
+    /// does not apply to `paths`, `ServiceActionProgramMissing` when its
+    /// `TryExec` program is not installed, and `UnknownServiceAction` when
+    /// there is no such action. `terminal` is the user's Terminal setting, as
+    /// for [`Kernkraft::launch_app`].
     pub fn run_service_action(
         &self,
         id: String,

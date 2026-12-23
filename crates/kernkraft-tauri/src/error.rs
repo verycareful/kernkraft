@@ -379,6 +379,7 @@ impl From<&AppsError> for WireError {
             AppsError::UntrustedServiceMenu { path } => ("UntrustedServiceMenu", Some(path)),
             AppsError::UnknownServiceAction { .. } => ("UnknownServiceAction", None),
             AppsError::ServiceActionNotOffered { .. } => ("ServiceActionNotOffered", None),
+            AppsError::ServiceActionProgramMissing { .. } => ("ServiceActionProgramMissing", None),
             AppsError::InvalidArgument { .. } => ("InvalidArgument", None),
         };
         WireError::new(kind, e.to_string(), path.map(|p| p.as_path()))

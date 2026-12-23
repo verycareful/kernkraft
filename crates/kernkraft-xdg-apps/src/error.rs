@@ -71,6 +71,9 @@ pub enum AppsError {
     /// The service menu of the action does not apply to the files given.
     #[error("{id}: the action does not apply to the selected files")]
     ServiceActionNotOffered { id: String },
+    /// The `TryExec` program of the action's service menu is not installed.
+    #[error("{id}: the program {program:?} is not installed")]
+    ServiceActionProgramMissing { id: String, program: String },
     /// An argument that would be read as an option or is not of the expected
     /// shape.
     #[error("invalid {what}: {value:?}")]

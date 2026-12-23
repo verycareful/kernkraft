@@ -557,3 +557,103 @@ fn an_exec_that_would_misuse_the_path_is_refused() {
     assert!(matches!(err, AppsError::NoFileArgument { .. }), "{err:?}");
     e.nothing_ran();
 }
+
+// KDE gives a program the path of a local file for the URL codes too, and
+// service menus are written for that.
+#[test]
+fn the_url_codes_give_paths() {
+    let e = env();
+    let exec = e.recorder();
+    let (a, b) = (e.file("a b.mp4"), e.file("c%d.mp4"));
+    let cwd = e.root.clone().into_os_string();
+    let [a_arg, b_arg] = [&a, &b].map(|p| p.clone().into_os_string());
+
+    e.user("m.desktop", &menu("all/all;", "", &format!("{exec} %U")));
+    e.run("m.desktop/go", &[&a, &b]).unwrap();
+    assert_eq!(e.records(1), [[cwd.clone(), a_arg.clone(), b_arg.clone()]]);
+
+    fs::remove_dir_all(e.root.join("records")).unwrap();
+    let exec = e.recorder();
+    e.user("m.desktop", &menu("all/all;", "", &format!("{exec} %u")));
+    e.run("m.desktop/go", &[&a, &b]).unwrap();
+    assert_eq!(e.records(2), [[cwd.clone(), a_arg], [cwd, b_arg]]);
+}
+
+// The program starts in another directory, where a relative path would name
+// another file.
+#[test]
+fn a_relative_path_reaches_the_program_absolute() {
+    let e = env();
+    let exec = e.recorder();
+    e.user("m.desktop", &menu("all/all;", "", &format!("{exec} %F")));
+    let here = std::env::current_dir().unwrap();
+
+    e.run("m.desktop/go", &[Path::new("Cargo.toml")]).unwrap();
+
+    let file = here.join("Cargo.toml").into_os_string();
+    assert_eq!(e.records(1), [[here.into_os_string(), file]]);
+}
+
+#[test]
+fn a_tilde_in_path_is_the_home_directory() {
+    let e = env();
+    let exec = format!("{} %F", e.recorder());
+    let (sub, files) = (e.root.join("sub"), e.root.join("files"));
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir_all(&files).unwrap();
+    let video = e.file("files/a.mp4");
+    // `env` makes the root the home directory.
+    for (value, expected) in [("~", &e.root), ("~/sub", &sub)] {
+        fs::remove_dir_all(e.root.join("records")).unwrap();
+        e.recorder();
+        e.user(
+            "m.desktop",
+            &menu("all/all;", &format!("Path={value}\n"), &exec),
+        );
+        e.run("m.desktop/go", &[&video]).unwrap();
+        assert_eq!(e.records(1)[0][0], expected.as_os_str(), "{value}");
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_is_the_error_of_a_run() {
+    let e = env();
+    let video = e.file("a.mp4");
+    // A file where the folder should be, which no user can list.
+    let dir = e.base.data.join("kio/servicemenus");
+    fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    fs::write(&dir, "x").unwrap();
+
+    let err = e.run("m.desktop/go", &[&video]).unwrap_err();
+    assert!(
+        matches!(&err, AppsError::Io { path, .. } if *path == dir),
+        "{err:?}"
+    );
+
+    // An action found elsewhere still runs.
+    let exec = e.recorder();
+    e.system("m.desktop", &menu("all/all;", "", &exec));
+    e.run("m.desktop/go", &[&video]).unwrap();
+    assert_eq!(e.records(1).len(), 1);
+}
+
+#[test]
+fn a_program_that_is_gone_is_named_when_the_action_is_run() {
+    let e = env();
+    let exec = e.recorder();
+    let (video, text) = (e.file("a.mp4"), e.file("a.txt"));
+    let program = e.root.join("gone").display().to_string();
+    let keys = format!("TryExec={program}\n");
+    e.user("m.desktop", &menu("video/*;", &keys, &exec));
+
+    let err = e.run("m.desktop/go", &[&video]).unwrap_err();
+    assert!(
+        matches!(&err, AppsError::ServiceActionProgramMissing { id, program: got }
+            if id == "m.desktop/go" && *got == program),
+        "{err:?}"
+    );
+    // Files the action is not for are the first thing wrong.
+    let err = e.run("m.desktop/go", &[&text]).unwrap_err();
+    assert!(matches!(err, AppsError::ServiceActionNotOffered { .. }));
+    e.nothing_ran();
+}

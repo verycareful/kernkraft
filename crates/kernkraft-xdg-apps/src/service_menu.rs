@@ -22,7 +22,8 @@
 //! - `X-KDE-Submenu`: the title of the submenu that holds the actions.
 //!
 //! `TryExec`, `Path` and `Terminal` of the `[Desktop Entry]` group apply to
-//! each action. KDE separates the lists of its own keys with `,` and
+//! each action; `~` at the start of `Path`, alone or before a `/`, is the home
+//! directory. KDE separates the lists of its own keys with `,` and
 //! `MimeType` with `;`; both separators are taken in KDE's keys, since no
 //! type, scheme or number contains either.
 //!
@@ -37,6 +38,7 @@
 //! into the folder is not executable. Nothing in a service menu is run to
 //! decide whether to offer it.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -108,9 +110,11 @@ pub fn service_actions(base: &BaseDirs, db: &MimeDb, paths: &[PathBuf]) -> Servi
         skipped: Vec::new(),
     };
     for (name, path) in menu_files(base, &mut found.skipped) {
-        match read_menu(&name, &path) {
+        match read_menu(&name, &path, &base.home) {
             Ok(Some(menu)) => {
-                if menu.applies(&selection, program_path.as_deref()) {
+                if menu.missing_program(program_path.as_deref()).is_none()
+                    && menu.applies(&selection)
+                {
                     found.actions.extend(menu.offered());
                 }
                 found.skipped.extend(menu.skipped);
@@ -128,13 +132,18 @@ pub fn service_actions(base: &BaseDirs, db: &MimeDb, paths: &[PathBuf]) -> Servi
 /// The service menu is read again, so what decides and what runs is the file
 /// as it is now: [`AppsError::UntrustedServiceMenu`] when it is not trusted,
 /// [`AppsError::ServiceActionNotOffered`] when it does not apply to `paths`,
-/// [`AppsError::UnknownServiceAction`] when there is no such action.
+/// [`AppsError::ServiceActionProgramMissing`] when its `TryExec` program is
+/// not installed, [`AppsError::UnknownServiceAction`] when there is no such
+/// action. When its file is not found and a service menu directory could not
+/// be listed, the error is that directory's.
 ///
 /// `Exec` is expanded as for an application ([`crate::expand_exec`]), except
-/// that one with no file code starts once per file with the path added at
-/// the end. The working directory is the menu's `Path`, else the folder of
-/// the first of `paths`, as in KDE. `terminal` and `report` are as for
-/// [`crate::launch_in_terminal`], with `id` as the ID reported.
+/// that `%u` and `%U` give paths, and that one with no file code starts once
+/// per file with the path added at the end. A relative path is made absolute
+/// first, since the program starts in another directory: the menu's `Path`,
+/// else the folder of the first of `paths`, as in KDE. `terminal` and
+/// `report` are as for [`crate::launch_in_terminal`], with `id` as the ID
+/// reported.
 pub fn run_service_action(
     base: &BaseDirs,
     db: &MimeDb,
@@ -145,27 +154,35 @@ pub fn run_service_action(
 ) -> Result<(), AppsError> {
     let unknown = || AppsError::UnknownServiceAction { id: id.to_string() };
     let (file, _) = id.split_once('/').ok_or_else(unknown)?;
-    // Files other than the action's own have no part in this call.
-    let mut others = Vec::new();
-    let (name, path) = menu_files(base, &mut others)
+    let mut unlisted = Vec::new();
+    let found = menu_files(base, &mut unlisted)
         .into_iter()
-        .find(|(name, _)| name == file)
-        .ok_or_else(unknown)?;
-    let menu = read_menu(&name, &path)?.ok_or_else(unknown)?;
+        .find(|(name, _)| name == file);
+    let Some((name, path)) = found else {
+        return Err(unlisted.into_iter().next().unwrap_or_else(unknown));
+    };
+    let menu = read_menu(&name, &path, &base.home)?.ok_or_else(unknown)?;
     let action = menu
         .actions
         .iter()
         .find(|a| a.id == id)
         .ok_or_else(unknown)?;
-    if !menu.applies(
-        &Selection::new(db, paths),
-        std::env::var_os("PATH").as_deref(),
-    ) {
+    if !menu.applies(&Selection::new(db, paths)) {
         return Err(AppsError::ServiceActionNotOffered { id: id.to_string() });
     }
+    if let Some(program) = menu.missing_program(std::env::var_os("PATH").as_deref()) {
+        return Err(AppsError::ServiceActionProgramMissing {
+            id: id.to_string(),
+            program: program.to_string(),
+        });
+    }
+    let paths: Vec<PathBuf> = paths
+        .iter()
+        .map(|p| std::path::absolute(p).map_err(|e| AppsError::io(p, e)))
+        .collect::<Result<_, _>>()?;
     start(
         action,
-        expand_action_exec(action, paths)?,
+        expand_action_exec(action, &paths)?,
         paths.first().and_then(|p| p.parent()),
         terminal,
         report,
@@ -208,12 +225,12 @@ fn menu_files(base: &BaseDirs, skipped: &mut Vec<AppsError>) -> BTreeMap<OsStrin
 }
 
 /// Reads the service menu at `path`, whose file name is `name`. `None` when
-/// it is `Hidden`.
-fn read_menu(name: &OsStr, path: &Path) -> Result<Option<Menu>, AppsError> {
+/// it is `Hidden`. `home` is the user's home directory.
+fn read_menu(name: &OsStr, path: &Path, home: &Path) -> Result<Option<Menu>, AppsError> {
     let name = name
         .to_str()
         .ok_or_else(|| invalid(path, "the file name is not UTF-8"))?;
-    parse_menu(name, path, &read_trusted(path)?)
+    parse_menu(name, path, home, &read_trusted(path)?)
 }
 
 /// The text of the service menu at `path`, if the file is trusted. The rule
@@ -250,21 +267,29 @@ fn invalid(path: &Path, reason: impl Into<String>) -> AppsError {
 /// The selected files, as far as a service menu is matched against them.
 struct Selection<'a> {
     db: &'a MimeDb,
-    count: usize,
-    /// The type of each file, each type once.
-    types: Vec<String>,
+    paths: &'a [PathBuf],
+    /// See [`Selection::types`].
+    types: OnceCell<Vec<String>>,
 }
 
 impl<'a> Selection<'a> {
-    fn new(db: &'a MimeDb, paths: &[PathBuf]) -> Selection<'a> {
-        let mut types: Vec<String> = paths.iter().map(|p| db.guess(p)).collect();
-        types.sort_unstable();
-        types.dedup();
+    fn new(db: &'a MimeDb, paths: &'a [PathBuf]) -> Selection<'a> {
         Selection {
             db,
-            count: paths.len(),
-            types,
+            paths,
+            types: OnceCell::new(),
         }
+    }
+
+    /// The type of each file, each type once. Finding a type can read the
+    /// file, so it is done on the first call and not before.
+    fn types(&self) -> &[String] {
+        self.types.get_or_init(|| {
+            let mut types: Vec<String> = self.paths.iter().map(|p| self.db.guess(p)).collect();
+            types.sort_unstable();
+            types.dedup();
+            types
+        })
     }
 
     /// Whether a file of type `mime` matches one of `patterns`.
@@ -300,22 +325,26 @@ struct Menu {
 }
 
 impl Menu {
-    /// Whether the menu is for the selected files and its `TryExec` program,
-    /// looked up in `program_path`, is there.
-    fn applies(&self, selection: &Selection<'_>, program_path: Option<&OsStr>) -> bool {
-        let count = selection.count;
+    /// Whether the menu is for the selected files. Their types are looked at
+    /// last (see [`Selection::types`]).
+    fn applies(&self, selection: &Selection<'_>) -> bool {
+        let count = selection.paths.len();
         count > 0
             && self.local
             && (self.counts.is_empty() || self.counts.contains(&count))
             && self.min.is_none_or(|min| count >= min)
             && self.max.is_none_or(|max| count <= max)
-            && selection.types.iter().all(|mime| {
+            && selection.types().iter().all(|mime| {
                 selection.matches(mime, &self.mime_types) && !selection.matches(mime, &self.exclude)
             })
-            && self
-                .try_exec
-                .as_deref()
-                .is_none_or(|program| program_exists(program, program_path))
+    }
+
+    /// The `TryExec` program when it is not installed, looked up in
+    /// `program_path`.
+    fn missing_program(&self, program_path: Option<&OsStr>) -> Option<&str> {
+        self.try_exec
+            .as_deref()
+            .filter(|program| !program_exists(program, program_path))
     }
 
     fn offered(&self) -> impl Iterator<Item = ServiceAction> + '_ {
@@ -329,13 +358,19 @@ impl Menu {
 }
 
 /// Parses the text of the service menu file `name` at `path`. `None` for
-/// `Hidden=true`, whatever else the file lacks.
+/// `Hidden=true`, whatever else the file lacks. `home` is what `~` in `Path`
+/// stands for.
 ///
 /// Fails with [`AppsError::InvalidDesktopEntry`] when the file is not in
 /// the desktop entry format, is not `Type=Service`, has no `MimeType` or no
 /// `Actions`, or has a count or boolean that is not one. An action without a
 /// group, a `Name` or an `Exec` is left out and reported in the menu.
-fn parse_menu(name: &str, path: &Path, contents: &str) -> Result<Option<Menu>, AppsError> {
+fn parse_menu(
+    name: &str,
+    path: &Path,
+    home: &Path,
+    contents: &str,
+) -> Result<Option<Menu>, AppsError> {
     let groups = read_groups(path, contents, &|group| {
         group == GROUP || group.starts_with(ACTION_GROUP)
     })?;
@@ -377,7 +412,7 @@ fn parse_menu(name: &str, path: &Path, contents: &str) -> Result<Option<Menu>, A
         skipped: Vec::new(),
     };
     let terminal = flag(path, main, "Terminal")?;
-    let working_dir = text(main, "Path").map(PathBuf::from);
+    let working_dir = text(main, "Path").map(|p| expand_home(&p, home));
     for key in keys.iter().filter(|k| *k != SEPARATOR) {
         let id = format!("{name}/{key}");
         if menu.actions.iter().any(|a| a.id == id) {
@@ -416,6 +451,17 @@ fn parse_menu(name: &str, path: &Path, contents: &str) -> Result<Option<Menu>, A
 /// The string value of `key`; `None` when it is absent or empty.
 fn text(group: &Group<'_>, key: &str) -> Option<String> {
     group.get(key).map(unescape).filter(|v| !v.is_empty())
+}
+
+/// `value` as a path, with a `~` that is its whole first component replaced
+/// by `home`.
+fn expand_home(value: &str, home: &Path) -> PathBuf {
+    match Path::new(value).strip_prefix("~") {
+        // Joining an empty path would add a `/` at the end.
+        Ok(rest) if rest.as_os_str().is_empty() => home.to_path_buf(),
+        Ok(rest) => home.join(rest),
+        Err(_) => PathBuf::from(value),
+    }
 }
 
 fn flag(path: &Path, group: &Group<'_>, key: &str) -> Result<bool, AppsError> {
@@ -461,4 +507,46 @@ fn allows_local_files(main: &Group<'_>) -> bool {
     }
     main.get("X-KDE-Protocols")
         .is_none_or(|list| kde_list(Some(list)).iter().any(|p| p == FILE_SCHEME))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn files_are_typed_only_for_a_menu_that_takes_their_number() {
+        let db = MimeDb::load(&[]).unwrap();
+        let paths = [PathBuf::from("/nonexistent/a")];
+        let selection = Selection::new(&db, &paths);
+        let menu = |keys: &str| {
+            let text = format!(
+                "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=go;\n{keys}\
+                 [Desktop Action go]\nName=Go\nExec=true\n"
+            );
+            parse_menu("m.desktop", Path::new("/m.desktop"), Path::new("/"), &text)
+                .unwrap()
+                .unwrap()
+        };
+        assert!(!menu("X-KDE-MinNumberOfUrls=2\n").applies(&selection));
+        assert!(!menu("X-KDE-Protocol=trash\n").applies(&selection));
+        assert!(selection.types.get().is_none());
+        assert!(menu("").applies(&selection));
+        assert!(selection.types.get().is_some());
+    }
+
+    #[test]
+    fn only_a_tilde_of_its_own_is_the_home_directory() {
+        let home = Path::new("/home/me");
+        for (value, expected) in [
+            ("~", "/home/me"),
+            ("~/", "/home/me"),
+            ("~/a b", "/home/me/a b"),
+            ("~other/a", "~other/a"),
+            ("/a/~", "/a/~"),
+        ] {
+            let got = expand_home(value, home);
+            assert_eq!(got.as_os_str(), expected, "{value}");
+        }
+    }
 }

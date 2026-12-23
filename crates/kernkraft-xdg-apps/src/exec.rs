@@ -74,13 +74,16 @@ const DEPRECATED: &[char] = &['d', 'D', 'n', 'N', 'v', 'm'];
 /// for their paths.
 const DEPRECATED_FILE: &[char] = &['d', 'D', 'n', 'N', 'v'];
 
-/// What an `Exec` without a file code does with the files it is given.
+/// Whose `Exec` is expanded, which decides what a URL code gives for a file
+/// and what happens to files when there is no file code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WithoutFileCode {
+enum ExecOf {
+    /// `%u` and `%U` give `file://` URLs; without a file code, files are
     /// [`AppsError::NoFileArgument`].
-    Refuse,
-    /// The program starts once per file, with the path as its last argument.
-    Append,
+    Application,
+    /// `%u` and `%U` give paths; without a file code, the program starts once
+    /// per file, with the path as its last argument.
+    ServiceAction,
 }
 
 /// One piece of an argument as written in `Exec`.
@@ -112,25 +115,27 @@ pub fn expand_exec(
     entry: &DesktopEntry,
     targets: Targets<'_>,
 ) -> Result<Vec<Vec<OsString>>, AppsError> {
-    expand(entry, targets, WithoutFileCode::Refuse)
+    expand(entry, targets, ExecOf::Application)
 }
 
-/// As [`expand_exec`] for the action of a KDE service menu: an `Exec` with no
-/// file code starts once per file with the path added at the end, as if it
-/// ended in `%f` (KIO's `DesktopExecParser::resultingArguments`). One whose
+/// As [`expand_exec`] for the action of a KDE service menu, which is written
+/// for KIO's `DesktopExecParser::resultingArguments`. `%u` and `%U` give the
+/// paths `%f` and `%F` do; the specification allows a path or a `file://` URL
+/// for a local file. An `Exec` with no file code starts once per file with
+/// the path added at the end, as if it ended in `%f`. One whose
 /// only file codes are deprecated ones is [`AppsError::NoFileArgument`]: it
 /// asks for a folder or a name, and a path would be the wrong argument.
 pub(crate) fn expand_action_exec(
     entry: &DesktopEntry,
     files: &[PathBuf],
 ) -> Result<Vec<Vec<OsString>>, AppsError> {
-    expand(entry, Targets::Files(files), WithoutFileCode::Append)
+    expand(entry, Targets::Files(files), ExecOf::ServiceAction)
 }
 
 fn expand(
     entry: &DesktopEntry,
     targets: Targets<'_>,
-    without_file_code: WithoutFileCode,
+    exec_of: ExecOf,
 ) -> Result<Vec<Vec<OsString>>, AppsError> {
     let invalid = |reason: &str| AppsError::InvalidExec {
         id: entry.id.clone(),
@@ -173,10 +178,19 @@ fn expand(
             }
         }
     }
+    if exec_of == ExecOf::ServiceAction {
+        for piece in args.iter_mut().flat_map(|a| a.pieces.iter_mut()) {
+            match piece {
+                Piece::Code(c @ 'u') => *c = 'f',
+                Piece::Code(c @ 'U') => *c = 'F',
+                _ => {}
+            }
+        }
+    }
     let items: Vec<Item<'_>> = match targets {
         Targets::Files(files) => {
             if !single && !multi && !files.is_empty() {
-                if without_file_code == WithoutFileCode::Refuse || deprecated_file {
+                if exec_of == ExecOf::Application || deprecated_file {
                     return Err(AppsError::NoFileArgument {
                         id: entry.id.clone(),
                     });

@@ -35,10 +35,10 @@ use store::Store;
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, Depth, Edge,
-    EditSession, End, FindOptions, LineSpacing, LinkTarget, List, MergeKind, Move, NewEffects,
-    NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange, RunStyle,
-    SelectionStyle, Shadow, Sides, State, StyleOptions, TableOp, TextCaret, TextPosition, TextQuad,
-    TextRange, TextTarget, Tone,
+    EditSession, End, FindOptions, Guide, LineSpacing, LinkTarget, List, MergeKind, Move,
+    NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange,
+    RunStyle, SelectionStyle, Shadow, Sides, State, StyleOptions, TableOp, TextCaret, TextPosition,
+    TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
 

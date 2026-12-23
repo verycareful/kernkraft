@@ -542,8 +542,8 @@ impl Tree<'_> {
             merges.remove(at);
             return self.write_merges(&grid, &merges);
         }
-        let too_many = grid.rows.len() + rows > MOST_ROWS + 1
-            || grid.columns.len() + columns > MOST_COLUMNS + 1;
+        let too_many = grid.rows.len().saturating_add(rows) > MOST_ROWS + 1
+            || grid.columns.len().saturating_add(columns) > MOST_COLUMNS + 1;
         if rows == 0 || columns == 0 || too_many {
             return Err(PptxError::BadValue(format!(
                 "a split into {rows} by {columns}"

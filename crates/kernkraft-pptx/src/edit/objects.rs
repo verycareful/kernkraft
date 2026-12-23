@@ -233,6 +233,10 @@ pub enum ObjectOp {
         shapes: Vec<u32>,
         dpi: u32,
     },
+    /// Puts what [`EditSession::copy`] gave on the slide.
+    Paste {
+        data: Arc<[u8]>,
+    },
     /// Changes a table.
     Table {
         shape: u32,
@@ -335,6 +339,7 @@ impl ObjectOp {
             ObjectOp::SetPicture { .. } => "picture",
             ObjectOp::CompressPictures { .. } => "compressPictures",
             ObjectOp::Table { .. } => "table",
+            ObjectOp::Paste { .. } => "paste",
             ObjectOp::Resize { .. } => "resize",
             ObjectOp::Rotate { .. } => "rotate",
             ObjectOp::Flip { .. } => "flip",
@@ -353,9 +358,11 @@ impl ObjectOp {
     }
 }
 
+mod clipboard;
 mod paint;
 mod table;
 
+pub use clipboard::Guide;
 pub use table::{Cells, Sides, StyleOptions, TableOp};
 
 /// An object and the groups that hold it, the outermost first.
@@ -784,7 +791,7 @@ impl Tree<'_> {
             .into_iter()
             .filter(|&n| found.iter().any(|f| f.shape.node == n))
             .collect();
-        let id = self.highest_id() + 1;
+        let id = self.highest_id().saturating_add(1);
         let (x, y, cx, cy) = (emu(r.x), emu(r.y), emu(r.width), emu(r.height));
         let group = self.build_one(&format!(
             "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"Group {}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
@@ -1041,7 +1048,7 @@ impl Tree<'_> {
 
     /// The id and name of the next object made.
     pub fn next(&self, kind: &str) -> (u32, String) {
-        let id = self.highest_id() + 1;
+        let id = self.highest_id().saturating_add(1);
         (id, format!("{kind} {}", id - 1))
     }
 
@@ -1548,6 +1555,9 @@ impl EditSession {
         drafts: &mut Drafts,
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
+        if let ObjectOp::Paste { data } = op {
+            return self.paste(drafts, changed, slide, data);
+        }
         if let ObjectOp::CompressPictures { shapes, dpi } = op {
             return self.compress(drafts, changed, slide, shapes, *dpi);
         }
@@ -1718,8 +1728,8 @@ fn object(
                 tops.push(found.top);
             }
         }
-        // Done by the session, which holds the pictures.
-        ObjectOp::CompressPictures { .. } => {}
+        // Done by the session, which holds the pictures and parts.
+        ObjectOp::CompressPictures { .. } | ObjectOp::Paste { .. } => {}
         ObjectOp::Table { shape, op } => {
             let found = tree.find(*shape)?;
             tree.table(&found, op)?;

@@ -361,6 +361,12 @@ fn random_object_changes_undone_give_the_first_model() {
         let id = 2 + below(14) as u32;
         let other = 2 + below(14) as u32;
         let at = rect(below(200) as f64, below(200) as f64, 30.0, 20.0);
+        if below(20) == 0 {
+            if let Ok(clip) = edit.copy(SLIDE, &[id]) {
+                apply(&mut edit, ObjectOp::Paste { data: clip.into() });
+            }
+            continue;
+        }
         let op = match below(16) {
             13 => ObjectOp::InsertTable {
                 rows: 2,
@@ -959,4 +965,158 @@ fn cells_are_pasted_from_a_spreadsheet() {
         })
         .collect();
     assert_eq!(texts, ["a", "b <1>|c", "d", "e"]);
+}
+
+#[test]
+fn guides_are_the_edges_and_middles_of_the_rest_and_the_slide() {
+    let shapes = boxed(2, 10, 40, 20, 8, "") + &boxed(3, 100, 100, 30, 30, "");
+    let edit = session(&shapes);
+    let guides = edit.guides(SLIDE, &[3]).unwrap();
+    let lines = |vertical| {
+        guides
+            .iter()
+            .filter(|g| g.vertical == vertical)
+            .map(|g| g.at.round() as i64)
+            .collect::<Vec<_>>()
+    };
+    let (width, height) = edit.deck().size();
+    let (width, height) = (width as i64, height as i64);
+    assert_eq!(lines(true), [0, 10, 20, 30, width / 2, width]);
+    assert_eq!(lines(false), [0, 40, 44, 48, height / 2, height]);
+}
+
+#[test]
+fn objects_are_copied_with_their_joins() {
+    let shapes =
+        boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "") + &connector(4, (2, 3), (3, 1));
+    let mut edit = session(&shapes);
+    let clip = edit.copy(SLIDE, &[2, 4, 3]).unwrap();
+    let made = apply(&mut edit, ObjectOp::Paste { data: clip.into() }).shapes;
+    assert_eq!(made, [5, 6, 7]);
+    // Beside the ones they were copied from.
+    assert_eq!(place(&edit, 5), [18, 18, 20, 20]);
+    assert_eq!(place(&edit, 6), [118, 18, 20, 20]);
+    let slide = xml(&edit);
+    assert!(from(&slide, 7).contains("<a:stCxn id=\"5\""), "{slide}");
+    assert!(from(&slide, 7).contains("<a:endCxn id=\"6\""));
+}
+
+#[test]
+fn a_child_of_a_group_is_pasted_where_it_stood() {
+    let children = boxed(3, 10, 10, 10, 10, "");
+    let shapes = group(2, "", [0, 0, 200, 200], [0, 0, 100, 100], &children);
+    let mut edit = session(&shapes);
+    let clip = edit.copy(SLIDE, &[3]).unwrap();
+    let mut other = session("");
+    let id = apply(&mut other, ObjectOp::Paste { data: clip.into() }).shapes[0];
+    assert_eq!(place(&other, id), [20, 20, 20, 20]);
+}
+
+/// A deck whose slide has a chart with a workbook, and a box that links to the
+/// web and to the slide itself.
+fn charted() -> EditSession {
+    let chart = "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Chart\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+        <p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"127000\" cy=\"127000\"/></p:xfrm><a:graphic>\
+        <a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+        <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"rId7\"/></a:graphicData></a:graphic></p:graphicFrame>";
+    let linked = "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Links\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>\
+        <p:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:hlinkClick r:id=\"rId8\"/></a:rPr><a:t>web</a:t></a:r>\
+        <a:r><a:rPr><a:hlinkClick r:id=\"rId9\" action=\"ppaction://hlinksldjump\"/></a:rPr><a:t>here</a:t></a:r></a:p></p:txBody></p:sp>";
+    let mut slide = Slide::with(&format!("{chart}{linked}"));
+    slide.rels = vec![
+        ("rId7".into(), "chart".into(), "../charts/chart1.xml".into()),
+        ("rId9".into(), "slide".into(), "slide1.xml".into()),
+    ];
+    let mut builder = Builder::new(vec![slide]);
+    let relationships =
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+    let office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    builder.parts = vec![
+        ("ppt/charts/chart1.xml".into(), b"<chart/>".to_vec()),
+        (
+            "ppt/charts/_rels/chart1.xml.rels".into(),
+            format!("{relationships}<Relationship Id=\"rId1\" Type=\"{office}/package\" Target=\"../embeddings/book1.xlsx\"/></Relationships>").into_bytes(),
+        ),
+        ("ppt/embeddings/book1.xlsx".into(), b"WORKBOOK".to_vec()),
+    ];
+    let mut edit = EditSession::new(builder.open());
+    // The web link is made here, as the builder writes no external ones.
+    let target = TextTarget {
+        slide: SLIDE,
+        shape: 3,
+        cell: None,
+    };
+    let at = |offset| kernkraft_pptx::TextPosition {
+        paragraph: 0,
+        offset,
+    };
+    edit.apply(Op::SetLink {
+        range: kernkraft_pptx::TextRange {
+            target,
+            from: at(0),
+            to: at(3),
+        },
+        link: Some(kernkraft_pptx::LinkTarget::Url(
+            "https://example.org/".to_owned(),
+        )),
+    })
+    .unwrap();
+    edit
+}
+
+fn holds(bytes: &[u8], text: &str) -> bool {
+    bytes.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+#[test]
+fn a_paste_brings_the_parts_it_needs() {
+    let mut edit = charted();
+    let clip = edit.copy(SLIDE, &[2, 3]).unwrap();
+    assert!(holds(&clip, "WORKBOOK"));
+    let mut other = session("");
+    let made = apply(&mut other, ObjectOp::Paste { data: clip.into() }).shapes;
+    assert_eq!(made.len(), 2);
+    let slide = xml(&other);
+    assert!(slide.contains("r:id=\"rId"), "{slide}");
+    // The link to a slide of the other deck is dropped, the web's kept.
+    assert_eq!(slide.matches("hlinkClick").count(), 1);
+    // What was pasted can be copied again, with its chart and workbook.
+    let again = other.copy(SLIDE, &made).unwrap();
+    assert!(holds(&again, "WORKBOOK"));
+    assert!(holds(&again, "https://example.org/"));
+}
+
+#[test]
+fn a_chart_pasted_beside_itself_has_parts_of_its_own() {
+    let mut edit = charted();
+    let clip = edit.copy(SLIDE, &[2]).unwrap();
+    apply(&mut edit, ObjectOp::Paste { data: clip.into() });
+    let slide = xml(&edit);
+    let ids: Vec<&str> = slide
+        .split("<c:chart ")
+        .skip(1)
+        .map(|rest| &rest[rest.find("r:id=\"").unwrap() + 6..][..5])
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn what_is_not_a_clipboard_is_refused() {
+    let mut edit = charted();
+    let clip = edit.copy(SLIDE, &[2, 3]).unwrap();
+    for end in (0..clip.len()).step_by(7) {
+        let cut = ObjectOp::Paste {
+            data: clip[..end].to_vec().into(),
+        };
+        assert!(
+            edit.apply(Op::Object {
+                slide: SLIDE,
+                op: cut
+            })
+            .is_err(),
+            "{end}"
+        );
+    }
+    assert_eq!(order(&edit), [2, 3]);
 }

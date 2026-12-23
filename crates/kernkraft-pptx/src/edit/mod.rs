@@ -31,7 +31,7 @@ use history::{Change, History, Typing};
 pub use input::{FindOptions, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
 pub use objects::{
-    Cells, Depth, Edge, End, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
+    Cells, Depth, Edge, End, Guide, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
     PictureChange, Shadow, Sides, StyleOptions, TableOp, Tone,
 };
 pub use style::{
@@ -244,6 +244,8 @@ pub struct EditSession {
     history: History,
     /// The range an input method is composing.
     composing: Option<TextRange>,
+    /// Tells what was copied from this open deck from what was not.
+    token: u64,
 }
 
 impl EditSession {
@@ -251,6 +253,7 @@ impl EditSession {
         EditSession {
             history: History::new(deck.history_budget()),
             composing: None,
+            token: RandomState::new().build_hasher().finish(),
             deck,
         }
     }
@@ -325,6 +328,7 @@ impl EditSession {
         let step = self.history.undo()?;
         let mut changed = step.changed.clone();
         changed.caret = None;
+        changed.shapes.clear();
         for (before, _) in &step.parts {
             changed.structure |= self.deck.put_part(before.clone());
         }

@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Open decks behind handles. Each request is typed, and answered as JSON
+//! fields, with pixels apart, as `kernkraft-pdf-engine` answers for PDFs.
+
+mod painting;
+
+use std::path::PathBuf;
+use std::sync::{Arc, PoisonError, RwLock};
+
+use kernkraft_drawing::{turn_of, turned, Frame};
+use kernkraft_font::FontList;
+use kernkraft_fs::Progress;
+use kernkraft_pdf_engine::jobs::{Jobs, Running};
+use kernkraft_pdf_engine::registry::Registry;
+use kernkraft_pdf_engine::{Fields, JobId, JobRequest, WireError};
+use kernkraft_pptx::{Deck, Kind, Layer, OpenOptions, PptxError, SlideDrawing, SlideId};
+use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use painting::PaintThread;
+
+/// What an engine may hold, set by the application for its device.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Memory {
+    /// Bytes for decoded pictures and drawn slides, for each open deck.
+    pub deck: usize,
+    /// Bytes the painter keeps of shadows, reflections and pictures.
+    pub painter: usize,
+}
+
+impl Default for Memory {
+    fn default() -> Memory {
+        Memory {
+            deck: OpenOptions::default().memory,
+            // Half the deck's: the painter keeps only what effects cost.
+            painter: OpenOptions::default().memory / 2,
+        }
+    }
+}
+
+struct Session {
+    deck: Deck,
+    /// Raised whenever the slides would be drawn anew.
+    revision: u64,
+}
+
+pub struct Engine {
+    sessions: Registry<Session>,
+    jobs: Jobs,
+    fonts: RwLock<Arc<FontList>>,
+    memory: RwLock<Memory>,
+    painter: RwLock<PaintThread>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenRequest {
+    pub path: PathBuf,
+    pub job: Option<JobId>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandleRequest {
+    pub handle: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideRequest {
+    pub handle: i64,
+    pub slide: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub layer: u64,
+    pub revision: u64,
+    /// Pixels to the point.
+    pub scale: f64,
+    /// The part wanted, `[x, y, width, height]` in slide points: the visible
+    /// part first, then the whole.
+    pub area: Option<[f64; 4]>,
+    pub job: Option<JobId>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThumbnailRequest {
+    pub handle: i64,
+    pub slide: u32,
+    /// The picture's width in pixels.
+    pub width: u32,
+    pub job: Option<JobId>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SearchOptions {
+    #[serde(default)]
+    pub match_case: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchRequest {
+    pub handle: i64,
+    pub query: String,
+    #[serde(default)]
+    pub options: SearchOptions,
+    pub job: Option<JobId>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FontsRequest {
+    pub paths: Vec<PathBuf>,
+}
+
+fn wire(error: &PptxError) -> WireError {
+    let kind = match error {
+        PptxError::Package(e) => return WireError::new("Package", e.to_string()),
+        PptxError::NotAPresentation => "NotAPresentation",
+        PptxError::Malformed { .. } => "Malformed",
+        PptxError::NoSlide(_) => "NoSlide",
+        PptxError::Drawing(_) => "Drawing",
+        PptxError::Scene(_) => "Scene",
+        PptxError::Cancelled => "Cancelled",
+    };
+    WireError::new(kind, error.to_string())
+}
+
+fn four(rect: Rect) -> Value {
+    json!([rect.x, rect.y, rect.width, rect.height])
+}
+
+fn kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Background => "background",
+        Kind::Shape => "shape",
+        Kind::Connector => "connector",
+        Kind::Picture => "picture",
+        Kind::Media => "media",
+        Kind::Group => "group",
+        Kind::Table => "table",
+        Kind::Chart => "chart",
+        Kind::Diagram => "diagram",
+        Kind::Object => "object",
+        Kind::Other => "other",
+    }
+}
+
+fn layer_fields(layer: &Layer, revision: u64) -> Value {
+    json!({
+        "id": layer.scene.id.0,
+        "revision": revision,
+        "rect": four(layer.rect),
+        "bounds": four(layer.scene.bounds),
+        "rotation": layer.rotation,
+        "flip": [layer.flip_horizontal, layer.flip_vertical],
+        "kind": kind(layer.kind),
+        "name": layer.name,
+        "alt": layer.alt,
+    })
+}
+
+fn problems(deck: &Deck) -> Value {
+    deck.problems()
+        .iter()
+        .map(|p| json!({ "slide": p.slide.map(|s| s.0), "what": p.what }))
+        .collect()
+}
+
+fn replaced(deck: &Deck) -> Value {
+    deck.replaced_fonts()
+        .into_iter()
+        .map(|r| json!({ "family": r.family, "by": r.by }))
+        .collect()
+}
+
+fn object(value: Value) -> Fields {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Fields::new(),
+    }
+}
+
+fn drawn(session: &mut Session, slide: u32) -> Result<Arc<SlideDrawing>, WireError> {
+    session.deck.layers(SlideId(slide)).map_err(|e| wire(&e))
+}
+
+/// The layer id of the shape a set text belongs to.
+fn text_layer(drawing: &SlideDrawing, at: usize) -> u64 {
+    let text = &drawing.texts[at];
+    drawing
+        .layers
+        .iter()
+        .find(|l| l.origin == text.origin && l.shape == text.shape)
+        .map_or(u64::from(text.shape), |l| l.scene.id.0)
+}
+
+/// Each slide's text joined per shape or cell, with where each line starts.
+fn matches(
+    drawing: &SlideDrawing,
+    slide: SlideId,
+    query: &str,
+    match_case: bool,
+    found: &mut Vec<Value>,
+) {
+    let fold = |s: &str| {
+        if match_case {
+            s.to_owned()
+        } else {
+            s.to_lowercase()
+        }
+    };
+    let query = fold(query);
+    for (at, text) in drawing.texts.iter().enumerate() {
+        let joined = text
+            .lines
+            .iter()
+            .map(|l| l.text.trim_end())
+            .collect::<Vec<_>>()
+            .join(" ");
+        for _ in fold(&joined).match_indices(&query) {
+            found.push(json!({
+                "slide": slide.0,
+                "layer": text_layer(drawing, at),
+                "cell": text.cell.map(|(row, column)| [row, column]),
+                "text": joined,
+            }));
+        }
+    }
+}
+
+impl Engine {
+    /// An engine with no decks open. The painter keeps its crash flag in
+    /// `state_dir`; one engine to a folder.
+    pub fn new(state_dir: PathBuf, memory: Memory) -> Engine {
+        Engine {
+            sessions: Registry::new(),
+            jobs: Jobs::default(),
+            fonts: RwLock::new(Arc::new(FontList::default())),
+            memory: RwLock::new(memory),
+            painter: RwLock::new(PaintThread::new(state_dir, memory.painter)),
+        }
+    }
+
+    fn painter<R>(&self, body: impl FnOnce(&PaintThread) -> R) -> R {
+        body(&self.painter.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn fonts(&self) -> Arc<FontList> {
+        self.fonts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn memory(&self) -> Memory {
+        *self.memory.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn cancel(&self, request: JobRequest) -> Fields {
+        self.jobs.cancel(request.job)
+    }
+
+    pub fn open(&self, request: OpenRequest) -> Result<Fields, WireError> {
+        let running = self.jobs.begin(request.job, None)?;
+        let options = OpenOptions {
+            fonts: self.fonts(),
+            memory: self.memory().deck,
+            ..OpenOptions::default()
+        };
+        let deck = Deck::open(&request.path, &options, &running).map_err(|e| wire(&e))?;
+        let (width, height) = deck.size();
+        let slides: Vec<Value> = deck
+            .slides()
+            .map(|s| json!({ "id": s.id.0, "name": s.name, "hidden": s.hidden }))
+            .collect();
+        let fields = json!({
+            "slides": slides,
+            "width": width,
+            "height": height,
+            "readOnly": deck.read_only(),
+            "replacedFonts": replaced(&deck),
+            "problems": problems(&deck),
+            "backend": self.painter(PaintThread::backend)?,
+        });
+        let handle = self.sessions.insert(Session { deck, revision: 1 });
+        let mut fields = object(fields);
+        fields.insert("handle".to_owned(), json!(handle));
+        Ok(fields)
+    }
+
+    pub fn close(&self, request: HandleRequest) -> Fields {
+        self.jobs.cancel_for(request.handle);
+        let mut fields = Fields::new();
+        fields.insert(
+            "closed".to_owned(),
+            json!(self.sessions.remove(request.handle)),
+        );
+        fields
+    }
+
+    pub fn slide(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let drawing = drawn(session, request.slide)?;
+            let notes = session
+                .deck
+                .notes(SlideId(request.slide))
+                .map_err(|e| wire(&e))?;
+            let revision = session.revision;
+            let mut layers = drawing.layers.iter().map(|l| layer_fields(l, revision));
+            let background = layers.next();
+            Ok(object(json!({
+                "background": background,
+                "layers": layers.collect::<Vec<_>>(),
+                "notes": notes,
+                "replacedFonts": replaced(&session.deck),
+                "problems": problems(&session.deck),
+            })))
+        })
+    }
+
+    /// The pixels of one layer as it stands, not turned: premultiplied RGBA,
+    /// `width` by `height`, with their place `left`, `top` in pixels of the
+    /// slide at `scale`.
+    pub fn render(&self, request: RenderRequest) -> Result<(Fields, Vec<u8>), WireError> {
+        let running = self.jobs.begin(request.job, Some(request.handle))?;
+        // The session is let go before painting, so that other requests for
+        // the deck go on meanwhile.
+        let layer = self.sessions.with(request.handle, |session| {
+            if request.revision != session.revision {
+                return Err(WireError::new(
+                    "Outdated",
+                    format!(
+                        "the layer was asked for at revision {} and the deck is at {}",
+                        request.revision, session.revision
+                    ),
+                ));
+            }
+            drawn(session, request.slide)?
+                .layers
+                .iter()
+                .find(|l| l.scene.id == LayerId(request.layer))
+                .map(|l| l.scene.clone())
+                .ok_or_else(|| WireError::bad_request("the slide has no such layer"))
+        })?;
+        let area = request.area.map(|[x, y, width, height]| Rect {
+            x,
+            y,
+            width,
+            height,
+        });
+        let (pixels, backend) = self.painter(|p| p.paint(layer, request.scale, area, &running))?;
+        Ok(picture(pixels, backend))
+    }
+
+    /// The whole slide, each layer turned where it stands.
+    pub fn thumbnail(&self, request: ThumbnailRequest) -> Result<(Fields, Vec<u8>), WireError> {
+        let running = self.jobs.begin(request.job, Some(request.handle))?;
+        let (layer, width, height) = self.sessions.with(request.handle, |session| {
+            let drawing = drawn(session, request.slide)?;
+            let (width, height) = session.deck.size();
+            Ok((composed(&drawing, width, height)?, width, height))
+        })?;
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        let scale = f64::from(request.width) / width;
+        let (pixels, backend) = self.painter(|p| p.paint(layer, scale, Some(area), &running))?;
+        Ok(picture(pixels, backend))
+    }
+
+    pub fn text(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let drawing = drawn(session, request.slide)?;
+            let shapes: Vec<Value> = drawing
+                .texts
+                .iter()
+                .enumerate()
+                .map(|(at, text)| {
+                    let lines: Vec<Value> = text
+                        .lines
+                        .iter()
+                        .map(|l| json!({ "text": l.text, "rect": four(l.rect) }))
+                        .collect();
+                    json!({
+                        "layer": text_layer(&drawing, at),
+                        "cell": text.cell.map(|(row, column)| [row, column]),
+                        "lines": lines,
+                    })
+                })
+                .collect();
+            Ok(object(json!({ "shapes": shapes })))
+        })
+    }
+
+    /// Every place `query` stands in the text the slides show.
+    pub fn search(&self, request: SearchRequest) -> Result<Fields, WireError> {
+        let running = self.jobs.begin(request.job, Some(request.handle))?;
+        if request.query.is_empty() {
+            return Err(WireError::bad_request("there is nothing to search for"));
+        }
+        let ids: Vec<SlideId> = self.sessions.with(request.handle, |session| {
+            Ok(session.deck.slides().map(|s| s.id).collect())
+        })?;
+        let mut found = Vec::new();
+        for (done, id) in ids.iter().enumerate() {
+            cancelled(&running)?;
+            running.report(done as u64, ids.len() as u64, "searching");
+            self.sessions.with(request.handle, |session| {
+                let drawing = drawn(session, id.0)?;
+                let match_case = request.options.match_case;
+                matches(&drawing, *id, &request.query, match_case, &mut found);
+                Ok(())
+            })?;
+        }
+        Ok(object(json!({ "matches": found })))
+    }
+
+    /// Indexes the installed fonts. Decks already open are set anew, and
+    /// pictures asked for before are `Outdated`.
+    pub fn set_system_fonts(
+        &self,
+        request: FontsRequest,
+        open: &[i64],
+    ) -> Result<Fields, WireError> {
+        let running = self.jobs.begin(None, None)?;
+        let list = FontList::index(&request.paths, &running)
+            .map_err(|e| WireError::new("Font", e.to_string()))?;
+        let list = Arc::new(list);
+        *self.fonts.write().unwrap_or_else(PoisonError::into_inner) = list.clone();
+        for &handle in open {
+            self.sessions.with(handle, |session| {
+                session.deck.set_fonts(list.clone());
+                session.revision += 1;
+                Ok(())
+            })?;
+        }
+        Ok(Fields::new())
+    }
+
+    /// Changes what the engine may hold. The painter starts again with its
+    /// new share.
+    pub fn set_limits(&self, memory: Memory) -> Fields {
+        *self.memory.write().unwrap_or_else(PoisonError::into_inner) = memory;
+        self.painter
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .restart(memory.painter);
+        Fields::new()
+    }
+
+    /// Takes the GPU again after painting fell back to the processor.
+    pub fn try_gpu_again(&self) -> Result<Fields, WireError> {
+        let backend = self.painter(PaintThread::try_gpu_again)?;
+        Ok(object(json!({ "backend": backend })))
+    }
+}
+
+fn cancelled(running: &Running<'_>) -> Result<(), WireError> {
+    if running.is_cancelled() {
+        return Err(WireError::new("Cancelled", "the request was cancelled"));
+    }
+    Ok(())
+}
+
+fn picture(pixels: Pixels, backend: Value) -> (Fields, Vec<u8>) {
+    let fields = object(json!({
+        "width": pixels.width,
+        "height": pixels.height,
+        "left": pixels.left,
+        "top": pixels.top,
+        "backend": backend,
+    }));
+    (fields, pixels.data)
+}
+
+/// Every layer of a slide as one, each turned about its own middle, over
+/// white as PowerPoint shows a slide with no background.
+fn composed(
+    drawing: &SlideDrawing,
+    width: f64,
+    height: f64,
+) -> Result<kernkraft_scene::Layer, WireError> {
+    let white = Rgba {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 255,
+    };
+    let mut steps = vec![Step::Fill {
+        path: Path::rect(Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        }),
+        paint: Paint::Solid(white),
+        rule: FillRule::NonZero,
+    }];
+    for layer in &drawing.layers {
+        let turn = turn_of(&Frame {
+            rect: layer.rect,
+            rotation: layer.rotation,
+            flip_horizontal: layer.flip_horizontal,
+            flip_vertical: layer.flip_vertical,
+        });
+        steps.extend(turned(layer.scene.steps.clone(), &turn));
+    }
+    kernkraft_scene::Layer::new(LayerId(0), steps)
+        .map_err(|e| WireError::new("Scene", e.to_string()))
+}

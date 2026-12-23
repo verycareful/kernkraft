@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.3.1.0.0-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.3.1.0.1-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -60,6 +60,7 @@ kernkraft is in alpha: its public API will change.
 | `kernkraft-pdf` | core | a PDF library written from ISO 32000-1: reading (cross-reference and object streams, repair, encryption with the standard handler, revisions 2 to 6), a document model that never changes, a full writer and an incremental one, an edit session with undo and redo, page ranges, extract, split, merge, rotate, reorder and remove with the outline, destinations, form, tagged structure and page labels kept in agreement, document features (labels, outline, attachments, signatures, revisions, links, active content), the text layer and search in logical order, annotations, text editing with new text shaped (joining, reordering, marks, ligatures, kerning), font embedding, and page rendering to RGBA (paths, text, images, shadings, patterns, transparency, annotation appearances). DeviceCMYK goes through the file's output intent, a profile the application gives, or a bundled FOGRA39L profile. `Symbol` and `ZapfDingbats` that are not embedded are drawn from bundled URW fonts when the application's list has no face of theirs |
 | `kernkraft-font` | core | font programs (TrueType, OpenType, bare CFF, Type 1) with glyph lookup, outlines and metrics, a font list built from the files an application names and matched by the CSS Fonts Level 4 order, variable-font instances, and subsetting |
 | `kernkraft-pdf-engine` | core | the PDF session that both adapters wrap: open documents behind handles, typed requests and answers, cancellable and observable long operations, change detection by file stamp |
+| `kernkraft-opc` | core | the container of Office Open XML documents (ECMA-376 Part 2): the ZIP archive with its parts read on demand, content types and relationships, within limits on size, compression ratio and nesting; compound files are told apart as encrypted or old binary documents |
 | `kernkraft-text` | core | text decode, UTF-8 BOM and line-ending preservation, read-only reasons, atomic save |
 | `kernkraft-xdg-apps` | core | MIME type lookup (Shared MIME-info Database), desktop entries, default applications, launching through `Exec` lines (a started program gets neither an AppImage's variables nor the application's own, nor the `GTK_THEME` an AppImage forces; one that fails at once is reported with the start of its standard error), the actions of KDE service menus for a selection of files, and terminal discovery |
 | `kernkraft-thumb` | core | image thumbnails (PNG, JPEG, WebP, GIF, SVG) and the freedesktop thumbnail cache shared with other file managers |

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+use std::path::PathBuf;
+
+/// Every failure `kernkraft-opc` reports.
+#[derive(Debug, thiserror::Error)]
+pub enum OpcError {
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("not an Office Open XML package")]
+    NotAPackage,
+    #[error("a compound file in the old binary Office format")]
+    OldOfficeFormat,
+    #[error("the package is encrypted with a password")]
+    Encrypted,
+    #[error("too large: {what}")]
+    TooLarge { what: &'static str },
+    #[error("{part}: {why}")]
+    Malformed { part: String, why: String },
+    #[error("cancelled")]
+    Cancelled,
+}

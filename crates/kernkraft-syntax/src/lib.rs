@@ -22,6 +22,7 @@ mod xml;
 mod yaml;
 
 pub use utf16::utf16_offsets;
+pub use xml::{too_deep as xml_too_deep, DEPTH_LIMIT as XML_DEPTH_LIMIT};
 
 /// A format [`check`] reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

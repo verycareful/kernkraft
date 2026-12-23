@@ -164,6 +164,7 @@ deny.toml):
   serde_json       1     MIT OR Apache-2.0           Erick Tryzelaar, David Tolnay
   toml             1     MIT OR Apache-2.0           Alex Crichton and contributors
   roxmltree        0.20  MIT OR Apache-2.0           Yevhenii Reizner
+  zip              9.10  MIT                         Mathijs van de Nes and contributors
 
 9. Markdown specifications (test data)
 

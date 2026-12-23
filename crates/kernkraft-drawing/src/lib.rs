@@ -8,6 +8,7 @@
 //! opened: it knows nothing of packages or of slides.
 
 mod colour;
+mod effect;
 mod error;
 mod fill;
 mod frame;
@@ -25,6 +26,7 @@ mod theme;
 mod xml;
 
 pub use colour::{Change, Colour, LinearRgba, Palette};
+pub use effect::{read_effects, shape_effects, with_effects, EffectSpec, Reshape};
 pub use error::DrawingError;
 pub use fill::{
     fill_step, paint, Course, Fill, Gradient, GradientStop, Insets, PatternFill, PictureFill,

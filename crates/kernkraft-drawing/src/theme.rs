@@ -7,6 +7,7 @@
 use kernkraft_opc::{NodeId, XmlDoc};
 
 use crate::colour::{Colour, Palette};
+use crate::effect::{read_effects, EffectSpec};
 use crate::fill::Fill;
 use crate::line::Line;
 use crate::style::StyleRef;
@@ -231,6 +232,7 @@ pub struct FormatScheme {
     pub fills: Vec<Fill>,
     pub lines: Vec<Line>,
     pub background_fills: Vec<Fill>,
+    pub effects: Vec<Vec<EffectSpec>>,
 }
 
 impl FormatScheme {
@@ -250,6 +252,12 @@ impl FormatScheme {
                 .map(|line| Line::read(doc, line))
                 .collect::<Result<_, _>>()?,
             background_fills: fills("bgFillStyleLst")?,
+            effects: {
+                let list = xml::required_child(doc, node, "effectStyleLst")?;
+                xml::elements(doc, list)
+                    .map(|style| Ok(read_effects(doc, style)?.unwrap_or_default()))
+                    .collect::<Result<_, DrawingError>>()?
+            },
         })
     }
 }
@@ -289,8 +297,8 @@ impl Theme {
         Ok(theme)
     }
 
-    /// The fill a \`fillRef\` or background reference picks, with the palette
-    /// to work it out against: \`None\` for numbers 0 and 1000, which pick none
+    /// The fill a `fillRef` or background reference picks, with the palette
+    /// to work it out against: `None` for numbers 0 and 1000, which pick none
     /// (20.1.4.2.10).
     pub fn styled_fill<'a>(
         &'a self,
@@ -309,7 +317,26 @@ impl Theme {
         Ok(Some((fill, palette)))
     }
 
-    /// The line an \`lnRef\` picks, with its palette: \`None\` for number 0.
+    /// The effects an `effectRef` picks, with their palette: `None` for
+    /// number 0.
+    pub fn styled_effects<'a>(
+        &'a self,
+        reference: &StyleRef,
+        palette: Palette<'a>,
+    ) -> Result<Option<(&'a [EffectSpec], Palette<'a>)>, DrawingError> {
+        let Some(at) = (reference.index as usize).checked_sub(1) else {
+            return Ok(None);
+        };
+        let effects = self
+            .formats
+            .effects
+            .get(at)
+            .ok_or(DrawingError::NoStyle(reference.index))?;
+        let palette = palette.with_placeholder(reference.colour.as_ref())?;
+        Ok(Some((effects, palette)))
+    }
+
+    /// The line an `lnRef` picks, with its palette: `None` for number 0.
     pub fn styled_line<'a>(
         &'a self,
         reference: &StyleRef,

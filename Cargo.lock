@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-bus"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "thiserror 2.0.21",
  "zbus",
@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-code"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "fancy-regex",
  "syntect",
@@ -2167,7 +2167,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-drawing"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "kernkraft-font",
  "kernkraft-opc",
@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-font"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "kernkraft-fs",
  "read-fonts 0.47.0",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-fs"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "jiff 1.1.1",
  "percent-encoding",
@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-jni"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "jni 0.22.5",
  "kernkraft-code",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-markdown"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "entities",
  "rustix",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-opc"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "flate2",
  "kernkraft-fs",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "aes",
  "cbc",
@@ -2276,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf-engine"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "getrandom 0.4.4",
  "kernkraft-font",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-scene"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "kernkraft-font",
  "kernkraft-fs",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-syntax"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "roxmltree 0.20.0",
  "saphyr-parser",
@@ -2311,7 +2311,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-tauri"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "base64 0.23.1",
  "inotify",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-text"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "kernkraft-fs",
  "rustix",
@@ -2349,7 +2349,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-theme"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "inotify",
  "kernkraft-bus",
@@ -2364,7 +2364,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-thumb"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "flate2",
  "image",
@@ -2381,7 +2381,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-typeset"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "harfrust",
  "kernkraft-font",
@@ -2401,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-volumes"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "kernkraft-bus",
  "rustix",
@@ -2413,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-xdg-apps"
-version = "0.3.1+0.27"
+version = "0.3.1+0.28"
 dependencies = [
  "kernkraft-fs",
  "percent-encoding",

@@ -18,7 +18,7 @@ pub struct StyleRef {
 }
 
 impl StyleRef {
-    pub(crate) fn read(doc: &XmlDoc, node: NodeId) -> Result<StyleRef, DrawingError> {
+    pub fn read(doc: &XmlDoc, node: NodeId) -> Result<StyleRef, DrawingError> {
         Ok(StyleRef {
             index: xml::needed(doc, node, "idx", |t| t.parse().ok())?,
             colour: Colour::inside(doc, node)?,
@@ -39,6 +39,7 @@ pub enum ThemeFont {
 pub struct ShapeStyle {
     pub line: StyleRef,
     pub fill: StyleRef,
+    pub effect: Option<StyleRef>,
     pub font: ThemeFont,
     /// The colour of the shape's text.
     pub font_colour: Option<Colour>,
@@ -50,6 +51,9 @@ impl ShapeStyle {
         Ok(ShapeStyle {
             line: StyleRef::read(doc, xml::required_child(doc, node, "lnRef")?)?,
             fill: StyleRef::read(doc, xml::required_child(doc, node, "fillRef")?)?,
+            effect: xml::child(doc, node, "effectRef")
+                .map(|r| StyleRef::read(doc, r))
+                .transpose()?,
             font: xml::needed(doc, font, "idx", |v| {
                 Some(match v {
                     "major" => ThemeFont::Major,

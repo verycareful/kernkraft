@@ -173,8 +173,6 @@ fn broken_type_lists_and_relationships_are_malformed() {
         rels(r#"<Relationship Type="t" Target="a.xml"/>"#),
         rels(r#"<Relationship Id="r" Target="a.xml"/>"#),
         rels(r#"<Relationship Id="r" Type="t"/>"#),
-        rels(r#"<Relationship Id="r" Type="t" Target=""/>"#),
-        rels(r#"<Relationship Id="r" Type="t" Target="http://example.org/"/>"#),
         rels(r#"<Relationship Id="r" Type="t" Target="a.xml" TargetMode="Elsewhere"/>"#),
     ];
     for body in cases {

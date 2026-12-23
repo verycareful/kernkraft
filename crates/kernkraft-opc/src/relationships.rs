@@ -55,6 +55,11 @@ pub enum Target {
     Part(PartName),
     /// An address outside the package. It is data: nothing here opens it.
     External(String),
+    /// A target meant to be inside the package that names no part, such as a
+    /// web address without `TargetMode="External"`: what it is written as. The
+    /// rest of the part is read; a link with such a target does nothing, and
+    /// the user is told.
+    Broken(String),
 }
 
 /// Whether `name` is one kept for a relationships part (section 6.2.2.2).
@@ -110,6 +115,7 @@ pub(crate) fn add(
     let (written, external) = match target {
         Target::Part(name) => (reference(source, name), false),
         Target::External(address) => (address.clone(), true),
+        Target::Broken(written) => (written.clone(), false),
     };
     let root = doc.root();
     let prefix = doc.name(root).prefix.to_owned();
@@ -198,7 +204,10 @@ fn one(doc: &XmlDoc, node: NodeId, source: Option<&PartName>) -> Result<Relation
     let written = required(doc, node, "Target")?;
     let target = match doc.attr(node, None, "TargetMode") {
         Some("External") => Target::External(written.to_owned()),
-        None | Some("Internal") => Target::Part(resolve(source, written)?),
+        None | Some("Internal") => match resolve(source, written) {
+            Some(part) => Target::Part(part),
+            None => Target::Broken(written.to_owned()),
+        },
         Some(other) => return Err(format!("unknown target mode {other}")),
     };
     Ok(Relationship {
@@ -210,13 +219,12 @@ fn one(doc: &XmlDoc, node: NodeId, source: Option<&PartName>) -> Result<Relation
 
 /// The part an internal target names. A query or fragment points within the
 /// part and is dropped.
-fn resolve(source: Option<&PartName>, target: &str) -> Result<PartName, String> {
-    let refused = || format!("{target:?} does not name a part");
+fn resolve(source: Option<&PartName>, target: &str) -> Option<PartName> {
     let path = target.split(['?', '#']).next().unwrap_or_default();
     let first = path.split('/').next().unwrap_or_default();
     // A colon in the first segment makes it a scheme: an absolute address.
     if target.is_empty() || first.contains(':') {
-        return Err(refused());
+        return None;
     }
     let base = source.map_or("/", PartName::as_str);
     let joined = if path.is_empty() {
@@ -237,5 +245,5 @@ fn resolve(source: Option<&PartName>, target: &str) -> Result<PartName, String> 
             other => segments.push(other),
         }
     }
-    PartName::new(&format!("/{}", segments.join("/"))).map_err(|_| refused())
+    PartName::new(&format!("/{}", segments.join("/"))).ok()
 }

@@ -107,6 +107,43 @@ fn relationship_targets_resolve_against_their_source() {
     );
 }
 
+/// One bad link leaves the others, and the part that holds them, readable.
+#[test]
+fn a_target_that_names_no_part_is_kept_as_broken() {
+    let written = [
+        // A web address without its external mark.
+        "https://example.org/",
+        "",
+        "file:///C:/notes.txt",
+        "a%2Fb",
+        // Above the package's root.
+        "../../..",
+    ];
+    let body: String = written
+        .iter()
+        .chain(&["slide2.xml"])
+        .enumerate()
+        .map(|(at, target)| format!(r#"<Relationship Id="rId{at}" Type="t" Target="{target}"/>"#))
+        .collect();
+    let package = open(zip(&[
+        types(),
+        deflated("ppt/slides/slide1.xml", b"<s/>"),
+        deflated("ppt/slides/_rels/slide1.xml.rels", rels(&body).as_bytes()),
+    ]));
+    let targets: Vec<Target> = package
+        .relationships(Some(&name("/ppt/slides/slide1.xml")))
+        .unwrap()
+        .into_iter()
+        .map(|r| r.target)
+        .collect();
+    let mut expected: Vec<Target> = written
+        .iter()
+        .map(|t| Target::Broken((*t).to_owned()))
+        .collect();
+    expected.push(Target::Part(name("/ppt/slides/slide2.xml")));
+    assert_eq!(targets, expected);
+}
+
 #[test]
 fn part_names_match_without_case() {
     assert_eq!(

@@ -375,6 +375,24 @@ fn a_new_relationship_is_written_relative_to_its_source() {
 }
 
 #[test]
+fn a_broken_target_is_written_as_it_was() {
+    let mut package = open(&deck());
+    let slide = name("/ppt/slides/slide1.xml");
+    let target = Target::Broken("https://example.org/".to_owned());
+    let id = package.relate(Some(&slide), "t", target.clone()).unwrap();
+    let out = package.to_bytes().unwrap();
+    let written = text(&out, "/ppt/slides/_rels/slide1.xml.rels");
+    assert!(
+        written.contains(&format!(
+            r#"<Relationship Id="{id}" Type="t" Target="https://example.org/"/>"#
+        )),
+        "{written}"
+    );
+    let held = open(&out).relationships(Some(&slide)).unwrap();
+    assert_eq!(held.last().unwrap().target, target);
+}
+
+#[test]
 fn what_cannot_be_written_is_refused_when_asked() {
     let mut package = open(&deck());
     for bad in [

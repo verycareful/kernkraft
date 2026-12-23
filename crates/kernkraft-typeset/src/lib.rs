@@ -10,6 +10,7 @@
 pub mod cjk;
 pub mod eot;
 mod error;
+pub mod fonts;
 pub mod line_break;
 pub mod mirror;
 mod mirrored_table;

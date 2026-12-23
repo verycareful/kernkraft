@@ -14,14 +14,18 @@ publish.workspace = true
 [dependencies]
 harfrust.workspace = true
 kernkraft-font.workspace = true
+skrifa.workspace = true
 thiserror.workspace = true
 unicode-bidi.workspace = true
 unicode-normalization.workspace = true
 unicode-script.workspace = true
 
 [dev-dependencies]
+kernkraft-fs.workspace = true
 kernkraft-opc.workspace = true
-skrifa.workspace = true
+kernkraft-pdf.workspace = true
+tempfile.workspace = true
+unicode-script.workspace = true
 
 [lints]
 workspace = true

@@ -376,6 +376,19 @@ impl Colour {
         }
     }
 
+    /// A theme colour by the name `schemeClr` gives it, such as `tx1`.
+    pub(crate) fn themed(name: &str) -> Result<Colour, DrawingError> {
+        let scheme = SchemeName::parse(name).ok_or_else(|| DrawingError::BadValue {
+            element: "schemeClr".to_owned(),
+            name: "val",
+            value: name.to_owned(),
+        })?;
+        Ok(Colour {
+            base: Base::Scheme(scheme),
+            changes: Vec::new(),
+        })
+    }
+
     /// The colour of a colour element, or `None` for any other element.
     pub fn read(doc: &XmlDoc, node: NodeId) -> Result<Option<Colour>, DrawingError> {
         let base = match xml::local(doc, node) {

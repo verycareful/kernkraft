@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Set text turned into drawing steps: highlights, then the letters, then
+//! the lines under and through them.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use kernkraft_font::{Program, Segment as GlyphSegment};
+use kernkraft_scene::{
+    Adjust, BlendMode, Crop, Face, FillRule, Glyph, Paint, Path, Rect, Step, Transform,
+};
+use kernkraft_typeset::fonts::{FaceId, FontSet};
+use kernkraft_typeset::line::{Line as SetLine, TextLayout};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::{FontRef, MetadataProvider};
+
+use crate::colour::Colour;
+use crate::fill::{fill_step, paint, Fill};
+use crate::frame::{Frame, Surroundings};
+use crate::line::line_step;
+use crate::text::{Look, Strike, Text, Underline};
+use crate::DrawingError;
+
+/// How far a highlight reaches above and below the baseline, in ems: the
+/// single line height PowerPoint sets lines with.
+const MARK_ABOVE: f64 = 0.95;
+const MARK_BELOW: f64 = 0.25;
+/// The share of a heavy underline's thickness over a single one's.
+const HEAVY: f64 = 2.0;
+
+/// Where text stands in its layer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextPlace {
+    /// The text rectangle of the shape, in the layer.
+    pub rect: Rect,
+    /// From the rectangle's own space, whose origin is its top left corner,
+    /// to the layer's.
+    pub transform: Transform,
+}
+
+impl TextPlace {
+    /// Text in `rect`, standing upright.
+    pub fn upright(rect: Rect) -> TextPlace {
+        TextPlace {
+            rect,
+            transform: Transform {
+                x0: rect.x,
+                y0: rect.y,
+                ..Transform::default()
+            },
+        }
+    }
+}
+
+/// The text set in a rectangle of this size.
+pub fn set_text(text: &Text, rect: Rect, fonts: &FontSet) -> Result<TextLayout, DrawingError> {
+    let frame = text.body.frame(rect.width, rect.height);
+    Ok(kernkraft_typeset::paragraph::layout(
+        &text.paragraphs,
+        &frame,
+        fonts,
+    )?)
+}
+
+/// From line space to the layer.
+fn line_space(layout: &TextLayout, place: &TextPlace) -> Transform {
+    let (a, b) = (layout.to_box, place.transform);
+    Transform {
+        xx: b.xx * a.xx + b.xy * a.yx,
+        xy: b.xx * a.xy + b.xy * a.yy,
+        x0: b.xx * a.x0 + b.xy * a.y0 + b.x0,
+        yx: b.yx * a.xx + b.yy * a.yx,
+        yy: b.yx * a.xy + b.yy * a.yy,
+        y0: b.yx * a.x0 + b.yy * a.y0 + b.y0,
+    }
+}
+
+/// A rectangle of line space, in the layer.
+fn band(map: &Transform, x0: f64, x1: f64, y0: f64, y1: f64) -> Path {
+    let mut path = Path::new();
+    path.move_to(map.apply((x0, y0)));
+    path.line_to(map.apply((x1, y0)));
+    path.line_to(map.apply((x1, y1)));
+    path.line_to(map.apply((x0, y1)));
+    path.close();
+    path
+}
+
+fn solid(colour: &Colour, around: &Surroundings<'_>) -> Result<Paint, DrawingError> {
+    Ok(Paint::Solid(colour.resolve(&around.palette)?.to_rgba()))
+}
+
+/// Offset down from the baseline and thickness of a line, in points.
+#[derive(Debug, Clone, Copy)]
+struct Stroked {
+    down: f64,
+    thickness: f64,
+}
+
+/// The underline and strikeout a face asks for (`post` and `OS/2`,
+/// OpenType 1.9) at `size`.
+fn lines_of(face: &Face, size: f64) -> (Stroked, Stroked) {
+    let (data, index) = face.program();
+    let metrics = FontRef::from_index(data, index)
+        .ok()
+        .map(|font| font.metrics(Size::unscaled(), LocationRef::default()));
+    // The shares PostScript fonts carry where a face has neither table.
+    let fallback = (
+        Stroked {
+            down: 0.1 * size,
+            thickness: 0.05 * size,
+        },
+        Stroked {
+            down: -0.25 * size,
+            thickness: 0.05 * size,
+        },
+    );
+    let Some(metrics) = metrics else {
+        return fallback;
+    };
+    let scale = size / f64::from(metrics.units_per_em);
+    let stroked = |d: Option<skrifa::metrics::Decoration>, otherwise: Stroked| {
+        d.map_or(otherwise, |d| Stroked {
+            down: -f64::from(d.offset) * scale,
+            thickness: f64::from(d.thickness) * scale,
+        })
+    };
+    (
+        stroked(metrics.underline, fallback.0),
+        stroked(metrics.strikeout, fallback.1),
+    )
+}
+
+/// The stretches of a line that one run covers, along the line.
+fn spans(line: &SetLine, runs: &[Range<usize>]) -> Vec<(usize, f64, f64)> {
+    let mut cells: Vec<_> = line.cells.iter().collect();
+    cells.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+    let mut spans: Vec<(usize, f64, f64)> = Vec::new();
+    for cell in cells {
+        let Some(run) = runs.iter().position(|r| r.contains(&cell.start)) else {
+            continue;
+        };
+        match spans.last_mut() {
+            Some(last) if last.0 == run => last.2 = cell.x1,
+            _ => spans.push((run, cell.x0, cell.x1)),
+        }
+    }
+    spans
+}
+
+/// The outlines of glyphs as one path in the layer.
+pub(crate) fn outlines(
+    face: &Face,
+    glyphs: &[Glyph],
+    map: &Transform,
+) -> Result<Path, DrawingError> {
+    let (data, index) = face.program();
+    let program = Program::parse(data, index)?.with_variations(face.variations())?;
+    let [a, b, c, d, e, f] = program.font_matrix().map(f64::from);
+    let mut path = Path::new();
+    for glyph in glyphs {
+        let place = |p: kernkraft_font::Point| {
+            let (u, v) = (f64::from(p.x), f64::from(p.y));
+            let em = (a * u + c * v + e, b * u + d * v + f);
+            let mut at = (glyph.x + glyph.size * em.0, glyph.y - glyph.size * em.1);
+            if let Some((x, y)) = glyph.turn_about {
+                at = (x + (at.1 - y), y - (at.0 - x));
+            }
+            map.apply(at)
+        };
+        for segment in program.outline(glyph.id)?.segments {
+            match segment {
+                GlyphSegment::MoveTo(p) => path.move_to(place(p)),
+                GlyphSegment::LineTo(p) => path.line_to(place(p)),
+                GlyphSegment::QuadTo(c, p) => path.quad_to(place(c), place(p)),
+                GlyphSegment::CubicTo(g, h, p) => path.cubic_to(place(g), place(h), place(p)),
+                GlyphSegment::Close => path.close(),
+            }
+        }
+    }
+    Ok(path)
+}
+
+/// Glyphs drawn alike.
+struct Batch {
+    face: FaceId,
+    /// The paragraph and run whose look they take.
+    look: (usize, usize),
+    bullet: bool,
+    glyphs: Vec<Glyph>,
+}
+
+/// The steps that draw set text.
+pub fn text_steps(
+    text: &Text,
+    layout: &TextLayout,
+    fonts: &FontSet,
+    place: &TextPlace,
+    around: &Surroundings<'_>,
+) -> Result<Vec<Step>, DrawingError> {
+    let map = line_space(layout, place);
+    let around = Surroundings {
+        frame: Frame {
+            rect: place.rect,
+            ..around.frame
+        },
+        ..*around
+    };
+    let whole = Path::rect(place.rect);
+    let ranges: Vec<Vec<Range<usize>>> = text
+        .paragraphs
+        .iter()
+        .map(|p| {
+            let mut at = 0;
+            p.runs
+                .iter()
+                .map(|r| {
+                    let start = at;
+                    at += r.text.len();
+                    start..at
+                })
+                .collect()
+        })
+        .collect();
+    let mut marks = Vec::new();
+    let mut letters: Vec<Batch> = Vec::new();
+    let mut under = Vec::new();
+    for line in layout.lines.iter().take(layout.shown) {
+        let paragraph = line.paragraph;
+        let (Some(runs), Some(looks), Some(set)) = (
+            ranges.get(paragraph),
+            text.looks.get(paragraph),
+            text.paragraphs.get(paragraph),
+        ) else {
+            continue;
+        };
+        for (run, x0, x1) in spans(line, runs) {
+            let (Some(look), Some(written)) = (looks.get(run), set.runs.get(run)) else {
+                continue;
+            };
+            if let Some(colour) = &look.highlight {
+                marks.push(Step::Fill {
+                    path: band(
+                        &map,
+                        x0,
+                        x1,
+                        line.baseline - MARK_ABOVE * written.size,
+                        line.baseline + MARK_BELOW * written.size,
+                    ),
+                    paint: solid(colour, &around)?,
+                    rule: FillRule::NonZero,
+                });
+            }
+            for (top, bottom) in decorate(layout, line, look, run, written.size, (x0, x1), fonts)? {
+                let path = band(&map, x0, x1, top, bottom);
+                under.extend(fill_step(&look.fill, path, FillRule::NonZero, &around)?);
+            }
+        }
+    }
+    for line in layout.lines.iter().take(layout.shown) {
+        for glyph in layout.glyphs.get(line.glyphs.clone()).unwrap_or_default() {
+            let look = (line.paragraph, if glyph.bullet { 0 } else { glyph.run });
+            let drawn = Glyph {
+                id: glyph.id,
+                x: glyph.x,
+                y: glyph.y,
+                size: glyph.size,
+                turn_about: glyph.turn_about,
+            };
+            match letters.last_mut() {
+                Some(b) if b.face == glyph.face && b.look == look && b.bullet == glyph.bullet => {
+                    b.glyphs.push(drawn);
+                }
+                _ => letters.push(Batch {
+                    face: glyph.face,
+                    look,
+                    bullet: glyph.bullet,
+                    glyphs: vec![drawn],
+                }),
+            }
+        }
+    }
+    let mut steps = marks;
+    for batch in letters {
+        letters_of(text, &batch, fonts, &map, &whole, &around, &mut steps)?;
+    }
+    for picture in &layout.pictures {
+        let Some(bitmap) = text
+            .bullets
+            .get(picture.paragraph)
+            .and_then(|b| b.picture.as_deref())
+            .and_then(|id| (around.pictures)(id))
+        else {
+            continue;
+        };
+        let r = picture.rect;
+        let origin = map.apply((r.x, r.y));
+        let right = map.apply((r.x + r.width, r.y));
+        let down = map.apply((r.x, r.y + r.height));
+        steps.push(Step::Image {
+            image: Arc::clone(&bitmap.image),
+            placement: Transform {
+                xx: right.0 - origin.0,
+                xy: down.0 - origin.0,
+                x0: origin.0,
+                yx: right.1 - origin.1,
+                yy: down.1 - origin.1,
+                y0: origin.1,
+            },
+            crop: Crop::default(),
+            adjust: Adjust::default(),
+        });
+    }
+    steps.extend(under);
+    let Some(clip) = layout.clip else {
+        return Ok(steps);
+    };
+    // The clip is in the box's space, before the box's turn.
+    let corners = place.transform;
+    Ok(vec![Step::Group {
+        steps,
+        opacity: 1.0,
+        blend: BlendMode::Normal,
+        clip: Some(band(
+            &corners,
+            clip.x,
+            clip.x + clip.width,
+            clip.y,
+            clip.y + clip.height,
+        )),
+        effects: Vec::new(),
+    }])
+}
+
+/// The top and bottom of each line under or through a stretch of a run.
+fn decorate(
+    layout: &TextLayout,
+    line: &SetLine,
+    look: &Look,
+    run: usize,
+    size: f64,
+    (x0, x1): (f64, f64),
+    fonts: &FontSet,
+) -> Result<Vec<(f64, f64)>, DrawingError> {
+    if look.underline == Underline::None && look.strike == Strike::None || x1 <= x0 {
+        return Ok(Vec::new());
+    }
+    let Some(glyph) = layout
+        .glyphs
+        .get(line.glyphs.clone())
+        .unwrap_or_default()
+        .iter()
+        .find(|g| !g.bullet && g.run == run)
+    else {
+        return Ok(Vec::new());
+    };
+    let face = fonts.face(glyph.face)?;
+    let (underline, strike) = lines_of(&face, size);
+    let mut bands = Vec::new();
+    let mut band = |middle: f64, thickness: f64| {
+        bands.push((middle - thickness / 2.0, middle + thickness / 2.0));
+    };
+    let under = line.baseline + underline.down;
+    match look.underline {
+        Underline::None => {}
+        Underline::Single => band(under, underline.thickness),
+        Underline::Heavy => band(under, underline.thickness * HEAVY),
+        Underline::Double => {
+            band(under, underline.thickness);
+            band(under + 2.0 * underline.thickness, underline.thickness);
+        }
+    }
+    let through = line.baseline + strike.down;
+    match look.strike {
+        Strike::None => {}
+        Strike::Single => band(through, strike.thickness),
+        Strike::Double => {
+            band(through - strike.thickness, strike.thickness);
+            band(through + strike.thickness, strike.thickness);
+        }
+    }
+    Ok(bands)
+}
+
+fn letters_of(
+    text: &Text,
+    batch: &Batch,
+    fonts: &FontSet,
+    map: &Transform,
+    whole: &Path,
+    around: &Surroundings<'_>,
+    steps: &mut Vec<Step>,
+) -> Result<(), DrawingError> {
+    let (paragraph, run) = batch.look;
+    let Some(look) = text.looks.get(paragraph).and_then(|l| l.get(run)) else {
+        return Ok(());
+    };
+    let coloured;
+    let fill = match text.bullets.get(paragraph).and_then(|b| b.colour.as_ref()) {
+        Some(colour) if batch.bullet => {
+            coloured = Fill::Solid(colour.clone());
+            &coloured
+        }
+        _ => &look.fill,
+    };
+    let face = fonts.face(batch.face)?;
+    let line = look
+        .line
+        .as_ref()
+        .filter(|l| l.fill.is_some() && !batch.bullet);
+    if let Some(line) = line {
+        let path = outlines(&face, &batch.glyphs, map)?;
+        steps.extend(fill_step(fill, path.clone(), FillRule::NonZero, around)?);
+        steps.extend(line_step(line, path, around)?);
+    } else if let Fill::Picture(_) = fill {
+        let path = outlines(&face, &batch.glyphs, map)?;
+        steps.extend(fill_step(fill, path, FillRule::NonZero, around)?);
+    } else if let Some(paint) = paint(fill, whole, around)? {
+        steps.push(Step::Glyphs {
+            face,
+            glyphs: batch.glyphs.clone(),
+            paint,
+            transform: *map,
+        });
+    }
+    Ok(())
+}

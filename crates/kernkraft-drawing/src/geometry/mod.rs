@@ -135,6 +135,11 @@ pub struct CustomGeometry(Definition);
 pub struct Adjustments(Vec<Guide>);
 
 impl Adjustments {
+    /// The adjustments of the `avLst` inside `node`.
+    pub(crate) fn inside(doc: &XmlDoc, node: NodeId) -> Result<Adjustments, DrawingError> {
+        Ok(Adjustments(custom::adjustments(doc, node)?.into_owned()))
+    }
+
     /// Each adjustment as a name and its number.
     pub fn values(values: &[(&str, i64)]) -> Adjustments {
         Adjustments(

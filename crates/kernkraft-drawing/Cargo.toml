@@ -12,8 +12,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+kernkraft-font.workspace = true
 kernkraft-opc.workspace = true
 kernkraft-scene.workspace = true
+kernkraft-typeset.workspace = true
+skrifa.workspace = true
 thiserror.workspace = true
 
 [lints]

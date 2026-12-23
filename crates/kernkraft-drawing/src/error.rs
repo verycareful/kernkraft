@@ -31,6 +31,10 @@ pub enum DrawingError {
         name: String,
         why: crate::geometry::GuideFault,
     },
+    #[error("the text cannot be set: {0}")]
+    Text(#[from] kernkraft_typeset::TypesetError),
+    #[error("a letter's outline cannot be read: {0}")]
+    Outline(#[from] kernkraft_font::FontError),
     #[error("a shape's size is not a finite number")]
     BadSize,
 }

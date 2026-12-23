@@ -70,7 +70,7 @@ fn tree(text: &str, encoding: Encoding) -> Result<XmlDoc, OpcError> {
         encoding,
         prolog: String::new(),
         epilog: String::new(),
-        elements: Vec::new(),
+        elements: Default::default(),
         root: NodeId(0),
     };
     let mut open: Vec<NodeId> = Vec::new();

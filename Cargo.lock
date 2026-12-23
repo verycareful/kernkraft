@@ -2374,6 +2374,7 @@ dependencies = [
  "kernkraft-typeset",
  "serde_json",
  "thiserror 2.0.21",
+ "unicode-segmentation",
  "zip",
 ]
 

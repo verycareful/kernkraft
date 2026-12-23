@@ -8,9 +8,10 @@
 
 mod edit;
 mod read;
+mod table;
 mod write;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::{Limits, OpcError};
 
@@ -48,11 +49,11 @@ pub struct XmlDoc {
     /// What stands before the root element, and after it.
     prolog: String,
     epilog: String,
-    elements: Vec<Arc<Element>>,
+    elements: table::Table,
     root: NodeId,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Element {
     parent: Option<NodeId>,
     namespace: Option<String>,
@@ -157,27 +158,30 @@ impl XmlDoc {
 
     /// Copies the element first where a clone of the document shares it.
     fn element_mut(&mut self, node: NodeId) -> &mut Element {
-        Arc::make_mut(&mut self.elements[node.0])
+        &mut self.elements[node.0]
     }
 
     /// The bytes this document holds that `other`, a clone of it or the one
-    /// it was cloned from, does not share: its table of elements and each
-    /// element that either edited or added.
+    /// it was cloned from, does not share: what either edited or added.
     pub fn bytes_beyond(&self, other: &XmlDoc) -> usize {
-        let table = self.elements.len() * std::mem::size_of::<Arc<Element>>();
-        let own: usize = self
-            .elements
-            .iter()
-            .enumerate()
-            .filter(|(at, element)| {
-                !other
-                    .elements
-                    .get(*at)
-                    .is_some_and(|theirs| Arc::ptr_eq(element, theirs))
-            })
-            .map(|(_, element)| element.bytes())
-            .sum();
-        table + own
+        self.elements.bytes_beyond(&other.elements)
+    }
+
+    /// Lets go of the elements that are no longer in the document. Their ids
+    /// name nothing from here on.
+    pub fn sweep(&mut self) {
+        static GONE: LazyLock<Arc<Element>> = LazyLock::new(Arc::default);
+        let mut held = vec![false; self.elements.len()];
+        let mut left = vec![self.root];
+        while let Some(node) = left.pop() {
+            held[node.0] = true;
+            left.extend(self.children(node));
+        }
+        for (at, held) in held.into_iter().enumerate() {
+            if !held && !Arc::ptr_eq(self.elements.shared(at), &GONE) {
+                self.elements.set(at, GONE.clone());
+            }
+        }
     }
 
     pub fn name(&self, node: NodeId) -> Name<'_> {

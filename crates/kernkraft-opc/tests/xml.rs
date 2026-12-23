@@ -367,3 +367,25 @@ fn a_renamed_element_is_written_under_its_new_name() {
         b"<x:a xmlns:x=\"u\"><x:rPr b=\"1\"><x:c/></x:rPr></x:a>"
     );
 }
+
+#[test]
+fn swept_elements_leave_the_document_as_it_was() {
+    let source: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"<a><b><c/></b><d/></a>"[..]);
+    let mut doc = XmlDoc::parse(source, &Limits::default()).unwrap();
+    let b = doc.children(doc.root()).next().unwrap();
+    doc.remove(b).unwrap();
+    doc.sweep();
+    assert_eq!(doc.to_bytes(), b"<a><d/></a>");
+}
+
+#[test]
+fn a_copy_of_a_large_document_costs_about_what_it_changes() {
+    let source = format!("<a>{}</a>", "<b/>".repeat(10_000));
+    let source: std::sync::Arc<[u8]> = std::sync::Arc::from(source.into_bytes());
+    let before = XmlDoc::parse(source, &Limits::default()).unwrap();
+    let mut after = before.clone();
+    let last = after.children(after.root()).last().unwrap();
+    after.set_text(last, "x").unwrap();
+    // A flat table of 10 000 pointers alone would be 80 000 bytes.
+    assert!(after.bytes_beyond(&before) < 4096);
+}

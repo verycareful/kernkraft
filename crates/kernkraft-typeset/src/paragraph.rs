@@ -168,8 +168,6 @@ impl Spacing {
 }
 
 /// The paragraphs set in the frame and arranged in it.
-///
-/// Small capitals are refused with [`TypesetError::Unsupported`].
 pub fn layout(
     paragraphs: &[Paragraph],
     frame: &Frame,
@@ -255,7 +253,7 @@ fn set_all(
     let mut set = TextLayout::default();
     let numbers = bullet::numbers(paragraphs);
     for (index, paragraph) in paragraphs.iter().enumerate() {
-        let shown = Shown::new(&paragraph.runs)?;
+        let shown = Shown::new(&paragraph.runs);
         set.texts
             .push(paragraph.runs.iter().map(|run| run.text.as_str()).collect());
         let base = if paragraph.style.rtl {

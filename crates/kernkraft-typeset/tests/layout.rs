@@ -531,15 +531,6 @@ fn lines_break_where_powerpoint_breaks_them() {
 fn what_is_not_laid_out_is_said() {
     let fails =
         |paragraph: Paragraph| layout(&[paragraph], &Frame::new(WIDE, WIDE), &fonts()).unwrap_err();
-    let mut small = run("a");
-    small.caps = Caps::Small;
-    assert_eq!(
-        fails(Paragraph {
-            runs: vec![small],
-            style: ParagraphStyle::default(),
-        }),
-        TypesetError::Unsupported("small capitals")
-    );
     assert_eq!(
         fails(Paragraph {
             runs: Vec::new(),
@@ -590,4 +581,72 @@ fn odd_text_and_narrow_frames_are_still_laid_out() {
         ..ParagraphStyle::default()
     };
     assert_eq!(set(&[styled("ab", far)], 10.0).lines.len(), 2);
+}
+
+/// Where PowerPoint's PDF export puts things, in points from the frame's
+/// left edge; it rounds each glyph to its own grid.
+const AS_EXPORTED: f64 = 0.5;
+
+/// The `x` of the glyph of the character at byte `cluster`.
+fn x_of(layout: &TextLayout, cluster: usize) -> f64 {
+    layout
+        .glyphs
+        .iter()
+        .find(|g| g.cluster == cluster)
+        .unwrap()
+        .x
+}
+
+#[test]
+fn small_capitals_are_drawn_as_powerpoint_draws_them() {
+    let text = "One Line in Small Capitals: the Ferry Leaves at Noon.";
+    let mut small = run(text);
+    small.caps = Caps::Small;
+    let set_in = set(
+        &[Paragraph {
+            runs: vec![small],
+            style: ParagraphStyle::default(),
+        }],
+        WIDE,
+    );
+    // Capitals and punctuation keep their size; small letters are 0.8 of it.
+    for (cluster, size) in [(0, SIZE), (1, 0.8 * SIZE), (3, SIZE), (26, SIZE)] {
+        let glyph = set_in.glyphs.iter().find(|g| g.cluster == cluster).unwrap();
+        close(glyph.size, size);
+    }
+    for (cluster, exported) in [
+        (4, 32.3),
+        (9, 63.86),
+        (12, 80.9),
+        (18, 125.9),
+        (26, 181.58),
+        (52, 366.17),
+    ] {
+        let x = x_of(&set_in, cluster);
+        assert!((x - exported).abs() < AS_EXPORTED, "{cluster}: {x}");
+    }
+}
+
+#[test]
+fn a_distributed_single_word_is_spread_between_its_letters() {
+    let mut word = run("Lighthouse");
+    word.size = 24.0;
+    let style = ParagraphStyle {
+        align: Align::Distributed,
+        ..ParagraphStyle::default()
+    };
+    let set_in = set(
+        &[Paragraph {
+            runs: vec![word],
+            style,
+        }],
+        585.6,
+    );
+    let exported = [
+        0.0, 63.24, 122.04, 186.48, 252.12, 313.32, 379.2, 445.08, 510.96, 573.48,
+    ];
+    for (cluster, exported) in exported.into_iter().enumerate() {
+        let x = x_of(&set_in, cluster);
+        assert!((x - exported).abs() < AS_EXPORTED, "{cluster}: {x}");
+    }
 }

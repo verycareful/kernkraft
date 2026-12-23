@@ -22,6 +22,7 @@ use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
 use crate::paragraph::{
     Align, Caps, FontSpec, Paragraph, ParagraphStyle, Run, Spacing, SINGLE, SINGLE_LINE,
 };
+use crate::script::is_cursive;
 use crate::tabs::Stops;
 use crate::TypesetError;
 
@@ -82,7 +83,7 @@ pub(crate) fn shape_label(
         language: from.language.clone(),
         kern: from.kern,
     }];
-    let shown = Shown::new(&run)?;
+    let shown = Shown::new(&run);
     let directions = BidiInfo::new(&shown.text, Some(base));
     let text = Text::new(&shown, &run, &directions, fonts, upright)?;
     shape_line(&text, &(0..shown.text.len()))
@@ -528,6 +529,15 @@ impl Setting<'_> {
         }
     }
 
+    /// Whether the character at byte `at` of the shown text is of a script
+    /// whose letters join.
+    fn joins(&self, at: usize) -> bool {
+        self.text
+            .items
+            .iter()
+            .any(|item| item.range.contains(&at) && is_cursive(item.script))
+    }
+
     /// Widens the spaces between words, and the places between Chinese and
     /// Japanese characters, before `content` by `extra` in all, and returns
     /// what was added.
@@ -552,15 +562,26 @@ impl Setting<'_> {
                     .next()
                     .is_some_and(|c| c == ' ' || has_cjk(c.encode_utf8(&mut [0; 4])))
         };
-        let gaps = shaped.iter().filter(|glyph| opens(glyph)).count();
-        if gaps == 0 {
+        let mut gaps: Vec<usize> = (0..shaped.len()).filter(|&at| opens(&shaped[at])).collect();
+        // A distributed line with nothing between words is spread between
+        // its characters, unless their letters join.
+        if gaps.is_empty() && self.style.align == Align::Distributed {
+            let drawn: Vec<usize> = (0..shaped.len())
+                .filter(|&at| shaped[at].cluster < content)
+                .collect();
+            gaps = drawn
+                .windows(2)
+                .filter(|pair| shaped[pair[0]].cluster != shaped[pair[1]].cluster)
+                .map(|pair| pair[0])
+                .filter(|&at| !self.joins(shaped[at].cluster))
+                .collect();
+        }
+        if gaps.is_empty() {
             return 0.0;
         }
-        let each = extra / gaps as f64;
-        for glyph in shaped.iter_mut() {
-            if opens(glyph) {
-                glyph.advance += each;
-            }
+        let each = extra / gaps.len() as f64;
+        for at in gaps {
+            shaped[at].advance += each;
         }
         extra
     }

@@ -23,6 +23,9 @@ use crate::TypesetError;
 /// The size superscript and subscript glyphs are drawn at, as a part of the
 /// run's size, as PowerPoint's PDF export shows it.
 const RAISED_SIZE: f64 = 2.0 / 3.0;
+/// The size the capitals that stand for small letters are drawn at, as a
+/// part of the run's size, as PowerPoint's PDF export shows small capitals.
+const SMALL_CAPITAL: f64 = 0.8;
 /// The glyph space shaping gives distances in: thousandths of the size.
 const GLYPH_UNITS: f64 = 1000.0;
 /// The hyphen shown where a line breaks at a soft hyphen.
@@ -38,31 +41,71 @@ pub(crate) struct Shown {
     /// For the start of each character of `text`, and for its end, the byte
     /// of the runs' own text it stands for.
     origin: Vec<usize>,
+    /// The bytes of `text` that are small capitals, in order.
+    small: Vec<Range<usize>>,
 }
 
 impl Shown {
-    pub(crate) fn new(runs: &[Run]) -> Result<Shown, TypesetError> {
+    pub(crate) fn new(runs: &[Run]) -> Shown {
         let mut shown = Shown {
             text: String::new(),
             spans: Vec::with_capacity(runs.len()),
             origin: Vec::new(),
+            small: Vec::new(),
         };
         let mut offset = 0;
         for run in runs {
             let from = shown.text.len();
             for c in run.text.chars() {
                 match run.caps {
-                    Caps::Small => return Err(TypesetError::Unsupported("small capitals")),
                     Caps::None => shown.push(c, offset),
-                    Caps::All if c == 'i' && writes_dotted_i(run) => shown.push('\u{130}', offset),
-                    Caps::All => c.to_uppercase().for_each(|u| shown.push(u, offset)),
+                    Caps::All => shown.push_capital(c, run, offset),
+                    // Only small letters are made smaller capitals.
+                    Caps::Small if c.to_uppercase().eq(std::iter::once(c)) => shown.push(c, offset),
+                    Caps::Small => {
+                        let at = shown.text.len();
+                        shown.push_capital(c, run, offset);
+                        match shown.small.last_mut() {
+                            Some(last) if last.end == at => last.end = shown.text.len(),
+                            _ => shown.small.push(at..shown.text.len()),
+                        }
+                    }
                 }
                 offset += c.len_utf8();
             }
             shown.spans.push(from..shown.text.len());
         }
         shown.origin.push(offset);
-        Ok(shown)
+        shown
+    }
+
+    fn push_capital(&mut self, c: char, run: &Run, origin: usize) {
+        if c == 'i' && writes_dotted_i(run) {
+            self.push('\u{130}', origin);
+        } else {
+            c.to_uppercase().for_each(|u| self.push(u, origin));
+        }
+    }
+
+    /// The parts of `range` that are all small capitals or all not, and which
+    /// each is.
+    fn by_size(&self, range: Range<usize>) -> Vec<(Range<usize>, bool)> {
+        let mut parts = Vec::new();
+        let mut at = range.start;
+        for small in &self.small {
+            let (from, to) = (small.start.max(at), small.end.min(range.end));
+            if from < to {
+                if at < from {
+                    parts.push((at..from, false));
+                }
+                parts.push((from..to, true));
+                at = to;
+            }
+        }
+        if at < range.end {
+            parts.push((at..range.end, false));
+        }
+        parts
     }
 
     fn push(&mut self, c: char, origin: usize) {
@@ -94,6 +137,8 @@ pub(crate) struct Item {
     pub run: usize,
     pub id: FaceId,
     pub face: Arc<Face>,
+    /// Whether the stretch is of small capitals.
+    pub small: bool,
 }
 
 /// A glyph of a shaped stretch: distances in points.
@@ -163,14 +208,19 @@ impl<'a> Text<'a> {
                 at += 1;
             }
             for (face_range, run, id) in faces[at..].iter().take_while(|f| f.0.start < range.end) {
-                items.push(Item {
-                    range: range.start.max(face_range.start)..range.end.min(face_range.end),
-                    level,
-                    script,
-                    run: *run,
-                    id: *id,
-                    face: fonts.face(*id)?,
-                });
+                let held = range.start.max(face_range.start)..range.end.min(face_range.end);
+                let face = fonts.face(*id)?;
+                for (range, small) in shown.by_size(held) {
+                    items.push(Item {
+                        range,
+                        level,
+                        script,
+                        run: *run,
+                        id: *id,
+                        face: face.clone(),
+                        small,
+                    });
+                }
             }
         }
         Ok(Text {
@@ -216,11 +266,14 @@ impl<'a> Text<'a> {
         right_to_left: bool,
     ) -> Result<Vec<Shaped>, TypesetError> {
         let run = &self.runs[item.run];
-        let size = if run.baseline == 0.0 {
+        let mut size = if run.baseline == 0.0 {
             run.size
         } else {
             run.size * RAISED_SIZE
         };
+        if item.small {
+            size *= SMALL_CAPITAL;
+        }
         let features = Features {
             kerning: run.kern,
             optional_ligatures: false,

@@ -249,6 +249,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bindgen"
+version = "0.73.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
+dependencies = [
+ "bitflags 2.13.2",
+ "cexpr",
+ "clang-sys",
+ "log",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash",
+ "shlex",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -468,6 +486,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
 
 [[package]]
+name = "cexpr"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766"
+dependencies = [
+ "nom",
+]
+
+[[package]]
 name = "cfb"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -521,6 +548,17 @@ dependencies = [
  "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout",
+]
+
+[[package]]
+name = "clang-sys"
+version = "1.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
+dependencies = [
+ "glob",
+ "libc",
+ "libloading",
 ]
 
 [[package]]
@@ -1053,6 +1091,16 @@ checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
 dependencies = [
  "memoffset",
  "rustc_version",
+]
+
+[[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
 ]
 
 [[package]]
@@ -2129,7 +2177,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-bus"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "thiserror 2.0.21",
  "zbus",
@@ -2137,7 +2185,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-code"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "fancy-regex",
  "syntect",
@@ -2167,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-drawing"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "kernkraft-font",
  "kernkraft-opc",
@@ -2179,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-font"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "kernkraft-fs",
  "read-fonts 0.47.0",
@@ -2192,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-fs"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "jiff 1.1.1",
  "percent-encoding",
@@ -2203,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-jni"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "jni 0.22.5",
  "kernkraft-code",
@@ -2219,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-markdown"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "entities",
  "rustix",
@@ -2232,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-metafile"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "flate2",
  "image",
@@ -2247,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-opc"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "flate2",
  "kernkraft-fs",
@@ -2261,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "aes",
  "cbc",
@@ -2291,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-pdf-engine"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "getrandom 0.4.4",
  "kernkraft-font",
@@ -2304,18 +2352,22 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-scene"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "kernkraft-font",
  "kernkraft-fs",
  "kernkraft-typeset",
+ "sha2 0.11.3",
+ "skia-bindings",
+ "skia-safe",
+ "tempfile",
  "thiserror 2.0.21",
  "tiny-skia",
 ]
 
 [[package]]
 name = "kernkraft-syntax"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "roxmltree 0.20.0",
  "saphyr-parser",
@@ -2326,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-tauri"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "base64 0.23.1",
  "inotify",
@@ -2354,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-text"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "kernkraft-fs",
  "rustix",
@@ -2364,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-theme"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "inotify",
  "kernkraft-bus",
@@ -2379,7 +2431,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-thumb"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "flate2",
  "image",
@@ -2396,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-typeset"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "harfrust",
  "kernkraft-font",
@@ -2416,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-volumes"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "kernkraft-bus",
  "rustix",
@@ -2428,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "kernkraft-xdg-apps"
-version = "0.3.1+0.33"
+version = "0.3.1+0.34"
 dependencies = [
  "kernkraft-fs",
  "percent-encoding",
@@ -2464,6 +2516,16 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
 
 [[package]]
 name = "libredox"
@@ -2542,6 +2604,12 @@ name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
+
+[[package]]
+name = "minimal-lexical"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "miniz_oxide"
@@ -2637,6 +2705,16 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "nom"
+version = "7.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+dependencies = [
+ "memchr",
+ "minimal-lexical",
 ]
 
 [[package]]
@@ -3703,6 +3781,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "skia-bindings"
+version = "0.159.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9688e2143ad8c6f23179ce8126950904e03685f1f72508e731bab581ffb0a4a8"
+dependencies = [
+ "bindgen",
+ "cc",
+ "flate2",
+ "heck 0.5.0",
+ "pkg-config",
+ "regex",
+ "serde_json",
+ "tar",
+ "toml 1.1.8+spec-1.1.0",
+ "web-sys",
+]
+
+[[package]]
+name = "skia-safe"
+version = "0.159.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9894562d97d380a07521ab5b8820682b23afda047daf1ee6d6c1b6f6e72fcf18"
+dependencies = [
+ "bitflags 2.13.2",
+ "skia-bindings",
+]
+
+[[package]]
 name = "skrifa"
 version = "0.42.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3966,6 +4072,17 @@ dependencies = [
  "pkg-config",
  "toml 0.8.2",
  "version-compare",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
+ "xattr",
 ]
 
 [[package]]
@@ -5433,6 +5550,16 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "xattr"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "963d6fab92d5504b971dc8bd90ca743c2575e590bc8071ea5bc571598667ae08"
+dependencies = [
+ "libc",
+ "rustix",
+]
 
 [[package]]
 name = "xmlwriter"

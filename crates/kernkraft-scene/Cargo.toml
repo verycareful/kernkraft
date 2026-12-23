@@ -15,8 +15,19 @@ publish.workspace = true
 kernkraft-font.workspace = true
 kernkraft-fs.workspace = true
 kernkraft-typeset.workspace = true
+skia-bindings.workspace = true
+skia-safe.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
+
+# The check that only a pinned Skia is linked (build.rs, build/pin.rs).
+[build-dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

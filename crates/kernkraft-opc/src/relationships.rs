@@ -112,6 +112,52 @@ pub(crate) fn add(
         None => XmlDoc::parse(Arc::from(EMPTY.as_bytes()), limits)?,
     };
     let id = free_id(&doc);
+    append(&mut doc, source, &id, kind, target)?;
+    Ok((doc.to_bytes(), id))
+}
+
+/// The relationships part `held`, or a new one, holding `wanted`. Those of
+/// `read` that are wanted unchanged keep their elements.
+pub(crate) fn set(
+    held: Option<&[u8]>,
+    part: &PartName,
+    source: Option<&PartName>,
+    read: &[Relationship],
+    wanted: &[Relationship],
+    limits: &Limits,
+) -> Result<Vec<u8>, OpcError> {
+    let mut doc = match held {
+        Some(bytes) => markup::parse(bytes, part.as_str(), limits, NAMESPACE, "Relationships")?,
+        None => XmlDoc::parse(Arc::from(EMPTY.as_bytes()), limits)?,
+    };
+    let kept: HashSet<&str> = wanted
+        .iter()
+        .filter(|w| read.contains(w))
+        .map(|w| w.id.as_str())
+        .collect();
+    let gone: Vec<NodeId> = doc
+        .children(doc.root())
+        .filter(|&node| {
+            doc.attr(node, None, "Id")
+                .is_some_and(|id| !kept.contains(id))
+        })
+        .collect();
+    for node in gone {
+        doc.remove(node)?;
+    }
+    for one in wanted.iter().filter(|w| !kept.contains(w.id.as_str())) {
+        append(&mut doc, source, &one.id, &one.kind, &one.target)?;
+    }
+    Ok(doc.to_bytes())
+}
+
+fn append(
+    doc: &mut XmlDoc,
+    source: Option<&PartName>,
+    id: &str,
+    kind: &str,
+    target: &Target,
+) -> Result<(), OpcError> {
     let (written, external) = match target {
         Target::Part(name) => (reference(source, name), false),
         Target::External(address) => (address.clone(), true),
@@ -125,7 +171,7 @@ pub(crate) fn add(
         local: "Relationship",
     })?;
     let mode = external.then_some(("TargetMode", "External"));
-    let attributes = [("Id", id.as_str()), ("Type", kind), ("Target", &written)];
+    let attributes = [("Id", id), ("Type", kind), ("Target", &written)];
     for (local, value) in attributes.into_iter().chain(mode) {
         let name = Name {
             namespace: None,
@@ -136,7 +182,7 @@ pub(crate) fn add(
     }
     let end = doc.children(root).count();
     doc.insert(root, end, node)?;
-    Ok((doc.to_bytes(), id))
+    Ok(())
 }
 
 /// An id that nothing in the part has: `rId` and the number after the highest

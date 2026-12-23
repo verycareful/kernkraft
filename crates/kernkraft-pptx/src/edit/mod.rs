@@ -8,6 +8,7 @@ mod body;
 mod history;
 mod input;
 mod objects;
+mod slides;
 mod style;
 
 use std::collections::BTreeMap;
@@ -34,6 +35,7 @@ pub use objects::{
     Cells, Depth, Edge, End, Guide, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
     PictureChange, Shadow, Sides, StyleOptions, TableOp, Tone,
 };
+pub use slides::SlideOp;
 pub use style::{
     Alignment, CapsChoice, ColourChoice, LineSpacing, List, ParagraphChange, RunStyle,
 };
@@ -175,6 +177,8 @@ pub enum Op {
         slide: SlideId,
         op: ObjectOp,
     },
+    /// Changes the list of slides, or a slide as a whole.
+    Slides(SlideOp),
 }
 
 impl Op {
@@ -192,6 +196,7 @@ impl Op {
             Op::ReplaceAll { .. } => "replaceAll",
             Op::ApplyStyle { .. } => "formatPainter",
             Op::Object { op, .. } => op.name(),
+            Op::Slides(op) => op.name(),
         }
     }
 }
@@ -534,6 +539,7 @@ impl EditSession {
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
         match op {
+            Op::Slides(op) => self.draft_slides(op, drafts, changed)?,
             Op::InsertText { range, text, style } => {
                 let range = range.ordered();
                 let text = typed(text)?;

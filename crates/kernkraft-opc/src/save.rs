@@ -13,7 +13,7 @@ use percent_encoding::{utf8_percent_encode, CONTROLS};
 
 use crate::relationships;
 use crate::zip_write::Writer;
-use crate::{Content, Item, OpcError, Package, PartName, Target};
+use crate::{Content, Item, OpcError, Package, PartName, Relationship, Target};
 
 impl Package {
     /// Gives the part `name` these bytes and this content type, adding the
@@ -112,6 +112,29 @@ impl Package {
             relationships::add(held.as_deref(), &part, from, kind, &target, &self.limits)?;
         self.set_part(part, relationships::CONTENT_TYPE, bytes)?;
         Ok(id)
+    }
+
+    /// Makes the relationships from a part, or from the package for `None`,
+    /// those of `wanted`, ids and all. One already there as wanted is left as
+    /// written; a part with none wanted and none held gets no part for them.
+    pub fn set_relationships(
+        &mut self,
+        of: Option<&PartName>,
+        wanted: &[Relationship],
+    ) -> Result<(), OpcError> {
+        let held = self.relationships(of)?;
+        if held == wanted {
+            return Ok(());
+        }
+        let part = relationships::part_of(of)?;
+        let bytes = self
+            .index
+            .contains_key(&part)
+            .then(|| self.part(&part))
+            .transpose()?
+            .map(Cow::into_owned);
+        let bytes = relationships::set(bytes.as_deref(), &part, of, &held, wanted, &self.limits)?;
+        self.set_part(part, relationships::CONTENT_TYPE, bytes)
     }
 
     /// The package as a ZIP archive: its entries in their order, the new ones

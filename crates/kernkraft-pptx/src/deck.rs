@@ -249,7 +249,7 @@ pub(crate) fn title(doc: &XmlDoc) -> String {
 }
 
 /// The sections of the 2010 extension (MS-PPTX, sectionLst).
-fn sections(doc: &XmlDoc) -> Vec<Section> {
+pub(crate) fn sections(doc: &XmlDoc) -> Vec<Section> {
     let found = |node: NodeId, name: &str| {
         doc.children(node)
             .filter(|&c| xml::local(doc, c) == name)

@@ -359,7 +359,7 @@ impl ObjectOp {
 }
 
 mod clipboard;
-mod paint;
+pub(super) mod paint;
 mod table;
 
 pub use clipboard::Guide;

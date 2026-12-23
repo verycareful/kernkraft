@@ -41,7 +41,7 @@ const READ_STEP: u64 = 1024 * 1024;
 /// An opened package: the file's bytes and where each entry lies in them.
 /// Nothing is unpacked until it is asked for, and what is not changed is saved
 /// as it was.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Package {
     bytes: Vec<u8>,
     /// The archive's entries, in the order of its central directory, then
@@ -58,13 +58,13 @@ pub struct Package {
 }
 
 /// One entry of the archive.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Item {
     name: String,
     content: Content,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Content {
     /// As it lies in the file that was read.
     Kept(Entry),
@@ -150,6 +150,13 @@ impl Package {
     /// The relationships of a part, or of the package itself for `None`, in
     /// the order they are written. A source with no relationships part has
     /// none.
+    /// Whether the part `name` was given or changed since the file was read.
+    pub fn is_written(&self, name: &PartName) -> bool {
+        self.index
+            .get(name)
+            .is_some_and(|&at| matches!(self.items[at].content, Content::Written { .. }))
+    }
+
     pub fn relationships(&self, of: Option<&PartName>) -> Result<Vec<Relationship>, OpcError> {
         let rels = relationships::part_of(of)?;
         if !self.index.contains_key(&rels) {

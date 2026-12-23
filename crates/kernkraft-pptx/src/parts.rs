@@ -66,21 +66,35 @@ pub fn theme_override(
     Ok(Some(theme.overridden(&overriding.doc)?))
 }
 
+/// The part as it stands: edited, or as the package has it.
+fn current(
+    package: &Package,
+    edited: &BTreeMap<PartName, Arc<Part>>,
+    name: &PartName,
+    limits: &Limits,
+) -> Result<Part, PptxError> {
+    match edited.get(name) {
+        Some(part) => Ok(Part::clone(part)),
+        None => load(package, name, limits),
+    }
+}
+
 impl Parts {
     pub fn layout(
         &mut self,
         package: &Package,
+        edited: &BTreeMap<PartName, Arc<Part>>,
         name: &PartName,
         limits: &Limits,
     ) -> Result<Arc<Layout>, PptxError> {
         if let Some(found) = self.layouts.get(name) {
             return Ok(found.clone());
         }
-        let part = load(package, name, limits)?;
+        let part = current(package, edited, name, limits)?;
         let master_name = part
             .of_kind("/slideMaster")
             .ok_or_else(|| missing(&part, "slide master"))?;
-        let master = self.master(package, master_name, limits)?;
+        let master = self.master(package, edited, master_name, limits)?;
         let layout = Arc::new(Layout {
             map: map_override(&part)?,
             theme: theme_override(package, &part, &master.theme, limits)?,
@@ -94,13 +108,14 @@ impl Parts {
     fn master(
         &mut self,
         package: &Package,
+        edited: &BTreeMap<PartName, Arc<Part>>,
         name: &PartName,
         limits: &Limits,
     ) -> Result<Arc<Master>, PptxError> {
         if let Some(found) = self.masters.get(name) {
             return Ok(found.clone());
         }
-        let part = load(package, name, limits)?;
+        let part = current(package, edited, name, limits)?;
         let theme_name = part
             .of_kind("/theme")
             .ok_or_else(|| missing(&part, "theme"))?;
@@ -118,7 +133,7 @@ impl Parts {
 }
 
 /// The group of placeholder types a master holds one placeholder for.
-fn family(kind: &str) -> &str {
+pub(crate) fn family(kind: &str) -> &str {
     match kind {
         "title" | "ctrTitle" => "title",
         "body" | "obj" | "subTitle" | "chart" | "tbl" | "pic" | "clipArt" | "dgm" | "media" => {

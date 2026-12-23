@@ -81,6 +81,8 @@ pub struct Builder {
     pub master_text_styles: String,
     pub presentation_extra: String,
     pub parts: Vec<(String, Vec<u8>)>,
+    /// Layouts after the first: the name and the shapes of each.
+    pub more_layouts: Vec<(String, String)>,
 }
 
 fn rels(list: &[(String, String, String)]) -> String {
@@ -203,12 +205,36 @@ impl Builder {
                 self.master_text_styles
             ),
         );
+        let mut master_rels = vec![
+            rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
+            rel("rId2", "theme", "../theme/theme1.xml"),
+        ];
+        for (at, (name, shapes)) in self.more_layouts.iter().enumerate() {
+            let n = at + 2;
+            master_rels.push(rel(
+                &format!("rId{}", n + 1),
+                "slideLayout",
+                &format!("../slideLayouts/slideLayout{n}.xml"),
+            ));
+            add(
+                &format!("ppt/slideLayouts/slideLayout{n}.xml"),
+                format!(
+                    "<p:sldLayout {ns}><p:cSld name=\"{name}\">{}</p:cSld></p:sldLayout>",
+                    tree(shapes)
+                ),
+            );
+            add(
+                &format!("ppt/slideLayouts/_rels/slideLayout{n}.xml.rels"),
+                rels(&[rel(
+                    "rId1",
+                    "slideMaster",
+                    "../slideMasters/slideMaster1.xml",
+                )]),
+            );
+        }
         add(
             "ppt/slideMasters/_rels/slideMaster1.xml.rels",
-            rels(&[
-                rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
-                rel("rId2", "theme", "../theme/theme1.xml"),
-            ]),
+            rels(&master_rels),
         );
         add(
             "ppt/slideLayouts/slideLayout1.xml",

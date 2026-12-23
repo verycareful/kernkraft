@@ -15,7 +15,7 @@ pub(crate) const ENTRY: &str = "[Content_Types].xml";
 
 const NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ContentTypes {
     doc: XmlDoc,
     changed: bool,

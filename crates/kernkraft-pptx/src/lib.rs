@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_fs::Progress;
-use kernkraft_opc::{Package, PartName};
+use kernkraft_opc::{Package, PartName, Target};
 use kernkraft_scene::Rect;
 use kernkraft_typeset::fonts::{FontSet, Replaced};
 
@@ -37,8 +37,8 @@ pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, Depth, Edge,
     EditSession, End, FindOptions, Guide, LineSpacing, LinkTarget, List, MergeKind, Move,
     NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange,
-    RunStyle, SelectionStyle, Shadow, Sides, State, StyleOptions, TableOp, TextCaret, TextPosition,
-    TextQuad, TextRange, TextTarget, Tone,
+    RunStyle, SelectionStyle, Shadow, Sides, SlideOp, State, StyleOptions, TableOp, TextCaret,
+    TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
 
@@ -65,6 +65,16 @@ pub enum Kind {
     Diagram,
     Object,
     Other,
+}
+
+/// A layout a slide can have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutInfo {
+    /// Names the layout in an operation.
+    pub id: String,
+    pub name: String,
+    /// `ST_SlideLayoutType`, such as `title` or `obj`; `cust` where unsaid.
+    pub kind: String,
 }
 
 /// One top-level object, drawn where it stands but not turned: the app turns
@@ -230,7 +240,9 @@ impl Deck {
                 part: part.name.as_str().to_owned(),
                 why: "it has no layout".to_owned(),
             })?;
-        let layout = self.parts.layout(&self.package, layout, limits)?;
+        let layout = self
+            .parts
+            .layout(&self.package, &self.edited, layout, limits)?;
         let theme = layout.theme.as_ref().unwrap_or(&layout.master.theme);
         let overridden = parts::theme_override(&self.package, &part, theme, limits)?;
         let map = kernkraft_drawing::ColourMap::in_force(
@@ -281,16 +293,28 @@ impl Deck {
     /// Puts a part in place of the one of its name, and says whether the list
     /// of slides reads differently for it.
     pub(crate) fn put_part(&mut self, part: Arc<Part>) -> bool {
+        self.edited.insert(part.name.clone(), part.clone());
+        if part.name == self.presentation.part.name {
+            return self.relist(Part::clone(&part));
+        }
         let mut renamed = false;
+        let mut slide_found = false;
         for slide in &mut self.presentation.slides {
             if slide.part == part.name {
                 let name = deck::title(&part.doc);
-                renamed |= name != slide.info.name;
+                let hidden = xml::flag(&part.doc, part.doc.root(), "show") == Some(false);
+                renamed |= name != slide.info.name || hidden != slide.info.hidden;
                 slide.info.name = name;
+                slide.info.hidden = hidden;
                 self.store.remove(slide.info.id);
+                slide_found = true;
             }
         }
-        self.edited.insert(part.name.clone(), part);
+        // A layout or master changed: every slide over it is drawn again.
+        if !slide_found {
+            self.parts = Parts::default();
+            self.store.clear();
+        }
         renamed
     }
 
@@ -391,6 +415,114 @@ impl Deck {
         Ok(name)
     }
 
+    /// The layouts a slide can be given, master by master, in their order.
+    pub fn layouts(&self) -> Result<Vec<LayoutInfo>, PptxError> {
+        let presentation = self.part(&self.presentation.part.name)?;
+        let mut out = Vec::new();
+        for master in presentation
+            .rels
+            .iter()
+            .filter(|r| r.kind.ends_with("/slideMaster"))
+        {
+            let Target::Part(master) = &master.target else {
+                continue;
+            };
+            let master = self.part(master)?;
+            let doc = &master.doc;
+            let listed: Vec<&PartName> = xml::child(doc, doc.root(), "sldLayoutIdLst")
+                .map(|list| {
+                    doc.children(list)
+                        .filter_map(|n| master.target(xml::related(doc, n, "id")?))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let listed = if listed.is_empty() {
+                master
+                    .rels
+                    .iter()
+                    .filter(|r| r.kind.ends_with("/slideLayout"))
+                    .filter_map(|r| master.target(&r.id))
+                    .collect()
+            } else {
+                listed
+            };
+            for name in listed {
+                let layout = self.part(name)?;
+                let doc = &layout.doc;
+                out.push(LayoutInfo {
+                    id: name.as_str().to_owned(),
+                    name: xml::child(doc, doc.root(), "cSld")
+                        .and_then(|c| xml::attr(doc, c, "name"))
+                        .unwrap_or_default()
+                        .to_owned(),
+                    kind: xml::attr(doc, doc.root(), "type")
+                        .unwrap_or("cust")
+                        .to_owned(),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// A name no part has, like `like`: the same folder and ending, and the
+    /// first free number.
+    pub(crate) fn free_name(&self, like: &str) -> Result<PartName, PptxError> {
+        let (stem, ending) = like.rsplit_once('.').unwrap_or((like, "xml"));
+        let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+        let mut number: u32 = 1;
+        loop {
+            let name = PartName::new(&format!("{stem}{number}.{ending}"))?;
+            if self.package.part(&name).is_err() {
+                return Ok(name);
+            }
+            number += 1;
+        }
+    }
+
+    /// Reads the list of slides, the size and the sections again from the
+    /// presentation part, and says whether the list reads differently.
+    fn relist(&mut self, part: Part) -> bool {
+        let doc = &part.doc;
+        let top = doc.root();
+        let slides: Vec<deck::SlideEntry> = xml::child(doc, top, "sldIdLst")
+            .map(|list| doc.children(list).collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|node| {
+                let id = SlideId(xml::number(doc, node, "id")?);
+                let name = part.target(xml::related(doc, node, "id")?)?.clone();
+                let mut info = SlideInfo {
+                    id,
+                    name: String::new(),
+                    hidden: false,
+                };
+                if let Ok(slide) = self.part(&name) {
+                    info.name = deck::title(&slide.doc);
+                    info.hidden = xml::flag(&slide.doc, slide.doc.root(), "show") == Some(false);
+                }
+                Some(deck::SlideEntry { info, part: name })
+            })
+            .collect();
+        let differs = !slides.iter().map(|s| &s.info).eq(self
+            .presentation
+            .slides
+            .iter()
+            .map(|s| &s.info));
+        if let Some(size) = xml::child(doc, top, "sldSz") {
+            if let (Some(width), Some(height)) =
+                (xml::points(doc, size, "cx"), xml::points(doc, size, "cy"))
+            {
+                self.presentation.width = width;
+                self.presentation.height = height;
+            }
+        }
+        self.presentation.sections = deck::sections(doc);
+        self.presentation.slides = slides;
+        self.presentation.part = part;
+        self.store.clear();
+        differs
+    }
+
     /// The bytes the kept drawn slides and their pictures hold.
     pub fn held(&self) -> usize {
         self.store.held()
@@ -421,12 +553,11 @@ impl Deck {
 
     /// The text of the slide's notes, empty where it has none.
     pub fn notes(&self, id: SlideId) -> Result<String, PptxError> {
-        let limits = &self.options.limits;
         let slide = self.part(&self.slide(id)?.part)?;
         let Some(name) = slide.of_kind("/notesSlide") else {
             return Ok(String::new());
         };
-        let notes = deck::load(&self.package, name, limits)?;
+        let notes = self.part(name)?;
         let doc = &notes.doc;
         let Some(tree) = shapes::tree(doc) else {
             return Ok(String::new());

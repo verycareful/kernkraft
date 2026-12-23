@@ -361,6 +361,8 @@ fn tiles_join_without_seams() {
         painted(vec![with_effect(vec![disc], shadow)])
     };
     let (first, moved) = (scene(0.0), scene(101.0));
+    // Both pictures hold the disc, so that two empty ones do not pass.
+    assert_eq!(at(&first, 250, 250)[3], 255);
     for y in (0..540).step_by(3) {
         for x in (200..320).step_by(3) {
             // The gradient stays where it is, so only the coverage and the

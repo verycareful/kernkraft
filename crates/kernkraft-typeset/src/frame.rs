@@ -285,6 +285,10 @@ fn shift(set: &mut TextLayout, index: usize, dx: f64, dy: f64) {
     line.rect.y += dy;
     line.baseline += dy;
     line.column = line.column.start + dx..line.column.end + dx;
+    for cell in &mut line.cells {
+        cell.x0 += dx;
+        cell.x1 += dx;
+    }
     for glyph in &mut set.glyphs[line.glyphs.clone()] {
         glyph.x += dx;
         glyph.y += dy;

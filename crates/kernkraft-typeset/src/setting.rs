@@ -4,6 +4,7 @@
 //! One paragraph set in lines of one width: the shaping of each line and the
 //! placing of its glyphs, its bullet and its tabs.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use unicode_bidi::{BidiInfo, Level};
@@ -14,8 +15,9 @@ use crate::bullet::{self, BulletKind, BulletSize};
 use crate::cjk::has_cjk;
 use crate::fonts::FontSet;
 use crate::frame::Upright;
+use crate::graphemes::clusters;
 use crate::items::{Shaped, Shown, Text};
-use crate::line::{Glyph, Line, PictureBullet, Rect, TextLayout};
+use crate::line::{Cell, Glyph, Line, PictureBullet, Rect, TextLayout};
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
 use crate::paragraph::{
     Align, Caps, FontSpec, Paragraph, ParagraphStyle, Run, Spacing, SINGLE, SINGLE_LINE,
@@ -148,6 +150,8 @@ impl Marker {
 /// One paragraph being set.
 pub(crate) struct Setting<'a> {
     pub(crate) text: &'a Text<'a>,
+    /// The paragraph's text as its runs give it.
+    pub(crate) original: &'a str,
     pub(crate) style: &'a ParagraphStyle,
     pub(crate) width: f64,
     pub(crate) paragraph: usize,
@@ -382,6 +386,14 @@ impl Setting<'_> {
         if line.start == 0 {
             self.place_marker(set, (x, width), baseline);
         }
+        // Where the glyphs of each shaped cluster start and end.
+        let mut spans: Vec<(usize, f64, f64)> = Vec::new();
+        let mut at = pen;
+        for glyph in &shaped {
+            spans.push((glyph.cluster, at, at + glyph.advance));
+            at += glyph.advance;
+        }
+        let cells = self.cells(line, spans);
         for glyph in shaped {
             if self.text.as_str()[glyph.cluster..].starts_with('\t') {
                 pen += glyph.advance;
@@ -404,7 +416,86 @@ impl Setting<'_> {
             range: self.text.shown.origin(line.start)..self.text.shown.origin(line.end),
             glyphs: first..set.glyphs.len(),
             column: 0.0..self.width,
+            cells,
         });
+    }
+
+    /// The clusters of the line `line`, a range of the shown text, whose
+    /// glyphs take the `spans`. A cluster the shaper joins to others, as a
+    /// required ligature does, gets an equal part of their room; what is not
+    /// drawn gets none.
+    fn cells(&self, line: &Range<usize>, spans: Vec<(usize, f64, f64)>) -> Vec<Cell> {
+        let shown = &self.text.shown;
+        let (from, to) = (shown.origin(line.start), shown.origin(line.end));
+        let characters: Vec<Range<usize>> = clusters(&self.original[from..to])
+            .into_iter()
+            .map(|c| from + c.start..from + c.end)
+            .collect();
+        // Each shaped cluster's start in the runs' own text, its room and
+        // whether it is read from the right.
+        let spans: Vec<(usize, f64, f64, bool)> = spans
+            .into_iter()
+            .map(|(cluster, x0, x1)| {
+                let rtl = self
+                    .text
+                    .items
+                    .iter()
+                    .any(|item| item.range.contains(&cluster) && item.level.is_rtl());
+                (shown.origin(cluster), x0, x1, rtl)
+            })
+            .collect();
+        let starts: BTreeSet<usize> = spans.iter().map(|span| span.0).collect();
+        // Characters that no shaped cluster starts inside of belong together.
+        let mut groups: Vec<Vec<Range<usize>>> = Vec::new();
+        for character in characters {
+            match groups.last_mut() {
+                Some(group) if !starts.contains(&character.start) && !self.unseen(&character) => {
+                    group.push(character);
+                }
+                _ => groups.push(vec![character]),
+            }
+        }
+        let mut cells = Vec::new();
+        let mut end_of_last = None;
+        for group in groups {
+            let (Some(first), Some(last)) = (group.first(), group.last()) else {
+                continue;
+            };
+            let held = first.start..last.end;
+            let mine = || spans.iter().filter(|span| held.contains(&span.0));
+            let left = mine().map(|s| s.1).reduce(f64::min);
+            let right = mine().map(|s| s.2).reduce(f64::max);
+            let rtl = mine().next().is_some_and(|s| s.3);
+            let unseen = group.iter().all(|c| self.unseen(c));
+            let (left, right) = match (left, right) {
+                (Some(left), Some(right)) if !unseen => (left, right),
+                _ => {
+                    let at = end_of_last.unwrap_or(0.0);
+                    (at, at)
+                }
+            };
+            let part = (right - left) / group.len() as f64;
+            for (index, character) in group.iter().enumerate() {
+                let place = if rtl { group.len() - 1 - index } else { index };
+                let x0 = left + part * place as f64;
+                cells.push(Cell {
+                    start: character.start,
+                    end: character.end,
+                    x0,
+                    x1: x0 + part,
+                    rtl,
+                });
+            }
+            end_of_last = Some(if rtl { left } else { right });
+        }
+        cells
+    }
+
+    /// Whether the character is one that is never drawn.
+    fn unseen(&self, character: &Range<usize>) -> bool {
+        self.original[character.clone()]
+            .chars()
+            .all(|c| c != '\t' && (c.is_control() || HARD_BREAKS.contains(&c) || c == SOFT_HYPHEN))
     }
 
     /// Adds the bullet of a first line whose text starts at `x` and is

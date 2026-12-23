@@ -34,6 +34,21 @@ pub struct Line {
     pub glyphs: Range<usize>,
     /// Where the line's column starts and ends along the lines.
     pub column: Range<f64>,
+    /// The line's clusters, in the order of the text.
+    pub cells: Vec<Cell>,
+}
+
+/// The room one cluster of a line takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cell {
+    /// The first byte of the paragraph's text the cluster holds, and the one
+    /// after its last.
+    pub start: usize,
+    pub end: usize,
+    pub x0: f64,
+    pub x1: f64,
+    /// Whether it is read from the right.
+    pub rtl: bool,
 }
 
 /// A glyph to draw.
@@ -86,6 +101,8 @@ pub struct TextLayout {
     pub clip: Option<Rect>,
     /// The glyphs of the ellipsis after the last line drawn.
     pub ellipsis: Range<usize>,
+    /// The text of each paragraph.
+    pub texts: Vec<String>,
     /// The width and height of the box: its own, or what the text needs of a
     /// box that grows.
     pub size: (f64, f64),

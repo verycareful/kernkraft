@@ -256,6 +256,8 @@ fn set_all(
     let numbers = bullet::numbers(paragraphs);
     for (index, paragraph) in paragraphs.iter().enumerate() {
         let shown = Shown::new(&paragraph.runs)?;
+        set.texts
+            .push(paragraph.runs.iter().map(|run| run.text.as_str()).collect());
         let base = if paragraph.style.rtl {
             Level::rtl()
         } else {
@@ -270,8 +272,10 @@ fn set_all(
             style.margin_left
         });
         let stops = Stops::new(&style.tabs, style.default_tab, hanging);
+        let original = std::mem::take(&mut set.texts);
         let lines = Setting {
             text: &text,
+            original: &original[index],
             style,
             width,
             paragraph: index,
@@ -279,6 +283,7 @@ fn set_all(
             marker: Marker::new(paragraph, numbers[index], base, fonts, upright)?,
         };
         lines.set_in(&mut set, index == 0, index + 1 == paragraphs.len())?;
+        set.texts = original;
     }
     Ok(set)
 }

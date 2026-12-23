@@ -20,9 +20,9 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kernkraft_font::{FontList, Query};
-use unicode_normalization::char::is_combining_mark;
 
 use crate::cjk::{has_cjk, Cjk};
+use crate::graphemes::{clusters, is_joiner, is_selector};
 use crate::TypesetError;
 
 pub use face::{Face, FaceId};
@@ -375,31 +375,4 @@ fn is_drawn(c: char) -> bool {
         || is_joiner(c)
         || is_selector(c)
         || matches!(c, '\u{00AD}' | '\u{2028}' | '\u{2029}'))
-}
-
-fn is_joiner(c: char) -> bool {
-    matches!(c, '\u{200C}' | '\u{200D}')
-}
-
-/// Variation selectors (Unicode 16.0, 23.4), their supplement, and the emoji
-/// skin tone modifiers.
-fn is_selector(c: char) -> bool {
-    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{1F3FB}'..='\u{1F3FF}')
-}
-
-/// The stretches of `text` that one face sets: a character with what follows
-/// it and belongs to it.
-fn clusters(text: &str) -> Vec<Range<usize>> {
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut joined = false;
-    for (at, c) in text.char_indices() {
-        let end = at + c.len_utf8();
-        let belongs = joined || is_joiner(c) || is_selector(c) || is_combining_mark(c);
-        joined = c == '\u{200D}';
-        match ranges.last_mut() {
-            Some(last) if belongs => last.end = end,
-            _ => ranges.push(at..end),
-        }
-    }
-    ranges
 }

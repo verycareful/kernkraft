@@ -12,6 +12,7 @@ use kernkraft_scene::{
     Adjust, BlendMode, Crop, Face, FillRule, Glyph, Paint, Path, Rect, Step, Transform,
 };
 use kernkraft_typeset::fonts::{FaceId, FontSet};
+use kernkraft_typeset::frame::{Anchor, Autofit, Columns, Direction};
 use kernkraft_typeset::line::{Line as SetLine, TextLayout};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
@@ -21,6 +22,7 @@ use crate::fill::{fill_step, paint, Fill};
 use crate::frame::{Frame, Surroundings};
 use crate::group::composed;
 use crate::line::line_step;
+use crate::text::warp::warped;
 use crate::text::{Look, Strike, Text, Underline};
 use crate::DrawingError;
 
@@ -73,7 +75,16 @@ impl TextPlace {
 
 /// The text set in a rectangle of this size.
 pub fn set_text(text: &Text, rect: Rect, fonts: &FontSet) -> Result<TextLayout, DrawingError> {
-    let frame = text.body.frame(rect.width, rect.height);
+    let mut frame = text.body.frame(rect.width, rect.height);
+    // Warped text is stretched to its box: its lines end where they are
+    // broken, and nothing shrinks or moves them.
+    if text.body.warp.is_some() {
+        frame.wrap = false;
+        frame.autofit = Autofit::None;
+        frame.anchor = Anchor::Top;
+        frame.columns = Columns::default();
+        frame.direction = Direction::Horizontal;
+    }
     Ok(kernkraft_typeset::paragraph::layout(
         &text.paragraphs,
         &frame,
@@ -218,6 +229,16 @@ pub fn text_steps(
     place: &TextPlace,
     around: &Surroundings<'_>,
 ) -> Result<Vec<Step>, DrawingError> {
+    if let Some(warp) = &text.body.warp {
+        let around = Surroundings {
+            frame: Frame {
+                rect: place.rect,
+                ..around.frame
+            },
+            ..*around
+        };
+        return warped(text, layout, fonts, place, &around, warp);
+    }
     let map = line_space(layout, place);
     let around = Surroundings {
         frame: Frame {

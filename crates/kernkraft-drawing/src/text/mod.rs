@@ -8,6 +8,7 @@
 mod body;
 mod read;
 mod render;
+mod warp;
 
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_typeset::paragraph::Paragraph;

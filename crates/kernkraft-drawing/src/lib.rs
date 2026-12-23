@@ -32,8 +32,8 @@ pub use fill::{
 };
 pub use frame::{Frame, Picture, Surroundings};
 pub use geometry::{
-    outline, preset_names, shape_steps, Adjustments, Axis, Connection, CustomGeometry, Geometry,
-    GuideFault, Handle, Outline, OutlinePath, PathFill, Size,
+    outline, preset_names, shape_steps, warp_names, Adjustments, Axis, Connection, CustomGeometry,
+    Geometry, GuideFault, Handle, Outline, OutlinePath, PathFill, Size,
 };
 pub use group::{carry, turn_of, turned, GroupTransform};
 pub use line::{line_step, EndStyle, Line};

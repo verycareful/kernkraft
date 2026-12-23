@@ -15,6 +15,7 @@ mod definition;
 mod formula;
 mod preset;
 mod preset_data;
+mod warp_data;
 
 pub use formula::GuideFault;
 pub use preset::preset_names;
@@ -260,13 +261,39 @@ pub fn outline(
         }
         Geometry::Custom(custom) => &custom.0,
     };
+    let preset = matches!(geometry, Geometry::Preset(_));
+    worked(definition, preset, size, adjust)
+}
+
+/// The paths of a preset text warp (20.1.9.19) in a box of this size.
+pub(crate) fn warp_outline(
+    name: &str,
+    size: Size,
+    adjust: &Adjustments,
+) -> Result<Outline, DrawingError> {
+    let at = warp_data::WARPS
+        .binary_search_by_key(&name, |(n, _)| n)
+        .map_err(|_| DrawingError::UnknownShape(name.to_owned()))?;
+    worked(&warp_data::WARPS[at].1, true, size, adjust)
+}
+
+/// The names of every preset text warp.
+pub fn warp_names() -> impl Iterator<Item = &'static str> {
+    warp_data::WARPS.iter().map(|(name, _)| *name)
+}
+
+fn worked(
+    definition: &Definition,
+    preset: bool,
+    size: Size,
+    adjust: &Adjustments,
+) -> Result<Outline, DrawingError> {
     // A shape with no width or height still has guides that divide by it; one
     // EMU stands for nothing.
     let emu = |points: f64| (points.abs() * EMU_PER_POINT).max(1.0);
     if !size.width.is_finite() || !size.height.is_finite() {
         return Err(DrawingError::BadSize);
     }
-    let preset = matches!(geometry, Geometry::Preset(_));
     let mut guides = Guides::new(emu(size.width), emu(size.height), preset);
     for one in definition.adjustments.iter() {
         let set = adjust.0.iter().find(|a| a.name == one.name);

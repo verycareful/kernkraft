@@ -9,7 +9,9 @@
     rustfmt --edition 2021 crates/kernkraft-drawing/src/geometry/preset_data.rs
 
 presetShapeDefinitions.xml is in OfficeOpenXML-DrawingMLGeometries.zip of
-ECMA-376 Part 1 (5th edition, 2016); NOTICE carries its copyright notice. It
+ECMA-376 Part 1 (5th edition, 2016), as is presetTextWarpDefinitions.xml,
+which writes the text warps the same way; NOTICE carries their copyright
+notice. It
 defines `upDownArrow` twice and `upArrow` not at all, so `upArrow` is written
 here as `downArrow` turned over. Eight guides of the circular arrows give `+-`
 a fourth argument of 0, which is dropped, and a connection site of
@@ -22,6 +24,13 @@ import xml.etree.ElementTree as ET
 
 # ST_ShapeType has this many values (20.1.10.56).
 SHAPES = 187
+# presetTextWarpDefinitions.xml defines every ST_TextShapeType value
+# (20.1.10.76) but textNoShape.
+WARPS = 40
+
+
+def root_file(warps):
+    return "presetTextWarpDefinitions.xml" if warps else "presetShapeDefinitions.xml"
 
 UP_ARROW = """<upArrow>
 <avLst><gd name="adj1" fmla="val 50000"/><gd name="adj2" fmla="val 50000"/></avLst>
@@ -191,26 +200,35 @@ def definition(shape):
 
 def main():
     source, target = sys.argv[1], sys.argv[2]
+    root = ET.parse(source).getroot()
+    warps = local(root) == "presetTextWarpDefinitions"
     shapes = {}
-    for shape in ET.parse(source).getroot():
+    for shape in root:
         shapes[local(shape)] = shape
-    shapes.setdefault("upArrow", ET.fromstring(UP_ARROW))
-    if len(shapes) != SHAPES:
-        sys.exit(f"{len(shapes)} shapes, not {SHAPES}")
+    if not warps:
+        shapes.setdefault("upArrow", ET.fromstring(UP_ARROW))
+    expected = WARPS if warps else SHAPES
+    if len(shapes) != expected:
+        sys.exit(f"{len(shapes)} shapes, not {expected}")
+    table, section, title = ("WARPS", "20.1.9.19", "text warps") if warps else (
+        "PRESETS", "20.1.9.18", "preset shapes")
+    used = "c, g, p, t, AxisSpec, Command, Definition, HandleSpec, PathSpec"
+    if warps:
+        used = "g, p, t, AxisSpec, Command, Definition, HandleSpec, PathSpec"
     out = [
         "// SPDX-License-Identifier: AGPL-3.0-or-later",
         "// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)",
         "",
-        "//! The preset shapes of ECMA-376 Part 1 (20.1.9.18), in the order of their",
+        f"//! The {title} of ECMA-376 Part 1 ({section}), in the order of their",
         "//! names. Written by scripts/gen_presets.py from the standard's",
-        "//! presetShapeDefinitions.xml, Copyright (c) Ecma International: see NOTICE.",
+        f"//! {root_file(warps)}, Copyright (c) Ecma International: see NOTICE.",
         "",
         "use std::borrow::Cow;",
         "",
-        "use super::definition::{c, g, p, t, AxisSpec, Command, Definition, HandleSpec, PathSpec};",
+        f"use super::definition::{{{used}}};",
         "use super::PathFill;",
         "",
-        "pub(super) static PRESETS: &[(&str, Definition)] = &[",
+        f"pub(super) static {table}: &[(&str, Definition)] = &[",
     ]
     for name in sorted(shapes):
         out.append(f'    ("{name}", {definition(shapes[name])}),')

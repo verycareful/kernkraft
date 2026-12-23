@@ -599,11 +599,12 @@ files.
              Red Hat, Inc. with Reserved Font Name Liberation
     Licence: SIL Open Font License 1.1 (OFL-1.1); fonts/Liberation-OFL.txt
 
-14. Preset shape definitions
+14. Preset shape and text warp definitions
 
 crates/kernkraft-drawing/src/geometry/preset_data.rs holds the preset shapes
-of DrawingML. scripts/gen_presets.py writes it from presetShapeDefinitions.xml
-of ECMA-376 Part 1 (5th edition, 2016),
+of DrawingML and warp_data.rs beside it the preset text warps.
+scripts/gen_presets.py writes them from presetShapeDefinitions.xml and
+presetTextWarpDefinitions.xml of ECMA-376 Part 1 (5th edition, 2016),
 https://ecma-international.org/publications-and-standards/standards/ecma-376/,
 with the corrections that script names. The definitions are under this notice:
 

@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 
 use kernkraft_fs::NoProgress;
 use kernkraft_opc::{Limits, OpcError, Package, PartName};
-use kernkraft_pptx::{Deck, OpenOptions, PptxError, SlideId};
+use kernkraft_pptx::{
+    Deck, EditSession, Op, OpenOptions, PptxError, Question, RunStyle, Saved, SlideId,
+    TextPosition, TextRange, TextTarget,
+};
 
 fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(folder) else {
@@ -104,4 +107,84 @@ fn google_slides_deck_round_trips() {
         }
     }
     println!("decks written by Google Slides: {seen}");
+}
+
+/// Types a letter into the first shape that takes one, and says on which slide.
+fn edit_one_word(edit: &mut EditSession) -> Option<SlideId> {
+    let ids: Vec<SlideId> = edit.deck().slides().map(|s| s.id).collect();
+    for slide in ids {
+        let Ok(drawing) = edit.deck_mut().layers(slide) else {
+            continue;
+        };
+        for text in &drawing.texts {
+            let range = TextRange::caret(
+                TextTarget {
+                    slide,
+                    shape: text.shape,
+                    cell: text.cell,
+                },
+                TextPosition {
+                    paragraph: 0,
+                    offset: 0,
+                },
+            );
+            let typed = edit.apply(Op::InsertText {
+                range,
+                text: "x".to_owned(),
+                style: RunStyle::default(),
+            });
+            if typed.is_ok() && edit.is_modified() {
+                return Some(slide);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn every_reference_deck_saves_one_changed_word() {
+    let limits = Limits::default();
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let mut seen = 0;
+    for (at, path) in decks().into_iter().enumerate() {
+        let copy = folder.join(format!(
+            "saved-{at}.{}",
+            path.extension().unwrap().to_string_lossy()
+        ));
+        fs::copy(&path, &copy).unwrap();
+        let deck = match Deck::open(&copy, &OpenOptions::default(), &NoProgress) {
+            Ok(deck) => deck,
+            Err(_) => continue,
+        };
+        let count = deck.slides().len();
+        let mut edit = EditSession::new(deck);
+        if edit_one_word(&mut edit).is_none() {
+            continue;
+        }
+        let agreed = [Question::RemovesSignature];
+        assert_eq!(
+            edit.save(&agreed).unwrap(),
+            Saved::Written,
+            "{}",
+            path.display()
+        );
+        let before = Package::open(&path, &limits, &NoProgress).unwrap();
+        let after = Package::open(&copy, &limits, &NoProgress).unwrap();
+        let differ: Vec<&str> = before
+            .parts()
+            .filter(|name| before.part(name).unwrap() != after.part(name).unwrap_or_default())
+            .map(PartName::as_str)
+            .collect();
+        assert!(
+            differ.len() == 1 && differ[0].starts_with("/ppt/slides/"),
+            "{}: {differ:?}",
+            path.display()
+        );
+        let again = Deck::open(&copy, &OpenOptions::default(), &NoProgress).unwrap();
+        assert_eq!(again.slides().len(), count);
+        fs::remove_file(&copy).unwrap();
+        seen += 1;
+    }
+    println!("decks edited and saved: {seen}");
 }

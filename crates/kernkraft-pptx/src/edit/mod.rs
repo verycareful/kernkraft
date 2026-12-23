@@ -8,6 +8,7 @@ mod body;
 mod history;
 mod input;
 mod objects;
+mod save;
 mod slides;
 mod style;
 
@@ -35,6 +36,7 @@ pub use objects::{
     Cells, Depth, Edge, End, Guide, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
     PictureChange, Shadow, Sides, StyleOptions, TableOp, Tone,
 };
+pub use save::{DeckKind, Question, Saved};
 pub use slides::SlideOp;
 pub use style::{
     Alignment, CapsChoice, ColourChoice, LineSpacing, List, ParagraphChange, RunStyle,
@@ -249,6 +251,7 @@ pub struct EditSession {
     history: History,
     /// The range an input method is composing.
     composing: Option<TextRange>,
+    saved: save::SavedState,
     /// Tells what was copied from this open deck from what was not.
     token: u64,
 }
@@ -258,6 +261,11 @@ impl EditSession {
         EditSession {
             history: History::new(deck.history_budget()),
             composing: None,
+            saved: save::SavedState {
+                state: 0,
+                file: deck.file.clone(),
+                agreed: Default::default(),
+            },
             token: RandomState::new().build_hasher().finish(),
             deck,
         }
@@ -271,9 +279,10 @@ impl EditSession {
         &mut self.deck
     }
 
-    /// Whether the deck differs from the file it was opened from.
+    /// Whether the deck differs from the file it was opened from or last
+    /// saved as.
     pub fn is_modified(&self) -> bool {
-        self.history.state() != 0
+        self.history.state() != self.saved.state
     }
 
     pub fn undo_name(&self) -> Option<&str> {

@@ -359,6 +359,8 @@ impl ObjectOp {
 }
 
 mod clipboard;
+
+pub(super) use clipboard::REFERENCES;
 pub(super) mod paint;
 mod table;
 

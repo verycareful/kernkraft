@@ -83,6 +83,8 @@ pub struct Builder {
     pub parts: Vec<(String, Vec<u8>)>,
     /// Layouts after the first: the name and the shapes of each.
     pub more_layouts: Vec<(String, String)>,
+    /// Relationships of the presentation after the usual ones.
+    pub presentation_rels: Vec<(String, String, String)>,
 }
 
 fn rels(list: &[(String, String, String)]) -> String {
@@ -194,6 +196,7 @@ impl Builder {
                 self.presentation_extra
             ),
         );
+        presentation_rels.extend(self.presentation_rels.clone());
         add("ppt/_rels/presentation.xml.rels", rels(&presentation_rels));
         add(
             "ppt/slideMasters/slideMaster1.xml",

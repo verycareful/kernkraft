@@ -19,7 +19,7 @@ const MAGIC: &[u8] = b"KERNKRAFT-CLIP-1";
 /// are seen.
 const BESIDE: f64 = 18.0;
 /// The attributes that name a relationship (ECMA-376 Part 1, 22.8).
-const REFERENCES: [&str; 8] = ["embed", "link", "id", "dm", "lo", "qs", "cs", "pict"];
+pub(crate) const REFERENCES: [&str; 8] = ["embed", "link", "id", "dm", "lo", "qs", "cs", "pict"];
 /// Kinds of parts that belong to the deck and are not carried with an object.
 const NOT_CARRIED: [&str; 5] = [
     "/slide",

@@ -17,10 +17,11 @@ mod xml;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kernkraft_font::FontList;
+use kernkraft_fs::FileStamp;
 use kernkraft_fs::Progress;
 use kernkraft_opc::{Package, PartName, Target};
 use kernkraft_scene::Rect;
@@ -34,11 +35,11 @@ use store::Store;
 
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use edit::{
-    Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, Depth, Edge,
-    EditSession, End, FindOptions, Guide, LineSpacing, LinkTarget, List, MergeKind, Move,
+    Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
+    Edge, EditSession, End, FindOptions, Guide, LineSpacing, LinkTarget, List, MergeKind, Move,
     NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange,
-    RunStyle, SelectionStyle, Shadow, Sides, SlideOp, State, StyleOptions, TableOp, TextCaret,
-    TextPosition, TextQuad, TextRange, TextTarget, Tone,
+    Question, RunStyle, Saved, SelectionStyle, Shadow, Sides, SlideOp, State, StyleOptions,
+    TableOp, TextCaret, TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
 
@@ -134,6 +135,8 @@ pub struct Deck {
     edited: BTreeMap<PartName, Arc<Part>>,
     /// The time date fields show.
     now: jiff::civil::DateTime,
+    /// The file read, as it was then.
+    file: Option<(PathBuf, FileStamp)>,
 }
 
 impl Deck {
@@ -144,6 +147,11 @@ impl Deck {
         options: &OpenOptions,
         progress: &dyn Progress,
     ) -> Result<Deck, PptxError> {
+        // Taken before reading: a change while reading must not pass for what
+        // was read.
+        let file = FileStamp::of(path)
+            .ok()
+            .map(|stamp| (path.to_owned(), stamp));
         let package = Package::open(path, &options.limits, progress)?;
         let mut problems = Vec::new();
         let presentation = deck::read(&package, &options.limits, progress, &mut problems)?;
@@ -155,6 +163,7 @@ impl Deck {
             media: Media::default(),
             store: Store::new(options.memory),
             read_only: deck::read_only(path),
+            file,
             options: options.clone(),
             edited: BTreeMap::new(),
             now: options

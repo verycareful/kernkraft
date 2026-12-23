@@ -9,8 +9,8 @@ mod common;
 
 use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    EditSession, LinkTarget, NewFill, Op, RunStyle, SlideId, SlideOp, TextPosition, TextRange,
-    TextTarget,
+    EditSession, LinkTarget, Look, NewFill, Op, RunStyle, SlideId, SlideOp, TextPosition,
+    TextRange, TextTarget,
 };
 
 const FIRST: SlideId = SlideId(256);
@@ -372,4 +372,110 @@ fn sections_start_at_a_slide_and_moved_slides_join_the_one_they_land_in() {
         },
     );
     assert_eq!(sections(&edit), [named("Default Section", &[257, 256])]);
+}
+
+/// A deck whose master holds a shape of its own, with notes on its slide.
+fn foreign() -> EditSession {
+    let mut builder = builder(&["alien"]);
+    builder.master = shape(9, "", &xfrm(1, 1, 10, 10), "mark");
+    let mut edit = EditSession::new(builder.open());
+    apply(
+        &mut edit,
+        SlideOp::SetNotes {
+            slide: FIRST,
+            text: "told".to_owned(),
+        },
+    );
+    edit
+}
+
+fn masters(edit: &EditSession) -> usize {
+    edit.deck().layouts().unwrap().len() / 2
+}
+
+#[test]
+fn a_pasted_slide_takes_the_look_of_the_deck_it_lands_in() {
+    let data = foreign().copy_slides(&[FIRST]).unwrap();
+    let mut edit = session(&["one"]);
+    let changed = apply(
+        &mut edit,
+        SlideOp::Paste {
+            at: 0,
+            data,
+            look: Look::Target,
+        },
+    );
+    assert_eq!(changed.slides, [SECOND]);
+    assert_eq!(names(&edit), ["alien", "one"]);
+    assert_eq!(masters(&edit), 1);
+    assert_eq!(edit.deck().notes(SECOND).unwrap(), "told");
+    edit.deck_mut().layers(SECOND).unwrap();
+    edit.undo().unwrap();
+    assert_eq!(names(&edit), ["one"]);
+}
+
+#[test]
+fn a_pasted_slide_that_keeps_its_look_brings_its_master_once() {
+    let data = foreign().copy_slides(&[FIRST]).unwrap();
+    let mut edit = session(&["one"]);
+    for _ in 0..2 {
+        apply(
+            &mut edit,
+            SlideOp::Paste {
+                at: 1,
+                data: data.clone(),
+                look: Look::Source,
+            },
+        );
+    }
+    assert_eq!(names(&edit), ["one", "alien", "alien"]);
+    assert_eq!(masters(&edit), 2);
+    let drawn = edit.deck_mut().layers(THIRD).unwrap();
+    assert!(!drawn.texts.is_empty());
+    let presentation: String = edit
+        .changed_parts()
+        .filter(|(name, _)| name.as_str() == "/ppt/presentation.xml")
+        .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+        .collect();
+    assert!(presentation.contains("id=\"2147483649\""), "{presentation}");
+    assert_eq!(edit.deck().problems(), []);
+}
+
+#[test]
+fn copying_within_a_deck_reuses_its_master() {
+    let mut edit = session(&["one", "two"]);
+    let data = edit.copy_slides(&[FIRST, SECOND]).unwrap();
+    apply(
+        &mut edit,
+        SlideOp::Paste {
+            at: 2,
+            data,
+            look: Look::Source,
+        },
+    );
+    assert_eq!(names(&edit), ["one", "two", "one", "two"]);
+    assert_eq!(masters(&edit), 1);
+}
+
+#[test]
+fn a_slide_naming_a_part_that_is_not_there_still_copies() {
+    let mut builder = builder(&["one"]);
+    builder.slides[0].rels = vec![("rId9".to_owned(), "image".to_owned(), "NULL".to_owned())];
+    let mut edit = EditSession::new(builder.open());
+    apply(
+        &mut edit,
+        SlideOp::Duplicate {
+            slides: vec![FIRST],
+        },
+    );
+    let data = edit.copy_slides(&[FIRST]).unwrap();
+    apply(
+        &mut edit,
+        SlideOp::Paste {
+            at: 2,
+            data,
+            look: Look::Source,
+        },
+    );
+    assert_eq!(names(&edit), ["one", "one", "one"]);
 }

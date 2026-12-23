@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use common::{shape, Builder, Slide};
 use kernkraft_fs::NoProgress;
 use kernkraft_pptx::{
-    Deck, DeckKind, EditSession, Op, OpenOptions, Question, RunStyle, Saved, SlideId, SlideOp,
-    TextPosition, TextRange, TextTarget,
+    Deck, DeckKind, EditSession, Look, Op, OpenOptions, Question, RunStyle, Saved, SlideId,
+    SlideOp, TextPosition, TextRange, TextTarget,
 };
 
 const FIRST: SlideId = SlideId(256);
@@ -138,6 +138,9 @@ fn undo_to_the_start_saves_identical_parts() {
             text: "say".to_owned(),
         },
     );
+    let data = edit.copy_slides(&[FIRST]).unwrap();
+    let look = Look::Source;
+    slides(&mut edit, SlideOp::Paste { at: 0, data, look });
     slides(
         &mut edit,
         SlideOp::Delete {

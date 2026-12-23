@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use kernkraft_fs::NoProgress;
 use kernkraft_opc::{Limits, OpcError, Package, PartName};
 use kernkraft_pptx::{
-    Deck, EditSession, Op, OpenOptions, PptxError, Question, RunStyle, Saved, SlideId,
-    TextPosition, TextRange, TextTarget,
+    Deck, EditSession, Look, Op, OpenOptions, PptxError, Question, RunStyle, Saved, SlideId,
+    SlideOp, TextPosition, TextRange, TextTarget,
 };
 
 fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -187,4 +187,59 @@ fn every_reference_deck_saves_one_changed_word() {
         seen += 1;
     }
     println!("decks edited and saved: {seen}");
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn a_slide_of_every_reference_deck_pastes_into_the_next() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let open = |path: &Path| {
+        Deck::open(path, &OpenOptions::default(), &NoProgress)
+            .ok()
+            .filter(|d| d.slides().len() > 0)
+            .map(EditSession::new)
+    };
+    let all = decks();
+    let mut seen = 0;
+    let mut failed = Vec::new();
+    for (at, pair) in all.windows(2).enumerate() {
+        let (Some(mut from), Some(mut into)) = (open(&pair[0]), open(&pair[1])) else {
+            continue;
+        };
+        let ids: Vec<SlideId> = from.deck().slides().map(|s| s.id).take(3).collect();
+        let data = from.copy_slides(&ids).unwrap();
+        for look in [Look::Source, Look::Target] {
+            let pasted = into.apply(Op::Slides(SlideOp::Paste {
+                at: 0,
+                data: data.clone(),
+                look,
+            }));
+            match pasted {
+                Ok(changed) => {
+                    for id in changed.slides {
+                        if let Err(error) = into.deck_mut().layers(id) {
+                            failed.push(format!("{}: {error}", pair[0].display()));
+                        }
+                    }
+                }
+                Err(error) => failed.push(format!("{}: {error}", pair[0].display())),
+            }
+        }
+        let copy = folder.join(format!("pasted-{at}.pptx"));
+        let agreed = [Question::RemovesSignature, Question::DropsMacros];
+        match into.save_copy(&copy, true, &agreed) {
+            Ok(_) => {
+                if let Some(again) = open(&copy) {
+                    assert_eq!(again.deck().slides().len(), into.deck().slides().len());
+                } else {
+                    failed.push(format!("{}: does not open again", pair[1].display()));
+                }
+                fs::remove_file(&copy).unwrap();
+            }
+            Err(error) => failed.push(format!("{}: {error}", pair[1].display())),
+        }
+        seen += 1;
+    }
+    println!("decks pasted into: {seen}");
+    assert!(failed.is_empty(), "{failed:#?}");
 }

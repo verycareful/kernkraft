@@ -96,6 +96,23 @@ pub enum SlideOp {
         at: SlideId,
         name: Option<String>,
     },
+    /// The slides [`EditSession::copy_slides`] took, from this deck or
+    /// another, put at place `at`.
+    Paste {
+        at: usize,
+        data: Vec<u8>,
+        look: Look,
+    },
+}
+
+/// How a pasted slide looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// As it did: its layout and master come with it.
+    Source,
+    /// As the deck it lands in: it takes the layout of the same name, or of
+    /// the same kind, or the first.
+    Target,
 }
 
 impl SlideOp {
@@ -112,6 +129,7 @@ impl SlideOp {
             SlideOp::SetBackground { .. } => "background",
             SlideOp::SetNotes { .. } => "notes",
             SlideOp::SetSection { .. } => "section",
+            SlideOp::Paste { .. } => "pasteSlides",
         }
     }
 }
@@ -414,7 +432,7 @@ fn reset(doc: &mut XmlDoc, shape: &Shape) -> Result<(), PptxError> {
 }
 
 /// Moves and resizes the objects of a part for a slide of another size.
-fn scale(doc: &mut XmlDoc, factor: f64, shift: (f64, f64)) -> Result<(), PptxError> {
+pub(super) fn scale(doc: &mut XmlDoc, factor: f64, shift: (f64, f64)) -> Result<(), PptxError> {
     let Some(tree) = shapes::tree(doc) else {
         return Ok(());
     };
@@ -531,7 +549,7 @@ impl EditSession {
     }
 
     /// Names a new slide's part in the list at place `at`, and gives its id.
-    fn list_slide(
+    pub(super) fn list_slide(
         &mut self,
         drafts: &mut Drafts,
         part: &PartName,
@@ -653,7 +671,7 @@ impl EditSession {
                     Target::Part(match copied.get(to) {
                         // A notes slide names its slide: the new one.
                         Some(done) => done.clone(),
-                        None if shared => to.clone(),
+                        None if shared || self.deck.package.part(to).is_err() => to.clone(),
                         None => self.copy_part(to, copied)?,
                     })
                 }
@@ -883,7 +901,7 @@ impl EditSession {
 
     /// The notes master, made with a theme of its own where the deck has
     /// none.
-    fn notes_master(&mut self, drafts: &mut Drafts) -> Result<PartName, PptxError> {
+    pub(super) fn notes_master(&mut self, drafts: &mut Drafts) -> Result<PartName, PptxError> {
         let name = self.presentation_name();
         let presentation = self.draft_part(drafts, &name)?;
         if let Some(found) = presentation.of_kind("/notesMaster") {
@@ -1275,6 +1293,9 @@ impl EditSession {
             SlideOp::SetSection { at, name } => {
                 self.set_section(drafts, *at, name.as_deref())?;
                 changed.slides.push(*at);
+            }
+            SlideOp::Paste { at, data, look } => {
+                changed.slides = self.paste_slides(drafts, *at, data, *look)?;
             }
         }
         Ok(())

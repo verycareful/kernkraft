@@ -9,7 +9,7 @@ mod history;
 mod input;
 mod objects;
 mod save;
-mod slides;
+pub(crate) mod slides;
 mod style;
 
 use std::collections::BTreeMap;
@@ -37,7 +37,7 @@ pub use objects::{
     PictureChange, Shadow, Sides, StyleOptions, TableOp, Tone,
 };
 pub use save::{DeckKind, Question, Saved};
-pub use slides::SlideOp;
+pub use slides::{Look, SlideOp};
 pub use style::{
     Alignment, CapsChoice, ColourChoice, LineSpacing, List, ParagraphChange, RunStyle,
 };

@@ -4,6 +4,8 @@
 //! Copying objects with the parts they need, pasting them into the same deck
 //! or another, and the lines a moved object snaps to.
 
+use crate::edit::slides::{self, Look};
+use crate::xml::EMU_PER_POINT;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kernkraft_opc::{Name, NodeId, PartName, Relationship, Target, XmlDoc};
@@ -324,7 +326,7 @@ impl EditSession {
             .rels
             .iter()
             .filter(|r| referenced.contains(&r.id))
-            .map(|r| self.carry(r, &mut parts, &mut numbers))
+            .map(|r| self.carry(r, &mut parts, &mut numbers, &NOT_CARRIED))
             .collect::<Result<_, _>>()?;
         Ok(Clip {
             session: self.token,
@@ -348,40 +350,73 @@ impl EditSession {
         rel: &Relationship,
         parts: &mut Vec<Carried>,
         numbers: &mut BTreeMap<PartName, usize>,
+        left: &[&str],
     ) -> Result<Link, PptxError> {
         let to = match &rel.target {
             Target::External(url) => To::External(url.clone()),
-            Target::Part(name) if NOT_CARRIED.iter().any(|k| rel.kind.ends_with(k)) => {
+            Target::Part(name) if left.iter().any(|k| rel.kind.ends_with(k)) => {
                 To::Deck(name.as_str().to_owned())
             }
-            Target::Part(name) => match numbers.get(name) {
-                Some(&number) => To::Carried(number),
-                None => {
-                    let number = parts.len();
-                    numbers.insert(name.clone(), number);
-                    let package = &self.deck.package;
-                    parts.push(Carried {
-                        name: name.as_str().to_owned(),
-                        content_type: package.content_type(name).unwrap_or_default().to_owned(),
-                        data: package.part(name)?.into_owned(),
-                        links: Vec::new(),
-                    });
-                    let mut links = Vec::new();
-                    for rel in package.relationships(Some(name))? {
-                        if !NOT_CARRIED.iter().any(|k| rel.kind.ends_with(k)) {
-                            links.push(self.carry(&rel, parts, numbers)?);
-                        }
-                    }
-                    parts[number].links = links;
-                    To::Carried(number)
-                }
-            },
+            // A name with no part behind it stays the name it was.
+            Target::Part(name) if self.held(name).is_err() => {
+                To::External(name.as_str().to_owned())
+            }
+            Target::Part(name) => To::Carried(self.take(name, parts, numbers, left)?),
             Target::Broken(target) => To::External(target.clone()),
         };
         Ok(Link {
             id: rel.id.clone(),
             kind: rel.kind.clone(),
             to,
+        })
+    }
+
+    /// Adds a part and what it leads to, and gives its number. Of the kinds
+    /// `left`, an object's parts carry nothing; a slide's parts keep the name.
+    fn take(
+        &self,
+        name: &PartName,
+        parts: &mut Vec<Carried>,
+        numbers: &mut BTreeMap<PartName, usize>,
+        left: &[&str],
+    ) -> Result<usize, PptxError> {
+        if let Some(&number) = numbers.get(name) {
+            return Ok(number);
+        }
+        let number = parts.len();
+        numbers.insert(name.clone(), number);
+        let (data, rels) = self.held(name)?;
+        parts.push(Carried {
+            name: name.as_str().to_owned(),
+            content_type: self
+                .deck
+                .package
+                .content_type(name)
+                .unwrap_or_default()
+                .to_owned(),
+            data,
+            links: Vec::new(),
+        });
+        let mut links = Vec::new();
+        for rel in rels {
+            let dropped =
+                left == NOT_CARRIED.as_slice() && left.iter().any(|k| rel.kind.ends_with(k));
+            if !dropped {
+                links.push(self.carry(&rel, parts, numbers, left)?);
+            }
+        }
+        parts[number].links = links;
+        Ok(number)
+    }
+
+    /// A part's bytes and relationships as they stand.
+    fn held(&self, name: &PartName) -> Result<(Vec<u8>, Vec<Relationship>), PptxError> {
+        Ok(match self.deck.edited.get(name) {
+            Some(part) => (part.doc.to_bytes(), part.rels.clone()),
+            None => (
+                self.deck.package.part(name)?.into_owned(),
+                self.deck.package.relationships(Some(name))?,
+            ),
         })
     }
 
@@ -635,5 +670,402 @@ impl Tree<'_> {
             self.place(found, frame)?;
         }
         Ok(())
+    }
+}
+
+/// What a copied slide names and does not take: the deck it lands in has its
+/// own notes master, and a link to a slide is followed only among those
+/// copied.
+const LEFT_BY_SLIDES: [&str; 2] = ["/slide", "/notesMaster"];
+
+impl EditSession {
+    /// The slides, with their layouts, masters and all they hold, to paste
+    /// into this deck or another.
+    pub fn copy_slides(&mut self, ids: &[SlideId]) -> Result<Vec<u8>, PptxError> {
+        self.commit();
+        if ids.is_empty() {
+            return Err(PptxError::BadValue("nothing to copy".to_owned()));
+        }
+        let mut parts = Vec::new();
+        let mut numbers = BTreeMap::new();
+        let mut links = Vec::new();
+        for &id in ids {
+            let name = self.deck.slide_part(id)?.clone();
+            let number = self.take(&name, &mut parts, &mut numbers, &LEFT_BY_SLIDES)?;
+            links.push(Link {
+                id: String::new(),
+                kind: format!("{}/slide", relationships_of(false)),
+                to: To::Carried(number),
+            });
+        }
+        let (width, height) = self.deck.size();
+        let strict = xml::is_strict(&self.deck.presentation.part.doc);
+        Ok(Clip {
+            session: self.token,
+            strict,
+            objects: format!("{width} {height}").into_bytes(),
+            links,
+            parts,
+        }
+        .write())
+    }
+
+    /// Puts copied slides into the list at place `at`, and gives their ids.
+    pub(in crate::edit) fn paste_slides(
+        &mut self,
+        drafts: &mut Drafts,
+        at: usize,
+        data: &[u8],
+        look: Look,
+    ) -> Result<Vec<SlideId>, PptxError> {
+        let clip = Clip::read(data)?;
+        let strict = xml::is_strict(&self.deck.presentation.part.doc);
+        let size = String::from_utf8_lossy(&clip.objects).into_owned();
+        let (wide, high) = size
+            .split_once(' ')
+            .and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?)))
+            .filter(|&(w, h)| w > 0.0 && h > 0.0)
+            .ok_or_else(not_a_clipboard)?;
+        if clip.strict != strict {
+            return Err(PptxError::Unsupported(
+                "pasting between strict and transitional decks".to_owned(),
+            ));
+        }
+        // What each carried part is, by how it is named.
+        let roles = roles(&clip);
+        // What each carried part is in this deck, where it is one it has.
+        let mut names: Vec<Option<PartName>> = vec![None; clip.parts.len()];
+        let mut here = vec![false; clip.parts.len()];
+        match look {
+            Look::Target => self.match_layouts(&clip, &mut names, &mut here)?,
+            Look::Source => self.match_masters(&clip, &mut names, &mut here)?,
+        }
+        // What the slides need, going no further than what is here already.
+        let mut needed = vec![false; clip.parts.len()];
+        let mut open: Vec<usize> = clip
+            .links
+            .iter()
+            .filter_map(|l| kind_of(l).map(|(_, n)| n))
+            .collect();
+        let slides = open.clone();
+        while let Some(number) = open.pop() {
+            let part = clip.parts.get(number).ok_or_else(not_a_clipboard)?;
+            if std::mem::replace(&mut needed[number], true) || here[number] {
+                continue;
+            }
+            open.extend(part.links.iter().filter_map(|l| kind_of(l).map(|(_, n)| n)));
+        }
+        let shift_needed = (wide, high) != self.deck.size();
+        for (number, part) in clip.parts.iter().enumerate() {
+            if !needed[number] || here[number] {
+                continue;
+            }
+            let name = if part.name.starts_with(crate::MEDIA) {
+                let ending = part.name.rsplit_once('.').map_or("bin", |(_, e)| e);
+                self.deck
+                    .add_media(&part.data, ending, &part.content_type)?
+            } else {
+                let name = self.free_name(&part.name, &HashSet::new())?;
+                let mut data = part.data.clone();
+                let drawn = ["slide", "slideLayout", "slideMaster"].contains(&roles[number]);
+                if drawn && shift_needed {
+                    let mut doc = xml::parse(&name, &data, &self.deck.options.limits)?;
+                    let (now_wide, now_high) = self.deck.size();
+                    let factor = (now_wide / wide).min(now_high / high);
+                    let shift = (
+                        (now_wide - wide * factor) / 2.0 * EMU_PER_POINT,
+                        (now_high - high * factor) / 2.0 * EMU_PER_POINT,
+                    );
+                    slides::scale(&mut doc, factor, shift)?;
+                    data = doc.to_bytes();
+                }
+                self.deck
+                    .package
+                    .set_part(name.clone(), &part.content_type, data)?;
+                name
+            };
+            names[number] = Some(name);
+        }
+        let notes_master = if clip
+            .parts
+            .iter()
+            .enumerate()
+            .any(|(n, _)| needed[n] && roles[n] == "notesSlide")
+        {
+            Some(self.notes_master(drafts)?)
+        } else {
+            None
+        };
+        // Links between the copied slides lead to the copies.
+        let copied: HashMap<&str, usize> = slides
+            .iter()
+            .map(|&n| (clip.parts[n].name.as_str(), n))
+            .collect();
+        for (number, part) in clip.parts.iter().enumerate() {
+            if !needed[number] || here[number] || part.name.starts_with(crate::MEDIA) {
+                continue;
+            }
+            let Some(name) = names[number].clone() else {
+                continue;
+            };
+            let mut wanted = Vec::with_capacity(part.links.len());
+            for link in &part.links {
+                let target = match &link.to {
+                    To::External(url) => Some(Target::External(url.clone())),
+                    To::Carried(n) => names.get(*n).cloned().flatten().map(Target::Part),
+                    To::Deck(_) if link.kind.ends_with("/notesMaster") => {
+                        notes_master.clone().map(Target::Part)
+                    }
+                    // A link to a slide that did not come is left pointing
+                    // nowhere, and does nothing.
+                    To::Deck(old) => Some(
+                        copied
+                            .get(old.as_str())
+                            .and_then(|&n| names[n].clone())
+                            .map_or_else(|| Target::Broken(String::new()), Target::Part),
+                    ),
+                };
+                if let Some(target) = target {
+                    wanted.push(Relationship {
+                        id: link.id.clone(),
+                        kind: link.kind.clone(),
+                        target,
+                    });
+                }
+            }
+            self.deck.package.set_relationships(Some(&name), &wanted)?;
+        }
+        if look == Look::Source {
+            let masters: Vec<PartName> = clip
+                .parts
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| needed[*n] && !here[*n] && roles[*n] == "slideMaster")
+                .filter_map(|(n, _)| names[n].clone())
+                .collect();
+            for master in masters {
+                self.list_master(drafts, &master)?;
+            }
+        }
+        let mut made = Vec::with_capacity(slides.len());
+        for (place, number) in (at..).zip(slides) {
+            let name = names[number].clone().ok_or_else(not_a_clipboard)?;
+            made.push(self.list_slide(drafts, &name, place)?);
+        }
+        Ok(made)
+    }
+
+    /// Stands a layout of this deck for each carried one: of the same name,
+    /// or of the same kind, or the first.
+    fn match_layouts(
+        &self,
+        clip: &Clip,
+        names: &mut [Option<PartName>],
+        here: &mut [bool],
+    ) -> Result<(), PptxError> {
+        let roles = roles(clip);
+        let offered = self.deck.layouts()?;
+        for (number, part) in clip.parts.iter().enumerate() {
+            if roles[number] != "slideLayout" {
+                continue;
+            }
+            let name = PartName::new(&part.name)?;
+            let doc = xml::parse(&name, &part.data, &self.deck.options.limits)?;
+            let title = xml::child(&doc, doc.root(), "cSld")
+                .and_then(|c| xml::attr(&doc, c, "name"))
+                .unwrap_or_default();
+            let kind = xml::attr(&doc, doc.root(), "type").unwrap_or("cust");
+            let found = offered
+                .iter()
+                .find(|l| !title.is_empty() && l.name == title)
+                .or_else(|| offered.iter().find(|l| kind != "cust" && l.kind == kind))
+                .or_else(|| offered.first())
+                .ok_or_else(|| PptxError::Unsupported("a deck with no layouts".to_owned()))?;
+            names[number] = Some(PartName::new(&found.id)?);
+            here[number] = true;
+        }
+        Ok(())
+    }
+
+    /// Stands this deck's own master and layouts for carried ones that look
+    /// the same, so that pasting twice brings one master.
+    fn match_masters(
+        &self,
+        clip: &Clip,
+        names: &mut [Option<PartName>],
+        here: &mut [bool],
+    ) -> Result<(), PptxError> {
+        let roles = roles(clip);
+        let limits = self.deck.options.limits;
+        let mut mine: Vec<PartName> = Vec::new();
+        for layout in self.deck.layouts()? {
+            let layout = self.deck.part(&PartName::new(&layout.id)?)?;
+            if let Some(master) = layout.of_kind("/slideMaster") {
+                if !mine.contains(master) {
+                    mine.push(master.clone());
+                }
+            }
+        }
+        for (number, part) in clip.parts.iter().enumerate() {
+            if roles[number] != "slideMaster" {
+                continue;
+            }
+            let name = PartName::new(&part.name)?;
+            let look = without_layout_list(xml::parse(&name, &part.data, &limits)?)?;
+            let theirs = |kind: &str| {
+                part.links
+                    .iter()
+                    .filter(|l| l.kind.ends_with(kind))
+                    .filter_map(|l| kind_of(l).map(|(_, n)| n))
+                    .collect::<Vec<_>>()
+            };
+            'masters: for master in &mine {
+                let held = self.deck.part(master)?;
+                if without_layout_list(held.doc.clone())? != look {
+                    continue;
+                }
+                let mut found = Vec::new();
+                for theme in theirs("/theme") {
+                    let Some(own) = held.of_kind("/theme") else {
+                        continue 'masters;
+                    };
+                    if *self.deck.package.part(own)? != *clip.parts[theme].data {
+                        continue 'masters;
+                    }
+                    found.push((theme, own.clone()));
+                }
+                for layout in theirs("/slideLayout") {
+                    let mut same = None;
+                    for rel in &held.rels {
+                        let Target::Part(own) = &rel.target else {
+                            continue;
+                        };
+                        if rel.kind.ends_with("/slideLayout")
+                            && self.held(own)?.0 == clip.parts[layout].data
+                        {
+                            same = Some(own.clone());
+                        }
+                    }
+                    let Some(same) = same else {
+                        continue 'masters;
+                    };
+                    found.push((layout, same));
+                }
+                found.push((number, master.clone()));
+                for (number, name) in found {
+                    names[number] = Some(name);
+                    here[number] = true;
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds a pasted master to the presentation, with ids of its own for it
+    /// and its layouts (ECMA-376 Part 1, `ST_SlideMasterId`: they share one
+    /// space).
+    fn list_master(&mut self, drafts: &mut Drafts, master: &PartName) -> Result<(), PptxError> {
+        let main = self.deck.presentation.part.name.clone();
+        let presentation = self.draft_part(drafts, &main)?;
+        let mut masters: Vec<PartName> = presentation
+            .rels
+            .iter()
+            .filter(|r| r.kind.ends_with("/slideMaster"))
+            .filter_map(|r| match &r.target {
+                Target::Part(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        let list = xml::child(&presentation.doc, presentation.doc.root(), "sldMasterIdLst")
+            .ok_or(PptxError::BadPosition)?;
+        let ids = |doc: &XmlDoc, list: NodeId| {
+            doc.children(list)
+                .filter_map(|n| xml::number::<u32>(doc, n, "id"))
+                .max()
+        };
+        // The least id of this space.
+        let mut greatest = ids(&presentation.doc, list).unwrap_or(1 << 31);
+        masters.push(master.clone());
+        for name in &masters {
+            if name == master {
+                continue;
+            }
+            let part = self.deck.part(name)?;
+            if let Some(list) = xml::child(&part.doc, part.doc.root(), "sldLayoutIdLst") {
+                greatest = greatest.max(ids(&part.doc, list).unwrap_or(0));
+            }
+        }
+        let mut next = greatest.saturating_add(1);
+        let (bytes, _) = self.held(master)?;
+        let mut doc = xml::parse(master, &bytes, &self.deck.options.limits)?;
+        if let Some(list) = xml::child(&doc, doc.root(), "sldLayoutIdLst") {
+            let layouts: Vec<NodeId> = doc.children(list).collect();
+            for (offset, node) in (1..).zip(layouts) {
+                let id = next.saturating_add(offset).to_string();
+                let plain = Name {
+                    namespace: None,
+                    prefix: "",
+                    local: "id",
+                };
+                doc.set_attr(node, plain, &id)?;
+            }
+        }
+        let content = self
+            .deck
+            .package
+            .content_type(master)
+            .unwrap_or_default()
+            .to_owned();
+        self.deck
+            .package
+            .set_part(master.clone(), &content, doc.to_bytes())?;
+        next = next.max(greatest.saturating_add(1));
+        let presentation = self.draft_part(drafts, &main)?;
+        let strict = xml::is_strict(&presentation.doc);
+        let rel = crate::edit::relate(
+            presentation,
+            format!("{}/slideMaster", relationships_of(strict)),
+            Target::Part(master.clone()),
+        );
+        let doc = &mut presentation.doc;
+        let list = xml::child(doc, doc.root(), "sldMasterIdLst").ok_or(PptxError::BadPosition)?;
+        let end = doc.children(list).count();
+        slides::graft(
+            doc,
+            list,
+            end,
+            &format!("<p:sldMasterId id=\"{next}\" r:id=\"{rel}\"/>"),
+        )?;
+        Ok(())
+    }
+}
+
+/// A master's look, whatever ids it lists its layouts under.
+fn without_layout_list(mut doc: XmlDoc) -> Result<Vec<u8>, PptxError> {
+    if let Some(list) = xml::child(&doc, doc.root(), "sldLayoutIdLst") {
+        doc.remove(list)?;
+        doc.sweep();
+    }
+    Ok(doc.to_bytes())
+}
+
+/// The last word of the relationship type each carried part is named by.
+fn roles(clip: &Clip) -> Vec<&str> {
+    let mut out = vec![""; clip.parts.len()];
+    let links = clip.parts.iter().flat_map(|p| &p.links).chain(&clip.links);
+    for (role, number) in links.filter_map(kind_of) {
+        if let Some(slot) = out.get_mut(number) {
+            *slot = role;
+        }
+    }
+    out
+}
+
+/// The kind and number of a link to a carried part.
+fn kind_of(link: &Link) -> Option<(&str, usize)> {
+    match link.to {
+        To::Carried(number) => Some((link.kind.rsplit('/').next().unwrap_or_default(), number)),
+        _ => None,
     }
 }

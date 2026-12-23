@@ -10,6 +10,7 @@ mod edit;
 mod error;
 mod fields;
 mod media;
+mod new;
 mod parts;
 mod shapes;
 mod store;
@@ -42,6 +43,7 @@ pub use edit::{
     TableOp, TextCaret, TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
+pub use new::{new_deck, themes, DeckTheme};
 
 /// Which part a layer's shape stands in. Shapes are numbered within their
 /// part only.

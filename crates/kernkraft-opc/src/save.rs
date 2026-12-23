@@ -13,9 +13,21 @@ use percent_encoding::{utf8_percent_encode, CONTROLS};
 
 use crate::relationships;
 use crate::zip_write::Writer;
-use crate::{Content, Item, OpcError, Package, PartName, Relationship, Target};
+use crate::{Content, Item, Limits, OpcError, Package, PartName, Relationship, Target};
 
 impl Package {
+    /// A package with no parts, to build a new file in.
+    pub fn empty(limits: &Limits) -> Result<Self, OpcError> {
+        // ECMA-376 Part 2: the two kinds every package holds.
+        let types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+            <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+            <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+            <Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>";
+        let mut writer = Writer::default();
+        writer.write(b"[Content_Types].xml", types.as_bytes(), None)?;
+        Self::from_bytes(writer.finish(&[])?, limits)
+    }
+
     /// Gives the part `name` these bytes and this content type, adding the
     /// part when there is none.
     pub fn set_part(

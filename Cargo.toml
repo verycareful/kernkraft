@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.3.1+0.19"
+version = "0.3.1+0.20"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -34,6 +34,7 @@ kernkraft-volumes = { path = "crates/kernkraft-volumes" }
 kernkraft-markdown = { path = "crates/kernkraft-markdown" }
 kernkraft-syntax = { path = "crates/kernkraft-syntax" }
 kernkraft-opc = { path = "crates/kernkraft-opc" }
+kernkraft-drawing = { path = "crates/kernkraft-drawing" }
 # An adapter turns on `grammars` itself, so that kernkraft-jni can be built without it.
 kernkraft-code = { path = "crates/kernkraft-code", default-features = false }
 # Adapter crate only; no core crate may depend on tauri (scripts/check-boundary.sh).

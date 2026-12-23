@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-drawing"
+description = "DrawingML: themes, colours, fills, lines and shape geometry, turned into drawing steps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kernkraft-opc.workspace = true
+kernkraft-scene.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

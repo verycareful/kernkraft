@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! What can be wrong with a DrawingML element.
+
+/// Why something could not be read or worked out.
+#[derive(Debug, thiserror::Error)]
+pub enum DrawingError {
+    #[error("<{element}> has no {name}")]
+    Missing { element: String, name: &'static str },
+    #[error("<{element}> has a {name} that cannot be read: {value:?}")]
+    BadValue {
+        element: String,
+        name: &'static str,
+        value: String,
+    },
+    #[error("the colour is the placeholder's, and there is none here")]
+    NoPlaceholder,
+    #[error("the system colour {0:?} is stored without its last value")]
+    UnknownSystemColour(String),
+}

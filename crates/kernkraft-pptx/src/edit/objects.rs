@@ -1,0 +1,1277 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! The objects of a slide: moved, sized, turned, ordered, grouped and taken
+//! away (ECMA-376 Part 1, 19.3 and 20.1.7). Places are worked out in slide
+//! points and written back in the units of the group that holds the object.
+
+use std::collections::{HashMap, HashSet};
+
+use kernkraft_drawing::{
+    carry, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, Size,
+};
+use kernkraft_opc::{Limits, Name, NodeId, PartName, XmlDoc};
+use kernkraft_scene::{Path, Point, Rect, Segment};
+
+use crate::deck::SlideId;
+use crate::shapes::{self, Shape, ShapeKind};
+use crate::xml::{self, EMU_PER_POINT};
+use crate::PptxError;
+
+use super::{Changed, Drafts, EditSession, TextTarget};
+
+/// Angles are stored in 60000ths of a degree (20.1.10.3).
+const ANGLE_UNITS: f64 = 60_000.0;
+
+/// Where an object goes among those that share its parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    Front,
+    Back,
+    Forward,
+    Backward,
+}
+
+/// What objects are lined up by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Centre,
+    Right,
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// The outline a shape is given.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NewGeometry {
+    Preset(String),
+    /// Contours in points from the box's top left corner.
+    Custom(Path),
+}
+
+/// A change to the objects of one slide. Rectangles and distances are in slide
+/// points; objects are named by their ids.
+#[derive(Debug, Clone)]
+pub enum ObjectOp {
+    Move {
+        shapes: Vec<u32>,
+        by: (f64, f64),
+    },
+    /// Puts the object's box, before it is turned, at `to`.
+    Resize {
+        shape: u32,
+        to: Rect,
+    },
+    /// Turns each object about its own middle.
+    Rotate {
+        shapes: Vec<u32>,
+        by: f64,
+    },
+    Flip {
+        shapes: Vec<u32>,
+        horizontal: bool,
+    },
+    Order {
+        shapes: Vec<u32>,
+        to: Depth,
+    },
+    /// Lines objects up with one another, or with the slide; one object alone
+    /// always with the slide.
+    Align {
+        shapes: Vec<u32>,
+        edge: Edge,
+        to_slide: bool,
+    },
+    /// Makes the gaps between objects equal.
+    Distribute {
+        shapes: Vec<u32>,
+        across: bool,
+        to_slide: bool,
+    },
+    Group {
+        shapes: Vec<u32>,
+    },
+    Ungroup {
+        shape: u32,
+    },
+    Delete {
+        shapes: Vec<u32>,
+    },
+    Rename {
+        shape: u32,
+        name: String,
+    },
+    SetAlt {
+        shape: u32,
+        title: String,
+        description: String,
+    },
+    /// Sets one adjustment of a preset shape.
+    SetAdjust {
+        shape: u32,
+        guide: String,
+        value: i64,
+    },
+    SetGeometry {
+        shape: u32,
+        geometry: NewGeometry,
+    },
+    /// Moves one point of a custom outline: `command` counts within the path
+    /// numbered `path`, `point` within the command, and `to` is in points from
+    /// the box's top left corner.
+    MovePoint {
+        shape: u32,
+        path: usize,
+        command: usize,
+        point: usize,
+        to: (f64, f64),
+    },
+}
+
+impl ObjectOp {
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            ObjectOp::Move { .. } => "move",
+            ObjectOp::Resize { .. } => "resize",
+            ObjectOp::Rotate { .. } => "rotate",
+            ObjectOp::Flip { .. } => "flip",
+            ObjectOp::Order { .. } => "order",
+            ObjectOp::Align { .. } => "align",
+            ObjectOp::Distribute { .. } => "distribute",
+            ObjectOp::Group { .. } => "group",
+            ObjectOp::Ungroup { .. } => "ungroup",
+            ObjectOp::Delete { .. } => "deleteObjects",
+            ObjectOp::Rename { .. } => "rename",
+            ObjectOp::SetAlt { .. } => "altText",
+            ObjectOp::SetAdjust { .. } => "adjust",
+            ObjectOp::SetGeometry { .. } => "shapeOutline",
+            ObjectOp::MovePoint { .. } => "editPoints",
+        }
+    }
+}
+
+/// An object and the groups that hold it, the outermost first.
+#[derive(Clone)]
+pub(super) struct Found {
+    pub groups: Vec<NodeId>,
+    pub shape: Shape,
+    /// The id of the top level object.
+    pub top: u32,
+}
+
+/// The shape tree of one slide's draft.
+pub(super) struct Tree<'a> {
+    pub doc: &'a mut XmlDoc,
+    pub root: NodeId,
+    /// The places of placeholders that say none of their own.
+    inherited: &'a HashMap<u32, Frame>,
+}
+
+fn walk(doc: &XmlDoc, node: NodeId, groups: &mut Vec<NodeId>, top: u32, out: &mut Vec<Found>) {
+    for shape in doc.children(node).filter_map(|n| shapes::read(doc, n)) {
+        let top = if groups.is_empty() { shape.id } else { top };
+        out.push(Found {
+            groups: groups.clone(),
+            shape: shape.clone(),
+            top,
+        });
+        if shape.kind == ShapeKind::Group {
+            groups.push(shape.node);
+            walk(doc, shape.node, groups, top, out);
+            groups.pop();
+        }
+    }
+}
+
+/// The element of `node` that says who it is (19.3.1.12).
+fn identity(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
+    let holder = doc
+        .children(node)
+        .find(|&c| xml::local(doc, c).starts_with("nv"))?;
+    xml::child(doc, holder, "cNvPr")
+}
+
+fn xfrm_of(doc: &XmlDoc, node: NodeId, kind: ShapeKind) -> Option<NodeId> {
+    match kind {
+        ShapeKind::Frame => xml::child(doc, node, "xfrm"),
+        ShapeKind::Group => xml::a_child(doc, xml::child(doc, node, "grpSpPr")?, "xfrm"),
+        _ => xml::a_child(doc, xml::child(doc, node, "spPr")?, "xfrm"),
+    }
+}
+
+/// The inverse of [`carry`]: where a box in a group's surroundings stands in
+/// the group's own space.
+fn into_group(placed: Frame, group: &GroupTransform) -> Frame {
+    let (to, from) = (group.frame.rect, group.children);
+    let share = |to: f64, from: f64| {
+        if from > 0.0 && to > 0.0 {
+            to / from
+        } else {
+            1.0
+        }
+    };
+    let (sx, sy) = (share(to.width, from.width), share(to.height, from.height));
+    let middle = (to.x + to.width / 2.0, to.y + to.height / 2.0);
+    let r = placed.rect;
+    let (sin, cos) = (-group.frame.rotation).to_radians().sin_cos();
+    let (dx, dy) = (
+        r.x + r.width / 2.0 - middle.0,
+        r.y + r.height / 2.0 - middle.1,
+    );
+    let mut centre = (
+        middle.0 + cos * dx - sin * dy,
+        middle.1 + sin * dx + cos * dy,
+    );
+    let mut child = placed;
+    child.rotation -= group.frame.rotation;
+    if group.frame.flip_vertical {
+        centre.1 = 2.0 * middle.1 - centre.1;
+        child.flip_vertical = !child.flip_vertical;
+        child.rotation = -child.rotation;
+    }
+    if group.frame.flip_horizontal {
+        centre.0 = 2.0 * middle.0 - centre.0;
+        child.flip_horizontal = !child.flip_horizontal;
+        child.rotation = -child.rotation;
+    }
+    child.rotation = child.rotation.rem_euclid(360.0);
+    let (width, height) = if sideways(child.rotation) {
+        (r.width / sy, r.height / sx)
+    } else {
+        (r.width / sx, r.height / sy)
+    };
+    child.rect = Rect {
+        x: from.x + (centre.0 - to.x) / sx - width / 2.0,
+        y: from.y + (centre.1 - to.y) / sy - height / 2.0,
+        width,
+        height,
+    };
+    child
+}
+
+/// Whether a box turned so far lies on its side, as [`carry`] takes it.
+fn sideways(rotation: f64) -> bool {
+    (45.0..135.0).contains(&rotation.rem_euclid(180.0))
+}
+
+/// The box objects are lined up by: the frame's own, on its side where it is
+/// turned nearer to that.
+pub(super) fn bounds(frame: Frame) -> Rect {
+    let r = frame.rect;
+    if !sideways(frame.rotation) {
+        return r;
+    }
+    Rect {
+        x: r.x + (r.width - r.height) / 2.0,
+        y: r.y + (r.height - r.width) / 2.0,
+        width: r.height,
+        height: r.width,
+    }
+}
+
+pub(super) fn union(boxes: impl Iterator<Item = Rect>) -> Rect {
+    let mut ends = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for r in boxes {
+        ends.0 = ends.0.min(r.x);
+        ends.1 = ends.1.min(r.y);
+        ends.2 = ends.2.max(r.x + r.width);
+        ends.3 = ends.3.max(r.y + r.height);
+    }
+    Rect {
+        x: ends.0,
+        y: ends.1,
+        width: ends.2 - ends.0,
+        height: ends.3 - ends.1,
+    }
+}
+
+pub(super) fn emu(points: f64) -> i64 {
+    (points * EMU_PER_POINT).round() as i64
+}
+
+fn plain(local: &str) -> Name<'_> {
+    Name {
+        namespace: None,
+        prefix: "",
+        local,
+    }
+}
+
+impl Tree<'_> {
+    pub fn set(&mut self, node: NodeId, name: &str, value: impl ToString) -> Result<(), PptxError> {
+        Ok(self.doc.set_attr(node, plain(name), &value.to_string())?)
+    }
+
+    pub fn all(&self) -> Vec<Found> {
+        let mut out = Vec::new();
+        walk(self.doc, self.root, &mut Vec::new(), 0, &mut out);
+        out
+    }
+
+    pub fn find(&self, id: u32) -> Result<Found, PptxError> {
+        if let Some(found) = self.all().into_iter().find(|f| f.shape.id == id) {
+            return Ok(found);
+        }
+        Err(if shapes::wrapped(self.doc, self.root, id) {
+            PptxError::Unsupported("a shape that is stored twice".to_owned())
+        } else {
+            PptxError::NoShape(id)
+        })
+    }
+
+    fn found(&self, ids: &[u32]) -> Result<Vec<Found>, PptxError> {
+        ids.iter().map(|&id| self.find(id)).collect()
+    }
+
+    /// The elements of `xml`, written with the prefixes `a`, `p` and `r`,
+    /// copied into the draft; each is still to be put in place.
+    pub fn build(&mut self, xml_text: &str) -> Result<Vec<NodeId>, PptxError> {
+        let (p, a, r) = if xml::is_strict(self.doc) {
+            (
+                "http://purl.oclc.org/ooxml/presentationml/main",
+                "http://purl.oclc.org/ooxml/drawingml/main",
+                "http://purl.oclc.org/ooxml/officeDocument/relationships",
+            )
+        } else {
+            (
+                "http://schemas.openxmlformats.org/presentationml/2006/main",
+                "http://schemas.openxmlformats.org/drawingml/2006/main",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            )
+        };
+        let wrapped = format!("<w xmlns:a=\"{a}\" xmlns:p=\"{p}\" xmlns:r=\"{r}\">{xml_text}</w>");
+        let from = XmlDoc::parse(wrapped.into_bytes().into(), &Limits::default())?;
+        let nodes: Vec<NodeId> = from.children(from.root()).collect();
+        Ok(nodes
+            .into_iter()
+            .map(|n| self.doc.import(&from, n))
+            .collect())
+    }
+
+    pub fn build_one(&mut self, xml_text: &str) -> Result<NodeId, PptxError> {
+        self.build(xml_text)?
+            .into_iter()
+            .next()
+            .ok_or(PptxError::BadPosition)
+    }
+
+    /// Puts `node` after the last element child of `parent`.
+    pub fn append(&mut self, parent: NodeId, node: NodeId) -> Result<(), PptxError> {
+        let at = self.doc.children(parent).count();
+        Ok(self.doc.insert(parent, at, node)?)
+    }
+
+    /// The box of an object in its own parent's space.
+    pub fn local(&self, found: &Found) -> Result<Frame, PptxError> {
+        xfrm_of(self.doc, found.shape.node, found.shape.kind)
+            .and_then(|x| shapes::frame(self.doc, x))
+            .or_else(|| {
+                let top = found.groups.is_empty();
+                top.then(|| self.inherited.get(&found.shape.id).copied())
+                    .flatten()
+            })
+            .ok_or(PptxError::NoShape(found.shape.id))
+    }
+
+    fn group_of(&self, node: NodeId) -> Result<GroupTransform, PptxError> {
+        let xfrm = xfrm_of(self.doc, node, ShapeKind::Group).ok_or(PptxError::BadPosition)?;
+        Ok(GroupTransform::read(self.doc, xfrm)?)
+    }
+
+    /// The box of an object on the slide.
+    pub fn placed(&self, found: &Found) -> Result<Frame, PptxError> {
+        let mut frame = self.local(found)?;
+        for &group in found.groups.iter().rev() {
+            frame = carry(frame, &self.group_of(group)?);
+        }
+        Ok(frame)
+    }
+
+    /// Puts an object's box at `frame` on the slide.
+    pub fn place(&mut self, found: &Found, mut frame: Frame) -> Result<(), PptxError> {
+        for &group in &found.groups {
+            frame = into_group(frame, &self.group_of(group)?);
+        }
+        self.write_frame(found.shape.node, found.shape.kind, frame)
+    }
+
+    /// Writes an object's box in its parent's space. A table's columns and
+    /// rows are sized with its frame.
+    pub fn write_frame(
+        &mut self,
+        node: NodeId,
+        kind: ShapeKind,
+        frame: Frame,
+    ) -> Result<(), PptxError> {
+        let before = xfrm_of(self.doc, node, kind).and_then(|x| shapes::frame(self.doc, x));
+        let xfrm = match xfrm_of(self.doc, node, kind) {
+            Some(xfrm) => xfrm,
+            None if kind == ShapeKind::Frame => {
+                let xfrm = self.build_one("<p:xfrm/>")?;
+                let at = 1.min(self.doc.children(node).count());
+                self.doc.insert(node, at, xfrm)?;
+                xfrm
+            }
+            None => {
+                let properties =
+                    xml::child(self.doc, node, "spPr").ok_or(PptxError::BadPosition)?;
+                let xfrm = self.build_one("<a:xfrm/>")?;
+                self.doc.insert(properties, 0, xfrm)?;
+                xfrm
+            }
+        };
+        let turn = (frame.rotation.rem_euclid(360.0) * ANGLE_UNITS).round() as i64;
+        for (name, value) in [
+            ("rot", turn % (360 * ANGLE_UNITS as i64)),
+            ("flipH", i64::from(frame.flip_horizontal)),
+            ("flipV", i64::from(frame.flip_vertical)),
+        ] {
+            if value == 0 {
+                self.doc.remove_attr(xfrm, None, name);
+            } else {
+                self.set(xfrm, name, value)?;
+            }
+        }
+        let r = frame.rect;
+        for (at, local, values) in [
+            (0, "off", [("x", emu(r.x)), ("y", emu(r.y))]),
+            (
+                1,
+                "ext",
+                [("cx", emu(r.width).max(0)), ("cy", emu(r.height).max(0))],
+            ),
+        ] {
+            let element = match xml::a_child(self.doc, xfrm, local) {
+                Some(element) => element,
+                None => {
+                    let element = self.build_one(&format!("<a:{local}/>"))?;
+                    self.doc.insert(xfrm, at, element)?;
+                    element
+                }
+            };
+            for (name, value) in values {
+                self.set(element, name, value)?;
+            }
+        }
+        if let (ShapeKind::Frame, Some(before)) = (kind, before) {
+            self.scale_table(node, before.rect, r)?;
+        }
+        Ok(())
+    }
+
+    fn scale_table(&mut self, node: NodeId, from: Rect, to: Rect) -> Result<(), PptxError> {
+        let Some(table) = xml::a_child(self.doc, node, "graphic")
+            .and_then(|g| xml::a_child(self.doc, g, "graphicData"))
+            .and_then(|d| xml::a_child(self.doc, d, "tbl"))
+        else {
+            return Ok(());
+        };
+        let mut sizes: Vec<(NodeId, &str, f64)> = Vec::new();
+        for child in self.doc.children(table) {
+            match xml::local(self.doc, child) {
+                "tblGrid" if from.width > 0.0 => {
+                    let share = to.width / from.width;
+                    sizes.extend(self.doc.children(child).map(|c| (c, "w", share)));
+                }
+                "tr" if from.height > 0.0 => sizes.push((child, "h", to.height / from.height)),
+                _ => {}
+            }
+        }
+        for (element, name, share) in sizes {
+            if (share - 1.0).abs() < 1e-9 {
+                continue;
+            }
+            if let Some(size) = xml::number::<i64>(self.doc, element, name) {
+                self.set(element, name, (size as f64 * share).round() as i64)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The highest id any object of the slide has.
+    pub fn highest_id(&self) -> u32 {
+        let mut highest = 0;
+        let mut left = vec![self.doc.root()];
+        while let Some(node) = left.pop() {
+            if xml::local(self.doc, node) == "cNvPr" {
+                highest = highest.max(xml::number(self.doc, node, "id").unwrap_or(0));
+            }
+            left.extend(self.doc.children(node));
+        }
+        highest
+    }
+
+    /// The elements of `parent` that are drawn, in drawing order.
+    fn stacked(&self, parent: NodeId) -> Vec<NodeId> {
+        self.doc
+            .children(parent)
+            .filter(|&c| !matches!(xml::local(self.doc, c), "nvGrpSpPr" | "grpSpPr" | "extLst"))
+            .collect()
+    }
+
+    /// The one parent of all of `found`.
+    fn shared_parent(&self, found: &[Found]) -> Result<NodeId, PptxError> {
+        let first = found.first().ok_or(PptxError::BadPosition)?;
+        if found.iter().any(|f| f.groups != first.groups) {
+            return Err(PptxError::BadValue(
+                "objects of different groups".to_owned(),
+            ));
+        }
+        Ok(first.groups.last().copied().unwrap_or(self.root))
+    }
+
+    fn reorder(&mut self, ids: &[u32], to: Depth) -> Result<(), PptxError> {
+        let found = self.found(ids)?;
+        let parent = self.shared_parent(&found)?;
+        let stacked = self.stacked(parent);
+        let base = stacked
+            .first()
+            .and_then(|&first| self.doc.children(parent).position(|c| c == first))
+            .unwrap_or(0);
+        let mut order: Vec<(NodeId, bool)> = stacked
+            .into_iter()
+            .map(|n| (n, found.iter().any(|f| f.shape.node == n)))
+            .collect();
+        match to {
+            Depth::Front => order.sort_by_key(|&(_, chosen)| chosen),
+            Depth::Back => order.sort_by_key(|&(_, chosen)| !chosen),
+            Depth::Forward => {
+                for i in (0..order.len().saturating_sub(1)).rev() {
+                    if order[i].1 && !order[i + 1].1 {
+                        order.swap(i, i + 1);
+                    }
+                }
+            }
+            Depth::Backward => {
+                for i in 1..order.len() {
+                    if order[i].1 && !order[i - 1].1 {
+                        order.swap(i, i - 1);
+                    }
+                }
+            }
+        }
+        for (k, (node, _)) in order.into_iter().enumerate() {
+            self.doc.move_to(node, parent, base + k)?;
+        }
+        Ok(())
+    }
+
+    /// Groups objects of one parent, where the topmost of them stood, and
+    /// gives the group's id.
+    fn group(&mut self, ids: &[u32]) -> Result<u32, PptxError> {
+        let found = self.found(ids)?;
+        if found.len() < 2 || found.iter().any(|f| f.shape.placeholder.is_some()) {
+            return Err(PptxError::BadValue(
+                "a group needs two objects that are not placeholders".to_owned(),
+            ));
+        }
+        let parent = self.shared_parent(&found)?;
+        let mut frames = Vec::new();
+        for one in &found {
+            frames.push(bounds(self.local(one)?));
+        }
+        let r = union(frames.into_iter());
+        let chosen: Vec<NodeId> = self
+            .stacked(parent)
+            .into_iter()
+            .filter(|&n| found.iter().any(|f| f.shape.node == n))
+            .collect();
+        let id = self.highest_id() + 1;
+        let (x, y, cx, cy) = (emu(r.x), emu(r.y), emu(r.width), emu(r.height));
+        let group = self.build_one(&format!(
+            "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"Group {}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+             <p:grpSpPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/>\
+             <a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr></p:grpSp>",
+            id - 1
+        ))?;
+        let top = chosen.last().copied().ok_or(PptxError::BadPosition)?;
+        let at = self
+            .doc
+            .children(parent)
+            .position(|c| c == top)
+            .ok_or(PptxError::BadPosition)?;
+        self.doc.insert(parent, at + 1, group)?;
+        for node in chosen {
+            let end = self.doc.children(group).count();
+            self.doc.move_to(node, group, end)?;
+        }
+        Ok(id)
+    }
+
+    /// Takes a group apart: each child keeps its place on the slide, and one
+    /// filled as its group is takes the group's fill along.
+    fn ungroup(&mut self, id: u32) -> Result<Vec<Found>, PptxError> {
+        let found = self.find(id)?;
+        let group = found.shape.node;
+        if found.shape.kind != ShapeKind::Group {
+            return Err(PptxError::BadValue("not a group".to_owned()));
+        }
+        let by = self.group_of(group)?;
+        let parent = found.groups.last().copied().unwrap_or(self.root);
+        let children = self.stacked(group);
+        if children
+            .iter()
+            .any(|&c| shapes::read(self.doc, c).is_none())
+        {
+            return Err(PptxError::Unsupported(
+                "a group holding a shape that is stored twice".to_owned(),
+            ));
+        }
+        let fill = xml::child(self.doc, group, "grpSpPr").and_then(|p| {
+            self.doc.children(p).find(|&c| {
+                matches!(
+                    xml::local(self.doc, c),
+                    "solidFill" | "gradFill" | "blipFill" | "pattFill" | "noFill"
+                )
+            })
+        });
+        let at = self
+            .doc
+            .children(parent)
+            .position(|c| c == group)
+            .ok_or(PptxError::BadPosition)?;
+        let mut freed = Vec::new();
+        for (at, node) in (at..).zip(children) {
+            let shape = shapes::read(self.doc, node).ok_or(PptxError::BadPosition)?;
+            let one = Found {
+                groups: vec![group],
+                shape: shape.clone(),
+                top: found.top,
+            };
+            let frame = carry(self.local(&one)?, &by);
+            self.write_frame(node, shape.kind, frame)?;
+            let properties = ["spPr", "grpSpPr"]
+                .iter()
+                .find_map(|name| xml::child(self.doc, node, name));
+            if let (Some(fill), Some(properties)) = (fill, properties) {
+                if let Some(old) = xml::a_child(self.doc, properties, "grpFill") {
+                    let index = self
+                        .doc
+                        .children(properties)
+                        .position(|c| c == old)
+                        .unwrap_or(0);
+                    let from = self.doc.clone();
+                    let copy = self.doc.import(&from, fill);
+                    self.doc.remove(old)?;
+                    self.doc.insert(properties, index, copy)?;
+                }
+            }
+            self.doc.move_to(node, parent, at)?;
+            freed.push(Found {
+                groups: found.groups.clone(),
+                top: if found.groups.is_empty() {
+                    shape.id
+                } else {
+                    found.top
+                },
+                shape,
+            });
+        }
+        self.doc.remove(group)?;
+        Ok(freed)
+    }
+
+    /// The ids of `found` and of all they hold.
+    fn within(&self, found: &[Found]) -> HashSet<u32> {
+        let nodes: Vec<NodeId> = found.iter().map(|f| f.shape.node).collect();
+        self.all()
+            .into_iter()
+            .filter(|f| nodes.contains(&f.shape.node) || f.groups.iter().any(|g| nodes.contains(g)))
+            .map(|f| f.shape.id)
+            .collect()
+    }
+
+    fn delete(&mut self, ids: &[u32]) -> Result<Vec<u32>, PptxError> {
+        let found = self.found(ids)?;
+        let gone = self.within(&found);
+        for one in &found {
+            // One inside a group that is also deleted has gone with it.
+            if self.all().iter().any(|f| f.shape.node == one.shape.node) {
+                self.doc.remove(one.shape.node)?;
+            }
+            for &group in one.groups.iter().rev() {
+                let attached = self.all().iter().any(|f| f.shape.node == group);
+                if attached && self.stacked(group).is_empty() {
+                    self.doc.remove(group)?;
+                }
+            }
+        }
+        self.forget(&gone)
+    }
+
+    /// Takes away what names objects that are gone: the ends of connectors,
+    /// and the effects and media of the timing (19.5).
+    pub fn forget(&mut self, gone: &HashSet<u32>) -> Result<Vec<u32>, PptxError> {
+        let mut loosed = Vec::new();
+        for found in self.all() {
+            for (end, id) in self.joined(&found) {
+                if gone.contains(&id) {
+                    self.doc.remove(end)?;
+                    loosed.push(found.top);
+                }
+            }
+        }
+        if let Some(timing) = xml::child(self.doc, self.doc.root(), "timing") {
+            self.prune(timing, gone)?;
+        }
+        Ok(loosed)
+    }
+
+    fn names(&self, node: NodeId, gone: &HashSet<u32>) -> bool {
+        xml::number(self.doc, node, "spid").is_some_and(|id: u32| gone.contains(&id))
+    }
+
+    fn mentions(&self, node: NodeId, gone: &HashSet<u32>) -> bool {
+        self.names(node, gone) || self.doc.children(node).any(|c| self.mentions(c, gone))
+    }
+
+    /// Removes from the timing what was for `gone`, and any list left empty.
+    fn prune(&mut self, node: NodeId, gone: &HashSet<u32>) -> Result<bool, PptxError> {
+        let local = xml::local(self.doc, node).to_owned();
+        let effect = local == "par"
+            && xml::child(self.doc, node, "cTn")
+                .is_some_and(|c| xml::attr(self.doc, c, "presetID").is_some());
+        let whole = effect || matches!(local.as_str(), "video" | "audio");
+        if (whole && self.mentions(node, gone))
+            || (matches!(local.as_str(), "bldP" | "bldGraphic") && self.names(node, gone))
+        {
+            return Ok(true);
+        }
+        let children: Vec<NodeId> = self.doc.children(node).collect();
+        let had = !children.is_empty();
+        let mut removed = false;
+        for child in children {
+            if self.prune(child, gone)? {
+                self.doc.remove(child)?;
+                removed = true;
+            }
+        }
+        let emptied = had && removed && self.doc.children(node).next().is_none();
+        if local == "par" && removed {
+            let list = xml::child(self.doc, node, "cTn")
+                .and_then(|c| xml::child(self.doc, c, "childTnLst"));
+            return Ok(xml::child(self.doc, node, "cTn").is_none()
+                || list.is_none()
+                    && xml::child(self.doc, node, "cTn")
+                        .is_some_and(|c| xml::attr(self.doc, c, "nodeType") != Some("tmRoot")));
+        }
+        if local == "cTn" && removed {
+            return Ok(false);
+        }
+        Ok(emptied)
+    }
+
+    /// The ends of a connector that are joined, each with its element.
+    fn joined(&self, found: &Found) -> Vec<(NodeId, u32)> {
+        if found.shape.kind != ShapeKind::Connector {
+            return Vec::new();
+        }
+        let Some(ends) = xml::child(self.doc, found.shape.node, "nvCxnSpPr")
+            .and_then(|n| xml::child(self.doc, n, "cNvCxnSpPr"))
+        else {
+            return Vec::new();
+        };
+        self.doc
+            .children(ends)
+            .filter(|&c| matches!(xml::local(self.doc, c), "stCxn" | "endCxn"))
+            .filter_map(|c| Some((c, xml::number(self.doc, c, "id")?)))
+            .collect()
+    }
+
+    /// Where the connection site `site` of an object is on the slide, by its
+    /// outline; an object without one has the sites of a rectangle.
+    pub fn site(&self, id: u32, site: usize) -> Result<(f64, f64), PptxError> {
+        let found = self.find(id)?;
+        let frame = self.placed(&found)?;
+        let size = Size {
+            width: frame.rect.width,
+            height: frame.rect.height,
+        };
+        let own = match xml::child(self.doc, found.shape.node, "spPr") {
+            Some(properties) => Geometry::read(self.doc, properties)?,
+            None => None,
+        };
+        let (geometry, adjust) =
+            own.unwrap_or_else(|| (Geometry::Preset("rect".to_owned()), Default::default()));
+        let at = outline(&geometry, size, &adjust)?
+            .connections
+            .get(site)
+            .ok_or_else(|| PptxError::BadValue(format!("connection site {site}")))?
+            .at;
+        Ok(apply(frame, at))
+    }
+
+    /// The two ends of a connector on the slide.
+    pub fn ends(&self, found: &Found) -> Result<[(f64, f64); 2], PptxError> {
+        let frame = self.placed(found)?;
+        Ok([
+            apply(frame, (0.0, 0.0)),
+            apply(frame, (frame.rect.width, frame.rect.height)),
+        ])
+    }
+
+    /// Moves the joined ends of every connector that is joined to one of
+    /// `moved` to its connection sites.
+    pub fn follow(&mut self, moved: &HashSet<u32>) -> Result<Vec<u32>, PptxError> {
+        let mut followed = Vec::new();
+        for found in self.all() {
+            let joined = self.joined(&found);
+            if !joined.iter().any(|(_, id)| moved.contains(id)) {
+                continue;
+            }
+            let mut ends = self.ends(&found)?;
+            for (end, id) in joined {
+                let site = xml::number(self.doc, end, "idx").unwrap_or(0);
+                let which = usize::from(xml::local(self.doc, end) == "endCxn");
+                ends[which] = self.site(id, site)?;
+            }
+            self.place(&found, between(ends[0], ends[1]))?;
+            followed.push(found.top);
+        }
+        Ok(followed)
+    }
+
+    fn geometry_holder(&self, found: &Found) -> Result<NodeId, PptxError> {
+        xml::child(self.doc, found.shape.node, "spPr")
+            .ok_or_else(|| PptxError::BadValue("an object with no outline".to_owned()))
+    }
+
+    pub fn set_geometry(&mut self, found: &Found, new: &NewGeometry) -> Result<(), PptxError> {
+        let properties = self.geometry_holder(found)?;
+        let element = match new {
+            NewGeometry::Preset(name) => {
+                if !preset_names().any(|n| n == name) {
+                    return Err(PptxError::BadValue(format!("shape {name}")));
+                }
+                format!("<a:prstGeom prst=\"{name}\"><a:avLst/></a:prstGeom>")
+            }
+            NewGeometry::Custom(path) => {
+                let size = self.placed(found)?.rect;
+                custom(path, size.width, size.height)
+            }
+        };
+        let node = self.build_one(&element)?;
+        let old: Vec<NodeId> = self
+            .doc
+            .children(properties)
+            .filter(|&c| matches!(xml::local(self.doc, c), "prstGeom" | "custGeom"))
+            .collect();
+        for one in old {
+            self.doc.remove(one)?;
+        }
+        let at = usize::from(xml::a_child(self.doc, properties, "xfrm").is_some());
+        Ok(self.doc.insert(properties, at, node)?)
+    }
+
+    fn adjust(&mut self, found: &Found, guide: &str, value: i64) -> Result<(), PptxError> {
+        if guide.is_empty() || !guide.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(PptxError::BadValue(format!("adjustment {guide}")));
+        }
+        let properties = self.geometry_holder(found)?;
+        let preset = xml::a_child(self.doc, properties, "prstGeom")
+            .ok_or_else(|| PptxError::BadValue("not a preset shape".to_owned()))?;
+        let list = match xml::a_child(self.doc, preset, "avLst") {
+            Some(list) => list,
+            None => {
+                let list = self.build_one("<a:avLst/>")?;
+                self.append(preset, list)?;
+                list
+            }
+        };
+        let existing = self
+            .doc
+            .children(list)
+            .find(|&c| xml::attr(self.doc, c, "name") == Some(guide));
+        let element = match existing {
+            Some(element) => element,
+            None => {
+                let element = self.build_one(&format!("<a:gd name=\"{guide}\"/>"))?;
+                self.append(list, element)?;
+                element
+            }
+        };
+        self.set(element, "fmla", format!("val {value}"))
+    }
+
+    fn move_point(
+        &mut self,
+        found: &Found,
+        (path, command, point): (usize, usize, usize),
+        to: (f64, f64),
+    ) -> Result<(), PptxError> {
+        let size = self.placed(found)?.rect;
+        let properties = self.geometry_holder(found)?;
+        let outline = xml::a_child(self.doc, properties, "custGeom")
+            .and_then(|g| xml::a_child(self.doc, g, "pathLst"))
+            .and_then(|l| self.doc.children(l).nth(path))
+            .ok_or(PptxError::BadPosition)?;
+        let target = self
+            .doc
+            .children(outline)
+            .nth(command)
+            .and_then(|c| self.doc.children(c).nth(point))
+            .filter(|&p| xml::local(self.doc, p) == "pt")
+            .ok_or(PptxError::BadPosition)?;
+        // A path without a size of its own is in EMUs (20.1.9.15).
+        for (name, at, length, units) in
+            [("x", to.0, size.width, "w"), ("y", to.1, size.height, "h")]
+        {
+            let units = xml::number::<i64>(self.doc, outline, units).unwrap_or(0);
+            let value = if units > 0 && length > 0.0 {
+                (at / length * units as f64).round() as i64
+            } else {
+                emu(at)
+            };
+            self.set(target, name, value)?;
+        }
+        Ok(())
+    }
+}
+
+/// A point of a box, turned and mirrored with it, on the slide.
+fn apply(frame: Frame, (x, y): (f64, f64)) -> (f64, f64) {
+    let t = turn_of(&frame);
+    let (x, y) = (frame.rect.x + x, frame.rect.y + y);
+    (t.xx * x + t.xy * y + t.x0, t.yx * x + t.yy * y + t.y0)
+}
+
+/// The box of a straight connector from `start` to `end`.
+pub(super) fn between(start: (f64, f64), end: (f64, f64)) -> Frame {
+    Frame {
+        rect: Rect {
+            x: start.0.min(end.0),
+            y: start.1.min(end.1),
+            width: (end.0 - start.0).abs(),
+            height: (end.1 - start.1).abs(),
+        },
+        rotation: 0.0,
+        flip_horizontal: start.0 > end.0,
+        flip_vertical: start.1 > end.1,
+    }
+}
+
+/// A `custGeom` of one path over a box of `width` by `height` points.
+pub(super) fn custom(path: &Path, width: f64, height: f64) -> String {
+    let point = |p: &Point| format!("<a:pt x=\"{}\" y=\"{}\"/>", emu(p.0), emu(p.1));
+    let mut commands = String::new();
+    for segment in &path.segments {
+        commands += &match segment {
+            Segment::MoveTo(p) => format!("<a:moveTo>{}</a:moveTo>", point(p)),
+            Segment::LineTo(p) => format!("<a:lnTo>{}</a:lnTo>", point(p)),
+            Segment::QuadTo(c, p) => {
+                format!("<a:quadBezTo>{}{}</a:quadBezTo>", point(c), point(p))
+            }
+            Segment::CubicTo(c, d, p) => {
+                format!(
+                    "<a:cubicBezTo>{}{}{}</a:cubicBezTo>",
+                    point(c),
+                    point(d),
+                    point(p)
+                )
+            }
+            Segment::Close => "<a:close/>".to_owned(),
+        };
+    }
+    format!(
+        "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/>\
+         <a:pathLst><a:path w=\"{}\" h=\"{}\">{commands}</a:path></a:pathLst></a:custGeom>",
+        emu(width),
+        emu(height)
+    )
+}
+
+impl EditSession {
+    /// The places of the slide's top level placeholders, which may say none.
+    pub(super) fn inherited(&mut self, slide: SlideId) -> Result<HashMap<u32, Frame>, PptxError> {
+        let name: PartName = self.deck.slide_part(slide)?.clone();
+        let part = self.deck.part(&name)?;
+        let Some(tree) = shapes::tree(&part.doc) else {
+            return Ok(HashMap::new());
+        };
+        let mut out = HashMap::new();
+        for shape in shapes::children(&part.doc, tree) {
+            let unplaced = xfrm_of(&part.doc, shape.node, shape.kind).is_none();
+            if shape.placeholder.is_some() && unplaced {
+                let target = TextTarget {
+                    slide,
+                    shape: shape.id,
+                    cell: None,
+                };
+                if let Some(frame) = self.deck.top_frame(target)? {
+                    out.insert(shape.id, frame);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Runs `edit` on the shape tree of the slide's draft, and names the layers
+    /// it gives.
+    pub(super) fn on_tree(
+        &mut self,
+        drafts: &mut Drafts,
+        changed: &mut Changed,
+        slide: SlideId,
+        edit: impl FnOnce(&mut Tree<'_>) -> Result<Vec<u32>, PptxError>,
+    ) -> Result<(), PptxError> {
+        let inherited = self.inherited(slide)?;
+        let part = self.drafted(drafts, slide)?;
+        let root = shapes::tree(&part.doc).ok_or(PptxError::BadPosition)?;
+        let mut tree = Tree {
+            doc: &mut part.doc,
+            root,
+            inherited: &inherited,
+        };
+        for top in edit(&mut tree)? {
+            changed.layer(slide, crate::Deck::layer_of(top));
+        }
+        Ok(())
+    }
+
+    pub(super) fn draft_object(
+        &mut self,
+        slide: SlideId,
+        op: &ObjectOp,
+        drafts: &mut Drafts,
+        changed: &mut Changed,
+    ) -> Result<(), PptxError> {
+        let (width, height) = self.deck.size();
+        let mut resized = Vec::new();
+        let mut made = Vec::new();
+        self.on_tree(drafts, changed, slide, |tree| {
+            object(tree, op, (width, height), &mut resized, &mut made)
+        })?;
+        // A box that grows or shrinks with its text is fitted anew.
+        for (shape, top) in resized {
+            let target = TextTarget {
+                slide,
+                shape,
+                cell: None,
+            };
+            drafts.touched.push((target, top));
+        }
+        changed.shapes.extend(made);
+        Ok(())
+    }
+}
+
+/// Does `op` and gives the top level objects to draw again.
+fn object(
+    tree: &mut Tree<'_>,
+    op: &ObjectOp,
+    slide: (f64, f64),
+    resized: &mut Vec<(u32, u32)>,
+    made: &mut Vec<u32>,
+) -> Result<Vec<u32>, PptxError> {
+    let mut tops = Vec::new();
+    let mut moved: Vec<Found> = Vec::new();
+    let mut shift = |tree: &mut Tree<'_>, found: Found, frame: Frame| {
+        tree.place(&found, frame)?;
+        moved.push(found);
+        Ok::<_, PptxError>(())
+    };
+    match op {
+        ObjectOp::Move { shapes, by } => {
+            for found in tree.found(shapes)? {
+                // A connector moved alone lets go of what it joined.
+                for (end, id) in tree.joined(&found) {
+                    if !shapes.contains(&id) {
+                        tree.doc.remove(end)?;
+                    }
+                }
+                let mut frame = tree.placed(&found)?;
+                frame.rect.x += by.0;
+                frame.rect.y += by.1;
+                shift(tree, found, frame)?;
+            }
+        }
+        ObjectOp::Resize { shape, to } => {
+            if !(to.width >= 0.0 && to.height >= 0.0) {
+                return Err(PptxError::BadValue("a size below nothing".to_owned()));
+            }
+            let found = tree.find(*shape)?;
+            let mut frame = tree.placed(&found)?;
+            frame.rect = *to;
+            if found.shape.kind == ShapeKind::Shape {
+                resized.push((*shape, found.top));
+            }
+            shift(tree, found, frame)?;
+        }
+        ObjectOp::Rotate { shapes, by } => {
+            for found in tree.found(shapes)? {
+                let mut frame = tree.placed(&found)?;
+                frame.rotation = (frame.rotation + by).rem_euclid(360.0);
+                shift(tree, found, frame)?;
+            }
+        }
+        ObjectOp::Flip { shapes, horizontal } => {
+            for found in tree.found(shapes)? {
+                let mut frame = tree.placed(&found)?;
+                if *horizontal {
+                    frame.flip_horizontal = !frame.flip_horizontal;
+                } else {
+                    frame.flip_vertical = !frame.flip_vertical;
+                }
+                shift(tree, found, frame)?;
+            }
+        }
+        ObjectOp::Order { shapes, to } => {
+            tree.reorder(shapes, *to)?;
+            tops.extend(tree.found(shapes)?.iter().map(|f| f.top));
+        }
+        ObjectOp::Align {
+            shapes,
+            edge,
+            to_slide,
+        } => {
+            let found = tree.found(shapes)?;
+            let mut frames = Vec::new();
+            for one in &found {
+                frames.push(tree.placed(one)?);
+            }
+            let within = if *to_slide || found.len() == 1 {
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: slide.0,
+                    height: slide.1,
+                }
+            } else {
+                union(frames.iter().map(|&f| bounds(f)))
+            };
+            for (one, mut frame) in found.into_iter().zip(frames) {
+                let b = bounds(frame);
+                let (dx, dy) = match edge {
+                    Edge::Left => (within.x - b.x, 0.0),
+                    Edge::Centre => (within.x + (within.width - b.width) / 2.0 - b.x, 0.0),
+                    Edge::Right => (within.x + within.width - b.width - b.x, 0.0),
+                    Edge::Top => (0.0, within.y - b.y),
+                    Edge::Middle => (0.0, within.y + (within.height - b.height) / 2.0 - b.y),
+                    Edge::Bottom => (0.0, within.y + within.height - b.height - b.y),
+                };
+                frame.rect.x += dx;
+                frame.rect.y += dy;
+                shift(tree, one, frame)?;
+            }
+        }
+        ObjectOp::Distribute {
+            shapes,
+            across,
+            to_slide,
+        } => {
+            let mut all = Vec::new();
+            for one in tree.found(shapes)? {
+                let frame = tree.placed(&one)?;
+                all.push((one, frame));
+            }
+            let span = |f: Frame| {
+                let b = bounds(f);
+                if *across {
+                    (b.x, b.width)
+                } else {
+                    (b.y, b.height)
+                }
+            };
+            all.sort_by(|a, b| span(a.1).0.total_cmp(&span(b.1).0));
+            let filled: f64 = all.iter().map(|a| span(a.1).1).sum();
+            let count = all.len() as f64;
+            let (mut at, gap) = if *to_slide {
+                let length = if *across { slide.0 } else { slide.1 };
+                let gap = (length - filled) / (count + 1.0);
+                (gap, gap)
+            } else {
+                if all.len() < 3 {
+                    return Err(PptxError::BadValue(
+                        "three objects are spread apart".to_owned(),
+                    ));
+                }
+                let first = span(all[0].1).0;
+                let end = all
+                    .iter()
+                    .map(|a| span(a.1).0 + span(a.1).1)
+                    .fold(f64::MIN, f64::max);
+                (first, (end - first - filled) / (count - 1.0))
+            };
+            for (one, mut frame) in all {
+                let (start, length) = span(frame);
+                if *across {
+                    frame.rect.x += at - start;
+                } else {
+                    frame.rect.y += at - start;
+                }
+                at += length + gap;
+                shift(tree, one, frame)?;
+            }
+        }
+        ObjectOp::Group { shapes } => {
+            tops.extend(tree.found(shapes)?.iter().map(|f| f.top));
+            let id = tree.group(shapes)?;
+            tops.push(tree.find(id)?.top);
+            made.push(id);
+        }
+        ObjectOp::Ungroup { shape } => {
+            tops.push(tree.find(*shape)?.top);
+            let freed = tree.ungroup(*shape)?;
+            tops.extend(freed.iter().map(|f| f.top));
+            made.extend(freed.iter().map(|f| f.shape.id));
+            tree.forget(&HashSet::from([*shape]))?;
+        }
+        ObjectOp::Delete { shapes } => {
+            tops.extend(tree.found(shapes)?.iter().map(|f| f.top));
+            tops.extend(tree.delete(shapes)?);
+        }
+        ObjectOp::Rename { shape, name } => {
+            let found = tree.find(*shape)?;
+            let who = identity(tree.doc, found.shape.node).ok_or(PptxError::BadPosition)?;
+            tree.set(who, "name", name)?;
+            tops.push(found.top);
+        }
+        ObjectOp::SetAlt {
+            shape,
+            title,
+            description,
+        } => {
+            let found = tree.find(*shape)?;
+            let who = identity(tree.doc, found.shape.node).ok_or(PptxError::BadPosition)?;
+            for (name, value) in [("title", title), ("descr", description)] {
+                if value.is_empty() {
+                    tree.doc.remove_attr(who, None, name);
+                } else {
+                    tree.set(who, name, value)?;
+                }
+            }
+            tops.push(found.top);
+        }
+        ObjectOp::SetAdjust {
+            shape,
+            guide,
+            value,
+        } => {
+            let found = tree.find(*shape)?;
+            tree.adjust(&found, guide, *value)?;
+            moved.push(found);
+        }
+        ObjectOp::SetGeometry { shape, geometry } => {
+            let found = tree.find(*shape)?;
+            tree.set_geometry(&found, geometry)?;
+            moved.push(found);
+        }
+        ObjectOp::MovePoint {
+            shape,
+            path,
+            command,
+            point,
+            to,
+        } => {
+            let found = tree.find(*shape)?;
+            tree.move_point(&found, (*path, *command, *point), *to)?;
+            moved.push(found);
+        }
+    }
+    tops.extend(moved.iter().map(|f| f.top));
+    let ids = tree.within(&moved);
+    tops.extend(tree.follow(&ids)?);
+    Ok(tops)
+}

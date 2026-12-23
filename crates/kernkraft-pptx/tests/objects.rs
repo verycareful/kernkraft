@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Objects moved, grouped, ordered and taken away, and connectors following.
+//! Places are in points and worked out by hand.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{xfrm, Builder, Slide, RED};
+use kernkraft_pptx::{Changed, Depth, Edge, EditSession, NewGeometry, ObjectOp, Op, SlideId};
+
+const SLIDE: SlideId = SlideId(256);
+
+fn boxed(id: u32, x: i64, y: i64, cx: i64, cy: i64, fill: &str) -> String {
+    format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Shape {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+         <p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{fill}</p:spPr></p:sp>",
+        xfrm(x, y, cx, cy)
+    )
+}
+
+/// A group whose box is `outer` and whose children's space is `inner`.
+fn group(id: u32, turn: &str, outer: [i64; 4], inner: [i64; 4], children: &str) -> String {
+    let e = |v: i64| v * 12700;
+    format!(
+        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"Group\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+         <p:grpSpPr><a:xfrm{turn}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/>\
+         <a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm>{RED}</p:grpSpPr>{children}</p:grpSp>",
+        e(outer[0]), e(outer[1]), e(outer[2]), e(outer[3]),
+        e(inner[0]), e(inner[1]), e(inner[2]), e(inner[3]),
+    )
+}
+
+fn session(shapes: &str) -> EditSession {
+    EditSession::new(Builder::new(vec![Slide::with(shapes)]).open())
+}
+
+fn apply(edit: &mut EditSession, op: ObjectOp) -> Changed {
+    edit.apply(Op::Object { slide: SLIDE, op }).unwrap()
+}
+
+fn xml(edit: &EditSession) -> String {
+    edit.changed_parts()
+        .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+        .collect()
+}
+
+/// The part of the slide from the element that names `id`.
+fn from(slide: &str, id: u32) -> &str {
+    let at = slide.find(&format!("cNvPr id=\"{id}\"")).unwrap();
+    &slide[at..]
+}
+
+fn number(text: &str, element: &str, name: &str) -> i64 {
+    let element = &text[text.find(element).unwrap()..];
+    let value = &element[element.find(&format!(" {name}=\"")).unwrap() + name.len() + 3..];
+    value[..value.find('"').unwrap()].parse().unwrap()
+}
+
+/// The box of object `id`, in points.
+fn place(edit: &EditSession, id: u32) -> [i64; 4] {
+    let slide = xml(edit);
+    let at = from(&slide, id);
+    [
+        number(at, "<a:off", "x") / 12700,
+        number(at, "<a:off", "y") / 12700,
+        number(at, "<a:ext", "cx") / 12700,
+        number(at, "<a:ext", "cy") / 12700,
+    ]
+}
+
+/// The ids of the objects in the order they are drawn.
+fn order(edit: &EditSession) -> Vec<u32> {
+    xml(edit)
+        .split("cNvPr id=\"")
+        .skip(2)
+        .map(|rest| rest[..rest.find('"').unwrap()].parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn ungroup_keeps_every_corner_in_place() {
+    // Scaled two to one across and turned a quarter: the child stands at
+    // (120, 120, 60, 40) before the turn, its middle (150, 140) a step of
+    // (-50, -10) from the group's, which a quarter turn makes (10, -50).
+    let children = boxed(3, 10, 20, 30, 40, "<a:grpFill/>");
+    let mut edit = session(&group(
+        2,
+        " rot=\"5400000\"",
+        [100, 100, 200, 100],
+        [0, 0, 100, 100],
+        &children,
+    ));
+    let changed = apply(&mut edit, ObjectOp::Ungroup { shape: 2 });
+    assert_eq!(changed.shapes, [3]);
+    assert_eq!(place(&edit, 3), [180, 80, 60, 40]);
+    let slide = xml(&edit);
+    assert!(from(&slide, 3).contains("rot=\"5400000\""));
+    assert!(!slide.contains("grpSp>"), "{slide}");
+    // The group's fill goes with a child that was filled by it.
+    assert!(from(&slide, 3).contains("FF0000"));
+    assert!(!from(&slide, 3).contains("grpFill"));
+}
+
+#[test]
+fn objects_are_grouped_where_they_stand() {
+    let shapes =
+        boxed(2, 10, 10, 20, 20, "") + &boxed(3, 50, 40, 20, 20, "") + &boxed(4, 0, 0, 5, 5, "");
+    let mut edit = session(&shapes);
+    let id = apply(&mut edit, ObjectOp::Group { shapes: vec![2, 3] }).shapes[0];
+    assert_eq!(id, 5);
+    assert_eq!(order(&edit), [5, 2, 3, 4]);
+    assert_eq!(place(&edit, 5), [10, 10, 60, 50]);
+    assert_eq!(number(from(&xml(&edit), 5), "<a:chOff", "x"), 127_000);
+    // Twice as wide: the children keep their numbers and are drawn wider.
+    let to = kernkraft_scene::Rect {
+        x: 10.0,
+        y: 10.0,
+        width: 120.0,
+        height: 50.0,
+    };
+    apply(&mut edit, ObjectOp::Resize { shape: id, to });
+    assert_eq!(place(&edit, 3), [50, 40, 20, 20]);
+    apply(&mut edit, ObjectOp::Ungroup { shape: id });
+    assert_eq!(place(&edit, 2), [10, 10, 40, 20]);
+    assert_eq!(place(&edit, 3), [90, 40, 40, 20]);
+}
+
+#[test]
+fn a_child_is_moved_by_slide_points() {
+    let children = boxed(3, 10, 10, 10, 10, "");
+    let mut edit = session(&group(2, "", [0, 0, 200, 200], [0, 0, 100, 100], &children));
+    let changed = apply(
+        &mut edit,
+        ObjectOp::Move {
+            shapes: vec![3],
+            by: (20.0, 6.0),
+        },
+    );
+    assert_eq!(place(&edit, 3), [20, 13, 10, 10]);
+    assert_eq!(changed.layers.len(), 1);
+}
+
+#[test]
+fn objects_line_up_and_spread_out() {
+    let shapes = boxed(2, 10, 10, 20, 20, "")
+        + &boxed(3, 100, 40, 40, 20, "")
+        + &boxed(4, 50, 90, 10, 20, "");
+    let mut edit = session(&shapes);
+    let all = vec![2, 3, 4];
+    apply(
+        &mut edit,
+        ObjectOp::Distribute {
+            shapes: all.clone(),
+            across: true,
+            to_slide: false,
+        },
+    );
+    // From 10 to 140, 70 filled: two gaps of 30.
+    assert_eq!(place(&edit, 4), [60, 90, 10, 20]);
+    assert_eq!(place(&edit, 3), [100, 40, 40, 20]);
+    apply(
+        &mut edit,
+        ObjectOp::Align {
+            shapes: all,
+            edge: Edge::Right,
+            to_slide: false,
+        },
+    );
+    assert_eq!([place(&edit, 2)[0], place(&edit, 4)[0]], [120, 130]);
+    // One object alone is lined up with the slide, 720 by 540 points.
+    apply(
+        &mut edit,
+        ObjectOp::Align {
+            shapes: vec![2],
+            edge: Edge::Bottom,
+            to_slide: false,
+        },
+    );
+    let height = edit.deck().size().1 as i64;
+    assert_eq!(place(&edit, 2)[1], height - 20);
+}
+
+#[test]
+fn drawing_order_changes() {
+    let shapes = (2..6)
+        .map(|id| boxed(id, 0, 0, 10, 10, ""))
+        .collect::<String>();
+    let mut edit = session(&shapes);
+    for (ids, to, expected) in [
+        (vec![2], Depth::Front, [3, 4, 5, 2]),
+        (vec![5], Depth::Back, [5, 3, 4, 2]),
+        (vec![3], Depth::Forward, [5, 4, 3, 2]),
+        (vec![2], Depth::Backward, [5, 4, 2, 3]),
+    ] {
+        apply(&mut edit, ObjectOp::Order { shapes: ids, to });
+        assert_eq!(order(&edit), expected, "{to:?}");
+    }
+}
+
+fn connector(id: u32, start: (u32, u32), end: (u32, u32)) -> String {
+    format!(
+        "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"{id}\" name=\"Line\"/><p:cNvCxnSpPr>\
+         <a:stCxn id=\"{}\" idx=\"{}\"/><a:endCxn id=\"{}\" idx=\"{}\"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr>\
+         <p:spPr>{}<a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom></p:spPr></p:cxnSp>",
+        start.0, start.1, end.0, end.1,
+        xfrm(20, 10, 80, 0),
+    )
+}
+
+#[test]
+fn a_connector_follows_both_ends() {
+    // A rectangle's sites are its top, left, bottom and right middles.
+    let shapes =
+        boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "") + &connector(4, (2, 3), (3, 1));
+    let mut edit = session(&shapes);
+    apply(
+        &mut edit,
+        ObjectOp::Move {
+            shapes: vec![3],
+            by: (0.0, 50.0),
+        },
+    );
+    assert_eq!(place(&edit, 4), [20, 10, 80, 50]);
+    apply(
+        &mut edit,
+        ObjectOp::Move {
+            shapes: vec![2],
+            by: (200.0, 0.0),
+        },
+    );
+    // From (220, 10) back to (100, 60).
+    assert_eq!(place(&edit, 4), [100, 10, 120, 50]);
+    assert!(from(&xml(&edit), 4).contains("flipH=\"1\""));
+}
+
+#[test]
+fn what_names_a_deleted_object_goes_with_it() {
+    let shapes =
+        boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "") + &connector(4, (2, 3), (3, 1));
+    let mut edit = session(&shapes);
+    let changed = apply(&mut edit, ObjectOp::Delete { shapes: vec![3] });
+    assert_eq!(order(&edit), [2, 4]);
+    assert!(xml(&edit).contains("stCxn"));
+    assert!(!xml(&edit).contains("endCxn"));
+    assert_eq!(changed.layers.len(), 2);
+}
+
+#[test]
+fn a_shape_is_renamed_turned_flipped_and_reshaped() {
+    let mut edit = session(&boxed(2, 10, 10, 40, 20, ""));
+    for op in [
+        ObjectOp::Rename {
+            shape: 2,
+            name: "Arrow".to_owned(),
+        },
+        ObjectOp::SetAlt {
+            shape: 2,
+            title: String::new(),
+            description: "An arrow".to_owned(),
+        },
+        ObjectOp::Rotate {
+            shapes: vec![2],
+            by: -90.0,
+        },
+        ObjectOp::Flip {
+            shapes: vec![2],
+            horizontal: false,
+        },
+        ObjectOp::SetGeometry {
+            shape: 2,
+            geometry: NewGeometry::Preset("rightArrow".to_owned()),
+        },
+        ObjectOp::SetAdjust {
+            shape: 2,
+            guide: "adj1".to_owned(),
+            value: 25000,
+        },
+    ] {
+        apply(&mut edit, op);
+    }
+    let slide = xml(&edit);
+    for expected in [
+        "name=\"Arrow\"",
+        "descr=\"An arrow\"",
+        "rot=\"16200000\"",
+        "flipV=\"1\"",
+        "prst=\"rightArrow\"",
+        "name=\"adj1\" fmla=\"val 25000\"",
+    ] {
+        assert!(slide.contains(expected), "{expected} in {slide}");
+    }
+    let unknown = ObjectOp::SetGeometry {
+        shape: 2,
+        geometry: NewGeometry::Preset("nothing".to_owned()),
+    };
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: unknown
+        })
+        .is_err());
+}
+
+#[test]
+fn a_point_of_a_custom_outline_is_moved() {
+    use kernkraft_scene::{Path, Segment};
+    let mut edit = session(&boxed(2, 10, 10, 40, 20, ""));
+    let path = Path {
+        segments: vec![
+            Segment::MoveTo((0.0, 0.0)),
+            Segment::LineTo((40.0, 20.0)),
+            Segment::Close,
+        ],
+    };
+    apply(
+        &mut edit,
+        ObjectOp::SetGeometry {
+            shape: 2,
+            geometry: NewGeometry::Custom(path),
+        },
+    );
+    apply(
+        &mut edit,
+        ObjectOp::MovePoint {
+            shape: 2,
+            path: 0,
+            command: 1,
+            point: 0,
+            to: (10.0, 5.0),
+        },
+    );
+    let slide = xml(&edit);
+    assert!(
+        slide.contains("<a:lnTo><a:pt x=\"127000\" y=\"63500\"/>"),
+        "{slide}"
+    );
+}
+
+/// Random changes to objects, all undone, give the slide's first bytes.
+#[test]
+fn random_object_changes_undone_give_the_first_model() {
+    let shapes = (2..6)
+        .map(|id| boxed(id, i64::from(id) * 30, 20, 20, 10, ""))
+        .collect::<String>();
+    let mut edit = session(&shapes);
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut below = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    for _ in 0..600 {
+        let id = 2 + below(10) as u32;
+        let other = 2 + below(10) as u32;
+        let op = match below(9) {
+            0 => ObjectOp::Move {
+                shapes: vec![id],
+                by: (below(9) as f64 - 4.0, 2.0),
+            },
+            1 => ObjectOp::Rotate {
+                shapes: vec![id],
+                by: below(360) as f64,
+            },
+            2 => ObjectOp::Flip {
+                shapes: vec![id],
+                horizontal: below(2) == 0,
+            },
+            3 => ObjectOp::Order {
+                shapes: vec![id],
+                to: [Depth::Front, Depth::Back, Depth::Forward, Depth::Backward][below(4) as usize],
+            },
+            4 => ObjectOp::Group {
+                shapes: vec![id, other],
+            },
+            5 => ObjectOp::Ungroup { shape: id },
+            6 if below(8) == 0 => ObjectOp::Delete { shapes: vec![id] },
+            7 => {
+                edit.undo();
+                continue;
+            }
+            8 => {
+                edit.redo();
+                continue;
+            }
+            _ => ObjectOp::Align {
+                shapes: vec![id],
+                edge: Edge::Left,
+                to_slide: true,
+            },
+        };
+        // Objects that are not there, or cannot be grouped, are refused.
+        let _ = edit.apply(Op::Object { slide: SLIDE, op });
+    }
+    assert!(edit.is_modified());
+    while edit.undo().is_some() {}
+    let first = Builder::new(vec![Slide::with(&shapes)]).bytes();
+    let package =
+        kernkraft_opc::Package::from_bytes(first, &kernkraft_opc::Limits::default()).unwrap();
+    for (name, bytes) in edit.changed_parts() {
+        assert_eq!(bytes, package.part(name).unwrap().as_ref());
+    }
+}

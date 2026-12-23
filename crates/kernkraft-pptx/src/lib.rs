@@ -34,9 +34,9 @@ use store::Store;
 
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use edit::{
-    Affinity, Alignment, CapsChoice, Changed, ColourChoice, CopiedStyle, EditSession, FindOptions,
-    LineSpacing, LinkTarget, List, Move, Op, ParagraphChange, RunStyle, SelectionStyle, State,
-    TextCaret, TextPosition, TextQuad, TextRange, TextTarget,
+    Affinity, Alignment, CapsChoice, Changed, ColourChoice, CopiedStyle, Depth, Edge, EditSession,
+    FindOptions, LineSpacing, LinkTarget, List, Move, NewGeometry, ObjectOp, Op, ParagraphChange,
+    RunStyle, SelectionStyle, State, TextCaret, TextPosition, TextQuad, TextRange, TextTarget,
 };
 pub use error::PptxError;
 

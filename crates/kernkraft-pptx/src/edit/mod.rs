@@ -7,6 +7,7 @@
 mod body;
 mod history;
 mod input;
+mod objects;
 mod style;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ use history::{Change, History, Typing};
 
 pub use input::{FindOptions, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
+pub use objects::{Depth, Edge, NewGeometry, ObjectOp};
 pub use style::{
     Alignment, CapsChoice, ColourChoice, LineSpacing, List, ParagraphChange, RunStyle,
 };
@@ -165,6 +167,11 @@ pub enum Op {
         range: TextRange,
         style: CopiedStyle,
     },
+    /// Changes the objects of a slide.
+    Object {
+        slide: SlideId,
+        op: ObjectOp,
+    },
 }
 
 impl Op {
@@ -181,6 +188,7 @@ impl Op {
             Op::InsertField { .. } => "field",
             Op::ReplaceAll { .. } => "replaceAll",
             Op::ApplyStyle { .. } => "formatPainter",
+            Op::Object { op, .. } => op.name(),
         }
     }
 }
@@ -195,6 +203,8 @@ pub struct Changed {
     pub structure: bool,
     /// Where the caret goes.
     pub caret: Option<(TextTarget, TextPosition)>,
+    /// The ids of objects the operation made or freed, to be selected.
+    pub shapes: Vec<u32>,
 }
 
 impl Changed {
@@ -213,6 +223,7 @@ impl Changed {
         }
         self.structure |= later.structure;
         self.caret = later.caret;
+        self.shapes = later.shapes;
     }
 }
 
@@ -608,6 +619,7 @@ impl EditSession {
                 let range = range.ordered();
                 self.on_body(drafts, range.target, |b| apply_style(b, range, style))?;
             }
+            Op::Object { slide, op } => self.draft_object(*slide, op, drafts, changed)?,
         }
         Ok(())
     }

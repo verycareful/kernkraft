@@ -104,3 +104,13 @@ pub fn points(doc: &XmlDoc, node: NodeId, name: &str) -> Option<f64> {
 pub fn degrees(doc: &XmlDoc, node: NodeId, name: &str) -> Option<f64> {
     number::<i64>(doc, node, name).map(|v| v as f64 / ANGLE_UNITS)
 }
+
+/// Whether the element is DrawingML's.
+pub fn is_drawing(doc: &XmlDoc, node: NodeId) -> bool {
+    namespace_in(doc, node, &DRAWING)
+}
+
+/// Whether the part is written in the strict namespaces.
+pub fn is_strict(doc: &XmlDoc) -> bool {
+    doc.name(doc.root()).namespace == Some(PRESENTATION[1])
+}

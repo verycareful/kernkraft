@@ -48,7 +48,7 @@ pub fn children(doc: &XmlDoc, tree: NodeId) -> Vec<Shape> {
         .collect()
 }
 
-fn read(doc: &XmlDoc, node: NodeId) -> Option<Shape> {
+pub fn read(doc: &XmlDoc, node: NodeId) -> Option<Shape> {
     let (kind, non_visual) = match xml::local(doc, node) {
         "sp" => (ShapeKind::Shape, "nvSpPr"),
         "cxnSp" => (ShapeKind::Connector, "nvCxnSpPr"),
@@ -83,6 +83,31 @@ fn read(doc: &XmlDoc, node: NodeId) -> Option<Shape> {
             .unwrap_or(false),
         placeholder,
     })
+}
+
+/// The shape `id` in the tree, and the id of the top level shape that holds
+/// it. A shape stored twice, as alternate content, is not found: an edit to
+/// one of the two would leave the other as it was.
+pub fn find(doc: &XmlDoc, tree: NodeId, id: u32) -> Option<(Shape, u32)> {
+    for shape in doc.children(tree).filter_map(|node| read(doc, node)) {
+        if shape.id == id {
+            let top = shape.id;
+            return Some((shape, top));
+        }
+        if shape.kind == ShapeKind::Group {
+            if let Some((found, _)) = find(doc, shape.node, id) {
+                return Some((found, shape.id));
+            }
+        }
+    }
+    None
+}
+
+/// Whether the tree shows a shape `id` that [`find`] does not give.
+pub fn wrapped(doc: &XmlDoc, tree: NodeId, id: u32) -> bool {
+    children(doc, tree)
+        .into_iter()
+        .any(|s| s.id == id || (s.kind == ShapeKind::Group && wrapped(doc, s.node, id)))
 }
 
 /// The shape tree of a slide, layout, master or notes root.

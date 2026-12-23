@@ -49,6 +49,13 @@ impl Store {
         self.slides.push((id, drawing, size));
     }
 
+    /// Forgets a slide that would be drawn differently now.
+    pub fn remove(&mut self, id: SlideId) {
+        if let Some(at) = self.slides.iter().position(|s| s.0 == id) {
+            self.held -= self.slides.remove(at).2;
+        }
+    }
+
     pub fn held(&self) -> usize {
         self.held
     }

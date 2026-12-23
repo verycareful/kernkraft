@@ -52,6 +52,8 @@ pub struct CellText {
     pub column: usize,
     pub rect: Rect,
     pub layout: TextLayout,
+    /// What was set, with each run's look.
+    pub text: Text,
 }
 
 /// The style of this id in a table style list, if it is there.
@@ -492,6 +494,7 @@ pub fn table_steps(
             column: cell.column,
             rect,
             layout,
+            text: text.clone(),
         });
     }
     let boxes = cells.iter().map(|c| (c.row, c.column, boxed(c))).collect();

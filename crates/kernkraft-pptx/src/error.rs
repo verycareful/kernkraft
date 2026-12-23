@@ -17,6 +17,16 @@ pub enum PptxError {
     Malformed { part: String, why: String },
     #[error("there is no slide {0}")]
     NoSlide(u32),
+    #[error("the slide has no shape {0}")]
+    NoShape(u32),
+    #[error("shape {0} holds no such text")]
+    NoText(u32),
+    #[error("there is no such place in the text")]
+    BadPosition,
+    #[error("{0} is not a value a slide can hold")]
+    BadValue(String),
+    #[error("{0} cannot be edited")]
+    Unsupported(String),
     #[error(transparent)]
     Drawing(#[from] DrawingError),
     #[error(transparent)]

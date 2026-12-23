@@ -135,7 +135,7 @@ pub(crate) fn undone(by: &Transform) -> Transform {
 }
 
 /// `first`, then `then`.
-pub(crate) fn composed(first: &Transform, then: &Transform) -> Transform {
+pub fn composed(first: &Transform, then: &Transform) -> Transform {
     Transform {
         xx: then.xx * first.xx + then.xy * first.yx,
         xy: then.xx * first.xy + then.xy * first.yy,

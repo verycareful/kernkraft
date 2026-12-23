@@ -6,6 +6,7 @@
 
 mod deck;
 mod draw;
+mod edit;
 mod error;
 mod fields;
 mod media;
@@ -15,21 +16,28 @@ mod store;
 mod xml;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_fs::Progress;
-use kernkraft_opc::Package;
+use kernkraft_opc::{Package, PartName};
 use kernkraft_scene::Rect;
 use kernkraft_typeset::fonts::{FontSet, Replaced};
 
-use deck::Presentation;
+use deck::{Part, Presentation};
+use draw::{BodyText, Canvas};
 use media::Media;
 use parts::Parts;
 use store::Store;
 
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
+pub use edit::{
+    Affinity, Alignment, CapsChoice, Changed, ColourChoice, CopiedStyle, EditSession, FindOptions,
+    LineSpacing, LinkTarget, List, Move, Op, ParagraphChange, RunStyle, SelectionStyle, State,
+    TextCaret, TextPosition, TextQuad, TextRange, TextTarget,
+};
 pub use error::PptxError;
 
 /// Which part a layer's shape stands in. Shapes are numbered within their
@@ -107,6 +115,10 @@ pub struct Deck {
     parts: Parts,
     media: Media,
     store: Store,
+    /// Parts as edited, which stand for those of the package.
+    edited: BTreeMap<PartName, Arc<Part>>,
+    /// The time date fields show.
+    now: jiff::civil::DateTime,
 }
 
 impl Deck {
@@ -129,6 +141,10 @@ impl Deck {
             store: Store::new(options.memory),
             read_only: deck::read_only(path),
             options: options.clone(),
+            edited: BTreeMap::new(),
+            now: options
+                .now
+                .unwrap_or_else(|| jiff::ZonedDateTime::now().datetime()),
             package,
             presentation,
             problems,
@@ -177,14 +193,32 @@ impl Deck {
         if let Some(found) = self.store.get(id) {
             return Ok(found);
         }
-        let at = self
-            .presentation
-            .slides
-            .iter()
-            .position(|s| s.info.id == id)
-            .ok_or(PptxError::NoSlide(id.0))?;
+        let problems = RefCell::new(Vec::new());
+        let drawing = Arc::new(self.with_canvas(id, &problems, draw::slide)?);
+        for what in problems.into_inner() {
+            let problem = Problem {
+                slide: Some(id),
+                what,
+            };
+            if !self.problems.contains(&problem) {
+                self.problems.push(problem);
+            }
+        }
+        self.store.put(id, drawing.clone());
+        Ok(drawing)
+    }
+
+    /// Runs `draw` with what the slide `id` is drawn with, and its part.
+    fn with_canvas<R>(
+        &mut self,
+        id: SlideId,
+        problems: &RefCell<Vec<String>>,
+        draw: impl FnOnce(&Canvas<'_>, &Part) -> Result<R, PptxError>,
+    ) -> Result<R, PptxError> {
+        let at = self.position(id)?;
+        let name = self.presentation.slides[at].part.clone();
+        let part = self.part(&name)?;
         let limits = &self.options.limits;
-        let part = deck::load(&self.package, &self.presentation.slides[at].part, limits)?;
         let layout = part
             .of_kind("/slideLayout")
             .ok_or_else(|| PptxError::Malformed {
@@ -199,12 +233,7 @@ impl Deck {
             layout.map,
             parts::map_override(&part)?,
         );
-        let now = self
-            .options
-            .now
-            .unwrap_or_else(|| jiff::ZonedDateTime::now().datetime());
-        let problems = RefCell::new(Vec::new());
-        let canvas = draw::Canvas {
+        let canvas = Canvas {
             package: &self.package,
             limits,
             presentation: &self.presentation,
@@ -213,22 +242,97 @@ impl Deck {
             map,
             fonts: &self.fonts,
             media: &self.media,
-            now,
+            now: self.now,
             slide_number: self.presentation.first_number.saturating_add(at as u32),
-            problems: &problems,
+            problems,
         };
-        let drawing = Arc::new(draw::slide(&canvas, &part)?);
-        for what in problems.into_inner() {
-            let problem = Problem {
-                slide: Some(id),
-                what,
-            };
-            if !self.problems.contains(&problem) {
-                self.problems.push(problem);
+        draw(&canvas, &part)
+    }
+
+    fn position(&self, id: SlideId) -> Result<usize, PptxError> {
+        self.presentation
+            .slides
+            .iter()
+            .position(|s| s.info.id == id)
+            .ok_or(PptxError::NoSlide(id.0))
+    }
+
+    /// The part as it stands: edited, or as the package has it.
+    pub(crate) fn part(&self, name: &PartName) -> Result<Arc<Part>, PptxError> {
+        match self.edited.get(name) {
+            Some(part) => Ok(part.clone()),
+            None => Ok(Arc::new(deck::load(
+                &self.package,
+                name,
+                &self.options.limits,
+            )?)),
+        }
+    }
+
+    pub(crate) fn edited(&self) -> impl Iterator<Item = &Part> {
+        self.edited.values().map(Arc::as_ref)
+    }
+
+    /// Puts a part in place of the one of its name, and says whether the list
+    /// of slides reads differently for it.
+    pub(crate) fn put_part(&mut self, part: Arc<Part>) -> bool {
+        let mut renamed = false;
+        for slide in &mut self.presentation.slides {
+            if slide.part == part.name {
+                let name = deck::title(&part.doc);
+                renamed |= name != slide.info.name;
+                slide.info.name = name;
+                self.store.remove(slide.info.id);
             }
         }
-        self.store.put(id, drawing.clone());
-        Ok(drawing)
+        self.edited.insert(part.name.clone(), part);
+        renamed
+    }
+
+    pub(crate) fn slide_part(&self, id: SlideId) -> Result<&PartName, PptxError> {
+        Ok(&self.slide(id)?.part)
+    }
+
+    pub(crate) fn history_budget(&self) -> usize {
+        self.options.history
+    }
+
+    pub(crate) fn fonts(&self) -> &FontSet {
+        &self.fonts
+    }
+
+    pub(crate) fn layer_of(shape: u32) -> u64 {
+        Canvas::layer_of(shape)
+    }
+
+    /// The value a field of each type shows on the slide, as it is drawn.
+    pub(crate) fn fields(&self, id: SlideId) -> Result<impl Fn(&str) -> Option<String>, PptxError> {
+        let number = self
+            .presentation
+            .first_number
+            .saturating_add(self.position(id)? as u32);
+        let now = self.now;
+        Ok(move |kind: &str| fields::text(kind, number, now))
+    }
+
+    /// One text body of a slide, set as it is drawn.
+    pub(crate) fn body(&mut self, target: TextTarget) -> Result<Option<BodyText>, PptxError> {
+        // What cannot be drawn is told when the slide is drawn.
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(target.slide, &problems, |canvas, part| {
+            canvas.body_text(part, target.shape, target.cell)
+        })
+    }
+
+    /// Where the target's top level shape stands.
+    pub(crate) fn top_frame(
+        &mut self,
+        target: TextTarget,
+    ) -> Result<Option<kernkraft_drawing::Frame>, PptxError> {
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(target.slide, &problems, |canvas, part| {
+            canvas.shape_frame(part, target.shape)
+        })
     }
 
     /// The bytes the kept drawn slides and their pictures hold.
@@ -262,7 +366,7 @@ impl Deck {
     /// The text of the slide's notes, empty where it has none.
     pub fn notes(&self, id: SlideId) -> Result<String, PptxError> {
         let limits = &self.options.limits;
-        let slide = deck::load(&self.package, &self.slide(id)?.part, limits)?;
+        let slide = self.part(&self.slide(id)?.part)?;
         let Some(name) = slide.of_kind("/notesSlide") else {
             return Ok(String::new());
         };

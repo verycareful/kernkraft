@@ -121,7 +121,9 @@ impl Canvas<'_> {
             .map(|cell| LocalText {
                 at: translation(cell.rect.x, cell.rect.y),
                 cell: Some((cell.row, cell.column)),
+                size: (cell.rect.width, cell.rect.height),
                 layout: cell.layout,
+                text: cell.text,
             })
             .collect();
         Ok(Local {

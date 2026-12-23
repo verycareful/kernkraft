@@ -345,8 +345,7 @@ impl<'c> Canvas<'c> {
         }
         let mut texts = Vec::new();
         let doc = &source.part.doc;
-        let body = xml::child(doc, shape.node, "txBody")
-            .filter(|&body| !shapes::plain_text(doc, body).trim().is_empty());
+        let body = xml::child(doc, shape.node, "txBody");
         if let Some(body) = body {
             if has_text_effects(doc, body) {
                 self.report("effects on text are not drawn".to_owned());
@@ -384,11 +383,16 @@ impl<'c> Canvas<'c> {
                 },
             )?;
             let layout = set_text(&text, place.rect, self.fonts)?;
-            steps.extend(text_steps(&text, &layout, self.fonts, &place, &around)?);
+            // A body with no text draws nothing, and is kept for the caret.
+            if !shapes::plain_text(doc, body).trim().is_empty() {
+                steps.extend(text_steps(&text, &layout, self.fonts, &place, &around)?);
+            }
             texts.push(LocalText {
                 layout,
                 at: place.transform,
                 cell: None,
+                text,
+                size: (place.rect.width, place.rect.height),
             });
         }
         Ok(Local {

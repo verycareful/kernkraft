@@ -17,6 +17,11 @@ use crate::shapes;
 use crate::xml;
 use crate::PptxError;
 
+/// The default budget for undo: a quarter of the default budget for drawn
+/// slides. A step holds about what it changed, so this is tens of thousands
+/// of steps of typing.
+const HISTORY: usize = 1 << 28;
+
 /// The default budget for decoded pictures and drawn slides: about twenty
 /// 12-megapixel photos, on a device with 4 GB.
 const MEMORY: usize = 1 << 30;
@@ -28,7 +33,10 @@ pub struct OpenOptions {
     pub fonts: Arc<FontList>,
     /// Bytes for decoded pictures and drawn slides together.
     pub memory: usize,
-    /// The time date fields show; the system's clock where `None`.
+    /// Bytes for the steps of undo.
+    pub history: usize,
+    /// The time date fields show; the system's clock at opening where
+    /// `None`.
     pub now: Option<jiff::civil::DateTime>,
 }
 
@@ -38,6 +46,7 @@ impl Default for OpenOptions {
             limits: Limits::default(),
             fonts: Arc::new(FontList::default()),
             memory: MEMORY,
+            history: HISTORY,
             now: None,
         }
     }
@@ -77,6 +86,7 @@ pub struct Problem {
 }
 
 /// A part, parsed, with its relationships.
+#[derive(Clone)]
 pub(crate) struct Part {
     pub name: PartName,
     pub doc: XmlDoc,
@@ -217,7 +227,7 @@ pub(crate) fn read(
     })
 }
 
-fn title(doc: &XmlDoc) -> String {
+pub(crate) fn title(doc: &XmlDoc) -> String {
     let Some(tree) = shapes::tree(doc) else {
         return String::new();
     };

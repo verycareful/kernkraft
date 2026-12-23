@@ -37,7 +37,7 @@ pub use geometry::{
     outline, preset_names, shape_steps, warp_names, Adjustments, Axis, Connection, CustomGeometry,
     Geometry, GuideFault, Handle, Outline, OutlinePath, PathFill, Size,
 };
-pub use group::{carry, turn_of, turned, GroupTransform};
+pub use group::{carry, composed, turn_of, turned, GroupTransform};
 pub use line::{line_step, EndStyle, Line};
 pub use mc::alternate_children;
 pub use picture::{picture_steps, PictureEffects, Recolour};

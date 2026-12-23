@@ -36,7 +36,10 @@ The crate `unicode-bidi` (the Unicode Bidirectional Algorithm, UAX #9, with
 the character data of Unicode 16.0.0 compiled in) is used as a dependency:
 The Servo Project Developers, MIT OR Apache-2.0. The crate
 `unicode-linebreak` (line break opportunities, UAX #14, Unicode 15.0 data)
-is used as a dependency: Axel Forsman, Apache-2.0.
+is used as a dependency: Axel Forsman, Apache-2.0. The crate
+`unicode-segmentation` (grapheme cluster and word boundaries, UAX #29, with
+the character data of Unicode 18.0.0 compiled in) is used as a dependency:
+The unicode-rs developers, MIT OR Apache-2.0.
 
 2. FOGRA39L_coated.icc
 
@@ -159,6 +162,7 @@ deny.toml):
   hayro-ccitt      0.5   Apache-2.0 OR MIT          Laurenz Stampfl
   unicode-bidi     0.3   MIT OR Apache-2.0          The Servo Project Developers
   unicode-linebreak 0.1  Apache-2.0                 Axel Forsman
+  unicode-segmentation 1.14  MIT OR Apache-2.0      The unicode-rs developers
   saphyr           0.4   MIT OR Apache-2.0           Ethiraric
   entities         1     MIT                         Philip Jackson
   serde_json       1     MIT OR Apache-2.0           Erick Tryzelaar, David Tolnay

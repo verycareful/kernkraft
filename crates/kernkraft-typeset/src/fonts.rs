@@ -21,8 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use kernkraft_font::{FontList, Query};
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::cjk::{has_cjk, Cjk};
-use crate::graphemes::{clusters, is_joiner, is_selector};
 use crate::TypesetError;
 
 pub use face::{Face, FaceId};
@@ -173,15 +174,14 @@ impl FontSet {
     }
 
     /// The faces of the stretches of the request's text, in order, joined
-    /// where they are the same. A combining mark, a joiner and what it joins,
-    /// and a variation or skin tone selector stay with the character before
-    /// them.
+    /// where they are the same. Each grapheme cluster (UAX #29) is set in one
+    /// face.
     pub fn choose(&self, request: &FontRequest<'_>) -> Result<Vec<Choice>, TypesetError> {
         let mut state = self.lock();
         let chain = self.chain(&mut state, request)?;
         let mut choices: Vec<Choice> = Vec::new();
-        for range in clusters(request.text) {
-            let cluster = &request.text[range.clone()];
+        for (at, cluster) in request.text.grapheme_indices(true) {
+            let range = at..at + cluster.len();
             let (face, source) = self.cluster_face(&mut state, &chain, request, cluster)?;
             match choices.last_mut() {
                 Some((last, id, s)) if *id == face && *s == source => last.end = range.end,
@@ -375,4 +375,14 @@ fn is_drawn(c: char) -> bool {
         || is_joiner(c)
         || is_selector(c)
         || matches!(c, '\u{00AD}' | '\u{2028}' | '\u{2029}'))
+}
+
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Variation selectors (Unicode 16.0, 23.4), their supplement, and the emoji
+/// skin tone modifiers.
+fn is_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' | '\u{1F3FB}'..='\u{1F3FF}')
 }

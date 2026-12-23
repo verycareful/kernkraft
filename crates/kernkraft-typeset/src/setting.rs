@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use unicode_bidi::{BidiInfo, Level};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::bidi::visual_runs;
 use crate::breaking::{fits, Breaks};
@@ -15,7 +16,6 @@ use crate::bullet::{self, BulletKind, BulletSize};
 use crate::cjk::has_cjk;
 use crate::fonts::FontSet;
 use crate::frame::Upright;
-use crate::graphemes::clusters;
 use crate::items::{Shaped, Shown, Text};
 use crate::line::{Cell, Glyph, Line, PictureBullet, Rect, TextLayout};
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
@@ -428,9 +428,9 @@ impl Setting<'_> {
     fn cells(&self, line: &Range<usize>, spans: Vec<(usize, f64, f64)>) -> Vec<Cell> {
         let shown = &self.text.shown;
         let (from, to) = (shown.origin(line.start), shown.origin(line.end));
-        let characters: Vec<Range<usize>> = clusters(&self.original[from..to])
-            .into_iter()
-            .map(|c| from + c.start..from + c.end)
+        let characters: Vec<Range<usize>> = self.original[from..to]
+            .grapheme_indices(true)
+            .map(|(at, c)| from + at..from + at + c.len())
             .collect();
         // Each shaped cluster's start in the runs' own text, its room and
         // whether it is read from the right.

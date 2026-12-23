@@ -183,3 +183,15 @@ fn a_required_ligature_is_parted_evenly_and_a_missing_place_is_none() {
 fn leading(text: &str) -> f64 {
     width_of(&format!("{text}.")) - width_of(".")
 }
+
+/// A prepended mark belongs to what follows it (UAX #29, GB9b), and a full
+/// stop between digits does not end a word (WB11, WB12).
+#[test]
+fn characters_and_words_are_those_of_uax29() {
+    assert_eq!(visited(&layout("\u{600}1a")), [3, 4]);
+    let set = layout("pay 3.50 now");
+    let go = |offset| set.next(at(offset), Downstream, Move::WordForward).0.offset;
+    assert_eq!(go(0), 4);
+    assert_eq!(go(4), 9);
+    assert_eq!(set.next(at(9), Downstream, Move::WordBack).0.offset, 4);
+}

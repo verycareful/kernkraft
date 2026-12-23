@@ -7,6 +7,8 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::line::{Cell, Line, TextLayout};
 
 /// A place in the text: a byte of a paragraph's text, between two clusters.
@@ -79,26 +81,6 @@ fn trailing(cell: &Cell) -> f64 {
         cell.x0
     } else {
         cell.x1
-    }
-}
-
-/// What a character is to the movement by words. Chinese and Japanese
-/// characters are each a word of their own.
-#[derive(Clone, Copy, PartialEq)]
-enum Class {
-    Space,
-    Word,
-    Ideograph,
-    Other,
-}
-
-fn class(cluster: &str) -> Class {
-    match cluster.chars().next() {
-        None => Class::Space,
-        Some(c) if c.is_whitespace() => Class::Space,
-        Some('\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}') => Class::Ideograph,
-        Some(c) if c.is_alphanumeric() || c == '_' || c == '\'' || c == '\u{2019}' => Class::Word,
-        Some(_) => Class::Other,
     }
 }
 
@@ -266,19 +248,17 @@ impl TextLayout {
         stops
     }
 
-    /// The stops a word starts at, and the paragraph's end.
+    /// The stops a word starts at (UAX #29 word boundaries, spaces passed
+    /// over), and the paragraph's end.
     fn words(&self, paragraph: usize) -> Vec<usize> {
         let text = &self.texts[paragraph];
         let stops = self.stops(paragraph);
-        let mut before = Class::Space;
-        let mut words = Vec::new();
-        for pair in stops.windows(2) {
-            let now = class(&text[pair[0]..pair[1]]);
-            if now != Class::Space && (now != before || now == Class::Ideograph) {
-                words.push(pair[0]);
-            }
-            before = now;
-        }
+        let mut words: Vec<usize> = text
+            .split_word_bound_indices()
+            .filter(|(_, word)| !word.starts_with(char::is_whitespace))
+            .map(|(at, _)| at)
+            .filter(|at| stops.binary_search(at).is_ok())
+            .collect();
         words.push(text.len());
         words
     }

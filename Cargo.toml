@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.3.1+0.15"
+version = "0.3.1+0.16"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -59,6 +59,7 @@ unicode-linebreak = "0.1"
 # (UAX #24); resvg already builds both.
 harfrust = "0.15"
 unicode-script = "0.5"
+unicode-segmentation = "1.13"
 # The Unicode Bidirectional Algorithm (UAX #9), for the logical order of
 # right-to-left and mixed text and the visual order of an edit; no
 # dependencies, no unsafe, MIT OR Apache-2.0.

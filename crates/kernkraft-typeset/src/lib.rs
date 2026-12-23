@@ -17,7 +17,6 @@ mod error;
 pub mod fit;
 pub mod fonts;
 pub mod frame;
-mod graphemes;
 mod items;
 pub mod line;
 pub mod line_break;

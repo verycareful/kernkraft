@@ -31,8 +31,8 @@ use history::{Change, History, Typing};
 pub use input::{FindOptions, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
 pub use objects::{
-    Depth, Edge, End, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
-    PictureChange, Shadow, Tone,
+    Cells, Depth, Edge, End, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
+    PictureChange, Shadow, Sides, StyleOptions, TableOp, Tone,
 };
 pub use style::{
     Alignment, CapsChoice, ColourChoice, LineSpacing, List, ParagraphChange, RunStyle,

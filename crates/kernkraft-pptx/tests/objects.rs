@@ -10,8 +10,9 @@ mod common;
 
 use common::{xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    Changed, ColourChoice, Depth, Edge, EditSession, End, MergeKind, NewEffects, NewFill,
-    NewGeometry, NewLine, ObjectOp, Op, PictureChange, Shadow, SlideId, Tone,
+    Cells, Changed, ColourChoice, Depth, Edge, EditSession, End, MergeKind, NewEffects, NewFill,
+    NewGeometry, NewLine, ObjectOp, Op, PictureChange, Shadow, Sides, SlideId, StyleOptions,
+    TableOp, TextTarget, Tone,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -360,7 +361,31 @@ fn random_object_changes_undone_give_the_first_model() {
         let id = 2 + below(14) as u32;
         let other = 2 + below(14) as u32;
         let at = rect(below(200) as f64, below(200) as f64, 30.0, 20.0);
-        let op = match below(13) {
+        let op = match below(16) {
+            13 => ObjectOp::InsertTable {
+                rows: 2,
+                columns: 2,
+                at,
+            },
+            14 | 15 => ObjectOp::Table {
+                shape: id,
+                op: match below(5) {
+                    0 => TableOp::MergeCells(region(0, 0, 2, 2)),
+                    1 => TableOp::SplitCell {
+                        row: below(2) as usize,
+                        column: below(2) as usize,
+                        rows: 2,
+                        columns: 2,
+                    },
+                    2 => TableOp::InsertColumns { at: 1, count: 1 },
+                    3 => TableOp::DeleteRows { at: 0, count: 1 },
+                    _ => TableOp::Paste {
+                        row: 0,
+                        column: 0,
+                        text: "x\ty".to_owned(),
+                    },
+                },
+            },
             11 => ObjectOp::SetFill {
                 shapes: vec![id],
                 fill: NewFill::Solid {
@@ -722,4 +747,216 @@ fn compressing_keeps_what_is_shown_at_the_resolution_asked() {
     edit.undo().unwrap();
     let data = edit.picture_data(SLIDE, id).unwrap();
     assert_eq!(image::load_from_memory(&data).unwrap().width(), 400);
+}
+
+/// A session with one empty 3 by 3 table, 90 by 60 points, at (10, 10).
+fn tabled() -> (EditSession, u32) {
+    let mut edit = session("");
+    let id = apply(
+        &mut edit,
+        ObjectOp::InsertTable {
+            rows: 3,
+            columns: 3,
+            at: rect(10.0, 10.0, 90.0, 60.0),
+        },
+    )
+    .shapes[0];
+    (edit, id)
+}
+
+fn table(edit: &mut EditSession, shape: u32, op: TableOp) {
+    apply(edit, ObjectOp::Table { shape, op });
+}
+
+fn region(row: usize, column: usize, rows: usize, columns: usize) -> Cells {
+    Cells {
+        row,
+        column,
+        rows,
+        columns,
+    }
+}
+
+/// The opening tag of each cell, row by row.
+fn cells(edit: &EditSession) -> Vec<String> {
+    xml(edit)
+        .split("<a:tc")
+        .skip(1)
+        .filter(|rest| rest.starts_with([' ', '>']) && !rest.starts_with(" Pr"))
+        .map(|rest| rest[..rest.find('>').unwrap()].trim().to_owned())
+        .collect()
+}
+
+#[test]
+fn merging_then_splitting_restores_the_grid() {
+    let (mut edit, id) = tabled();
+    let before = xml(&edit);
+    table(&mut edit, id, TableOp::MergeCells(region(0, 0, 2, 2)));
+    assert_eq!(
+        cells(&edit)[..5],
+        [
+            "gridSpan=\"2\" rowSpan=\"2\"",
+            "hMerge=\"1\" rowSpan=\"2\"",
+            "",
+            "gridSpan=\"2\" vMerge=\"1\"",
+            "hMerge=\"1\" vMerge=\"1\"",
+        ]
+    );
+    table(
+        &mut edit,
+        id,
+        TableOp::SplitCell {
+            row: 1,
+            column: 1,
+            rows: 1,
+            columns: 1,
+        },
+    );
+    assert_eq!(xml(&edit), before);
+}
+
+#[test]
+fn rows_and_columns_come_and_go_across_a_merge() {
+    let (mut edit, id) = tabled();
+    table(&mut edit, id, TableOp::MergeCells(region(0, 0, 2, 2)));
+    table(&mut edit, id, TableOp::InsertColumns { at: 1, count: 1 });
+    assert_eq!(place(&edit, id), [10, 10, 120, 60]);
+    assert_eq!(cells(&edit)[0], "gridSpan=\"3\" rowSpan=\"2\"");
+    assert_eq!(cells(&edit).len(), 12);
+    table(&mut edit, id, TableOp::InsertRows { at: 3, count: 2 });
+    assert_eq!(place(&edit, id), [10, 10, 120, 100]);
+    assert_eq!(cells(&edit).len(), 20);
+    table(&mut edit, id, TableOp::DeleteColumns { at: 0, count: 2 });
+    assert_eq!(cells(&edit)[0], "rowSpan=\"2\"");
+    table(&mut edit, id, TableOp::DeleteRows { at: 1, count: 4 });
+    assert_eq!(cells(&edit), ["", ""]);
+    assert_eq!(place(&edit, id), [10, 10, 60, 20]);
+    let all = ObjectOp::Table {
+        shape: id,
+        op: TableOp::DeleteRows { at: 0, count: 1 },
+    };
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: all
+        })
+        .is_err());
+}
+
+#[test]
+fn one_cell_is_split_in_two() {
+    let (mut edit, id) = tabled();
+    table(
+        &mut edit,
+        id,
+        TableOp::SplitCell {
+            row: 0,
+            column: 0,
+            rows: 1,
+            columns: 2,
+        },
+    );
+    let now = cells(&edit);
+    assert_eq!(now.len(), 12);
+    assert_eq!(now[..2], ["", ""]);
+    assert_eq!(now[4..6], ["gridSpan=\"2\"", "hMerge=\"1\""]);
+    // The column's width is shared, so the table keeps its own.
+    assert_eq!(place(&edit, id), [10, 10, 90, 60]);
+}
+
+#[test]
+fn a_table_takes_borders_fills_a_style_and_sizes() {
+    let (mut edit, id) = tabled();
+    let line = NewLine {
+        width: Some(2.0),
+        ..NewLine::default()
+    };
+    table(
+        &mut edit,
+        id,
+        TableOp::SetBorders {
+            cells: region(0, 0, 1, 1),
+            sides: Sides {
+                right: true,
+                ..Sides::default()
+            },
+            line,
+        },
+    );
+    // The edge is the neighbour's too.
+    assert_eq!(xml(&edit).matches("<a:lnR w=\"25400\"").count(), 1);
+    assert_eq!(xml(&edit).matches("<a:lnL w=\"25400\"").count(), 1);
+    table(
+        &mut edit,
+        id,
+        TableOp::SetCellFill {
+            cells: region(2, 0, 1, 3),
+            fill: NewFill::None,
+        },
+    );
+    assert_eq!(
+        xml(&edit).matches("<a:tcPr><a:noFill/></a:tcPr>").count(),
+        3
+    );
+    table(
+        &mut edit,
+        id,
+        TableOp::SetStyle {
+            id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".to_owned()),
+            options: StyleOptions {
+                first_column: true,
+                ..StyleOptions::default()
+            },
+        },
+    );
+    let slide = xml(&edit);
+    assert!(slide.contains("<a:tableStyleId>{5940675A"), "{slide}");
+    assert!(slide.contains("firstCol=\"1\""));
+    assert!(!slide.contains("firstRow"));
+    table(
+        &mut edit,
+        id,
+        TableOp::ResizeRow {
+            row: 0,
+            height: 50.0,
+        },
+    );
+    table(
+        &mut edit,
+        id,
+        TableOp::ResizeColumn {
+            column: 2,
+            width: 60.0,
+        },
+    );
+    assert_eq!(place(&edit, id), [10, 10, 120, 90]);
+}
+
+#[test]
+fn cells_are_pasted_from_a_spreadsheet() {
+    let (mut edit, id) = tabled();
+    table(
+        &mut edit,
+        id,
+        TableOp::Paste {
+            row: 2,
+            column: 2,
+            text: "a\t\"b <1>\nc\"\r\nd\te\r\n".to_owned(),
+        },
+    );
+    // Two more cells across and one row more than there were.
+    assert_eq!(cells(&edit).len(), 16);
+    let texts: Vec<String> = [(2, 2), (2, 3), (3, 2), (3, 3)]
+        .into_iter()
+        .map(|cell| {
+            edit.paragraphs(TextTarget {
+                slide: SLIDE,
+                shape: id,
+                cell: Some(cell),
+            })
+            .unwrap()
+            .join("|")
+        })
+        .collect();
+    assert_eq!(texts, ["a", "b <1>|c", "d", "e"]);
 }

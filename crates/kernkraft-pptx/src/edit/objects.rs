@@ -233,6 +233,11 @@ pub enum ObjectOp {
         shapes: Vec<u32>,
         dpi: u32,
     },
+    /// Changes a table.
+    Table {
+        shape: u32,
+        op: TableOp,
+    },
     /// Replaces shapes by what they cover together; the first named gives
     /// its look and text.
     Merge {
@@ -329,6 +334,7 @@ impl ObjectOp {
             ObjectOp::SetEffects { .. } => "effects",
             ObjectOp::SetPicture { .. } => "picture",
             ObjectOp::CompressPictures { .. } => "compressPictures",
+            ObjectOp::Table { .. } => "table",
             ObjectOp::Resize { .. } => "resize",
             ObjectOp::Rotate { .. } => "rotate",
             ObjectOp::Flip { .. } => "flip",
@@ -348,6 +354,9 @@ impl ObjectOp {
 }
 
 mod paint;
+mod table;
+
+pub use table::{Cells, Sides, StyleOptions, TableOp};
 
 /// An object and the groups that hold it, the outermost first.
 #[derive(Clone)]
@@ -1711,6 +1720,11 @@ fn object(
         }
         // Done by the session, which holds the pictures.
         ObjectOp::CompressPictures { .. } => {}
+        ObjectOp::Table { shape, op } => {
+            let found = tree.find(*shape)?;
+            tree.table(&found, op)?;
+            moved.push(found);
+        }
         ObjectOp::Move { shapes, by } => {
             for found in tree.found(shapes)? {
                 // A connector moved alone lets go of what it joined.
@@ -2029,6 +2043,11 @@ impl Tree<'_> {
                 line
             }
         };
+        self.stroke(line, new)
+    }
+
+    /// Gives a line element what `new` names.
+    fn stroke(&mut self, line: NodeId, new: &NewLine) -> Result<(), PptxError> {
         if let Some(width) = new.width {
             if !(0.0..=MOST_LINE).contains(&width) {
                 return Err(PptxError::BadValue(format!("a line {width} points wide")));

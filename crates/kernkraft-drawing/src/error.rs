@@ -24,4 +24,13 @@ pub enum DrawingError {
     MissingPicture(String),
     #[error("a picture padded for tiling needs more than the pixel limit")]
     PictureTooLarge,
+    #[error("there is no preset shape {0:?}")]
+    UnknownShape(String),
+    #[error("the guide {name:?}: {why}")]
+    Guide {
+        name: String,
+        why: crate::geometry::GuideFault,
+    },
+    #[error("a shape's size is not a finite number")]
+    BadSize,
 }

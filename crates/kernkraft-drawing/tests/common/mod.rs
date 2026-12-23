@@ -22,6 +22,7 @@ pub fn parse(text: &str) -> XmlDoc {
 }
 
 /// A theme whose accents are pure colours and whose text is black on white.
+#[allow(dead_code)]
 pub fn theme() -> String {
     let colours: String = [
         ("dk1", "000000"),

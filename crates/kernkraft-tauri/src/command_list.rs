@@ -67,6 +67,8 @@ pub const COMMANDS: &[&str] = &[
     "open_url",
     "set_default_app",
     "open_terminal",
+    "service_actions",
+    "run_service_action",
     "mime_of",
     "volumes_list",
     "volumes_problems_take",

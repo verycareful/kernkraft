@@ -41,8 +41,8 @@ pub const LAUNCH_STDERR_KEPT: usize = 8 * 1024;
 /// [`LAUNCH_FAILURE_WINDOW`] of its start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchFailure {
-    /// The desktop file ID of the entry launched, or `terminal` for
-    /// [`crate::open_terminal`].
+    /// The desktop file ID of the entry launched, the ID of a
+    /// [`crate::ServiceAction`], or `terminal` for [`crate::open_terminal`].
     pub id: String,
     /// A non-zero exit code or the signal that ended it.
     pub status: ExitStatus,
@@ -95,7 +95,18 @@ pub fn launch_in_terminal(
     terminal: &TerminalPrefs<'_>,
     report: &LaunchReport,
 ) -> Result<(), AppsError> {
-    let launches = expand_exec(entry, targets)?;
+    start(entry, expand_exec(entry, targets)?, cwd, terminal, report)
+}
+
+/// Starts one program for each argument vector of `launches`, which were
+/// expanded from `entry`, as [`launch_in_terminal`] describes.
+pub(crate) fn start(
+    entry: &DesktopEntry,
+    launches: Vec<Vec<OsString>>,
+    cwd: Option<&Path>,
+    terminal: &TerminalPrefs<'_>,
+    report: &LaunchReport,
+) -> Result<(), AppsError> {
     let dir = entry.path.as_deref().or(cwd);
     for argv in launches {
         let cmd = if entry.terminal {

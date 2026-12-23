@@ -62,6 +62,8 @@ Allows every kernkraft command
 - `allow-open-url`
 - `allow-set-default-app`
 - `allow-open-terminal`
+- `allow-service-actions`
+- `allow-run-service-action`
 - `allow-mime-of`
 - `allow-volumes-list`
 - `allow-volumes-problems-take`
@@ -1339,6 +1341,32 @@ Denies the rename command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-run-service-action`
+
+</td>
+<td>
+
+Enables the run_service_action command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-run-service-action`
+
+</td>
+<td>
+
+Denies the run_service_action command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-same-file`
 
 </td>
@@ -1410,6 +1438,32 @@ Enables the search command without any pre-configured scope.
 <td>
 
 Denies the search command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-service-actions`
+
+</td>
+<td>
+
+Enables the service_actions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-service-actions`
+
+</td>
+<td>
+
+Denies the service_actions command without any pre-configured scope.
 
 </td>
 </tr>

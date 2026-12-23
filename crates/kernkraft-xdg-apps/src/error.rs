@@ -61,6 +61,19 @@ pub enum AppsError {
     /// consulted, in order, with why each was not usable.
     #[error("no terminal found; tried {}", tried.join(", "))]
     NoTerminal { tried: Vec<String> },
+    /// A service menu file that is neither executable nor owned by root, so
+    /// nothing in it is offered or run.
+    #[error("{path}: not trusted: the service menu is neither executable nor owned by root")]
+    UntrustedServiceMenu { path: PathBuf },
+    /// No service menu has an action with this ID.
+    #[error("no service menu action {id:?}")]
+    UnknownServiceAction { id: String },
+    /// The service menu of the action does not apply to the files given.
+    #[error("{id}: the action does not apply to the selected files")]
+    ServiceActionNotOffered { id: String },
+    /// The `TryExec` program of the action's service menu is not installed.
+    #[error("{id}: the program {program:?} is not installed")]
+    ServiceActionProgramMissing { id: String, program: String },
     /// An argument that would be read as an option or is not of the expected
     /// shape.
     #[error("invalid {what}: {value:?}")]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-run-service-action"
+description = "Enables the run_service_action command without any pre-configured scope."
+commands.allow = ["run_service_action"]
+
+[[permission]]
+identifier = "deny-run-service-action"
+description = "Denies the run_service_action command without any pre-configured scope."
+commands.deny = ["run_service_action"]

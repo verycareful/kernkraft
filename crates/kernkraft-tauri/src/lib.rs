@@ -56,7 +56,8 @@ mod wire;
 include!("command_list.rs");
 
 pub use apps_cmds::{
-    LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, EVENT_LAUNCH_FAILED,
+    LaunchFailed, WireApp, WireAppDefault, WireAppList, WireMime, WireOpened, WireServiceAction,
+    WireServiceActions, EVENT_LAUNCH_FAILED,
 };
 pub use code_cmds::{
     WireChecked, WireCodeChange, WireCodeDocument, WireCodeError, WireCodeLanguage, WireHighlights,
@@ -158,6 +159,8 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::open_url,
             commands::set_default_app,
             commands::open_terminal,
+            commands::service_actions,
+            commands::run_service_action,
             commands::mime_of,
             commands::entry_of,
             commands::volumes_list,

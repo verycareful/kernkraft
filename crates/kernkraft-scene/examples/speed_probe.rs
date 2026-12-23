@@ -698,6 +698,9 @@ impl Measure {
 /// painters taking turns at each row so that a warming device slows them
 /// alike.
 fn table(painters: &mut [(Over, Painter)], image: &Arc<Bitmap>, scale: f64) -> Outcome<()> {
+    if painters.is_empty() {
+        return Ok(());
+    }
     print!("\n{:<44} {:>7}", "measure", "target");
     for (over, _) in painters.iter() {
         print!(" {:>21}", over.name());
@@ -735,11 +738,11 @@ fn painters(overs: &[Over]) -> Outcome<Vec<(Over, Painter)>> {
         let painter = over.painter()?;
         let taken = milliseconds(start);
         if over.holds(&painter) {
-            println!(
-                "{}: {:?}, started in {taken:.1} ms",
-                over.name(),
-                painter.backend()
-            );
+            match painter.backend() {
+                // The reason it gives is the folder that held it to the CPU.
+                Backend::Cpu(_) => println!("{}: Skia on the CPU", over.name()),
+                gpu => println!("{}: {gpu:?}, started in {taken:.1} ms", over.name()),
+            }
             held.push((over, painter));
         } else {
             println!(

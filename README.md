@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.3.1.0.20-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.3.1.0.21-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -62,7 +62,7 @@ kernkraft is in alpha: its public API will change.
 | `kernkraft-font` | core | font programs (TrueType, OpenType, bare CFF, Type 1) with glyph lookup, outlines and metrics, a font list built from the files an application names and matched by the CSS Fonts Level 4 order, variable-font instances, and subsetting |
 | `kernkraft-pdf-engine` | core | the PDF session that both adapters wrap: open documents behind handles, typed requests and answers, cancellable and observable long operations, change detection by file stamp |
 | `kernkraft-scene` | core | a page or slide as drawing steps (fills, lines, glyphs, pictures, groups) and the painter that turns them into premultiplied pixels a tile at a time: solid, gradient, pattern and picture fills; preset dashes, compound lines and line ends; group opacity, blend and clip; shadow, glow, soft edge, reflection and blur |
-| `kernkraft-drawing` | core | DrawingML themes and colours: every colour kind and transform, colour maps with their overrides, and the theme's colour and font schemes |
+| `kernkraft-drawing` | core | DrawingML as drawing steps: every colour kind and transform, colour maps with their overrides, theme colours, fonts and styles, solid, gradient, pattern, picture and group fills, and lines |
 | `kernkraft-opc` | core | the container of Office Open XML documents (ECMA-376 Part 2): the ZIP archive with its parts read on demand, content types and relationships, within limits on size, compression ratio and nesting; an XML tree that writes back what nobody edited as it was; saving that copies untouched entries as they are and replaces the file only once the new bytes have been read back; compound files are told apart as encrypted or old binary documents |
 | `kernkraft-text` | core | text decode, UTF-8 BOM and line-ending preservation, read-only reasons, atomic save |
 | `kernkraft-xdg-apps` | core | MIME type lookup (Shared MIME-info Database), desktop entries, default applications, launching through `Exec` lines (a started program gets neither an AppImage's variables nor the application's own, nor the `GTK_THEME` an AppImage forces; one that fails at once is reported with the start of its standard error), the actions of KDE service menus for a selection of files, and terminal discovery |

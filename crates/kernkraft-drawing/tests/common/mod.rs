@@ -49,6 +49,16 @@ pub fn theme() -> String {
          <a:minorFont><a:latin typeface=\"Carlito\"/><a:ea typeface=\"Sun\"/><a:cs typeface=\"\"/>\
          <a:font script=\"Arab\" typeface=\"Naskh\"/></a:minorFont>\
          </a:fontScheme>\
+         <a:fmtScheme name=\"t\">\
+         <a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>\
+         <a:solidFill><a:schemeClr val=\"phClr\"><a:shade val=\"50000\"/></a:schemeClr></a:solidFill>\
+         <a:noFill/></a:fillStyleLst>\
+         <a:lnStyleLst><a:ln w=\"12700\" cap=\"flat\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>\
+         <a:prstDash val=\"solid\"/><a:miter lim=\"800000\"/></a:ln>\
+         <a:ln w=\"25400\"/><a:ln w=\"38100\"/></a:lnStyleLst>\
+         <a:effectStyleLst/>\
+         <a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"accent3\"/></a:solidFill></a:bgFillStyleLst>\
+         </a:fmtScheme>\
          </a:themeElements></a:theme>"
     )
 }

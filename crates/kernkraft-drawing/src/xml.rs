@@ -20,6 +20,9 @@ const PERCENT_UNITS: f64 = 100_000.0;
 /// The parts of a degree in `ST_Angle` (20.1.10.3).
 pub(crate) const ANGLE_UNITS: f64 = 60_000.0;
 
+/// EMUs in a point: 914400 to the inch (20.1.2.1), 72 points to the inch.
+pub(crate) const EMU_PER_POINT: f64 = 12_700.0;
+
 pub(crate) fn local(doc: &XmlDoc, node: NodeId) -> &str {
     doc.name(node).local
 }
@@ -111,4 +114,34 @@ pub(crate) fn percent(text: &str) -> Option<f64> {
 /// An angle in degrees.
 pub(crate) fn angle(text: &str) -> Option<f64> {
     finite(text).map(|v| v / ANGLE_UNITS)
+}
+
+/// A length in EMUs, which strict documents may write with a unit
+/// (22.9.2.15).
+pub(crate) fn emu(text: &str) -> Option<f64> {
+    const UNITS: [(&str, f64); 6] = [
+        ("mm", 36_000.0),
+        ("cm", 360_000.0),
+        ("in", 914_400.0),
+        ("pt", EMU_PER_POINT),
+        ("pc", 12.0 * EMU_PER_POINT),
+        ("pi", 12.0 * EMU_PER_POINT),
+    ];
+    UNITS
+        .iter()
+        .find_map(|&(unit, size)| Some(finite(text.strip_suffix(unit)?)? * size))
+        .or_else(|| finite(text))
+}
+
+/// A length in EMUs as points.
+pub(crate) fn points(text: &str) -> Option<f64> {
+    emu(text).map(|v| v / EMU_PER_POINT)
+}
+
+pub(crate) fn boolean(text: &str) -> Option<bool> {
+    match text {
+        "1" | "true" | "on" => Some(true),
+        "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
 }

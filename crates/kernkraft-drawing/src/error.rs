@@ -18,4 +18,10 @@ pub enum DrawingError {
     NoPlaceholder,
     #[error("the system colour {0:?} is stored without its last value")]
     UnknownSystemColour(String),
+    #[error("the theme has no style {0}")]
+    NoStyle(u32),
+    #[error("the picture {0:?} is not there")]
+    MissingPicture(String),
+    #[error("a picture padded for tiling needs more than the pixel limit")]
+    PictureTooLarge,
 }

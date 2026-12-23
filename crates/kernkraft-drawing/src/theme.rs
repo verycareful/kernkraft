@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The theme: its colours and fonts, and the maps from a shape's colour names
+//! The theme: its colours, fonts and styles, and the maps from a shape's colour names
 //! to them (ECMA-376 Part 1, 20.1.6 and 19.3.1.6).
 
 use kernkraft_opc::{NodeId, XmlDoc};
 
-use crate::colour::Colour;
+use crate::colour::{Colour, Palette};
+use crate::fill::Fill;
+use crate::line::Line;
+use crate::style::StyleRef;
 use crate::xml;
 use crate::DrawingError;
 
@@ -218,11 +221,45 @@ impl FontScheme {
     }
 }
 
-/// A theme's colours and fonts.
+/// The numbers of background fill styles start above this (20.1.4.2.10).
+const BACKGROUND_STYLES: u32 = 1000;
+
+/// The fills and lines a shape's style picks from, each list from the
+/// subtlest to the most intense.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormatScheme {
+    pub fills: Vec<Fill>,
+    pub lines: Vec<Line>,
+    pub background_fills: Vec<Fill>,
+}
+
+impl FormatScheme {
+    fn read(doc: &XmlDoc, node: NodeId) -> Result<FormatScheme, DrawingError> {
+        let fills = |name| -> Result<Vec<Fill>, DrawingError> {
+            let list = xml::required_child(doc, node, name)?;
+            let mut fills = Vec::new();
+            for element in xml::elements(doc, list) {
+                fills.extend(Fill::read(doc, element)?);
+            }
+            Ok(fills)
+        };
+        let list = xml::required_child(doc, node, "lnStyleLst")?;
+        Ok(FormatScheme {
+            fills: fills("fillStyleLst")?,
+            lines: xml::elements(doc, list)
+                .map(|line| Line::read(doc, line))
+                .collect::<Result<_, _>>()?,
+            background_fills: fills("bgFillStyleLst")?,
+        })
+    }
+}
+
+/// A theme's colours, fonts and styles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub colours: ColourScheme,
     pub fonts: FontScheme,
+    pub formats: FormatScheme,
 }
 
 impl Theme {
@@ -232,6 +269,7 @@ impl Theme {
         Ok(Theme {
             colours: ColourScheme::read(doc, xml::required_child(doc, elements, "clrScheme")?)?,
             fonts: FontScheme::read(doc, xml::required_child(doc, elements, "fontScheme")?)?,
+            formats: FormatScheme::read(doc, xml::required_child(doc, elements, "fmtScheme")?)?,
         })
     }
 
@@ -245,6 +283,47 @@ impl Theme {
         if let Some(node) = xml::child(doc, doc.root(), "fontScheme") {
             theme.fonts = FontScheme::read(doc, node)?;
         }
+        if let Some(node) = xml::child(doc, doc.root(), "fmtScheme") {
+            theme.formats = FormatScheme::read(doc, node)?;
+        }
         Ok(theme)
+    }
+
+    /// The fill a \`fillRef\` or background reference picks, with the palette
+    /// to work it out against: \`None\` for numbers 0 and 1000, which pick none
+    /// (20.1.4.2.10).
+    pub fn styled_fill<'a>(
+        &'a self,
+        reference: &StyleRef,
+        palette: Palette<'a>,
+    ) -> Result<Option<(&'a Fill, Palette<'a>)>, DrawingError> {
+        let (list, number) = match reference.index {
+            0 | BACKGROUND_STYLES => return Ok(None),
+            n if n > BACKGROUND_STYLES => (&self.formats.background_fills, n - BACKGROUND_STYLES),
+            n => (&self.formats.fills, n),
+        };
+        let fill = list
+            .get(number as usize - 1)
+            .ok_or(DrawingError::NoStyle(reference.index))?;
+        let palette = palette.with_placeholder(reference.colour.as_ref())?;
+        Ok(Some((fill, palette)))
+    }
+
+    /// The line an \`lnRef\` picks, with its palette: \`None\` for number 0.
+    pub fn styled_line<'a>(
+        &'a self,
+        reference: &StyleRef,
+        palette: Palette<'a>,
+    ) -> Result<Option<(&'a Line, Palette<'a>)>, DrawingError> {
+        let Some(at) = (reference.index as usize).checked_sub(1) else {
+            return Ok(None);
+        };
+        let line = self
+            .formats
+            .lines
+            .get(at)
+            .ok_or(DrawingError::NoStyle(reference.index))?;
+        let palette = palette.with_placeholder(reference.colour.as_ref())?;
+        Ok(Some((line, palette)))
     }
 }

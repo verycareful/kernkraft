@@ -47,7 +47,7 @@ pub(crate) fn shape(
     tile: &OnceCell<Option<Image>>,
     bounds: Rect,
 ) -> Result<(), SceneError> {
-    let Some(mut brush) = brush(walk.canvas, map, paint, tile, bounds)? else {
+    let Some(mut brush) = brush(walk, map, paint, tile, bounds)? else {
         return Ok(());
     };
     brush.set_anti_alias(true);
@@ -75,12 +75,13 @@ pub(crate) fn shape(
 
 /// What fills with `paint`, or none where it paints nothing.
 fn brush(
-    canvas: &Canvas,
+    walk: &Walk<'_>,
     map: &Transform,
     paint: &Paint,
     tile: &OnceCell<Option<Image>>,
     bounds: Rect,
 ) -> Result<Option<SkiaPaint>, SceneError> {
+    let canvas = walk.canvas;
     let mut brush = SkiaPaint::default();
     let shader = match paint {
         Paint::Solid(solid) => {
@@ -145,10 +146,13 @@ fn brush(
             if image.width == 0 || image.height == 0 || geometry::inverse(placement).is_none() {
                 return Ok(None);
             }
-            let kept = tile.get_or_init(|| {
-                raster(image.width, image.height, AlphaType::Unpremul, &image.rgba)?
-                    .with_default_mipmaps()
-            });
+            let kept = match tile.get() {
+                Some(kept) => kept,
+                None => {
+                    let made = walk.tile(image)?;
+                    tile.get_or_init(|| Some(made))
+                }
+            };
             let Some(picture) = kept else {
                 return Err(SceneError::Skia("a picture"));
             };
@@ -311,6 +315,17 @@ fn raster(width: u32, height: u32, alpha: AlphaType, rgba: &[u8]) -> Option<Imag
         None,
     );
     images::raster_from_data(&info, Data::new_copy(rgba), width as usize * 4)
+}
+
+/// A tiled fill's picture, with the copies of it halved ahead.
+pub(crate) fn tile(bitmap: &Bitmap) -> Option<Image> {
+    raster(
+        bitmap.width,
+        bitmap.height,
+        AlphaType::Unpremul,
+        &bitmap.rgba,
+    )?
+    .with_default_mipmaps()
 }
 
 fn pattern(rows: &[u8; PATTERN_SIDE], foreground: Rgba, background: Rgba) -> Option<Image> {

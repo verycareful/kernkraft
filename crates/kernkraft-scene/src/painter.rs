@@ -6,6 +6,8 @@
 //! A GPU that fails while painting is given up, and the picture is painted
 //! again on the CPU.
 
+use std::cell::RefCell;
+
 use kernkraft_fs::Progress;
 use skia_safe::surfaces;
 
@@ -16,6 +18,7 @@ use crate::geometry::{self, Rect, Transform};
 use crate::gpu::{Gpu, GpuError};
 use crate::prepare::{self, Node};
 use crate::scene::Layer;
+use crate::store::Store;
 use crate::walk::{pixels_info, Walk};
 
 /// The most pixels one picture or effect may take: 8192 squared, which is
@@ -74,6 +77,9 @@ pub struct Painter {
     /// None where the folder cannot be written, and then no GPU is taken: a
     /// driver that crashes would crash again at every start.
     flag: Option<CrashFlag>,
+    /// Decoded pictures, shadows and reflections of paintings before. On a GPU
+    /// its pictures are the GPU's, so it is emptied before the GPU is let go.
+    store: RefCell<Store>,
     gpu: Option<Gpu>,
     backend: Backend,
 }
@@ -86,6 +92,7 @@ impl Painter {
         let mut painter = Painter {
             options,
             flag: None,
+            store: RefCell::default(),
             gpu: None,
             backend: Backend::Cpu(CpuReason::AfterCrash),
         };
@@ -95,7 +102,18 @@ impl Painter {
             Ok(false) => painter.start_gpu(),
             Err(why) => painter.backend = Backend::Cpu(why),
         }
+        painter.share_cache();
         painter
+    }
+
+    /// Splits the bytes to be kept between the GPU's own cache and the store:
+    /// half each on a GPU, and all of them the store's on the CPU.
+    fn share_cache(&mut self) {
+        let budget = match self.gpu {
+            Some(_) => self.options.cache_bytes / 2,
+            None => self.options.cache_bytes,
+        };
+        self.store.get_mut().set_budget(budget);
     }
 
     /// Opens the crash flag. True where the last run died with it set; it is
@@ -127,9 +145,14 @@ impl Painter {
             };
             match opened {
                 // Asked for, so tried even where the flag was found set.
-                Ok(_) => self.start_gpu(),
+                Ok(_) => {
+                    // What the CPU kept is not what the GPU would draw.
+                    self.store.get_mut().clear();
+                    self.start_gpu();
+                }
                 Err(why) => self.backend = Backend::Cpu(why),
             }
+            self.share_cache();
         }
         &self.backend
     }
@@ -146,7 +169,8 @@ impl Painter {
     fn start_gpu(&mut self) {
         let Some(flag) = &self.flag else { return };
         let found = flag.set().and_then(|()| {
-            let found = Gpu::open(self.options.allow_software_gpu, self.options.cache_bytes);
+            let cache = self.options.cache_bytes - self.options.cache_bytes / 2;
+            let found = Gpu::open(self.options.allow_software_gpu, cache);
             flag.clear()?;
             Ok(found)
         });
@@ -178,7 +202,7 @@ impl Painter {
         let whole = Region::around(geometry::mapped(layer.bounds, &to_pixels))?;
         let mut data = vec![0; whole.pixels() * 4];
         if !data.is_empty() && !self.on_gpu(&nodes, whole, &to_pixels, &mut data, cancel)? {
-            on_cpu(&nodes, whole, &to_pixels, &mut data, cancel)?;
+            on_cpu(&nodes, whole, &to_pixels, &mut data, cancel, &self.store)?;
         }
         *out = Pixels {
             left: whole.x,
@@ -208,7 +232,7 @@ impl Painter {
                 "the crash flag cannot be written: {error}"
             ))),
             Ok(()) => {
-                let painted = gpu.paint(nodes, whole, to_pixels, data, cancel);
+                let painted = gpu.paint(nodes, whole, to_pixels, data, cancel, &self.store);
                 match flag.clear() {
                     Err(error) => Err(GpuError::Lost(format!(
                         "the crash flag cannot be cleared: {error}"
@@ -221,7 +245,9 @@ impl Painter {
             Ok(()) => Ok(true),
             Err(GpuError::Scene(error)) => Err(error),
             Err(GpuError::Lost(why)) => {
+                self.store.get_mut().clear();
                 self.gpu = None;
+                self.share_cache();
                 self.backend = Backend::Cpu(CpuReason::Lost(why));
                 // Whatever the GPU left is not part of the CPU's picture.
                 data.fill(0);
@@ -231,12 +257,24 @@ impl Painter {
     }
 }
 
+impl Drop for Painter {
+    fn drop(&mut self) {
+        // The store's pictures are freed while their context is the thread's.
+        // An error leaves nothing to do.
+        if let Some(gpu) = &self.gpu {
+            let _ = gpu.make_current();
+        }
+        self.store.get_mut().clear();
+    }
+}
+
 fn on_cpu(
     nodes: &[Node],
     whole: Region,
     to_pixels: &Transform,
     data: &mut [u8],
     cancel: &dyn Progress,
+    store: &RefCell<Store>,
 ) -> Result<(), SceneError> {
     let info = pixels_info(whole.width, whole.height);
     let row = whole.width as usize * 4;
@@ -246,6 +284,7 @@ fn on_cpu(
         canvas: surface.canvas(),
         cancel,
         longest: None,
+        store: Some(store),
     };
     let corner = geometry::moving(-(whole.x as f64), -(whole.y as f64));
     walk.nodes(nodes, &geometry::then(to_pixels, &corner))
@@ -256,10 +295,212 @@ fn on_cpu(
 mod tests {
     use kernkraft_fs::NoProgress;
 
+    use std::sync::Arc;
+
     use super::*;
     use crate::paint::{Paint, Rgba};
     use crate::path::{FillRule, Path};
-    use crate::scene::{LayerId, Step};
+    use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Fade, LayerId, Step};
+    use crate::store::Made;
+
+    fn square(x: f64, side: f64, colour: Rgba) -> Step {
+        Step::Fill {
+            path: Path::rect(Rect {
+                x,
+                y: 0.0,
+                width: side,
+                height: side,
+            }),
+            paint: Paint::Solid(colour),
+            rule: FillRule::NonZero,
+        }
+    }
+
+    fn group(steps: Vec<Step>, effects: Vec<Effect>) -> Step {
+        Step::Group {
+            steps,
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+            clip: None,
+            effects,
+        }
+    }
+
+    /// A shadow and a reflection, both soft.
+    fn casting() -> Vec<Effect> {
+        vec![
+            Effect::OuterShadow {
+                blur: 6.0,
+                distance: 5.0,
+                direction: 45.0,
+                colour: Rgba::BLACK,
+                transform: Transform::default(),
+            },
+            Effect::Reflection {
+                blur: 2.0,
+                distance: 1.0,
+                direction: 90.0,
+                transform: Transform {
+                    yy: -1.0,
+                    y0: 40.0,
+                    ..Transform::default()
+                },
+                fade: Fade {
+                    from: (0.0, 20.0),
+                    to: (0.0, 40.0),
+                    start_alpha: 0.5,
+                    start: 0.0,
+                    end_alpha: 0.0,
+                    end: 1.0,
+                },
+            },
+        ]
+    }
+
+    /// A box that casts a shadow and a reflection, and beside it a mark of
+    /// `width`, which stands for the letters typed into it.
+    fn slide(box_side: f64, width: f64) -> Layer {
+        let shape = group(
+            vec![square(0.0, box_side, Rgba::opaque(200, 40, 40))],
+            casting(),
+        );
+        let glow = Effect::Glow {
+            radius: 3.0,
+            colour: Rgba::opaque(255, 210, 80),
+        };
+        let text = group(vec![square(4.0, width, Rgba::BLACK)], vec![glow]);
+        Layer::new(LayerId(1), vec![shape, text]).expect("a layer")
+    }
+
+    /// On the CPU, keeping at most `cache_bytes`.
+    fn keeping(cache_bytes: usize) -> Painter {
+        Painter::new(PainterOptions {
+            state_dir: "/dev/null/painter".into(),
+            cache_bytes,
+            allow_software_gpu: false,
+        })
+    }
+
+    fn painted(painter: &mut Painter, layer: &Layer) -> Pixels {
+        let mut out = Pixels::default();
+        painter
+            .paint(layer, 2.0, &mut out, &NoProgress)
+            .expect("a picture");
+        out
+    }
+
+    /// The picture a painter with nothing kept makes.
+    fn fresh(layer: &Layer) -> Pixels {
+        painted(&mut keeping(0), layer)
+    }
+
+    fn effects_made(painter: &Painter) -> u32 {
+        painter.store.borrow().made.effects
+    }
+
+    const ROOM: usize = 1 << 26;
+
+    #[test]
+    fn a_typed_letter_does_not_redraw_an_unchanged_shapes_shadow() {
+        let mut painter = keeping(ROOM);
+        painted(&mut painter, &slide(20.0, 2.0));
+        assert_eq!(effects_made(&painter), 2);
+        let typed = slide(20.0, 3.0);
+        assert_eq!(painted(&mut painter, &typed), fresh(&typed));
+        assert_eq!(effects_made(&painter), 2);
+    }
+
+    #[test]
+    fn a_shape_that_grows_the_picture_keeps_its_shadow() {
+        let mut painter = keeping(ROOM);
+        painted(&mut painter, &slide(20.0, 2.0));
+        // Text past the box moves the picture's edge, not the shadow.
+        let wide = slide(20.0, 60.0);
+        assert_eq!(painted(&mut painter, &wide), fresh(&wide));
+        assert_eq!(effects_made(&painter), 2);
+    }
+
+    #[test]
+    fn a_changed_shape_draws_it_anew() {
+        let mut painter = keeping(ROOM);
+        painted(&mut painter, &slide(20.0, 2.0));
+        let grown = slide(24.0, 2.0);
+        assert_eq!(painted(&mut painter, &grown), fresh(&grown));
+        assert_eq!(effects_made(&painter), 4);
+    }
+
+    #[test]
+    fn the_store_stays_in_its_budget() {
+        // Room for a few of these pictures, not for all of them.
+        let budget = 100_000;
+        let mut painter = keeping(budget);
+        for side in 10..40 {
+            let layer = slide(f64::from(side), 2.0);
+            assert_eq!(painted(&mut painter, &layer), fresh(&layer));
+            assert!(painter.store.borrow().held() <= budget);
+        }
+        assert!(painter.store.borrow().held() > 0);
+    }
+
+    #[test]
+    fn on_a_gpu_a_kept_shadow_gives_the_same_pixels() {
+        let state = tempfile::tempdir().expect("a folder for the flag");
+        let gpu = |cache_bytes| {
+            let painter = Painter::new(PainterOptions {
+                state_dir: state.path().to_owned(),
+                cache_bytes,
+                allow_software_gpu: true,
+            });
+            assert!(matches!(painter.backend(), Backend::Gpu { .. }));
+            painter
+        };
+        let layer = slide(20.0, 3.0);
+        let expected = painted(&mut gpu(0), &layer);
+        let mut painter = gpu(ROOM);
+        painted(&mut painter, &slide(20.0, 2.0));
+        assert_eq!(painted(&mut painter, &layer), expected);
+        assert_eq!(effects_made(&painter), 2);
+    }
+
+    #[test]
+    fn a_painter_that_keeps_nothing_makes_nothing_to_keep() {
+        let mut painter = keeping(0);
+        painted(&mut painter, &slide(20.0, 2.0));
+        assert_eq!(painter.store.borrow().made, Made::default());
+    }
+
+    #[test]
+    fn a_picture_is_decoded_once_and_let_go_with_its_bitmap() {
+        let picture = |shade: u8| {
+            let bitmap = Arc::new(Bitmap {
+                width: 8,
+                height: 8,
+                rgba: [shade, 0, 0, 255].repeat(64),
+            });
+            let step = Step::Image {
+                image: bitmap,
+                placement: Transform {
+                    xx: 8.0,
+                    yy: 8.0,
+                    ..Transform::default()
+                },
+                crop: Crop::default(),
+                adjust: Adjust::default(),
+            };
+            Layer::new(LayerId(2), vec![step]).expect("a layer")
+        };
+        let mut painter = keeping(ROOM);
+        let first = picture(100);
+        painted(&mut painter, &first);
+        painted(&mut painter, &first);
+        assert_eq!(painter.store.borrow().made.pictures, 1);
+        let held = painter.store.borrow().held();
+        drop(first);
+        // The next picture kept clears out what nothing can ask for again.
+        let second = picture(200);
+        assert_eq!(painted(&mut painter, &second), fresh(&second));
+        assert_eq!(painter.store.borrow().held(), held);
+    }
 
     #[test]
     fn a_lost_device_repaints_and_says_why() {

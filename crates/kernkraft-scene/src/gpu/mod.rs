@@ -7,6 +7,8 @@
 mod egl;
 mod vulkan;
 
+use std::cell::RefCell;
+
 use kernkraft_fs::Progress;
 use skia_safe::gpu::{self, Budgeted, DirectContext, SurfaceOrigin};
 use skia_safe::Color;
@@ -16,6 +18,7 @@ use crate::error::SceneError;
 use crate::geometry::{self, Transform};
 use crate::painter::Region;
 use crate::prepare::Node;
+use crate::store::Store;
 use crate::walk::{pixels_info, Walk};
 
 /// Why one of the two ways to a GPU was not taken.
@@ -137,12 +140,10 @@ impl Gpu {
         to_pixels: &Transform,
         data: &mut [u8],
         cancel: &dyn Progress,
+        store: &RefCell<Store>,
     ) -> Result<(), GpuError> {
-        if let Device::OpenGlEs(context) = &self.device {
-            // Something else on this thread may have taken its place.
-            context.make_current().map_err(GpuError::Lost)?;
-        }
-        let drawn = self.pieces(nodes, whole, to_pixels, data, cancel);
+        self.make_current().map_err(GpuError::Lost)?;
+        let drawn = self.pieces(nodes, whole, to_pixels, data, cancel, store);
         if matches!(drawn, Err(GpuError::Scene(SceneError::Cancelled))) {
             return drawn;
         }
@@ -163,6 +164,7 @@ impl Gpu {
         to_pixels: &Transform,
         data: &mut [u8],
         cancel: &dyn Progress,
+        store: &RefCell<Store>,
     ) -> Result<(), GpuError> {
         let longest = self
             .context
@@ -194,6 +196,7 @@ impl Gpu {
                     canvas,
                     cancel,
                     longest: Some(longest),
+                    store: Some(store),
                 };
                 let corner = geometry::moving(
                     -((whole.x + i64::from(left)) as f64),
@@ -210,6 +213,15 @@ impl Gpu {
         Ok(())
     }
 
+    /// Makes the OpenGL ES context this thread's, which something else on the
+    /// thread may have changed. Vulkan has no such state.
+    pub fn make_current(&self) -> Result<(), String> {
+        match &self.device {
+            Device::OpenGlEs(context) => context.make_current(),
+            Device::Vulkan { .. } => Ok(()),
+        }
+    }
+
     /// Gives the context up as Skia does when its device is gone.
     #[cfg(test)]
     pub fn abandon(&mut self) {
@@ -221,8 +233,6 @@ impl Drop for Gpu {
     fn drop(&mut self) {
         // The context frees what it holds on the GPU with GL calls, which
         // reach only the current context. An error leaves nothing to do.
-        if let Device::OpenGlEs(context) = &self.device {
-            let _ = context.make_current();
-        }
+        let _ = self.make_current();
     }
 }

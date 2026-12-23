@@ -5,6 +5,7 @@
 //! outlines in layer space, and everything learns the box it paints.
 
 use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use kernkraft_font::{Program, Segment as GlyphSegment};
@@ -13,8 +14,10 @@ use skia_safe::{Image, Path as SkiaPath, PathBuilder, PathFillType, Point as Ski
 use crate::brush::Picture;
 use crate::error::SceneError;
 use crate::geometry::{self, Point, Rect, Transform};
+use crate::key::Key;
 use crate::paint::Paint;
 use crate::path::{FillRule, Path, Segment};
+use crate::reuse::EFFECT;
 use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Glyph, Step};
 use crate::stroke::outlines;
 use crate::Face;
@@ -35,7 +38,7 @@ pub(crate) enum Node {
         adjust: Adjust,
         /// Made ready when first drawn, so that a large photo is converted
         /// once for each painting.
-        picture: OnceCell<Option<Picture>>,
+        picture: OnceCell<Rc<Option<Picture>>>,
         bounds: Rect,
     },
     Group {
@@ -44,6 +47,11 @@ pub(crate) enum Node {
         blend: BlendMode,
         clip: Option<SkiaPath>,
         effects: Vec<Effect>,
+        /// The box of what the effects are copies of.
+        object: Rect,
+        /// What a kept shadow or reflection of the group was made from, where
+        /// the group has one.
+        content: Option<Box<Key>>,
         bounds: Rect,
     },
 }
@@ -213,6 +221,7 @@ fn group(
 ) -> Result<Option<Node>, SceneError> {
     finite(&[opacity])?;
     let nodes = prepare(steps)?;
+    let content = content(steps, clip, effects);
     let Some(mut object) = union_of(&nodes) else {
         return Ok(None);
     };
@@ -270,8 +279,34 @@ fn group(
         blend,
         clip,
         effects: effects.to_vec(),
+        object,
+        content,
         bounds,
     }))
+}
+
+/// Names what a group's shadows and reflections are copies of: its steps, its
+/// clip, and the blur and soft edge the copies carry. None where the group
+/// casts nothing.
+fn content(steps: &[Step], clip: Option<&Path>, effects: &[Effect]) -> Option<Box<Key>> {
+    let casts = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::OuterShadow { .. } | Effect::Reflection { .. }
+        )
+    };
+    if !effects.iter().any(casts) {
+        return None;
+    }
+    let mut key = Key::of(EFFECT);
+    key.steps(steps);
+    key.clip(clip);
+    for effect in effects {
+        if matches!(effect, Effect::Blur { .. } | Effect::SoftEdge { .. }) {
+            key.effect(effect);
+        }
+    }
+    Some(Box::new(key))
 }
 
 /// The map of a shadow or reflection: `transform`, then the move.

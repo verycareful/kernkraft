@@ -11,10 +11,12 @@ use skia_safe::{
 };
 
 use crate::error::SceneError;
-use crate::geometry::{self, Transform};
+use crate::geometry::{self, Rect, Transform};
+use crate::key::Key;
 use crate::paint::Rgba;
 use crate::painter::MOST_PIXELS;
 use crate::prepare::{cast_map, Node};
+use crate::reuse::Cast;
 use crate::scene::{Effect, Fade};
 use crate::walk::Walk;
 
@@ -28,11 +30,18 @@ const GLOW_GAIN: f32 = 2.0;
 /// More than 255, so that any cover at all counts as all of it.
 const ANY_COVER: f32 = 256.0;
 
+/// How far, in pixels, two ways of working out one edge may land apart.
+const ROUNDING: f64 = 1e-6;
+
 /// What a group's effects are copies of, and the effects.
 pub(crate) struct Object<'a> {
     pub nodes: &'a [Node],
     pub clip: Option<&'a skia_safe::Path>,
     pub effects: &'a [Effect],
+    /// The box of what is copied.
+    pub extent: Rect,
+    /// What the copies are made from, for those that are kept.
+    pub content: Option<&'a Key>,
 }
 
 /// The pixels a radius in layer units reaches when placed by `map`.
@@ -134,9 +143,9 @@ impl Object<'_> {
         let placed = |transform: &Transform, distance, direction| {
             geometry::then(&cast_map(transform, distance, direction), map)
         };
-        for effect in self.effects {
+        for &effect in self.effects {
             walk.check_cancelled()?;
-            match *effect {
+            match effect {
                 Effect::OuterShadow {
                     blur,
                     distance,
@@ -145,8 +154,11 @@ impl Object<'_> {
                     transform,
                 } => {
                     let cast = placed(&transform, distance, direction);
-                    let shadow = through(tint(colour, blurred(reach(blur, map)?, None)?)?);
-                    walk.apart(&shadow, || self.draw(walk, &own, &cast))?;
+                    let spread = reach(blur, map)?;
+                    let shadow = through(tint(colour, blurred(spread, None)?)?);
+                    self.keep(walk, effect, map, &cast, spread, |walk, _, cast| {
+                        walk.apart(&shadow, || self.draw(walk, &own, cast))
+                    })?;
                 }
                 Effect::Glow { radius, colour } => {
                     let soft = blurred(reach(radius, map)?, None)?;
@@ -162,11 +174,14 @@ impl Object<'_> {
                     fade,
                 } => {
                     let cast = placed(&transform, distance, direction);
-                    let soft = through(blurred(reach(blur, map)?, None)?);
-                    walk.apart(&soft, || {
-                        walk.apart(&SkiaPaint::default(), || {
-                            self.draw(walk, &own, &cast)?;
-                            faded(walk, map, &fade)
+                    let spread = reach(blur, map)?;
+                    let soft = through(blurred(spread, None)?);
+                    self.keep(walk, effect, map, &cast, spread, |walk, map, cast| {
+                        walk.apart(&soft, || {
+                            walk.apart(&SkiaPaint::default(), || {
+                                self.draw(walk, &own, cast)?;
+                                faded(walk, map, &fade)
+                            })
                         })
                     })?;
                 }
@@ -197,6 +212,40 @@ impl Object<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Draws the copy of the object that `effect` casts, from the store where
+    /// it can. `spread` is how far the copy's own blur reaches, in pixels.
+    fn keep(
+        &self,
+        walk: &Walk<'_>,
+        effect: Effect,
+        map: &Transform,
+        cast: &Transform,
+        spread: u32,
+        draw: impl Fn(&Walk<'_>, &Transform, &Transform) -> Result<(), SceneError>,
+    ) -> Result<(), SceneError> {
+        let Some(content) = self.content else {
+            return draw(walk, map, cast);
+        };
+        let mut reaching = f64::from(spread);
+        for effect in self.effects {
+            if let Effect::Blur { radius } = *effect {
+                reaching += f64::from(reach(radius, map)?);
+            }
+        }
+        // The layer's picture ends where the copies do, so no margin is taken:
+        // a region beyond it would never be shown whole.
+        let copied = geometry::grown(geometry::mapped(self.extent, cast), reaching);
+        let within = geometry::grown(copied, -ROUNDING);
+        let mut key = content.clone();
+        key.effect(&effect);
+        let cast = Cast {
+            map: *map,
+            copy: *cast,
+            within,
+        };
+        walk.kept(key, &cast, draw)
     }
 
     /// The object's own blur and soft edge, which its copies carry too.

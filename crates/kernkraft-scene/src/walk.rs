@@ -5,13 +5,15 @@
 //! is given outlines and decoded pixels, never a font or a file. A group with
 //! anything of its own is painted apart and then laid on what is under it.
 
+use std::cell::RefCell;
+
 use kernkraft_fs::Progress;
 use skia_safe::{
     canvas::SaveLayerRec, surfaces, AlphaType, BlendMode as SkiaBlend, Canvas, ClipOp, ColorType,
     ImageInfo, Matrix, Paint as SkiaPaint,
 };
 
-use crate::brush::{self, Picture};
+use crate::brush;
 use crate::effects::Object;
 use crate::error::SceneError;
 use crate::geometry::{self, Rect, Transform};
@@ -19,6 +21,7 @@ use crate::paint::Paint;
 use crate::painter::Region;
 use crate::prepare::Node;
 use crate::scene::BlendMode;
+use crate::store::Store;
 
 pub(crate) fn matrix(t: &Transform) -> Matrix {
     Matrix::new_all(
@@ -56,6 +59,19 @@ pub(crate) fn pixels_info(width: u32, height: u32) -> ImageInfo {
     )
 }
 
+/// The whole device pixels that what lies in `bounds`, placed by `map`, is
+/// cut to.
+fn held(bounds: Rect, map: &Transform) -> Rect {
+    // One pixel more for what rounding and anti-aliasing can add.
+    let held = geometry::grown(geometry::mapped(bounds, map), 1.0);
+    Rect {
+        x: held.x.floor(),
+        y: held.y.floor(),
+        width: held.width.ceil() + 1.0,
+        height: held.height.ceil() + 1.0,
+    }
+}
+
 /// The canvas being painted and who may stop the painting.
 pub(crate) struct Walk<'a> {
     pub canvas: &'a Canvas,
@@ -63,6 +79,9 @@ pub(crate) struct Walk<'a> {
     /// The longest side of a picture the canvas can draw: the GPU's largest
     /// texture. None on the CPU, which draws any.
     pub longest: Option<i32>,
+    /// Where pictures are kept from one painting to the next, on a canvas
+    /// that can draw what was kept.
+    pub store: Option<&'a RefCell<Store>>,
 }
 
 impl Walk<'_> {
@@ -134,11 +153,11 @@ impl Walk<'_> {
                     let ready = match picture.get() {
                         Some(ready) => ready,
                         None => {
-                            let made = Picture::new(image, *crop)?;
+                            let made = self.decoded(image, *crop)?;
                             picture.get_or_init(|| made)
                         }
                     };
-                    if let Some(picture) = ready {
+                    if let Some(picture) = ready.as_ref() {
                         let draw = |walk: &Walk<'_>, map: &Transform| {
                             walk.placed(map, || picture.draw(walk.canvas, placement, *adjust))
                         };
@@ -156,12 +175,16 @@ impl Walk<'_> {
                     blend,
                     clip,
                     effects,
+                    object: extent,
+                    content,
                     bounds,
                 } => {
                     let object = Object {
                         nodes,
                         clip: clip.as_ref(),
                         effects,
+                        extent: *extent,
+                        content: content.as_deref(),
                     };
                     let plain = effects.is_empty()
                         && clip.is_none()
@@ -183,7 +206,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn too_long(&self, width: u32, height: u32) -> bool {
+    pub fn too_long(&self, width: u32, height: u32) -> bool {
         self.longest
             .is_some_and(|longest| i64::from(width.max(height)) > i64::from(longest))
     }
@@ -219,6 +242,8 @@ impl Walk<'_> {
             canvas: surface.canvas(),
             cancel: self.cancel,
             longest: None,
+            // What is kept may be the GPU's, which this canvas cannot draw.
+            store: None,
         };
         let corner = geometry::moving(-(region.x as f64), -(region.y as f64));
         draw(&walk, &geometry::then(map, &corner))?;
@@ -239,16 +264,15 @@ impl Walk<'_> {
         map: &Transform,
         draw: impl FnOnce() -> Result<(), SceneError>,
     ) -> Result<(), SceneError> {
-        // One pixel more for what rounding and anti-aliasing can add.
-        let held = geometry::grown(geometry::mapped(bounds, map), 1.0);
+        let held = held(bounds, map);
         self.canvas.save();
         self.canvas.reset_matrix();
         self.canvas.clip_rect(
             skia_safe::Rect::from_xywh(
-                held.x.floor() as f32,
-                held.y.floor() as f32,
-                held.width.ceil() as f32 + 1.0,
-                held.height.ceil() as f32 + 1.0,
+                held.x as f32,
+                held.y as f32,
+                held.width as f32,
+                held.height as f32,
             ),
             ClipOp::Intersect,
             false,

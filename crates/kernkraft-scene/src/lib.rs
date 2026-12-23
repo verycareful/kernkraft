@@ -17,11 +17,14 @@ mod effects;
 mod error;
 mod geometry;
 mod gpu;
+mod key;
 mod paint;
 mod painter;
 mod path;
 mod prepare;
+mod reuse;
 mod scene;
+mod store;
 mod stroke;
 mod walk;
 

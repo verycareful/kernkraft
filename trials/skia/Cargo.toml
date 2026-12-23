@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+# A trial of painting slides with Skia. It is a workspace of its own, so that
+# Skia is in no crate of kernkraft and in none of its dependency lists.
+[package]
+name = "skia-trial"
+version = "0.0.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+kernkraft-font = { path = "../../crates/kernkraft-font" }
+kernkraft-fs = { path = "../../crates/kernkraft-fs" }
+kernkraft-scene = { path = "../../crates/kernkraft-scene" }
+kernkraft-typeset = { path = "../../crates/kernkraft-typeset" }
+# The features of an archive rust-skia publishes, so that nothing is compiled.
+skia-safe = { version = "=0.159.0", default-features = false, features = ["binary-cache", "embed-icudtl", "pdf", "jpeg", "gl"] }
+# Stops the build, where it would otherwise compile Skia, if the archive cannot be taken.
+skia-bindings = { version = "=0.159.0", default-features = false, features = ["no-compile"] }
+libloading = "0.8"
+png = "0.18"
+
+# Symbols stripped, so that the size is what an app would ship.
+[profile.release]
+strip = true

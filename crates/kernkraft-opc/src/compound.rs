@@ -2,24 +2,26 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! Telling compound files apart (MS-CFB). An Office document encrypted with a
-//! password is one that holds an `EncryptedPackage` stream (MS-OFFCRYPTO);
-//! any other is taken for the old binary format.
+//! password is one that holds an `EncryptedPackage` stream (MS-OFFCRYPTO
+//! section 2.3.4.4); any other is taken for the old binary format.
 
 use crate::OpcError;
 
 const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const HEADER_LEN: usize = 512;
-/// Where the header's fields lie (MS-CFB, the compound file header).
+/// Where the header's fields lie (MS-CFB section 2.2).
 const SECTOR_SHIFT: usize = 30;
 const FIRST_DIRECTORY: usize = 48;
 const FIRST_DIFAT: usize = 68;
 const DIFAT: usize = 76;
 /// FAT sector numbers the header itself holds.
 const HEADER_DIFAT: usize = 109;
-/// A directory entry: its length, and where its name's length lies.
+/// A directory entry: its length, and where its name's length lies (MS-CFB
+/// section 2.6.1).
 const ENTRY_LEN: usize = 128;
 const NAME_LENGTH: usize = 64;
-/// The largest number that names a sector; the ones above are markers.
+/// The largest number that names a sector; the ones above are markers (MS-CFB
+/// section 2.1).
 const LAST_SECTOR: u32 = 0xFFFF_FFFA;
 
 pub(crate) fn is_compound(bytes: &[u8]) -> bool {

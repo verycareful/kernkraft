@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Part names (ECMA-376 Part 2). Two names are the same part when they differ
-//! only in the case of ASCII letters or in percent-encoding.
+//! Part names (ECMA-376 Part 2 section 6.2.2). Two names are the same part
+//! when they differ only in the case of ASCII letters (section 6.2.2.3) or in
+//! percent-encoding, which a name should not use for a character that needs
+//! none.
 
 use std::cmp::Ordering;
 

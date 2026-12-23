@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! The container of an Office Open XML document (ECMA-376 Part 2, Open
-//! Packaging Conventions): a ZIP archive of named parts, the content type of
-//! each, and the relationships between them.
+//! Packaging Conventions): a ZIP archive (section 7.3) of named parts
+//! (section 6.2), the content type of each, and the relationships between
+//! them (section 6.5).
 
 mod compound;
 mod content_types;

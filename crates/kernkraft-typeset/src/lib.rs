@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Text layout for every format kernkraft draws: the choice of fonts, the
+//! shaping of runs (OpenType 1.9, `GSUB` and `GPOS`), where lines may end
+//! (UAX #14) and the order bidirectional text is shown in (UAX #9).
+//!
+//! The crate knows nothing of any file format.
+
+pub mod cjk;
+mod error;
+pub mod line_break;
+pub mod mirror;
+mod mirrored_table;
+pub mod script;
+pub mod shape;
+
+pub use error::TypesetError;

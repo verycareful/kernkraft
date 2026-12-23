@@ -8,7 +8,7 @@ of kernkraft's own code.
 
 1. Unicode data
 
-crates/kernkraft-pdf/src/edit_text/mirrored_table.rs holds the characters
+crates/kernkraft-typeset/src/mirrored_table.rs holds the characters
 that have the Bidi_Mirrored property in Unicode 16.0.0 (field 9 of
 UnicodeData.txt of the Unicode Character Database) and the exact mirror
 pairs of BidiMirroring.txt (file version 17.0.0) restricted to characters

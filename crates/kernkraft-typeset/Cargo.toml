@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-typeset"
+description = "Text layout: font choice, shaping, line breaking and the order of bidirectional text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+harfrust.workspace = true
+kernkraft-font.workspace = true
+thiserror.workspace = true
+unicode-bidi.workspace = true
+unicode-normalization.workspace = true
+unicode-script.workspace = true
+
+[lints]
+workspace = true

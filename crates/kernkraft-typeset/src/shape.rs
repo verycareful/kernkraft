@@ -9,19 +9,20 @@ use harfrust::{Buffer, Direction, Feature, Font, ShapeOptions, ShaperFont, Tag};
 use kernkraft_font::{GlyphId, Variations};
 use unicode_script::Script;
 
-use crate::PdfError;
+use crate::TypesetError;
 
 /// The features of the ligatures a font offers and a text may be set
 /// without, which letter spacing parts (CSS Text Module Level 3, 8.2.1).
 const OPTIONAL_LIGATURES: [&[u8; 4]; 5] = [b"liga", b"clig", b"dlig", b"hlig", b"calt"];
 
-/// 9.2.4: glyph space is a thousandth of a text space unit.
+/// Distances are given in thousandths of the font size, the glyph space of
+/// ISO 32000-1, 9.2.4.
 const GLYPH_UNITS: f64 = 1000.0;
 
 /// A glyph of a shaped run, placed: distances are in thousandths of a text
 /// space unit at a size of 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ShapedGlyph {
+pub struct ShapedGlyph {
     pub glyph: GlyphId,
     /// The byte of the run's text at which the characters the glyph is one
     /// of start. Glyphs of one such group share it.
@@ -34,20 +35,19 @@ pub(crate) struct ShapedGlyph {
 }
 
 /// A font program ready to shape with.
-pub(crate) struct Shaper {
+pub struct Shaper {
     font: Font,
 }
 
 impl Shaper {
     /// A shaper of face `index` of `program`, at the instance `variations`
     /// picks.
-    pub(crate) fn new(
+    pub fn new(
         program: Vec<u8>,
         index: u32,
         variations: &Variations,
-    ) -> Result<Shaper, PdfError> {
-        let font = Font::new(program, index)
-            .ok_or_else(|| PdfError::Invalid("the font cannot be shaped with".to_owned()))?;
+    ) -> Result<Shaper, TypesetError> {
+        let font = Font::new(program, index).ok_or(TypesetError::Unshapeable)?;
         let font = if variations.is_empty() {
             font
         } else {
@@ -62,16 +62,14 @@ impl Shaper {
 
     /// The glyphs that show `text`, a run of `script` read right to left or
     /// not, in the order they stand on the line from the left.
-    pub(crate) fn shape(
+    pub fn shape(
         &self,
         text: &str,
         right_to_left: bool,
         script: Script,
         optional_ligatures: bool,
-    ) -> Result<Vec<ShapedGlyph>, PdfError> {
-        let failed = |what: &dyn std::fmt::Display| {
-            PdfError::Invalid(format!("the text could not be shaped: {what}"))
-        };
+    ) -> Result<Vec<ShapedGlyph>, TypesetError> {
+        let failed = |what: &dyn std::fmt::Display| TypesetError::Shaping(what.to_string());
         let mut buffer = Buffer::new();
         buffer.push_str(text);
         buffer.set_direction(if right_to_left {

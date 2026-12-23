@@ -39,7 +39,6 @@ mod face;
 mod insert;
 mod kept;
 mod language;
-mod mirrored_table;
 mod setting;
 mod shaping;
 mod splice;
@@ -54,6 +53,8 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use kernkraft_fs::Progress;
+use kernkraft_typeset::cjk::{has_cjk, Cjk};
+use kernkraft_typeset::script::needs_shaping;
 
 use kernkraft_font::{FontList, Query};
 
@@ -1126,7 +1127,7 @@ fn choose_face(
     // face needs that glyph too.
     let shown = arrange::with_mirror_images(&edit.text);
     // The page's font shows one glyph for each character.
-    let reusable = !shaping::needs_shaping(&shown);
+    let reusable = !needs_shaping(&shown);
     if let (None, Some(op), true) = (&edit.style.family, op, reusable) {
         if let Some(reused) = face::reuse(document, op, &shown, originals, diagnostics)? {
             return Ok(Face::Reused(reused));
@@ -1160,12 +1161,12 @@ fn choose_face(
         (None, Some(op)) => face::postscript_name(op),
         _ => None,
     };
-    let cjk = if language::has_cjk(&shown) {
+    let cjk = if has_cjk(&shown) {
         let tag = match &edit.style.language {
             Some(tag) => Some(tag.clone()),
             None => language::of_document(document)?,
         };
-        tag.as_deref().and_then(language::Cjk::of_tag)
+        tag.as_deref().and_then(Cjk::of_tag)
     } else {
         None
     };

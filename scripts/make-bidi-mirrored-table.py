@@ -6,7 +6,7 @@ characters that stand for their mirror images.
 
     python3 -I scripts/make-bidi-mirrored-table.py \
         BidiMirroring.txt \
-        crates/kernkraft-pdf/src/edit_text/mirrored_table.rs
+        crates/kernkraft-typeset/src/mirrored_table.rs
 
 Unicode Standard Annex 44 (the Unicode Character Database) defines the
 Bidi_Mirrored property, field 9 of UnicodeData.txt, and Unicode Standard

@@ -13,15 +13,17 @@
 //! its characters one for one, the group is inside a marked-content sequence
 //! whose `ActualText` does (14.9.4).
 
+use kernkraft_typeset::line_break;
+use kernkraft_typeset::mirror::mirror_of;
+use kernkraft_typeset::shape::ShapedGlyph;
 use unicode_bidi::BidiInfo;
 
-use super::arrange::{self, mirror_of};
+use super::arrange;
 use super::face::{Embedded, Face, Reused};
 use super::insert::{Span, Step};
 use super::shaping::{Cluster, Setter};
 use super::typeset;
 use crate::content::TextState;
-use crate::font::shape::ShapedGlyph;
 use crate::font::FontEmbedder;
 use crate::PdfError;
 
@@ -69,7 +71,7 @@ fn reused_lines(reused: &mut Reused, block: &Block<'_>) -> Result<Vec<Vec<Span>>
         block.state.word_spacing,
         block.state.horizontal_scaling,
     );
-    reused.keep_codes(&typeset::without_soft_hyphens(block.text));
+    reused.keep_codes(&line_break::without_soft_hyphens(block.text));
     let reused = &*reused;
     let advance = |at: usize, c: char| -> Result<f64, PdfError> {
         let word = if reused.takes_word_spacing(at, c) {

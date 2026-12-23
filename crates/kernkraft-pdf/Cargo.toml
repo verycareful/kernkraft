@@ -21,6 +21,7 @@ hayro-jbig2.workspace = true
 hayro-jpeg2000.workspace = true
 kernkraft-font.workspace = true
 kernkraft-fs.workspace = true
+kernkraft-typeset.workspace = true
 md-5.workspace = true
 moxcms.workspace = true
 rc4.workspace = true

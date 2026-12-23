@@ -24,13 +24,13 @@
 //! (a CIDFontType2). The widths, the descriptor and the font's name (Adobe
 //! Technical Note 5902) are those of the instance.
 
+use kernkraft_typeset::shape::Shaper;
 use std::collections::BTreeMap;
 
 use kernkraft_font::{subset, Format, GlyphId, GlyphSet, Outline, Program, Segment, Variations};
 use md5::{Digest, Md5};
 
 use super::descriptor::FontFlags;
-use super::shape::Shaper;
 use crate::build::{number, ObjectBuilder, StreamEncoding};
 use crate::syntax::{Dictionary, Name, Object, ObjectId, PdfString, Value};
 use crate::PdfError;
@@ -203,7 +203,11 @@ impl FontEmbedder {
 
     /// The font's program, to shape text with.
     pub(crate) fn shaper(&self) -> Result<Shaper, PdfError> {
-        Shaper::new(self.program.clone(), self.index, &self.variations)
+        Ok(Shaper::new(
+            self.program.clone(),
+            self.index,
+            &self.variations,
+        )?)
     }
 
     /// The ascent (Table 122) of the font's own metrics, in thousandths of

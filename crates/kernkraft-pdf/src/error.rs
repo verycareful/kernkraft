@@ -349,3 +349,10 @@ fn describe(object: &Option<ObjectId>) -> String {
         None => "a direct object".to_string(),
     }
 }
+
+/// Laying out new text fails as an invalid edit, with the reason.
+impl From<kernkraft_typeset::TypesetError> for PdfError {
+    fn from(error: kernkraft_typeset::TypesetError) -> Self {
+        PdfError::Invalid(error.to_string())
+    }
+}

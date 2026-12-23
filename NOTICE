@@ -315,6 +315,34 @@ with Kern's own additions and corrections.
   Licence: MIT; its text is crates/kernkraft-code/LICENSES/codemirror-language-data-MIT.txt
 
 
+15. Skia
+
+crates/kernkraft-scene links Skia, compiled, through the crates `skia-safe`
+and `skia-bindings` 0.159.0 (MIT, LongYinan and Armin Sander, the rust-skia
+project). The archives are the ones rust-skia publishes, named with their
+SHA-256 in crates/kernkraft-scene/skia.sha256; scripts/fetch-skia.sh
+downloads them and the build refuses any other. Beside Skia itself an archive
+holds the libraries Skia is built with:
+
+  Skia                      BSD-3-Clause  Google Inc.
+  FreeType                  FTL           The FreeType Project (Android)
+  libpng                    libpng-2.0    The PNG Reference Library Authors
+  libjpeg-turbo             IJG and       the Independent JPEG Group,
+                            BSD-3-Clause  D. R. Commander and others
+  Expat                     MIT           Expat maintainers and others
+  zlib (Chromium's copy)    Zlib and      Jean-loup Gailly and Mark Adler,
+                            BSD-3-Clause  The Chromium Authors
+  Wuffs                     Apache-2.0    The Wuffs Authors
+  Vulkan Memory Allocator   MIT           Advanced Micro Devices, Inc.
+  NDK cpufeatures           BSD-2-Clause  The Android Open Source Project
+                                          (Android)
+
+Their texts are in crates/kernkraft-scene/LICENSES/skia-archive.txt. This
+software is based in part on the work of the Independent JPEG Group, and, on
+Android, of the FreeType Team. On Linux the build also links the system's
+fontconfig, FreeType and C++ standard library.
+
+
 Appendix A. Unicode License v3
 ==============================
 

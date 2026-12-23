@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.3.1.0.34-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.3.1.0.35-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -83,7 +83,17 @@ socket or async runtime crate; `cargo deny` enforces it.
 
 ## Building
 
+`kernkraft-scene` links a compiled Skia. `scripts/fetch-skia.sh` downloads the
+archive for your machine (or for each target named to it), checks it against
+the SHA-256 in `crates/kernkraft-scene/skia.sha256` and prints the variable
+that points the build at it. A build without that variable, or with an archive
+that does not match, fails; nothing is compiled from source in its place. On
+Linux the build also needs the fontconfig and FreeType development packages
+(`libfontconfig1-dev`, `libfreetype-dev` on Debian and Ubuntu). Archives are
+pinned for x86_64 Linux, and for arm64 and x86_64 Android.
+
 ```bash
+export "$(scripts/fetch-skia.sh)"
 cargo build --workspace
 cargo test --workspace --all-features
 ```

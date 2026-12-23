@@ -287,23 +287,27 @@ impl XmlDoc {
         if node == self.root {
             return Err(refused("the root element stays the root"));
         }
-        let Some(parent) = self.element(node).parent else {
+        if self.element(node).parent.is_none() {
             return Err(refused("the element is nowhere"));
-        };
-        self.element_mut(parent)
-            .content
-            .retain(|c| !matches!(c, Content::Element(id) if *id == node));
-        self.element_mut(node).parent = None;
+        }
+        self.detach(node);
         Ok(())
+    }
+
+    /// Takes an element out of its parent, if it has one.
+    pub(crate) fn detach(&mut self, node: NodeId) {
+        if let Some(parent) = self.element_mut(node).parent.take() {
+            self.element_mut(parent)
+                .content
+                .retain(|c| !matches!(c, Content::Element(id) if *id == node));
+        }
     }
 
     /// Moves an element to be the element child of `parent` numbered `at`,
     /// counted without the element itself.
     pub fn move_to(&mut self, node: NodeId, parent: NodeId, at: usize) -> Result<(), OpcError> {
         self.check_place(parent, at, node)?;
-        if self.element(node).parent.is_some() {
-            self.remove(node)?;
-        }
+        self.detach(node);
         self.attach(parent, at, node);
         Ok(())
     }

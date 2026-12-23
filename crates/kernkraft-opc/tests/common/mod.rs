@@ -60,6 +60,79 @@ pub fn streamed_zip(items: &[Item]) -> Vec<u8> {
     archive(items, true)
 }
 
+/// Every size and offset held in ZIP64 records (APPNOTE, the ZIP64 extended
+/// information field and end records), though none of them needs it.
+pub fn zip64_zip(items: &[Item]) -> Vec<u8> {
+    const VERSION: u16 = 45;
+    const DATE: u16 = 0x21;
+    const MARK16: [u8; 2] = [0xFF; 2];
+    const MARK32: [u8; 4] = [0xFF; 4];
+    let extra = |values: &[u64]| {
+        let mut field = Vec::new();
+        field.extend(1u16.to_le_bytes());
+        field.extend((values.len() as u16 * 8).to_le_bytes());
+        for v in values {
+            field.extend(v.to_le_bytes());
+        }
+        field
+    };
+    let header = |item: &Item, extra_len: usize| {
+        let mut fields = Vec::new();
+        for v in [VERSION, 0, item.method, 0, DATE] {
+            fields.extend(v.to_le_bytes());
+        }
+        fields.extend(item.crc.to_le_bytes());
+        fields.extend(MARK32);
+        fields.extend(MARK32);
+        fields.extend((item.name.len() as u16).to_le_bytes());
+        fields.extend((extra_len as u16).to_le_bytes());
+        fields
+    };
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for item in items {
+        let offset = out.len() as u64;
+        let (size, packed) = (u64::from(item.size), item.data.len() as u64);
+        let local = extra(&[size, packed]);
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(header(item, local.len()));
+        out.extend(item.name.as_bytes());
+        out.extend(local);
+        out.extend(&item.data);
+        let held = extra(&[size, packed, offset]);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(VERSION.to_le_bytes());
+        central.extend(header(item, held.len()));
+        central.extend([0; 10]);
+        central.extend(MARK32);
+        central.extend(item.name.as_bytes());
+        central.extend(held);
+    }
+    let start = out.len() as u64;
+    let count = items.len() as u64;
+    out.extend(&central);
+    let end = out.len() as u64;
+    out.extend(0x0606_4b50u32.to_le_bytes());
+    out.extend(44u64.to_le_bytes());
+    out.extend(VERSION.to_le_bytes());
+    out.extend(VERSION.to_le_bytes());
+    out.extend([0; 8]);
+    for v in [count, count, central.len() as u64, start] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(0x0706_4b50u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(end.to_le_bytes());
+    out.extend(1u32.to_le_bytes());
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(MARK16);
+    out.extend(MARK16);
+    out.extend(MARK32);
+    out.extend(MARK32);
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
 fn archive(items: &[Item], streamed: bool) -> Vec<u8> {
     const VERSION: u16 = 20;
     // 1 January 1980, the earliest MS-DOS date.

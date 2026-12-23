@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The entries of the ZIP archive a package is (PKWARE APPNOTE). The `zip`
-//! crate reads the directory; an entry's data is unpacked here, on demand,
-//! from the bytes already held.
+//! The entries of the ZIP archive a package is (ECMA-376 Part 2 section 7.3
+//! and Annex B; the records are PKWARE's APPNOTE's). The `zip` crate reads the
+//! directory; an entry's data is unpacked here, on demand, from the bytes
+//! already held.
 
 use std::borrow::Cow;
 use std::io::{Cursor, Read};
@@ -15,14 +16,25 @@ use flate2::{read::DeflateDecoder, Crc};
 use crate::limits::RATIO_CHECKED_ABOVE;
 use crate::{Limits, OpcError};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Entry {
     pub(crate) name: String,
     deflated: bool,
+    /// The local header, the data and whatever follows it up to the next
+    /// record, within the file.
+    pub(crate) local: Range<usize>,
+    /// The record in the central directory.
+    pub(crate) central: Range<usize>,
     /// The packed bytes, within the file.
-    data: Range<usize>,
-    size: u64,
-    crc: u32,
+    pub(crate) data: Range<usize>,
+    pub(crate) size: u64,
+    pub(crate) crc: u32,
+}
+
+/// What the archive's directory says.
+pub(crate) struct Archive {
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) comment: Vec<u8>,
 }
 
 /// The name an error of the archive as a whole carries.
@@ -40,7 +52,7 @@ pub(crate) fn duplicate(name: &str) -> OpcError {
 }
 
 /// The directory of the archive in `bytes`, within the limits.
-pub(crate) fn entries(bytes: &[u8], limits: &Limits) -> Result<Vec<Entry>, OpcError> {
+pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Archive, OpcError> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| OpcError::NotAPackage)?;
     if archive.len() as u64 > u64::from(limits.max_entries) {
         return Err(OpcError::TooLarge {
@@ -50,6 +62,7 @@ pub(crate) fn entries(bytes: &[u8], limits: &Limits) -> Result<Vec<Entry>, OpcEr
     if archive.has_duplicate_names() {
         return Err(malformed(ARCHIVE, "two entries have the same name"));
     }
+    let comment = archive.comment().to_vec();
     let mut entries = Vec::with_capacity(archive.len());
     let (mut size, mut packed) = (0u64, 0u64);
     for at in 0..archive.len() {
@@ -83,9 +96,21 @@ pub(crate) fn entries(bytes: &[u8], limits: &Limits) -> Result<Vec<Entry>, OpcEr
             })
             .filter(|data| data.end <= bytes.len())
             .ok_or_else(|| malformed(&name, "its data lies outside the file"))?;
+        let start = usize::try_from(file.header_start()).ok();
+        let central = usize::try_from(file.central_header_start())
+            .ok()
+            .and_then(|at| central_record(bytes, at))
+            .ok_or_else(|| malformed(&name, "its directory record is not whole"))?;
+        let local = start
+            .filter(|start| *start < data.start)
+            // The end is known once every entry's start is.
+            .map(|start| start..data.end)
+            .ok_or_else(|| malformed(&name, "its header lies outside the file"))?;
         entries.push(Entry {
             name,
             deflated,
+            local,
+            central,
             data,
             size: file.size(),
             crc: file.crc32(),
@@ -103,7 +128,41 @@ pub(crate) fn entries(bytes: &[u8], limits: &Limits) -> Result<Vec<Entry>, OpcEr
     {
         return Err(malformed(ARCHIVE, "two entries overlap"));
     }
-    Ok(entries)
+    end_locals(&mut entries);
+    Ok(Archive { entries, comment })
+}
+
+/// The length of a central directory record before its name.
+pub(crate) const CENTRAL_LEN: usize = 46;
+
+fn central_record(bytes: &[u8], at: usize) -> Option<Range<usize>> {
+    let field = |offset: usize| {
+        let held = bytes.get(at.checked_add(offset)?..)?.first_chunk::<2>()?;
+        Some(usize::from(u16::from_le_bytes(*held)))
+    };
+    // The lengths of the name, the extra fields and the comment.
+    let end = at.checked_add(CENTRAL_LEN + field(28)? + field(30)? + field(32)?)?;
+    (end <= bytes.len()).then_some(at..end)
+}
+
+/// Each entry's record runs to the next one, or to the central directory, so
+/// that its data descriptor goes with it.
+fn end_locals(entries: &mut [Entry]) {
+    let directory = entries.iter().map(|e| e.central.start).min();
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_unstable_by_key(|&at| entries[at].local.start);
+    let ends: Vec<Option<usize>> = order
+        .iter()
+        .skip(1)
+        .map(|&at| Some(entries[at].local.start))
+        .chain([directory])
+        .collect();
+    for (at, end) in order.into_iter().zip(ends) {
+        let entry = &mut entries[at];
+        if let Some(end) = end.filter(|end| *end >= entry.data.end) {
+            entry.local.end = end;
+        }
+    }
 }
 
 /// The data of one entry. Never more than the size the directory declares is

@@ -25,6 +25,13 @@ pub enum OpcError {
     /// An edit that would leave the XML or the package broken.
     #[error("cannot edit: {why}")]
     InvalidEdit { why: &'static str },
+    /// What was to be saved did not read back as it should; the file is as it
+    /// was.
+    #[error("not saved: {why}")]
+    NotVerified { why: String },
+    /// The file could not be replaced.
+    #[error(transparent)]
+    Save(#[from] kernkraft_fs::FsError),
     #[error("cancelled")]
     Cancelled,
 }

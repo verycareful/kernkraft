@@ -12,8 +12,10 @@ mod limits;
 mod markup;
 mod part;
 mod relationships;
+mod save;
 mod xml;
 mod zip;
+mod zip_write;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -36,16 +38,40 @@ pub use xml::{Name, NodeId, XmlDoc};
 const READ_STEP: u64 = 1024 * 1024;
 
 /// An opened package: the file's bytes and where each entry lies in them.
-/// Nothing is unpacked until it is asked for.
+/// Nothing is unpacked until it is asked for, and what is not changed is saved
+/// as it was.
 #[derive(Debug)]
 pub struct Package {
     bytes: Vec<u8>,
-    /// In the order of the archive's central directory.
-    entries: Vec<Entry>,
+    /// The archive's entries, in the order of its central directory, then
+    /// those added.
+    items: Vec<Item>,
     /// The entries that are parts.
     index: BTreeMap<PartName, usize>,
+    /// The entry that holds the content types.
+    types_at: usize,
     types: ContentTypes,
+    /// The archive's comment.
+    comment: Vec<u8>,
     limits: Limits,
+}
+
+/// One entry of the archive.
+#[derive(Debug)]
+struct Item {
+    name: String,
+    content: Content,
+}
+
+#[derive(Debug)]
+enum Content {
+    /// As it lies in the file that was read.
+    Kept(Entry),
+    /// Given since, over the entry `replaced` if there was one.
+    Written {
+        data: Vec<u8>,
+        replaced: Option<Entry>,
+    },
 }
 
 impl Package {
@@ -58,29 +84,37 @@ impl Package {
         if compound::is_compound(&bytes) {
             return Err(compound::refusal(&bytes));
         }
-        let entries = zip::entries(&bytes, limits)?;
+        let archive = zip::read(&bytes, limits)?;
+        let mut items = Vec::with_capacity(archive.entries.len());
         let mut index = BTreeMap::new();
         let mut types = None;
-        for (at, entry) in entries.iter().enumerate() {
+        for (at, entry) in archive.entries.into_iter().enumerate() {
             if entry.name.eq_ignore_ascii_case(content_types::ENTRY) {
-                if types.replace(at).is_some() {
+                if types.is_some() {
                     return Err(zip::duplicate(&entry.name));
                 }
+                let read = ContentTypes::read(&zip::unpack(&bytes, &entry)?, limits)?;
+                types = Some((at, read));
             } else if let Some(name) = PartName::of_entry(&entry.name)? {
                 if index.insert(name, at).is_some() {
                     return Err(zip::duplicate(&entry.name));
                 }
             }
+            items.push(Item {
+                name: entry.name.clone(),
+                content: Content::Kept(entry),
+            });
         }
-        let Some(types) = types else {
+        let Some((types_at, types)) = types else {
             return Err(OpcError::NotAPackage);
         };
-        let types = ContentTypes::read(&zip::unpack(&bytes, &entries[types])?, limits)?;
         Ok(Self {
             bytes,
-            entries,
+            items,
             index,
+            types_at,
             types,
+            comment: archive.comment,
             limits: *limits,
         })
     }
@@ -93,15 +127,18 @@ impl Package {
         parts.into_iter().map(|(_, name)| name)
     }
 
-    /// The bytes of one part, unpacked now and checked against the archive's
-    /// size and CRC.
+    /// The bytes of one part. A part of the file is unpacked now and checked
+    /// against the archive's size and CRC.
     pub fn part(&self, name: &PartName) -> Result<Cow<'_, [u8]>, OpcError> {
-        match self.index.get(name) {
-            Some(&at) => zip::unpack(&self.bytes, &self.entries[at]),
-            None => Err(OpcError::Malformed {
+        let Some(&at) = self.index.get(name) else {
+            return Err(OpcError::Malformed {
                 part: name.as_str().to_owned(),
                 why: "the package has no such part".to_owned(),
-            }),
+            });
+        };
+        match &self.items[at].content {
+            Content::Kept(entry) => zip::unpack(&self.bytes, entry),
+            Content::Written { data, .. } => Ok(Cow::Borrowed(data)),
         }
     }
 

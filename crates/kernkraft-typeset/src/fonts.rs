@@ -163,6 +163,15 @@ impl FontSet {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The face the request's family is set in, whatever its text: the first
+    /// of the family's faces.
+    pub(crate) fn primary(&self, request: &FontRequest<'_>) -> Result<Arc<Face>, TypesetError> {
+        let mut state = self.lock();
+        let chain = self.chain(&mut state, request)?;
+        let (id, _) = chain.links.first().ok_or(TypesetError::NoFont)?;
+        state.faces.get(*id)
+    }
+
     /// The faces of the stretches of the request's text, in order, joined
     /// where they are the same. A combining mark, a joiner and what it joins,
     /// and a variation or skin tone selector stay with the character before
@@ -358,11 +367,14 @@ impl FontSet {
     }
 }
 
-/// Whether a character needs a glyph: not a control, a soft hyphen, a join
-/// control, a variation selector or another character that only shapes its
-/// neighbours.
+/// Whether a character needs a glyph: not a control, a line or paragraph
+/// separator, a soft hyphen, a join control, a variation selector or another
+/// character that only shapes its neighbours.
 fn is_drawn(c: char) -> bool {
-    !(c.is_control() || is_joiner(c) || is_selector(c) || c == '\u{00AD}')
+    !(c.is_control()
+        || is_joiner(c)
+        || is_selector(c)
+        || matches!(c, '\u{00AD}' | '\u{2028}' | '\u{2029}'))
 }
 
 fn is_joiner(c: char) -> bool {

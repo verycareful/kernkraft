@@ -581,10 +581,11 @@ files.
              Reserved Font Name "Carlito"
     Licence: SIL Open Font License 1.1 (OFL-1.1); fonts/Carlito-OFL.txt
 
-  Caladea 1.001 (for Cambria)
-    Source:  https://github.com/huertatipografica/Caladea
-    Holder:  Copyright 2012 The Caladea Project Authors
-    Licence: SIL Open Font License 1.1 (OFL-1.1); fonts/Caladea-OFL.txt
+  Caladea 1.002 (for Cambria), the files of the crosextrafonts release of
+  2013-02-14. Later releases of Caladea do not have Cambria's widths.
+    Source:  https://commondatastorage.googleapis.com/chromeos-localmirror/distfiles/crosextrafonts-20130214.tar.gz
+    Holder:  Copyright (c) 2012 Huerta Tipografia
+    Licence: Apache License 2.0 (Apache-2.0); fonts/Caladea-LICENSE.txt
 
   Liberation Sans, Serif and Mono 2.1.5 (for Arial, Times New Roman and
   Courier New)

@@ -16,7 +16,7 @@ use std::ops::Range;
 
 use kernkraft_typeset::mirror::{is_mirrored, mirror_of};
 use kernkraft_typeset::script::{self, is_cursive};
-use kernkraft_typeset::shape::{ShapedGlyph, Shaper};
+use kernkraft_typeset::shape::{Features, ShapedGlyph, Shaper};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_script::Script;
 
@@ -150,9 +150,13 @@ impl Setter<'_> {
                 return Err(PdfError::MirroredGlyphNotSet { character });
             }
         }
+        let features = Features {
+            kerning: true,
+            optional_ligatures: self.spacing == 0.0,
+        };
         let glyphs = self
             .shaper
-            .shape(run, right_to_left, script, self.spacing == 0.0)
+            .shape(run, right_to_left, script, features)
             .map_err(PdfError::from)?;
         let mut starts: Vec<usize> = glyphs.iter().map(|glyph| glyph.cluster).collect();
         starts.sort_unstable();

@@ -21,4 +21,10 @@ pub enum TypesetError {
     FontFile { path: PathBuf, kind: ErrorKind },
     #[error("no font is loaded for this face")]
     NoFont,
+    #[error("{0} cannot be laid out")]
+    Unsupported(&'static str),
+    #[error("{0} is not a usable number")]
+    BadMeasure(&'static str),
+    #[error("a paragraph has no run to take its size from")]
+    EmptyParagraph,
 }

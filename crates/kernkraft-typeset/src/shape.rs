@@ -34,6 +34,15 @@ pub struct ShapedGlyph {
     pub y_offset: f64,
 }
 
+/// What of a font's features a run is shaped with, beside those its script
+/// requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Features {
+    pub kerning: bool,
+    /// The ligatures a text may be set without.
+    pub optional_ligatures: bool,
+}
+
 /// A font program ready to shape with.
 pub struct Shaper {
     font: Font,
@@ -67,7 +76,7 @@ impl Shaper {
         text: &str,
         right_to_left: bool,
         script: Script,
-        optional_ligatures: bool,
+        features: Features,
     ) -> Result<Vec<ShapedGlyph>, TypesetError> {
         let failed = |what: &dyn std::fmt::Display| TypesetError::Shaping(what.to_string());
         let mut buffer = Buffer::new();
@@ -83,18 +92,18 @@ impl Shaper {
         {
             buffer.set_script(harfrust::Script::from_iso15924_tag(Tag::new(&tag)));
         }
-        let features: Vec<Feature> = if optional_ligatures {
-            Vec::new()
-        } else {
-            OPTIONAL_LIGATURES
-                .iter()
-                .map(|tag| Feature::new(Tag::new(tag), 0, ..))
-                .collect()
-        };
+        let off = |tag: &[u8; 4]| Feature::new(Tag::new(tag), 0, ..);
+        let mut settings: Vec<Feature> = Vec::new();
+        if !features.optional_ligatures {
+            settings.extend(OPTIONAL_LIGATURES.iter().map(|&tag| off(tag)));
+        }
+        if !features.kerning {
+            settings.push(off(b"kern"));
+        }
         harfrust::shape(
             &ShaperFont::new(&self.font),
             &mut buffer,
-            ShapeOptions::new().features(&features),
+            ShapeOptions::new().features(&settings),
         )
         .map_err(|error| failed(&error))?;
         let units = self.font.units_per_em();

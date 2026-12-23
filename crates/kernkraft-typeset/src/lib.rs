@@ -7,13 +7,18 @@
 //!
 //! The crate knows nothing of any file format.
 
+mod bidi;
+mod breaking;
 pub mod cjk;
 pub mod eot;
 mod error;
 pub mod fonts;
+mod items;
+pub mod line;
 pub mod line_break;
 pub mod mirror;
 mod mirrored_table;
+pub mod paragraph;
 pub mod script;
 pub mod shape;
 

@@ -13,7 +13,11 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_fs::NoProgress;
+use kernkraft_pdf::doc::{Document, OpenOptions};
+use kernkraft_pdf::file::ReadLimits;
+use kernkraft_pdf::syntax::Value;
 use kernkraft_typeset::fonts::{Choice, EmbeddedFont, FontRequest, FontSet, FontSource, Reason};
+use kernkraft_typeset::shape::Features;
 
 const CALADEA: &[u8] = include_bytes!("../fonts/Caladea-Regular.ttf");
 const MONO: &[u8] = include_bytes!("../fonts/LiberationMono-Regular.ttf");
@@ -190,16 +194,11 @@ fn restricted_font_is_not_used() {
 }
 
 /// The widths PowerPoint's PDF states for the letters of its Calibri.
-#[test]
-#[ignore = "needs the private reference decks in KERN_REFERENCE_DIR"]
-fn carlito_advances_equal_calibri() {
-    use kernkraft_pdf::doc::{Document, OpenOptions};
-    use kernkraft_pdf::file::ReadLimits;
-    use kernkraft_pdf::syntax::Value;
-
+/// PowerPoint's own PDF of the deck of reference fonts.
+fn fonts_pdf() -> Option<Document> {
     let Some(dir) = std::env::var_os("KERN_REFERENCE_DIR") else {
         eprintln!("skipped: KERN_REFERENCE_DIR is not set");
-        return;
+        return None;
     };
     let path = Path::new(&dir).join("made/fonts/fonts.pdf");
     let options = OpenOptions {
@@ -213,9 +212,14 @@ fn carlito_advances_equal_calibri() {
         max_diagnostics: 100,
         memory_open_limit: 0,
     };
-    let pdf = Document::open(&path, &options, "").unwrap();
+    Some(Document::open(&path, &options, "").unwrap())
+}
+
+/// Compares the widths PowerPoint's PDF states for the letters of its font
+/// `base_font` with those of the stand-in `family` is set in.
+fn advances_equal(pdf: &Document, family: &str, base_font: &str) {
     let set = FontSet::new(Vec::new(), Arc::new(FontList::default()));
-    let choices = set.choose(&request("Calibri", "a")).unwrap();
+    let choices = set.choose(&request(family, "a")).unwrap();
     let face = set.face(choices[0].1).unwrap();
 
     let mut compared = std::collections::BTreeSet::new();
@@ -233,7 +237,9 @@ fn carlito_advances_equal_calibri() {
                 Value::Name(name) => String::from_utf8_lossy(name.as_bytes()).into_owned(),
                 _ => String::new(),
             };
-            if !name(b"BaseFont").ends_with("+Calibri") || name(b"Encoding") != "WinAnsiEncoding" {
+            if !name(b"BaseFont").ends_with(&format!("+{base_font}"))
+                || name(b"Encoding") != "WinAnsiEncoding"
+            {
                 continue;
             }
             let first = match pdf.get(font, b"FirstChar").unwrap().value() {
@@ -262,7 +268,10 @@ fn carlito_advances_equal_calibri() {
                         &letter.to_string(),
                         false,
                         unicode_script::Script::Latin,
-                        false,
+                        Features {
+                            kerning: true,
+                            optional_ligatures: false,
+                        },
                     )
                     .unwrap();
                 // PDF widths are whole thousandths of the font size.
@@ -275,7 +284,34 @@ fn carlito_advances_equal_calibri() {
             }
         }
     }
-    eprintln!("{} letters compared", compared.len());
     // The reference slides hold a pangram, so every small letter was drawn.
-    assert!(('a'..='z').all(|c| compared.contains(&c)), "{compared:?}");
+    assert!(
+        ('a'..='z').all(|c| compared.contains(&c)),
+        "{family}: {compared:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs the private reference decks in KERN_REFERENCE_DIR"]
+fn carlito_advances_equal_calibri() {
+    let Some(pdf) = fonts_pdf() else {
+        return;
+    };
+    advances_equal(&pdf, "Calibri", "Calibri");
+}
+
+#[test]
+#[ignore = "needs the reference decks: KERN_REFERENCE_DIR"]
+fn stand_ins_have_the_widths_of_their_families() {
+    let Some(pdf) = fonts_pdf() else {
+        return;
+    };
+    for (family, base_font) in [
+        ("Cambria", "Cambria"),
+        ("Arial", "ArialMT"),
+        ("Times New Roman", "TimesNewRomanPSMT"),
+        ("Courier New", "CourierNewPSMT"),
+    ] {
+        advances_equal(&pdf, family, base_font);
+    }
 }

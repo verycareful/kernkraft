@@ -2,6 +2,30 @@
 
 All notable changes documented here. Format: [Keep a Changelog](https://keepachangelog.com/), with one deviation: dated release entries are timestamped to the minute with timezone (`YYYY-MM-DD HH:MM (TZ)`).
 
+## [0.3.1.0] - 2026-12-23 15:38 (IST)
+
+An application can list the actions that installed KDE service menus offer for a selection of files, and run one of them ([#97](https://github.com/verycareful/kernkraft/issues/97)). Programs use service menus to add their own actions to a file manager's context menu.
+
+### Added
+- `kernkraft-xdg-apps`: `service_actions` lists the actions that apply to a selection, each with its ID, name, icon and submenu title. It reads `*.desktop` files in `kio/servicemenus` under each XDG data directory, the user's first; the first file of a name hides the later ones, and `Hidden=true` hides them without adding anything. Listing runs nothing, and nothing reads a service menu until an application asks.
+- A service menu is used only when its file is executable or owned by root, as in KDE. A file that is not trusted or not usable, and an action without a group, a `Name` or an `Exec`, is returned with the reason and hides no other. A menu whose `TryExec` program is missing is not listed.
+- A menu is matched by the type of the files (`MimeType`, `ExcludeServiceTypes`, with KDE's wildcards), their number (`X-KDE-RequiredNumberOfUrls`, `X-KDE-MinNumberOfUrls`, `X-KDE-MaxNumberOfUrls`) and the protocol (`X-KDE-Protocol`, `X-KDE-Protocols`).
+- `kernkraft-xdg-apps`: `run_service_action` runs an action by its ID. It reads the file again and checks the trust rule and the match again, so what runs is the file as it is at that moment. A program that fails at once is reported as for an application.
+- In a service menu `%u` and `%U` give paths, as in KDE, where an application gets `file://` URLs. An `Exec` without a file code starts once per file with the path at the end. Paths are made absolute, and the program starts in the menu's `Path` (`~` is the home directory), else in the folder of the first file.
+- `kernkraft-tauri`: the commands `service_actions(paths)` and `run_service_action(id, paths, terminal)`, both allowed by the default permission set, and the error kinds `UntrustedServiceMenu`, `UnknownServiceAction`, `ServiceActionNotOffered` and `ServiceActionProgramMissing`.
+- KDE runs an `Exec` that uses shell syntax through `sh`. Here `Exec` follows the Desktop Entry Specification, as for applications, so a menu written as `sh -c 'several words'` fails.
+- A menu without a `MimeType`, such as an old one with only `ServiceTypes`, is reported and not used, and the `kservices5` folders are not read.
+
+### Changed
+- `AppsError` of `kernkraft-xdg-apps` has four new variants, with the names of the error kinds above, so a `match` that lists every variant needs them.
+
+### Tests
+- `kernkraft-xdg-apps`: types and wildcards, each key, trust and root ownership, which file of a name wins, unusable files and a FIFO in the folder, awkward and relative paths, the URL codes, the working directory, an action whose file changed since it was listed, a missing `TryExec` program, a folder that cannot be listed, and `Exec` lines that would misuse the path.
+- `kernkraft-tauri`: an action listed and run by its ID, the event of one that fails at once, and both commands through the IPC.
+
+### Results
+3709 tests across 174 suites, all passed (511s, CachyOS Linux x86-64, rustc 1.99.1). `kernkraft-code` and `kernkraft-jni` are counted twice, with the grammars and without.
+
 ## [0.3.0.0] - 2026-12-22 20:04 (IST)
 
 Markdown previews, code colours and syntax checks for both Kern apps, in one place, and compacted PDFs that are small.

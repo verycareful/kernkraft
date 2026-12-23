@@ -12,6 +12,7 @@ mod limits;
 mod markup;
 mod part;
 mod relationships;
+mod xml;
 mod zip;
 
 use std::borrow::Cow;
@@ -29,6 +30,7 @@ pub use error::OpcError;
 pub use limits::Limits;
 pub use part::PartName;
 pub use relationships::{Relationship, Target};
+pub use xml::{Name, NodeId, XmlDoc};
 
 /// The bytes read between two progress reports and cancel polls.
 const READ_STEP: u64 = 1024 * 1024;

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::markup::{self, required};
-use crate::{Limits, OpcError, PartName};
+use crate::{Limits, NodeId, OpcError, PartName, XmlDoc};
 
 /// The entry the types are in. Its brackets keep it from being a part.
 pub(crate) const ENTRY: &str = "[Content_Types].xml";
@@ -23,39 +23,46 @@ pub(crate) struct ContentTypes {
 
 impl ContentTypes {
     pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Self, OpcError> {
+        let doc = markup::parse(bytes, ENTRY, limits, NAMESPACE, "Types")?;
         let mut types = Self::default();
-        markup::children(bytes, ENTRY, limits, NAMESPACE, "Types", |node| {
-            let value = |attribute| required(node, attribute);
-            // Saying the same thing twice is harmless; two types for one
-            // thing leave none to choose.
-            let kept = match node.tag_name().name() {
-                "Default" => {
-                    let extension = value("Extension")?.to_ascii_lowercase();
-                    let kind = value("ContentType")?;
-                    types
-                        .defaults
-                        .entry(extension)
-                        .or_insert_with(|| kind.to_owned())
-                        == kind
-                }
-                "Override" => {
-                    let name = PartName::new(value("PartName")?).map_err(|e| e.to_string())?;
-                    let kind = value("ContentType")?;
-                    types
-                        .overrides
-                        .entry(name)
-                        .or_insert_with(|| kind.to_owned())
-                        == kind
-                }
-                _ => true,
-            };
-            if kept {
-                Ok(())
-            } else {
-                Err("one name is given two content types".to_owned())
-            }
-        })?;
+        for node in markup::elements(&doc, NAMESPACE) {
+            types.add(&doc, node).map_err(|why| OpcError::Malformed {
+                part: ENTRY.to_owned(),
+                why,
+            })?;
+        }
         Ok(types)
+    }
+
+    /// Takes in one `Default` or `Override`.
+    fn add(&mut self, doc: &XmlDoc, node: NodeId) -> Result<(), String> {
+        let value = |attribute| required(doc, node, attribute);
+        // Saying the same thing twice is harmless; two types for one thing
+        // leave none to choose.
+        let kept = match doc.name(node).local {
+            "Default" => {
+                let extension = value("Extension")?.to_ascii_lowercase();
+                let kind = value("ContentType")?;
+                self.defaults
+                    .entry(extension)
+                    .or_insert_with(|| kind.to_owned())
+                    == kind
+            }
+            "Override" => {
+                let name = PartName::new(value("PartName")?).map_err(|e| e.to_string())?;
+                let kind = value("ContentType")?;
+                self.overrides
+                    .entry(name)
+                    .or_insert_with(|| kind.to_owned())
+                    == kind
+            }
+            _ => true,
+        };
+        if kept {
+            Ok(())
+        } else {
+            Err("one name is given two content types".to_owned())
+        }
     }
 
     pub(crate) fn of(&self, name: &PartName) -> Option<&str> {

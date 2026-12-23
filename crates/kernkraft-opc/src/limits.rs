@@ -15,7 +15,7 @@ pub struct Limits {
     /// Unpacked bytes of all entries for each packed byte, for a package
     /// that unpacks to more than [`RATIO_CHECKED_ABOVE`].
     pub max_ratio: u32,
-    /// How deep the elements of the type list and of relationships may nest.
+    /// How deep the elements of a part's XML may nest.
     pub max_xml_depth: u32,
 }
 

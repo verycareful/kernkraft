@@ -22,6 +22,9 @@ pub enum OpcError {
     TooLarge { what: &'static str },
     #[error("{part}: {why}")]
     Malformed { part: String, why: String },
+    /// An edit that would leave the XML or the package broken.
+    #[error("cannot edit: {why}")]
+    InvalidEdit { why: &'static str },
     #[error("cancelled")]
     Cancelled,
 }

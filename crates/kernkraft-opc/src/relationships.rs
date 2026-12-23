@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use crate::markup::{self, required};
-use crate::{Limits, OpcError, PartName};
+use crate::{Limits, NodeId, OpcError, PartName, XmlDoc};
 
 const NAMESPACE: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
@@ -40,31 +40,42 @@ pub(crate) fn read(
     source: Option<&PartName>,
     limits: &Limits,
 ) -> Result<Vec<Relationship>, OpcError> {
+    let part = part.as_str();
+    let doc = markup::parse(bytes, part, limits, NAMESPACE, "Relationships")?;
     let mut found = Vec::new();
     let mut ids = HashSet::new();
-    let part = part.as_str();
-    markup::children(bytes, part, limits, NAMESPACE, "Relationships", |node| {
-        if node.tag_name().name() != "Relationship" {
-            return Ok(());
+    for node in markup::elements(&doc, NAMESPACE) {
+        if doc.name(node).local != "Relationship" {
+            continue;
         }
-        let id = required(node, "Id")?;
-        if !ids.insert(id.to_owned()) {
-            return Err(format!("the id {id} is used twice"));
-        }
-        let written = required(node, "Target")?;
-        let target = match node.attribute("TargetMode") {
-            Some("External") => Target::External(written.to_owned()),
-            None | Some("Internal") => Target::Part(resolve(source, written)?),
-            Some(other) => return Err(format!("unknown target mode {other}")),
-        };
-        found.push(Relationship {
-            id: id.to_owned(),
-            kind: required(node, "Type")?.to_owned(),
-            target,
+        let relationship = one(&doc, node, source).and_then(|r| {
+            if ids.insert(r.id.clone()) {
+                Ok(r)
+            } else {
+                Err(format!("the id {} is used twice", r.id))
+            }
         });
-        Ok(())
-    })?;
+        found.push(relationship.map_err(|why| OpcError::Malformed {
+            part: part.to_owned(),
+            why,
+        })?);
+    }
     Ok(found)
+}
+
+/// One `Relationship` element.
+fn one(doc: &XmlDoc, node: NodeId, source: Option<&PartName>) -> Result<Relationship, String> {
+    let written = required(doc, node, "Target")?;
+    let target = match doc.attr(node, None, "TargetMode") {
+        Some("External") => Target::External(written.to_owned()),
+        None | Some("Internal") => Target::Part(resolve(source, written)?),
+        Some(other) => return Err(format!("unknown target mode {other}")),
+    };
+    Ok(Relationship {
+        id: required(doc, node, "Id")?.to_owned(),
+        kind: required(doc, node, "Type")?.to_owned(),
+        target,
+    })
 }
 
 /// The part an internal target names. A query or fragment points within the

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-paragraphs"
+description = "Enables the slides_paragraphs command without any pre-configured scope."
+commands.allow = ["slides_paragraphs"]
+
+[[permission]]
+identifier = "deny-slides-paragraphs"
+description = "Denies the slides_paragraphs command without any pre-configured scope."
+commands.deny = ["slides_paragraphs"]

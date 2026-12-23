@@ -936,6 +936,123 @@ pub(crate) async fn slides_search<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_edit<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::EditRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_edit(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_undo<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HandleRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_undo(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_redo<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HandleRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_redo(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_compose<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::ComposeRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_compose(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_commit<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HandleRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_commit(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_paragraphs<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::TargetRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_paragraphs(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_caret<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::CaretRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_caret(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_hit<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HitRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_hit(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_selection<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::RangeRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_selection(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_move_caret<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::MoveRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_move_caret(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_selection_style<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::RangeRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_selection_style(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_copy_style<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::RangeRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_copy_style(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_find<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::FindRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_find(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_cancel<R: Runtime>(
     app: AppHandle<R>,
     job: u64,

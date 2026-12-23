@@ -18,8 +18,9 @@ use std::sync::Mutex;
 use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
-    Engine, FontsRequest, HandleRequest, Memory, OpenRequest, RenderRequest, SearchOptions,
-    SearchRequest, SlideRequest, ThumbnailRequest,
+    CaretRequest, ComposeRequest, EditRequest, Engine, FindRequest, FontsRequest, HandleRequest,
+    HitRequest, Memory, MoveRequest, OpenRequest, RangeRequest, RenderRequest, SearchOptions,
+    SearchRequest, SlideRequest, TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -141,6 +142,73 @@ impl<R: Runtime> Kernkraft<R> {
             options: SearchOptions { match_case },
             job,
         })?)
+    }
+
+    /// Applies edits to a deck's text. The answer has `layers` to render
+    /// again, `slides` where the list changed, `caret`, `modified`, `undo`
+    /// and `redo`.
+    pub fn slides_edit(&self, request: EditRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().edit(request)?)
+    }
+
+    /// Takes the last step back.
+    pub fn slides_undo(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().undo(request)?)
+    }
+
+    /// Makes the step last taken back again.
+    pub fn slides_redo(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().redo(request)?)
+    }
+
+    /// An input method's text over a range.
+    pub fn slides_compose(&self, request: ComposeRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().compose(request)?)
+    }
+
+    /// Ends composing.
+    pub fn slides_commit(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().commit(request)?)
+    }
+
+    /// The paragraphs of a text body.
+    pub fn slides_paragraphs(&self, request: TargetRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().paragraphs(request)?)
+    }
+
+    /// Where the caret stands.
+    pub fn slides_caret(&self, request: CaretRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().caret(request)?)
+    }
+
+    /// The place in a text nearest a point.
+    pub fn slides_hit(&self, request: HitRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().hit(request)?)
+    }
+
+    /// The boxes over a selection.
+    pub fn slides_selection(&self, request: RangeRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().selection(request)?)
+    }
+
+    /// Where the caret goes.
+    pub fn slides_move_caret(&self, request: MoveRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().move_caret(request)?)
+    }
+
+    /// The look of the selected text.
+    pub fn slides_selection_style(&self, request: RangeRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().selection_style(request)?)
+    }
+
+    /// Copies a style for the format painter.
+    pub fn slides_copy_style(&self, request: RangeRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().copy_style(request)?)
+    }
+
+    /// Every place a query stands in the slides' own text.
+    pub fn slides_find(&self, request: FindRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().find(request)?)
     }
 
     pub fn slides_cancel(&self, job: JobId) -> Result<Fields, WireError> {

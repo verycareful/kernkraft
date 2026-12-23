@@ -150,3 +150,90 @@ fn a_closed_deck_is_gone() {
         .unwrap_err();
     assert_eq!(error.kind, "UnknownHandle");
 }
+
+fn request<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// A place in the text box, shape 3.
+fn range(handle: i64, from: usize, to: usize) -> Value {
+    let place = |offset| json!({ "paragraph": 0, "offset": offset });
+    json!({
+        "handle": handle,
+        "range": { "target": { "slide": 256, "shape": 3 }, "from": place(from), "to": place(to) },
+    })
+}
+
+#[test]
+fn an_edit_answers_the_layer_to_render_again_and_counts_places_in_utf_16() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let before = layers(&engine, handle);
+    let ids: Vec<u64> = before["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_u64().unwrap())
+        .collect();
+    let mut edit = range(handle, 0, 0);
+    let insert = |mut at: Value, text: &str| {
+        let range = at.as_object_mut().unwrap().remove("range").unwrap();
+        json!({ "type": "insertText", "range": range, "text": text })
+    };
+    // One emoji is two UTF-16 units: the caret after it is at 2.
+    edit = json!({ "handle": handle, "edits": [insert(edit, "\u{1F600}")] });
+    let made = engine.edit(request(edit)).unwrap();
+    assert_eq!(made["caret"]["offset"], json!(2));
+    assert_eq!(made["layers"].as_array().unwrap().len(), 1);
+    assert_eq!(made["layers"][0]["layer"], json!(ids[1]));
+    assert_eq!(made["modified"], json!(true));
+    let revision = made["layers"][0]["revision"].as_u64().unwrap();
+    assert!(revision > 1);
+    assert!(engine.render(render(handle, ids[0], 1)).is_ok());
+    let outdated = engine.render(render(handle, ids[1], 1)).unwrap_err();
+    assert_eq!(outdated.kind, "Outdated");
+    assert!(engine.render(render(handle, ids[1], revision)).is_ok());
+
+    let caret = engine.caret(request(json!({
+        "handle": handle,
+        "target": { "slide": 256, "shape": 3 },
+        "at": { "paragraph": 0, "offset": 2 },
+    })));
+    assert!(caret.unwrap()["top"][0].as_f64().unwrap() > 107.2);
+    // An offset inside the emoji's pair is no place.
+    let inside = engine.selection(request(range(handle, 0, 1))).unwrap_err();
+    assert_eq!(inside.kind, "BadPosition");
+
+    let found = engine
+        .find(request(json!({ "handle": handle, "query": "these" })))
+        .unwrap();
+    assert_eq!(found["matches"][0]["from"]["offset"], json!(7));
+    let undone = engine.undo(HandleRequest { handle }).unwrap();
+    assert_eq!(undone["modified"], json!(false));
+}
+
+#[test]
+fn edits_given_together_are_all_made_or_none() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let target = json!({ "slide": 256, "shape": 3 });
+    let split = json!({ "type": "splitParagraph", "target": target, "at": { "paragraph": 0, "offset": 4 } });
+    let bad = json!({ "type": "joinParagraph", "target": target, "paragraph": 9 });
+    let paragraphs = |engine: &Engine| {
+        engine
+            .paragraphs(request(json!({ "handle": handle, "target": target })))
+            .unwrap()["paragraphs"]
+            .clone()
+    };
+    let refused = engine.edit(request(json!({ "handle": handle, "edits": [split, bad] })));
+    assert_eq!(refused.unwrap_err().kind, "BadPosition");
+    assert_eq!(paragraphs(&engine), json!(["Find these Words"]));
+    let made = engine
+        .edit(request(
+            json!({ "handle": handle, "edits": [split, split], "name": "twice" }),
+        ))
+        .unwrap();
+    assert_eq!(made["undo"], json!("twice"));
+    engine.undo(HandleRequest { handle }).unwrap();
+    assert_eq!(paragraphs(&engine), json!(["Find these Words"]));
+}

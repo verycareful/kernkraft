@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-commit"
+description = "Enables the slides_commit command without any pre-configured scope."
+commands.allow = ["slides_commit"]
+
+[[permission]]
+identifier = "deny-slides-commit"
+description = "Denies the slides_commit command without any pre-configured scope."
+commands.deny = ["slides_commit"]

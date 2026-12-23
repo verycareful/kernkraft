@@ -36,3 +36,22 @@ fn a_layer_is_drawn_as_one_frame() {
     assert_eq!(answer["width"], 20);
     assert_eq!(frame.len(), 4 + length + 20 * 20 * 4);
 }
+
+#[test]
+fn a_deck_is_edited_and_undone_over_the_commands() {
+    let e = env();
+    let window = e.webview("main");
+    let args = json!({ "path": square_deck() });
+    let opened = invoke(&window, "slides_open", args).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let place = json!({ "paragraph": 0, "offset": 0 });
+    let range = json!({ "target": { "slide": 256, "shape": 2 }, "from": place, "to": place });
+    let edit = json!({ "type": "insertText", "range": range, "text": "hi" });
+    let request = json!({ "request": { "handle": handle, "edits": [edit] } });
+    let made = invoke(&window, "slides_edit", request).unwrap();
+    assert_eq!(made["caret"]["offset"], 2);
+    assert_eq!(made["modified"], true);
+    let request = json!({ "request": { "handle": handle } });
+    let undone = invoke(&window, "slides_undo", request).unwrap();
+    assert_eq!(undone["modified"], false);
+}

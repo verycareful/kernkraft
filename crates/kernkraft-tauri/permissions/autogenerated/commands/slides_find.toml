@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-find"
+description = "Enables the slides_find command without any pre-configured scope."
+commands.allow = ["slides_find"]
+
+[[permission]]
+identifier = "deny-slides-find"
+description = "Denies the slides_find command without any pre-configured scope."
+commands.deny = ["slides_find"]

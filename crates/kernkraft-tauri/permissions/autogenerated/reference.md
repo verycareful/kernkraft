@@ -87,6 +87,19 @@ Allows every kernkraft command
 - `allow-slides-thumbnail`
 - `allow-slides-text`
 - `allow-slides-search`
+- `allow-slides-edit`
+- `allow-slides-undo`
+- `allow-slides-redo`
+- `allow-slides-compose`
+- `allow-slides-commit`
+- `allow-slides-paragraphs`
+- `allow-slides-caret`
+- `allow-slides-hit`
+- `allow-slides-selection`
+- `allow-slides-move-caret`
+- `allow-slides-selection-style`
+- `allow-slides-copy-style`
+- `allow-slides-find`
 - `allow-slides-cancel`
 - `allow-slides-set-system-fonts`
 - `allow-slides-set-limits`
@@ -1534,6 +1547,32 @@ Denies the slides_cancel command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-caret`
+
+</td>
+<td>
+
+Enables the slides_caret command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-caret`
+
+</td>
+<td>
+
+Denies the slides_caret command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-close`
 
 </td>
@@ -1560,6 +1599,188 @@ Denies the slides_close command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-commit`
+
+</td>
+<td>
+
+Enables the slides_commit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-commit`
+
+</td>
+<td>
+
+Denies the slides_commit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-compose`
+
+</td>
+<td>
+
+Enables the slides_compose command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-compose`
+
+</td>
+<td>
+
+Denies the slides_compose command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-copy-style`
+
+</td>
+<td>
+
+Enables the slides_copy_style command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-copy-style`
+
+</td>
+<td>
+
+Denies the slides_copy_style command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-edit`
+
+</td>
+<td>
+
+Enables the slides_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-edit`
+
+</td>
+<td>
+
+Denies the slides_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-find`
+
+</td>
+<td>
+
+Enables the slides_find command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-find`
+
+</td>
+<td>
+
+Denies the slides_find command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-hit`
+
+</td>
+<td>
+
+Enables the slides_hit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-hit`
+
+</td>
+<td>
+
+Denies the slides_hit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-move-caret`
+
+</td>
+<td>
+
+Enables the slides_move_caret command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-move-caret`
+
+</td>
+<td>
+
+Denies the slides_move_caret command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-open`
 
 </td>
@@ -1579,6 +1800,58 @@ Enables the slides_open command without any pre-configured scope.
 <td>
 
 Denies the slides_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-paragraphs`
+
+</td>
+<td>
+
+Enables the slides_paragraphs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-paragraphs`
+
+</td>
+<td>
+
+Denies the slides_paragraphs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-redo`
+
+</td>
+<td>
+
+Enables the slides_redo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-redo`
+
+</td>
+<td>
+
+Denies the slides_redo command without any pre-configured scope.
 
 </td>
 </tr>
@@ -1631,6 +1904,58 @@ Enables the slides_search command without any pre-configured scope.
 <td>
 
 Denies the slides_search command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-selection`
+
+</td>
+<td>
+
+Enables the slides_selection command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-selection`
+
+</td>
+<td>
+
+Denies the slides_selection command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-selection-style`
+
+</td>
+<td>
+
+Enables the slides_selection_style command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-selection-style`
+
+</td>
+<td>
+
+Denies the slides_selection_style command without any pre-configured scope.
 
 </td>
 </tr>
@@ -1787,6 +2112,32 @@ Enables the slides_try_gpu_again command without any pre-configured scope.
 <td>
 
 Denies the slides_try_gpu_again command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-undo`
+
+</td>
+<td>
+
+Enables the slides_undo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-undo`
+
+</td>
+<td>
+
+Denies the slides_undo command without any pre-configured scope.
 
 </td>
 </tr>

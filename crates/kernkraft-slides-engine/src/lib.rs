@@ -4,8 +4,10 @@
 //! Open decks behind handles. Each request is typed, and answered as JSON
 //! fields, with pixels apart, as `kernkraft-pdf-engine` answers for PDFs.
 
+mod editing;
 mod painting;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -15,11 +17,17 @@ use kernkraft_fs::Progress;
 use kernkraft_pdf_engine::jobs::{Jobs, Running};
 use kernkraft_pdf_engine::registry::Registry;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest, WireError};
-use kernkraft_pptx::{Deck, Kind, Layer, OpenOptions, PptxError, SlideDrawing, SlideId};
+use kernkraft_pptx::{
+    CopiedStyle, Deck, EditSession, Kind, Layer, OpenOptions, PptxError, SlideDrawing, SlideId,
+};
 use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub use editing::{
+    CaretRequest, ComposeRequest, EditRequest, FindRequest, HitRequest, MoveRequest, RangeRequest,
+    TargetRequest,
+};
 use painting::PaintThread;
 
 /// What an engine may hold, set by the application for its device.
@@ -43,9 +51,24 @@ impl Default for Memory {
 }
 
 struct Session {
-    deck: Deck,
-    /// Raised whenever the slides would be drawn anew.
+    edit: EditSession,
+    /// The revision of every layer not changed since the deck was last drawn
+    /// anew, and the latest revision given.
+    base: u64,
     revision: u64,
+    /// The layers edited since, each with its revision.
+    changed: HashMap<(u32, u64), u64>,
+    /// The style last copied.
+    copied: Option<CopiedStyle>,
+}
+
+impl Session {
+    fn revision_of(&self, slide: u32, layer: u64) -> u64 {
+        self.changed
+            .get(&(slide, layer))
+            .copied()
+            .unwrap_or(self.base)
+    }
 }
 
 pub struct Engine {
@@ -198,7 +221,11 @@ fn object(value: Value) -> Fields {
 }
 
 fn drawn(session: &mut Session, slide: u32) -> Result<Arc<SlideDrawing>, WireError> {
-    session.deck.layers(SlideId(slide)).map_err(|e| wire(&e))
+    session
+        .edit
+        .deck_mut()
+        .layers(SlideId(slide))
+        .map_err(|e| wire(&e))
 }
 
 /// The layer id of the shape a set text belongs to.
@@ -299,7 +326,13 @@ impl Engine {
             "problems": problems(&deck),
             "backend": self.painter(PaintThread::backend)?,
         });
-        let handle = self.sessions.insert(Session { deck, revision: 1 });
+        let handle = self.sessions.insert(Session {
+            edit: EditSession::new(deck),
+            base: 1,
+            revision: 1,
+            changed: HashMap::new(),
+            copied: None,
+        });
         let mut fields = object(fields);
         fields.insert("handle".to_owned(), json!(handle));
         Ok(fields)
@@ -319,18 +352,21 @@ impl Engine {
         self.sessions.with(request.handle, |session| {
             let drawing = drawn(session, request.slide)?;
             let notes = session
-                .deck
+                .edit
+                .deck()
                 .notes(SlideId(request.slide))
                 .map_err(|e| wire(&e))?;
-            let revision = session.revision;
-            let mut layers = drawing.layers.iter().map(|l| layer_fields(l, revision));
+            let mut layers = drawing
+                .layers
+                .iter()
+                .map(|l| layer_fields(l, session.revision_of(request.slide, l.scene.id.0)));
             let background = layers.next();
             Ok(object(json!({
                 "background": background,
                 "layers": layers.collect::<Vec<_>>(),
                 "notes": notes,
-                "replacedFonts": replaced(&session.deck),
-                "problems": problems(&session.deck),
+                "replacedFonts": replaced(session.edit.deck()),
+                "problems": problems(session.edit.deck()),
             })))
         })
     }
@@ -343,12 +379,13 @@ impl Engine {
         // The session is let go before painting, so that other requests for
         // the deck go on meanwhile.
         let layer = self.sessions.with(request.handle, |session| {
-            if request.revision != session.revision {
+            let current = session.revision_of(request.slide, request.layer);
+            if request.revision != current {
                 return Err(WireError::new(
                     "Outdated",
                     format!(
-                        "the layer was asked for at revision {} and the deck is at {}",
-                        request.revision, session.revision
+                        "the layer was asked for at revision {} and is at {current}",
+                        request.revision
                     ),
                 ));
             }
@@ -374,7 +411,7 @@ impl Engine {
         let running = self.jobs.begin(request.job, Some(request.handle))?;
         let (layer, width, height) = self.sessions.with(request.handle, |session| {
             let drawing = drawn(session, request.slide)?;
-            let (width, height) = session.deck.size();
+            let (width, height) = session.edit.deck().size();
             Ok((composed(&drawing, width, height)?, width, height))
         })?;
         let area = Rect {
@@ -419,7 +456,7 @@ impl Engine {
             return Err(WireError::bad_request("there is nothing to search for"));
         }
         let ids: Vec<SlideId> = self.sessions.with(request.handle, |session| {
-            Ok(session.deck.slides().map(|s| s.id).collect())
+            Ok(session.edit.deck().slides().map(|s| s.id).collect())
         })?;
         let mut found = Vec::new();
         for (done, id) in ids.iter().enumerate() {
@@ -449,8 +486,10 @@ impl Engine {
         *self.fonts.write().unwrap_or_else(PoisonError::into_inner) = list.clone();
         for &handle in open {
             self.sessions.with(handle, |session| {
-                session.deck.set_fonts(list.clone());
+                session.edit.deck_mut().set_fonts(list.clone());
                 session.revision += 1;
+                session.base = session.revision;
+                session.changed.clear();
                 Ok(())
             })?;
         }

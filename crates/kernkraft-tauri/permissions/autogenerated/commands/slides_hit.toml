@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-hit"
+description = "Enables the slides_hit command without any pre-configured scope."
+commands.allow = ["slides_hit"]
+
+[[permission]]
+identifier = "deny-slides-hit"
+description = "Denies the slides_hit command without any pre-configured scope."
+commands.deny = ["slides_hit"]

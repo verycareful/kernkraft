@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_typeset::fonts::FontSet;
+use kernkraft_typeset::frame::Frame;
 use kernkraft_typeset::line::TextLayout;
-use kernkraft_typeset::paragraph::{layout, Caps, FontSpec, Frame, Paragraph, ParagraphStyle, Run};
+use kernkraft_typeset::paragraph::{layout, Caps, FontSpec, Paragraph, ParagraphStyle, Run};
 
 pub const SIZE: f64 = 18.0;
 /// A frame wide enough for any line of the tests.
@@ -51,7 +52,7 @@ pub fn plain(text: &str) -> Paragraph {
 }
 
 pub fn frame(width: f64) -> Frame {
-    Frame { width }
+    Frame::new(width, WIDE)
 }
 
 pub fn set(paragraphs: &[Paragraph], width: f64) -> TextLayout {

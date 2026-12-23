@@ -41,6 +41,8 @@ pub struct Features {
     pub kerning: bool,
     /// The ligatures a text may be set without.
     pub optional_ligatures: bool,
+    /// The forms punctuation and brackets take in vertical text (`vert`).
+    pub vertical_forms: bool,
 }
 
 /// A font program ready to shape with.
@@ -96,6 +98,9 @@ impl Shaper {
         let mut settings: Vec<Feature> = Vec::new();
         if !features.optional_ligatures {
             settings.extend(OPTIONAL_LIGATURES.iter().map(|&tag| off(tag)));
+        }
+        if features.vertical_forms {
+            settings.push(Feature::new(Tag::new(b"vert"), 1, ..));
         }
         if !features.kerning {
             settings.push(off(b"kern"));

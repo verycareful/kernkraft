@@ -13,7 +13,9 @@ pub mod bullet;
 pub mod cjk;
 pub mod eot;
 mod error;
+pub mod fit;
 pub mod fonts;
+pub mod frame;
 mod items;
 pub mod line;
 pub mod line_break;
@@ -22,6 +24,7 @@ mod mirrored_table;
 pub mod number;
 pub mod paragraph;
 pub mod script;
+mod setting;
 pub mod shape;
 pub mod tabs;
 

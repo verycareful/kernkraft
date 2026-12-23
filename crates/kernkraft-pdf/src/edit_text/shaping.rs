@@ -153,6 +153,7 @@ impl Setter<'_> {
         let features = Features {
             kerning: true,
             optional_ligatures: self.spacing == 0.0,
+            vertical_forms: false,
         };
         let glyphs = self
             .shaper

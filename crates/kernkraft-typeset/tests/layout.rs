@@ -12,9 +12,10 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_typeset::fonts::{FontRequest, FontSet};
+use kernkraft_typeset::frame::Frame;
 use kernkraft_typeset::line::TextLayout;
 use kernkraft_typeset::paragraph::{
-    layout, Align, Caps, FontSpec, Frame, Paragraph, ParagraphStyle, Run, Spacing,
+    layout, Align, Caps, FontSpec, Paragraph, ParagraphStyle, Run, Spacing,
 };
 use kernkraft_typeset::TypesetError;
 
@@ -64,7 +65,7 @@ fn plain(text: &str) -> Paragraph {
 }
 
 fn set(paragraphs: &[Paragraph], width: f64) -> TextLayout {
-    layout(paragraphs, &Frame { width }, &fonts()).unwrap()
+    layout(paragraphs, &Frame::new(width, WIDE), &fonts()).unwrap()
 }
 
 /// The width of one line of `text`.
@@ -317,7 +318,7 @@ fn kerning_and_ligatures_follow_the_font() {
 
     // The font offers a ligature for `ffi`, which PowerPoint does not use.
     let fonts = fonts();
-    let set_in = layout(&[plain("office")], &Frame { width: WIDE }, &fonts).unwrap();
+    let set_in = layout(&[plain("office")], &Frame::new(WIDE, WIDE), &fonts).unwrap();
     assert_eq!(set_in.glyphs.len(), "office".len());
     let face = fonts.face(set_in.glyphs[0].face).unwrap();
     let ligated = face
@@ -329,6 +330,7 @@ fn kerning_and_ligatures_follow_the_font() {
             kernkraft_typeset::shape::Features {
                 kerning: true,
                 optional_ligatures: true,
+                vertical_forms: false,
             },
         )
         .unwrap();
@@ -528,7 +530,7 @@ fn lines_break_where_powerpoint_breaks_them() {
 #[test]
 fn what_is_not_laid_out_is_said() {
     let fails =
-        |paragraph: Paragraph| layout(&[paragraph], &Frame { width: WIDE }, &fonts()).unwrap_err();
+        |paragraph: Paragraph| layout(&[paragraph], &Frame::new(WIDE, WIDE), &fonts()).unwrap_err();
     let mut small = run("a");
     small.caps = Caps::Small;
     assert_eq!(
@@ -555,14 +557,7 @@ fn what_is_not_laid_out_is_said() {
         TypesetError::BadMeasure("a run's size")
     );
     assert_eq!(
-        layout(
-            &[plain("a")],
-            &Frame {
-                width: f64::INFINITY
-            },
-            &fonts()
-        )
-        .unwrap_err(),
+        layout(&[plain("a")], &Frame::new(f64::INFINITY, WIDE), &fonts()).unwrap_err(),
         TypesetError::BadMeasure("the frame's width")
     );
 }

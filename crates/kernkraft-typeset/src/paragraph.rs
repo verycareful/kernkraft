@@ -4,18 +4,16 @@
 //! The paragraphs of a text frame and how they are set, in the terms of
 //! DrawingML text (ECMA-376 Part 1, 21.1.2). Lengths are in points.
 
-use std::ops::Range;
+use std::borrow::Cow;
 
 use unicode_bidi::{BidiInfo, Level};
 
-use crate::bidi::visual_runs;
-use crate::breaking::{fits, Breaks};
 use crate::bullet::{self, Bullet, BulletKind, BulletSize};
-use crate::cjk::has_cjk;
 use crate::fonts::FontSet;
-use crate::items::{Shaped, Shown, Text};
-use crate::line::{Glyph, Line, PictureBullet, Rect, TextLayout};
-use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
+use crate::frame::{arrange, Autofit, Frame, Overflow, Upright};
+use crate::items::{Shown, Text};
+use crate::line::{Line, Rect, TextLayout};
+use crate::setting::{placed, shape_label, Marker, Setting};
 use crate::tabs::{Stops, Tab};
 use crate::TypesetError;
 
@@ -139,25 +137,23 @@ pub struct Paragraph {
     pub style: ParagraphStyle,
 }
 
-/// The area text is set in, inside its insets.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Frame {
-    pub width: f64,
-}
-
 /// The height of a single line, as a multiple of the size of its largest
 /// text, as PowerPoint's PDF export places lines.
-const SINGLE_LINE: f64 = 1.2;
+pub(crate) const SINGLE_LINE: f64 = 1.2;
+/// The width lines are set in when they are not to wrap: wider than any
+/// page.
+const UNWRAPPED: f64 = 1.0e7;
+/// What ends text that is cut off with an ellipsis.
+const ELLIPSIS: &str = "\u{2026}";
 /// The percentage of single line spacing, at which the baseline stands where
 /// the font's ascent and descent put it.
-const SINGLE: f64 = 100.0;
-/// Where the baseline stands in a line of any other spacing, from its top,
-/// as a part of its height, as PowerPoint's PDF export places it.
-const SPACED_BASELINE: f64 = 0.75;
+pub(crate) const SINGLE: f64 = 100.0;
+/// How far past its room a line may reach and still be drawn.
+const ROUNDED: f64 = 1e-6;
 
 impl Spacing {
     /// The distance in points, for text of `size`.
-    fn points(self, size: f64) -> f64 {
+    pub(crate) fn points(self, size: f64) -> f64 {
         match self {
             Spacing::Percent(percent) => percent / SINGLE * SINGLE_LINE * size,
             Spacing::Points(points) => points,
@@ -171,16 +167,91 @@ impl Spacing {
     }
 }
 
-/// The paragraphs set in the frame, from its top left corner down.
+/// The paragraphs set in the frame and arranged in it.
 ///
-/// Small capitals are refused with
-/// [`TypesetError::Unsupported`].
+/// Small capitals are refused with [`TypesetError::Unsupported`].
 pub fn layout(
     paragraphs: &[Paragraph],
     frame: &Frame,
     fonts: &FontSet,
 ) -> Result<TextLayout, TypesetError> {
     measurable(paragraphs, frame)?;
+    let paragraphs = shrunk(paragraphs, frame.autofit);
+    let upright = frame.direction.upright();
+    let mut width = if frame.wrap {
+        frame.column_width()
+    } else {
+        UNWRAPPED
+    };
+    if !frame.wrap {
+        // The longest line says how wide the text is; it is then set again
+        // in that width so that its lines align with one another.
+        let set = set_all(&paragraphs, width, upright, fonts)?;
+        width = set
+            .lines
+            .iter()
+            .filter_map(|line| {
+                let style = &paragraphs.get(line.paragraph)?.style;
+                let margins = style.margin_left + style.margin_right + style.indent.max(0.0);
+                Some(line.rect.width + margins)
+            })
+            .fold(0.0, f64::max);
+    }
+    let mut set = set_all(&paragraphs, width, upright, fonts)?;
+    set.width = width;
+    let aligns: Vec<Align> = paragraphs.iter().map(|p| p.style.align).collect();
+    arrange(&mut set, frame, &aligns);
+    overflow(&mut set, &paragraphs, frame, fonts)?;
+    set.size = size(&set, frame);
+    Ok(set)
+}
+
+/// The paragraphs as a frame that shrinks its text draws them: PowerPoint
+/// draws shrunk text at whole points.
+fn shrunk(paragraphs: &[Paragraph], autofit: Autofit) -> Cow<'_, [Paragraph]> {
+    let Autofit::Shrink {
+        font_scale,
+        line_reduction,
+    } = autofit
+    else {
+        return Cow::Borrowed(paragraphs);
+    };
+    if font_scale == SINGLE && line_reduction == 0.0 {
+        return Cow::Borrowed(paragraphs);
+    }
+    let scaled = |size: f64| {
+        if font_scale == SINGLE {
+            size
+        } else {
+            (size * font_scale / SINGLE).round().max(1.0)
+        }
+    };
+    let mut paragraphs = paragraphs.to_vec();
+    for paragraph in &mut paragraphs {
+        for run in &mut paragraph.runs {
+            run.size = scaled(run.size);
+        }
+        if let Spacing::Percent(percent) = &mut paragraph.style.line {
+            *percent = (*percent - line_reduction).max(0.0);
+        }
+        if let Some(Bullet {
+            size: BulletSize::Points(points),
+            ..
+        }) = &mut paragraph.style.bullet
+        {
+            *points = scaled(*points);
+        }
+    }
+    Cow::Owned(paragraphs)
+}
+
+/// The paragraphs set one below another in lines `width` wide.
+fn set_all(
+    paragraphs: &[Paragraph],
+    width: f64,
+    upright: Upright,
+    fonts: &FontSet,
+) -> Result<TextLayout, TypesetError> {
     let mut set = TextLayout::default();
     let numbers = bullet::numbers(paragraphs);
     for (index, paragraph) in paragraphs.iter().enumerate() {
@@ -191,7 +262,7 @@ pub fn layout(
             Level::ltr()
         };
         let directions = BidiInfo::new(&shown.text, Some(base));
-        let text = Text::new(&shown, &paragraph.runs, &directions, fonts)?;
+        let text = Text::new(&shown, &paragraph.runs, &directions, fonts, upright)?;
         let style = &paragraph.style;
         let hanging = (style.indent < 0.0).then_some(if style.rtl {
             style.margin_right
@@ -202,14 +273,93 @@ pub fn layout(
         let lines = Setting {
             text: &text,
             style,
-            frame,
+            width,
             paragraph: index,
             stops: &stops,
-            marker: Marker::new(paragraph, numbers[index], base, fonts)?,
+            marker: Marker::new(paragraph, numbers[index], base, fonts, upright)?,
         };
         lines.set_in(&mut set, index == 0, index + 1 == paragraphs.len())?;
     }
     Ok(set)
+}
+
+/// Says which lines are drawn, and ends the last with an ellipsis if the
+/// frame asks for one.
+fn overflow(
+    set: &mut TextLayout,
+    paragraphs: &[Paragraph],
+    frame: &Frame,
+    fonts: &FontSet,
+) -> Result<(), TypesetError> {
+    set.shown = set.lines.len();
+    if frame.overflow == Overflow::Show {
+        return Ok(());
+    }
+    let insets = frame.insets;
+    set.clip = Some(Rect {
+        x: insets.left,
+        y: insets.top,
+        width: frame.width - insets.left - insets.right,
+        height: frame.height - insets.top - insets.bottom,
+    });
+    let (_, across) = frame.room();
+    let inside = |line: &Line| {
+        let y = if frame.direction.turned() {
+            // Lines stacked to the right count from the far side.
+            line.rect.y.min(across - line.rect.y - line.rect.height)
+        } else {
+            line.rect.y
+        };
+        y > -line.rect.height && line.rect.y + line.rect.height <= across + ROUNDED
+    };
+    set.shown = set.lines.iter().take_while(|line| inside(line)).count();
+    let cut = set.shown < set.lines.len();
+    let last = set.shown.checked_sub(1).and_then(|i| set.lines.get(i));
+    let (Overflow::Ellipsis, true, Some(line)) = (frame.overflow, cut, last) else {
+        return Ok(());
+    };
+    let Some(run) = paragraphs.get(line.paragraph).and_then(|p| p.runs.last()) else {
+        return Ok(());
+    };
+    let glyphs = shape_label(
+        ELLIPSIS.to_owned(),
+        run,
+        run.font.clone(),
+        run.size,
+        Level::ltr(),
+        fonts,
+        frame.direction.upright(),
+    )?;
+    let (mut pen, baseline) = (line.rect.x + line.rect.width, line.baseline);
+    let start = set.glyphs.len();
+    for glyph in glyphs {
+        set.glyphs.push(placed(&glyph, pen, baseline, 0, 0, true));
+        pen += glyph.advance;
+    }
+    set.ellipsis = start..set.glyphs.len();
+    Ok(())
+}
+
+/// The box's size: its own, or for a box that grows, what its text needs.
+fn size(set: &TextLayout, frame: &Frame) -> (f64, f64) {
+    if frame.autofit != Autofit::Grow {
+        return (frame.width, frame.height);
+    }
+    let insets = frame.insets;
+    let (sides, ends) = (insets.left + insets.right, insets.top + insets.bottom);
+    let mut size = (frame.width, frame.height);
+    if frame.direction.turned() {
+        size.0 = set.height + sides;
+        if !frame.wrap {
+            size.1 = set.width + ends;
+        }
+    } else {
+        size.1 = set.height + ends;
+        if !frame.wrap {
+            size.0 = set.width + sides;
+        }
+    }
+    size
 }
 
 /// Whether every number of the paragraphs and the frame is one to set text
@@ -223,6 +373,23 @@ fn measurable(paragraphs: &[Paragraph], frame: &Frame) -> Result<(), TypesetErro
         }
     };
     finite(frame.width, "the frame's width")?;
+    finite(frame.height, "the frame's height")?;
+    let insets = frame.insets;
+    for inset in [insets.left, insets.top, insets.right, insets.bottom] {
+        finite(inset, "an inset")?;
+    }
+    finite(frame.columns.spacing, "the space between columns")?;
+    finite(frame.rotation, "the text's turn")?;
+    if let Autofit::Shrink {
+        font_scale,
+        line_reduction,
+    } = frame.autofit
+    {
+        if !(font_scale.is_finite() && font_scale > 0.0) {
+            return Err(TypesetError::BadMeasure("a font scale"));
+        }
+        finite(line_reduction, "a line spacing reduction")?;
+    }
     for paragraph in paragraphs {
         if paragraph.runs.is_empty() {
             return Err(TypesetError::EmptyParagraph);
@@ -258,445 +425,4 @@ fn measurable(paragraphs: &[Paragraph], frame: &Frame) -> Result<(), TypesetErro
         }
     }
     Ok(())
-}
-
-/// What a line is set in: the room from `left` that is `width` wide.
-struct Room {
-    left: f64,
-    width: f64,
-    /// How far the line starts from the edge its tab stops are measured from.
-    lead: f64,
-}
-
-/// A paragraph's bullet or number, shaped.
-struct Marker {
-    glyphs: Vec<Shaped>,
-    picture: Option<(f64, f64)>,
-    width: f64,
-}
-
-impl Marker {
-    fn new(
-        paragraph: &Paragraph,
-        number: Option<u32>,
-        base: Level,
-        fonts: &FontSet,
-    ) -> Result<Option<Marker>, TypesetError> {
-        let Some(bullet) = &paragraph.style.bullet else {
-            return Ok(None);
-        };
-        let Some(first) = paragraph.runs.first() else {
-            return Ok(None);
-        };
-        if bullet::is_empty(paragraph) {
-            return Ok(None);
-        }
-        let size = match bullet.size {
-            BulletSize::Text => first.size,
-            BulletSize::Percent(percent) => first.size * percent / SINGLE,
-            BulletSize::Points(points) => points,
-        };
-        let text = match &bullet.kind {
-            BulletKind::Character(text) => text.clone(),
-            BulletKind::Number { scheme, .. } => scheme.label(number.unwrap_or(1)),
-            BulletKind::Picture { aspect } => {
-                return Ok(Some(Marker {
-                    glyphs: Vec::new(),
-                    picture: Some((size * aspect, size)),
-                    width: size * aspect,
-                }))
-            }
-        };
-        let run = [Run {
-            text,
-            font: bullet.font.clone().unwrap_or_else(|| first.font.clone()),
-            size,
-            spacing: 0.0,
-            baseline: 0.0,
-            caps: Caps::None,
-            language: first.language.clone(),
-            kern: first.kern,
-        }];
-        let shown = Shown::new(&run)?;
-        let directions = BidiInfo::new(&shown.text, Some(base));
-        let text = Text::new(&shown, &run, &directions, fonts)?;
-        let glyphs = shape_line(&text, &(0..shown.text.len()))?;
-        let width = glyphs.iter().map(|glyph| glyph.advance).sum();
-        Ok(Some(Marker {
-            glyphs,
-            picture: None,
-            width,
-        }))
-    }
-}
-
-/// One paragraph being set.
-struct Setting<'a> {
-    text: &'a Text<'a>,
-    style: &'a ParagraphStyle,
-    frame: &'a Frame,
-    paragraph: usize,
-    stops: &'a Stops,
-    marker: Option<Marker>,
-}
-
-impl Setting<'_> {
-    /// The paragraph's lines, added below what `set` holds.
-    fn set_in(&self, set: &mut TextLayout, first: bool, last: bool) -> Result<(), TypesetError> {
-        let style = self.style;
-        let breaks = Breaks::new(
-            self.text,
-            style.latin_break,
-            style.hanging_punctuation,
-            self.stops,
-        )?;
-        let length = self.text.as_str().len();
-        let mut start = 0;
-        loop {
-            let room = self.room(start == 0);
-            let mut ends = breaks.ends(start, room.width, room.lead);
-            // A line shaped on its own can be wider than the sum of its
-            // parts in the paragraph; it then ends sooner.
-            let (end, shaped) = loop {
-                let end = ends.pop().unwrap_or(length);
-                let shaped = self.shaped(&breaks, &(start..end), &room)?;
-                if ends.is_empty()
-                    || fits(
-                        self.width(&breaks, &(start..end), &room, &shaped),
-                        room.width,
-                    )
-                {
-                    break (end, shaped);
-                }
-            };
-            let line = start..end;
-            let hard = self.text.as_str()[line.clone()].ends_with(HARD_BREAKS);
-            let (size, ascent) = self.measure(&line);
-            if start == 0 && !first {
-                set.height += style.before.points(size);
-            }
-            let height = style.line.points(size);
-            let baseline = set.height
-                + match style.line {
-                    Spacing::Percent(percent) if (percent - SINGLE).abs() < f64::EPSILON => ascent,
-                    _ => SPACED_BASELINE * height,
-                };
-            let spread = match style.align {
-                Align::Distributed => true,
-                Align::Justify => end < length && !hard,
-                _ => false,
-            };
-            self.place(
-                set,
-                &breaks,
-                &line,
-                shaped,
-                &room,
-                (baseline, height),
-                spread,
-            );
-            set.height += height;
-            start = end;
-            // A break at the very end leaves an empty line after it.
-            if start >= length && !(hard && !line.is_empty()) {
-                if !last {
-                    set.height += style.after.points(size);
-                }
-                return Ok(());
-            }
-        }
-    }
-
-    /// How far the first line's text starts from its bullet's leading edge,
-    /// and how far that start is from the frame's edge.
-    fn first_start(&self) -> Option<(f64, f64)> {
-        let style = self.style;
-        let marker = self.marker.as_ref()?;
-        let margin = if style.rtl {
-            style.margin_right
-        } else {
-            style.margin_left
-        };
-        let bullet = margin + style.indent;
-        let end = bullet + marker.width;
-        let text = if style.indent < 0.0 {
-            end.max(margin)
-        } else {
-            end
-        };
-        Some((text - bullet, text))
-    }
-
-    fn room(&self, first_line: bool) -> Room {
-        let style = self.style;
-        let indent = if first_line { style.indent } else { 0.0 };
-        let (margin, far) = if style.rtl {
-            (style.margin_right, style.margin_left)
-        } else {
-            (style.margin_left, style.margin_right)
-        };
-        let lead = match self.first_start() {
-            Some((_, text)) if first_line => text,
-            _ => margin + indent,
-        };
-        Room {
-            left: if style.rtl { far } else { lead },
-            width: self.frame.width - lead - far,
-            lead,
-        }
-    }
-
-    /// The glyphs of the line `line`, from the left, with its tabs at their
-    /// stops.
-    fn shaped(
-        &self,
-        breaks: &Breaks<'_>,
-        line: &Range<usize>,
-        room: &Room,
-    ) -> Result<Vec<Shaped>, TypesetError> {
-        let mut glyphs = shape_line(self.text, line)?;
-        let (content, _) = breaks.content(line, room.width, room.lead);
-        let (_, advances) = self.stops.lay(
-            self.text.as_str(),
-            &(line.start..content),
-            room.lead,
-            |part| {
-                glyphs
-                    .iter()
-                    .filter(|glyph| part.contains(&glyph.cluster))
-                    .map(|glyph| glyph.advance)
-                    .sum()
-            },
-        );
-        for (at, advance) in advances {
-            for glyph in glyphs.iter_mut().filter(|glyph| glyph.cluster == at) {
-                glyph.advance = advance;
-            }
-        }
-        Ok(glyphs)
-    }
-
-    /// The width the shaped line takes up.
-    fn width(
-        &self,
-        breaks: &Breaks<'_>,
-        line: &Range<usize>,
-        room: &Room,
-        shaped: &[Shaped],
-    ) -> f64 {
-        let (content, _) = breaks.content(line, room.width, room.lead);
-        shaped
-            .iter()
-            .filter(|glyph| glyph.cluster < content)
-            .map(|glyph| glyph.advance)
-            .sum()
-    }
-
-    /// The largest size on the line, and how far the baseline of a single
-    /// spaced line stands below its top.
-    fn measure(&self, line: &Range<usize>) -> (f64, f64) {
-        let spans = &self.text.shown.spans;
-        let length = self.text.as_str().len();
-        let mut held: Vec<usize> = (0..spans.len())
-            .filter(|&i| spans[i].start < line.end && spans[i].end > line.start)
-            .collect();
-        if held.is_empty() {
-            // An empty line takes the size of the run at its place: the last
-            // for one after the text, the first for a paragraph with none.
-            held.push(if length == 0 {
-                0
-            } else {
-                spans.len().saturating_sub(1)
-            });
-        }
-        held.iter().fold((0.0, 0.0), |(size, ascent), &i| {
-            let run = &self.text.runs[i];
-            let face = &self.text.primary[i];
-            let share = face.ascent() / (face.ascent() + face.descent());
-            (
-                f64::max(size, run.size),
-                f64::max(ascent, SINGLE_LINE * run.size * share),
-            )
-        })
-    }
-
-    /// Adds the line to `set`, aligned in its room.
-    #[allow(clippy::too_many_arguments)]
-    fn place(
-        &self,
-        set: &mut TextLayout,
-        breaks: &Breaks<'_>,
-        line: &Range<usize>,
-        mut shaped: Vec<Shaped>,
-        room: &Room,
-        (baseline, height): (f64, f64),
-        spread: bool,
-    ) {
-        let (content, _) = breaks.content(line, room.width, room.lead);
-        let mut width = self.width(breaks, line, room, &shaped);
-        if spread {
-            width += self.spread(&mut shaped, content, room.width - width);
-        }
-        let extra = room.width - width;
-        let offset = match self.style.align {
-            Align::Left => 0.0,
-            Align::Center => extra / 2.0,
-            Align::Right => extra,
-            // A line that is not spread starts where its direction does.
-            Align::Justify | Align::Distributed if self.style.rtl => extra,
-            Align::Justify | Align::Distributed => 0.0,
-        };
-        let x = room.left + offset;
-        // In a right-to-left paragraph what hangs stands left of the text.
-        let hanging: f64 = if self.style.rtl {
-            shaped
-                .iter()
-                .take_while(|glyph| glyph.cluster >= content)
-                .map(|glyph| glyph.advance)
-                .sum()
-        } else {
-            0.0
-        };
-        let mut pen = x - hanging;
-        let first = set.glyphs.len();
-        if line.start == 0 {
-            self.place_marker(set, (x, width), baseline);
-        }
-        for glyph in shaped {
-            if self.text.as_str()[glyph.cluster..].starts_with('\t') {
-                pen += glyph.advance;
-                continue;
-            }
-            set.glyphs.push(Glyph {
-                face: glyph.face,
-                id: glyph.glyph,
-                x: pen + glyph.x_offset,
-                y: baseline - glyph.rise,
-                size: glyph.size,
-                cluster: self.text.shown.origin(glyph.cluster),
-                run: glyph.run,
-                bullet: false,
-            });
-            pen += glyph.advance;
-        }
-        set.lines.push(Line {
-            paragraph: self.paragraph,
-            rect: Rect {
-                x,
-                y: set.height,
-                width,
-                height,
-            },
-            baseline,
-            range: self.text.shown.origin(line.start)..self.text.shown.origin(line.end),
-            glyphs: first..set.glyphs.len(),
-        });
-    }
-
-    /// Adds the bullet of a first line whose text starts at `x` and is
-    /// `width` wide.
-    fn place_marker(&self, set: &mut TextLayout, (x, width): (f64, f64), baseline: f64) {
-        let (Some(marker), Some((gap, _))) = (&self.marker, self.first_start()) else {
-            return;
-        };
-        let left = if self.style.rtl {
-            x + width + gap - marker.width
-        } else {
-            x - gap
-        };
-        if let Some((w, height)) = marker.picture {
-            set.pictures.push(PictureBullet {
-                paragraph: self.paragraph,
-                rect: Rect {
-                    x: left,
-                    y: baseline - height,
-                    width: w,
-                    height,
-                },
-            });
-        }
-        let mut pen = left;
-        for glyph in &marker.glyphs {
-            set.glyphs.push(Glyph {
-                face: glyph.face,
-                id: glyph.glyph,
-                x: pen + glyph.x_offset,
-                y: baseline - glyph.rise,
-                size: glyph.size,
-                cluster: 0,
-                run: 0,
-                bullet: true,
-            });
-            pen += glyph.advance;
-        }
-    }
-
-    /// Widens the spaces between words, and the places between Chinese and
-    /// Japanese characters, before `content` by `extra` in all, and returns
-    /// what was added.
-    fn spread(&self, shaped: &mut [Shaped], content: usize, extra: f64) -> f64 {
-        if extra <= 0.0 {
-            return 0.0;
-        }
-        let text = self.text.as_str();
-        let last = shaped
-            .iter()
-            .map(|glyph| glyph.cluster)
-            .filter(|&at| at < content)
-            .max();
-        // What a tab has put at its stop stays there.
-        let tab = text[..content].rfind('\t');
-        let opens = |glyph: &Shaped| {
-            glyph.cluster < content
-                && tab.is_none_or(|tab| glyph.cluster > tab)
-                && Some(glyph.cluster) != last
-                && text[glyph.cluster..]
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c == ' ' || has_cjk(c.encode_utf8(&mut [0; 4])))
-        };
-        let gaps = shaped.iter().filter(|glyph| opens(glyph)).count();
-        if gaps == 0 {
-            return 0.0;
-        }
-        let each = extra / gaps as f64;
-        for glyph in shaped.iter_mut() {
-            if opens(glyph) {
-                glyph.advance += each;
-            }
-        }
-        extra
-    }
-}
-
-/// The glyphs of the bytes `line` of `text`, from the left.
-fn shape_line(text: &Text<'_>, line: &Range<usize>) -> Result<Vec<Shaped>, TypesetError> {
-    let soft = text.as_str()[line.clone()]
-        .ends_with(SOFT_HYPHEN)
-        .then(|| line.end - SOFT_HYPHEN.len_utf8());
-    let mut glyphs = Vec::new();
-    for (run, level) in visual_runs(text.directions, line) {
-        let mut items: Vec<_> = text
-            .items
-            .iter()
-            .filter(|item| item.range.start < run.end && item.range.end > run.start)
-            .collect();
-        if level.is_rtl() {
-            items.reverse();
-        }
-        for item in items {
-            let range = item.range.start.max(run.start)..item.range.end.min(run.end);
-            let mut piece = text.shape(item, &range, level.is_rtl())?;
-            if let Some(at) = soft.filter(|at| range.contains(at)) {
-                let hyphen = text.hyphen(item, at)?;
-                if level.is_rtl() {
-                    piece.splice(0..0, hyphen);
-                } else {
-                    piece.extend(hyphen);
-                }
-            }
-            glyphs.append(&mut piece);
-        }
-    }
-    Ok(glyphs)
 }

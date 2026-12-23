@@ -11,9 +11,11 @@ use kernkraft_font::GlyphId;
 use unicode_bidi::{BidiInfo, Level};
 use unicode_script::Script;
 
+use crate::cjk::has_cjk;
 use crate::fonts::{Face, FaceId, FontRequest, FontSet};
+use crate::frame::Upright;
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
-use crate::paragraph::{Caps, Run};
+use crate::paragraph::{Caps, Run, SINGLE_LINE};
 use crate::script::{self, is_cursive};
 use crate::shape::Features;
 use crate::TypesetError;
@@ -108,6 +110,8 @@ pub(crate) struct Shaped {
     pub x_offset: f64,
     /// Upwards from the baseline, the run's own raise included.
     pub rise: f64,
+    /// Whether the glyph stands upright in a turned line.
+    pub upright: bool,
 }
 
 /// Whether a character is never drawn: a control, a line or paragraph
@@ -125,6 +129,7 @@ pub(crate) struct Text<'a> {
     /// by.
     pub primary: Vec<Arc<Face>>,
     pub items: Vec<Item>,
+    upright: Upright,
 }
 
 impl<'a> Text<'a> {
@@ -133,6 +138,7 @@ impl<'a> Text<'a> {
         runs: &'a [Run],
         directions: &'a BidiInfo<'a>,
         fonts: &FontSet,
+        upright: Upright,
     ) -> Result<Text<'a>, TypesetError> {
         let mut primary = Vec::with_capacity(runs.len());
         let mut faces: Vec<(Range<usize>, usize, FaceId)> = Vec::new();
@@ -173,6 +179,7 @@ impl<'a> Text<'a> {
             directions,
             primary,
             items,
+            upright,
         })
     }
 
@@ -217,6 +224,7 @@ impl<'a> Text<'a> {
         let features = Features {
             kerning: run.kern,
             optional_ligatures: false,
+            vertical_forms: self.upright == Upright::EastAsian,
         };
         let glyphs = item
             .face
@@ -241,6 +249,25 @@ impl<'a> Text<'a> {
             let last = glyphs
                 .get(index + 1)
                 .is_none_or(|next| next.cluster != glyph.cluster);
+            let upright = !tab
+                && match self.upright {
+                    Upright::None => false,
+                    Upright::EastAsian => text[glyph.cluster..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| has_cjk(c.encode_utf8(&mut [0; 4]))),
+                    Upright::All => true,
+                };
+            let natural = glyph.advance * points;
+            // Letters one above another each take a line's height down the
+            // column, whatever their width, and stand in the middle of it.
+            let stacked = self.upright == Upright::All && !tab;
+            let (advance, middle) = if stacked {
+                let cell = if last { SINGLE_LINE * size } else { 0.0 };
+                (cell, (cell - natural) / 2.0)
+            } else {
+                (natural, 0.0)
+            };
             shaped.push(Shaped {
                 face: item.id,
                 glyph: glyph.glyph,
@@ -250,9 +277,10 @@ impl<'a> Text<'a> {
                 advance: if tab {
                     0.0
                 } else {
-                    glyph.advance * points + if last { spacing } else { 0.0 }
+                    advance + if last { spacing } else { 0.0 }
                 },
-                x_offset: glyph.x_offset * points,
+                x_offset: glyph.x_offset * points + if last { middle } else { 0.0 },
+                upright,
                 rise: glyph.y_offset * points + raise,
             });
         }

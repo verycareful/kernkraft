@@ -271,6 +271,7 @@ fn advances_equal(pdf: &Document, family: &str, base_font: &str) {
                         Features {
                             kerning: true,
                             optional_ligatures: false,
+                            vertical_forms: false,
                         },
                     )
                     .unwrap();

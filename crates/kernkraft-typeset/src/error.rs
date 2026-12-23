@@ -12,4 +12,6 @@ pub enum TypesetError {
     Unshapeable,
     #[error("the text could not be shaped: {0}")]
     Shaping(String),
+    #[error("the embedded font cannot be read: {0}")]
+    EmbeddedFont(&'static str),
 }

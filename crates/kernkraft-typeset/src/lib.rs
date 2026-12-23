@@ -8,6 +8,7 @@
 //! The crate knows nothing of any file format.
 
 pub mod cjk;
+pub mod eot;
 mod error;
 pub mod line_break;
 pub mod mirror;

@@ -16,8 +16,11 @@
 # `scripts/fetch-skia.sh >> "$GITHUB_ENV"` in a workflow, sets it.
 #
 # SKIA_ARCHIVE_DIR: the folder, default ~/.cache/kernkraft/skia (XDG_CACHE_HOME
-# is honoured). SKIA_DOWNLOAD_BASE: where the archives are downloaded from,
-# default the rust-skia release; a mirror is as good, since the pins decide.
+# is honoured). SKIA_DOWNLOAD_BASE: where every archive is downloaded from,
+# default the rust-skia release, and for 32-bit ARM Android, which rust-skia
+# does not publish, this repository's release of the archive that
+# scripts/build-skia-armv7.sh builds. A mirror is as good, since the pins
+# decide.
 
 set -euo pipefail
 
@@ -28,7 +31,8 @@ SKIA_RELEASE=0.159.0
 root="$(cd "$(dirname "$0")/.." && pwd)"
 pins="$root/crates/kernkraft-scene/skia.sha256"
 folder="${SKIA_ARCHIVE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/kernkraft/skia}"
-base="${SKIA_DOWNLOAD_BASE:-https://github.com/rust-skia/skia-binaries/releases/download/$SKIA_RELEASE}"
+published="https://github.com/rust-skia/skia-binaries/releases/download/$SKIA_RELEASE"
+own="https://github.com/verycareful/kernkraft/releases/download/skia-$SKIA_RELEASE"
 
 fail() {
     echo "fetch-skia: $*" >&2
@@ -38,6 +42,17 @@ fail() {
 # Prints the checksum and the name of the archive pinned for target $1.
 pin_for() {
     awk -v target="-$1-" '!/^#/ && NF == 2 && index($2, target) { print $1, $2 }' "$pins"
+}
+
+# Prints where the archive of target $1 is downloaded from.
+base_for() {
+    if [[ -n ${SKIA_DOWNLOAD_BASE:-} ]]; then
+        echo "$SKIA_DOWNLOAD_BASE"
+    elif [[ $1 == armv7-linux-androideabi ]]; then
+        echo "$own"
+    else
+        echo "$published"
+    fi
 }
 
 matches() {
@@ -76,6 +91,7 @@ for target in "${targets[@]}"; do
     fi
 
     echo "fetch-skia: downloading $name" >&2
+    base="$(base_for "$target")"
     partial="$(mktemp "$folder/.download.XXXXXX")"
     curl -fsSL --retry 3 -o "$partial" "$base/$name" || fail "could not download $base/$name"
     matches "$partial" "$sum" || fail "$base/$name did not match its checksum and was deleted"

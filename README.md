@@ -36,7 +36,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.3.1.0.35-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.3.1.0.36-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -90,7 +90,13 @@ that points the build at it. A build without that variable, or with an archive
 that does not match, fails; nothing is compiled from source in its place. On
 Linux the build also needs the fontconfig and FreeType development packages
 (`libfontconfig1-dev`, `libfreetype-dev` on Debian and Ubuntu). Archives are
-pinned for x86_64 Linux, and for arm64 and x86_64 Android.
+pinned for x86_64 Linux, and for arm64, x86_64 and 32-bit ARM Android.
+
+rust-skia publishes no archive for 32-bit ARM, so that one is built from
+source by `scripts/build-skia-armv7.sh <folder>`, which names what it needs.
+At each update of `skia-bindings`, set its pinned commit and checksum for the
+new release, run it with NDK r28c, put the line it prints in `skia.sha256` and
+attach the archive to the release `skia-<version>` of this repository.
 
 ```bash
 export "$(scripts/fetch-skia.sh)"

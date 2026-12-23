@@ -319,10 +319,11 @@ with Kern's own additions and corrections.
 
 crates/kernkraft-scene links Skia, compiled, through the crates `skia-safe`
 and `skia-bindings` 0.159.0 (MIT, LongYinan and Armin Sander, the rust-skia
-project). The archives are the ones rust-skia publishes, named with their
-SHA-256 in crates/kernkraft-scene/skia.sha256; scripts/fetch-skia.sh
-downloads them and the build refuses any other. Beside Skia itself an archive
-holds the libraries Skia is built with:
+project). The archives are the ones rust-skia publishes, and for 32-bit ARM
+Android one built from the same sources by scripts/build-skia-armv7.sh. Each
+is named with its SHA-256 in crates/kernkraft-scene/skia.sha256;
+scripts/fetch-skia.sh downloads them and the build refuses any other. Beside
+Skia itself an archive holds the libraries Skia is built with:
 
   Skia                      BSD-3-Clause  Google Inc.
   FreeType                  FTL           The FreeType Project (Android)

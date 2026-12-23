@@ -102,6 +102,39 @@ class FetchSkia(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(self.installed(), [])
 
+    def test_the_armv7_archive_comes_from_this_repository(self):
+        name = "skia-binaries-0123456789abcdef0123-armv7-linux-androideabi-ganesh-gl.tar.gz"
+        pins = os.path.join(self.root, "crates", "kernkraft-scene", "skia.sha256")
+        with open(pins, "a", encoding="utf-8") as handle:
+            handle.write(f"{hashlib.sha256(GOOD).hexdigest()}  {name}\n")
+        # A curl that records the address and fails, so nothing is downloaded.
+        tools = os.path.join(self.root, "tools")
+        asked = os.path.join(self.root, "asked")
+        os.makedirs(tools)
+        with open(os.path.join(tools, "curl"), "w", encoding="utf-8") as handle:
+            handle.write(f'#!/usr/bin/env bash\necho "${{@: -1}}" >"{asked}"\nexit 1\n')
+        os.chmod(os.path.join(tools, "curl"), 0o755)
+        env = dict(
+            os.environ,
+            SKIA_ARCHIVE_DIR=self.folder,
+            PATH=tools + os.pathsep + os.environ["PATH"],
+        )
+        env.pop("SKIA_DOWNLOAD_BASE", None)
+        result = subprocess.run(
+            ["bash", self.script, "armv7-linux-androideabi"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        with open(asked, encoding="utf-8") as handle:
+            self.assertEqual(
+                handle.read(),
+                "https://github.com/verycareful/kernkraft/releases/download/"
+                f"skia-0.159.0/{name}\n",
+            )
+
     def test_a_target_without_a_pin_fails(self):
         self.write(self.release, GOOD)
         result = self.run_script("armv7-linux-androideabi")

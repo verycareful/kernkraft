@@ -9,6 +9,7 @@
 //! thread.
 
 use std::error::Error;
+use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -402,7 +403,7 @@ fn painter() -> Painter {
 
 fn paint_all(painter: &mut Painter, layers: &[Layer], scale: f64, out: &mut Pixels) -> Outcome<()> {
     for layer in layers {
-        painter.paint(layer, scale, out, &NoProgress)?;
+        painter.paint(from_ref(layer), scale, None, out, &NoProgress)?;
     }
     Ok(())
 }
@@ -460,7 +461,8 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
         .last()
         .map(|p| p.runs[0].text.clone())
         .unwrap_or_default();
-    painter.paint(&box_layer(1, &item, &fonts)?, scale, &mut out, &NoProgress)?;
+    let first = box_layer(1, &item, &fonts)?;
+    painter.paint(&[first], scale, None, &mut out, &NoProgress)?;
     sampled(|i| {
         if let Some(last) = item.paragraphs.last_mut() {
             let letters = i % TYPED.len() + 1;
@@ -471,7 +473,7 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
         let laid = milliseconds(start);
         let layer = Layer::new(LayerId(1), box_steps(&item, &set, &fonts)?)?;
         let built = milliseconds(start);
-        painter.paint(&layer, scale, &mut out, &NoProgress)?;
+        painter.paint(&[layer], scale, None, &mut out, &NoProgress)?;
         let all = milliseconds(start);
         Ok([all, laid, built - laid, all - built])
     })
@@ -516,8 +518,9 @@ fn morph(scale: f64) -> Outcome<Timed> {
                 box_steps(&morphed, &set, &fonts)?
             };
             painter.paint(
-                &Layer::new(LayerId(n as u64), steps)?,
+                &[Layer::new(LayerId(n as u64), steps)?],
                 scale,
+                None,
                 &mut out,
                 &NoProgress,
             )?;

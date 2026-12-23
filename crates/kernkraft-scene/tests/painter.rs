@@ -16,6 +16,9 @@ use kernkraft_fs::Progress;
 use kernkraft_scene::*;
 use kernkraft_typeset::fonts::{FontRequest, FontSet};
 
+const RED: Rgba = Rgba::opaque(255, 0, 0);
+const BLUE: Rgba = Rgba::opaque(0, 0, 255);
+
 fn ramp(space: Space) -> Paint {
     Paint::Linear {
         from: (0.0, 0.0),
@@ -327,7 +330,7 @@ fn bounds_contain_every_painted_pixel() {
         layer.bounds = rect(-200.0, -200.0, 480.0, 480.0);
         let mut out = Pixels::default();
         cpu_painter()
-            .paint(&layer, 1.0, &mut out, &kernkraft_fs::NoProgress)
+            .paint(&[layer], 1.0, None, &mut out, &kernkraft_fs::NoProgress)
             .unwrap();
         let columns = bounds.x.floor() as i64..(bounds.x + bounds.width).ceil() as i64;
         let rows = bounds.y.floor() as i64..(bounds.y + bounds.height).ceil() as i64;
@@ -398,7 +401,7 @@ fn cancel_stops_before_the_next_step() {
         asked: AtomicUsize::new(0),
     };
     let mut out = Pixels::default();
-    let result = cpu_painter().paint(&layer, 1.0, &mut out, &cancel);
+    let result = cpu_painter().paint(&[layer], 1.0, None, &mut out, &cancel);
     assert!(matches!(result, Err(SceneError::Cancelled)));
     assert_eq!(cancel.asked.load(Ordering::SeqCst), 3);
     assert_eq!(out, Pixels::default());
@@ -408,8 +411,9 @@ fn cancel_stops_before_the_next_step() {
 fn what_cannot_be_painted_is_an_error() {
     let layer = Layer::new(LayerId(1), vec![square(0.0, 0.0, 1e6, Rgba::BLACK)]).unwrap();
     let result = cpu_painter().paint(
-        &layer,
+        &[layer],
         1.0,
+        None,
         &mut Pixels::default(),
         &kernkraft_fs::NoProgress,
     );
@@ -548,4 +552,164 @@ fn skia_reads_no_font() {
     assert!(out.data.iter().any(|&v| v > 0));
     // Glyphs that Skia draws from a font are held in its font cache.
     assert_eq!(skia_safe::graphics::font_cache_used(), 0);
+}
+
+/// Every kind of effect on shapes and words that cross one another, so that a
+/// cut through them cuts blurs, gradients and overlaps.
+fn busy() -> Layer {
+    Layer::new(LayerId(1), busy_steps()).unwrap()
+}
+
+/// Straight edges at odd places, a gradient and a picture, all crossing.
+fn straight() -> Layer {
+    let picture = Step::Image {
+        image: Arc::new(Bitmap {
+            width: 4,
+            height: 4,
+            rgba: (0..16u8)
+                .flat_map(|i| [i * 16, 255 - i * 16, 90, 255])
+                .collect(),
+        }),
+        placement: Transform {
+            xx: 60.0,
+            x0: 20.3,
+            yy: 50.0,
+            y0: 30.6,
+            ..Transform::default()
+        },
+        crop: Crop::default(),
+        adjust: Adjust::default(),
+    };
+    let steps = vec![
+        fill(Path::rect(rect(3.2, 4.7, 90.5, 40.1)), ramp(Space::Srgb)),
+        picture,
+        square(41.5, 17.25, 55.0, RED),
+    ];
+    Layer::new(LayerId(1), steps).unwrap()
+}
+
+#[test]
+fn an_area_has_the_same_pixels_as_that_part_of_the_whole() {
+    let layer = straight();
+    for scale in [1.0, 2.5] {
+        let whole = painted_part(&mut cpu_painter(), &layer, scale, None);
+        for area in [
+            rect(0.0, 0.0, 40.0, 30.0),
+            rect(33.3, 21.7, 55.5, 47.1),
+            rect(70.0, 50.0, 500.0, 500.0),
+        ] {
+            let part = painted_part(&mut cpu_painter(), &layer, scale, Some(area));
+            assert!(!part.data.is_empty());
+            is_part_of(&part, &whole);
+        }
+    }
+}
+
+/// Skia's rasteriser cuts a curve at the edge of what it paints and divides
+/// what is left anew, so an edge pixel of a part may differ from the whole's.
+/// The difference is held to what the CPU and the GPU are allowed.
+#[test]
+fn an_area_of_curves_and_effects_is_that_part_of_the_whole_within_tolerance() {
+    let layer = busy();
+    for scale in [1.0, 2.5] {
+        let whole = painted_part(&mut cpu_painter(), &layer, scale, None);
+        for area in [
+            rect(0.0, 0.0, 40.0, 30.0),
+            rect(33.3, 21.7, 55.5, 47.1),
+            rect(70.0, 50.0, 500.0, 500.0),
+        ] {
+            let part = painted_part(&mut cpu_painter(), &layer, scale, Some(area));
+            assert!(!part.data.is_empty());
+            is_near_part_of(&part, &whole);
+        }
+    }
+}
+
+#[test]
+fn an_area_off_the_picture_paints_nothing() {
+    let layer = busy();
+    let out = painted_part(
+        &mut cpu_painter(),
+        &layer,
+        1.0,
+        Some(rect(9000.0, 0.0, 10.0, 10.0)),
+    );
+    assert_eq!(out, Pixels::default());
+}
+
+#[test]
+fn an_area_of_a_layer_too_large_to_paint_whole_is_painted() {
+    let layer = Layer::new(LayerId(1), vec![square(0.0, 0.0, 1e6, Rgba::BLACK)]).unwrap();
+    let out = painted_part(
+        &mut cpu_painter(),
+        &layer,
+        1.0,
+        Some(rect(500.0, 500.0, 4.0, 4.0)),
+    );
+    assert_eq!((out.left, out.top, out.width, out.height), (500, 500, 4, 4));
+    assert_eq!(out.data, [0, 0, 0, 255].repeat(16));
+}
+
+#[test]
+fn an_area_that_is_not_a_rectangle_is_an_error() {
+    for area in [rect(0.0, 0.0, f64::NAN, 1.0), rect(0.0, 0.0, -1.0, 1.0)] {
+        let result = cpu_painter().paint(
+            &[busy()],
+            1.0,
+            Some(area),
+            &mut Pixels::default(),
+            &kernkraft_fs::NoProgress,
+        );
+        assert!(matches!(result, Err(SceneError::BadGeometry)));
+    }
+}
+
+#[test]
+fn several_layers_paint_as_one_picture() {
+    let under = Layer::new(LayerId(1), vec![square(0.0, 0.0, 10.0, RED)]).unwrap();
+    let over = Layer::new(LayerId(2), vec![square(5.0, 5.0, 20.0, BLUE)]).unwrap();
+    let empty = Layer::new(LayerId(3), Vec::new()).unwrap();
+    let mut out = Pixels::default();
+    cpu_painter()
+        .paint(
+            &[empty, under, over],
+            1.0,
+            None,
+            &mut out,
+            &kernkraft_fs::NoProgress,
+        )
+        .unwrap();
+    assert_eq!((out.left, out.top, out.width, out.height), (0, 0, 25, 25));
+    assert_eq!(at(&out, 2, 2), [255, 0, 0, 255]);
+    assert_eq!(at(&out, 7, 7), [0, 0, 255, 255]);
+    assert_eq!(at(&out, 20, 20), [0, 0, 255, 255]);
+    assert_eq!(at(&out, 20, 2), [0; 4]);
+}
+
+#[test]
+fn a_blend_in_a_later_layer_meets_the_layers_under_it() {
+    let under = Layer::new(LayerId(1), vec![square(0.0, 0.0, 10.0, RED)]).unwrap();
+    let blue = vec![square(0.0, 0.0, 10.0, BLUE)];
+    let over = grouped(blue, 1.0, BlendMode::Screen, None, Vec::new());
+    let over = Layer::new(LayerId(2), vec![over]).unwrap();
+    let mut out = Pixels::default();
+    cpu_painter()
+        .paint(
+            &[under, over],
+            1.0,
+            None,
+            &mut out,
+            &kernkraft_fs::NoProgress,
+        )
+        .unwrap();
+    assert_eq!(at(&out, 5, 5), [255, 0, 255, 255]);
+}
+
+#[test]
+fn no_layers_paint_nothing() {
+    let mut out = Pixels::default();
+    cpu_painter()
+        .paint(&[], 1.0, None, &mut out, &kernkraft_fs::NoProgress)
+        .unwrap();
+    assert_eq!(out, Pixels::default());
 }

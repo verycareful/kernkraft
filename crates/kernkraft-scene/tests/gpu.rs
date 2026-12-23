@@ -15,6 +15,7 @@ mod common;
 
 use std::path::Path as FsPath;
 use std::process::{Command, Output};
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use common::*;
@@ -92,7 +93,9 @@ fn painter(state_dir: &FsPath, allow_software_gpu: bool) -> Painter {
 
 fn paint(painter: &mut Painter, layer: &Layer, scale: f64) -> Pixels {
     let mut out = Pixels::default();
-    painter.paint(layer, scale, &mut out, &NoProgress).unwrap();
+    painter
+        .paint(from_ref(layer), scale, None, &mut out, &NoProgress)
+        .unwrap();
     out
 }
 
@@ -427,7 +430,7 @@ fn a_set_crash_flag_starts_on_the_cpu() {
         let state = std::env::var(STATE).unwrap();
         let mut gpu = painter(FsPath::new(&state), true);
         assert!(matches!(gpu.backend(), Backend::Gpu { .. }));
-        let _ = gpu.paint(&scene(), 1.0, &mut Pixels::default(), &Crash);
+        let _ = gpu.paint(&[scene()], 1.0, None, &mut Pixels::default(), &Crash);
         return;
     }
     let state = tempfile::tempdir().unwrap();
@@ -471,7 +474,7 @@ fn a_cancelled_painting_leaves_the_flag_clear() {
     let state = tempfile::tempdir().unwrap();
     let mut gpu = painter(state.path(), true);
     let mut out = Pixels::default();
-    let result = gpu.paint(&scene(), 1.0, &mut out, &Stop);
+    let result = gpu.paint(&[scene()], 1.0, None, &mut out, &Stop);
     assert!(matches!(result, Err(SceneError::Cancelled)));
     assert_eq!(out, Pixels::default());
     assert!(matches!(gpu.backend(), Backend::Gpu { .. }));
@@ -595,4 +598,30 @@ fn vulkan_painting_breaks_no_validation_rule() {
         "no layer: {all}"
     );
     assert!(!all.contains("Validation Error"), "{all}");
+}
+
+/// The visible part first is what the person sees on a GPU: the part's pixels
+/// are the whole's within the tolerance, and a kept picture stands in for the
+/// one it was kept from.
+#[test]
+fn a_gpu_paints_a_part_as_it_paints_the_whole() {
+    let Some(output) = in_child("a_gpu_paints_a_part_as_it_paints_the_whole", &SOFTWARE_ONLY)
+    else {
+        let state = tempfile::tempdir().unwrap();
+        let mut painter = painter(state.path(), true);
+        assert!(matches!(painter.backend(), Backend::Gpu { .. }));
+        let layer = Layer::new(LayerId(1), busy_steps()).unwrap();
+        for scale in [1.0, 2.5] {
+            // The second whole painting lays down what the first one kept.
+            let first = paint(&mut painter, &layer, scale);
+            let whole = paint(&mut painter, &layer, scale);
+            assert_eq!(first, whole);
+            for area in [rect(33.3, 21.7, 55.5, 47.1), rect(70.0, 50.0, 500.0, 500.0)] {
+                let part = painted_part(&mut painter, &layer, scale, Some(area));
+                is_near_part_of(&part, &whole);
+            }
+        }
+        return;
+    };
+    passed(&output);
 }

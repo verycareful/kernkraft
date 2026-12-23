@@ -184,12 +184,16 @@ impl Painter {
         }
     }
 
-    /// Paints `layer` at `scale` pixels to the layer unit. `cancel` is asked
-    /// before each drawing step. `out` holds no picture after an error.
+    /// Paints `layers`, the first lowest, as one picture at `scale` pixels to
+    /// the layer unit. `area`, in layer units, paints only the whole pixels
+    /// that hold its part of the picture, each the same as in the whole.
+    /// `cancel` is asked before each drawing step. `out` holds no picture
+    /// after an error.
     pub fn paint(
         &mut self,
-        layer: &Layer,
+        layers: &[Layer],
         scale: f64,
+        area: Option<Rect>,
         out: &mut Pixels,
         cancel: &dyn Progress,
     ) -> Result<(), SceneError> {
@@ -197,9 +201,20 @@ impl Painter {
         if !(scale.is_finite() && scale > 0.0) {
             return Err(SceneError::BadGeometry);
         }
-        let nodes = prepare::prepare(&layer.steps)?;
+        let mut nodes = Vec::new();
+        let mut bounds = None;
+        for layer in layers {
+            let own = prepare::prepare(&layer.steps)?;
+            // A layer that draws nothing has no place in the picture.
+            if !own.is_empty() {
+                bounds = geometry::union(bounds, Some(layer.bounds));
+                nodes.extend(own);
+            }
+        }
         let to_pixels = geometry::scaling(scale);
-        let whole = Region::around(geometry::mapped(layer.bounds, &to_pixels))?;
+        let Some(whole) = shown(bounds, area, &to_pixels)? else {
+            return Ok(());
+        };
         let mut data = vec![0; whole.pixels() * 4];
         if !data.is_empty() && !self.on_gpu(&nodes, whole, &to_pixels, &mut data, cancel)? {
             on_cpu(&nodes, whole, &to_pixels, &mut data, cancel, &self.store)?;
@@ -268,6 +283,33 @@ impl Drop for Painter {
     }
 }
 
+/// The whole pixels to paint: those that hold `bounds`, or the part of it in
+/// `area`. None where there is nothing to paint.
+fn shown(
+    bounds: Option<Rect>,
+    area: Option<Rect>,
+    to_pixels: &Transform,
+) -> Result<Option<Region>, SceneError> {
+    if let Some(a) = area {
+        let numbers = [a.x, a.y, a.width, a.height];
+        if !(numbers.iter().all(|v| v.is_finite()) && a.width >= 0.0 && a.height >= 0.0) {
+            return Err(SceneError::BadGeometry);
+        }
+    }
+    let Some(bounds) = bounds else {
+        return Ok(None);
+    };
+    let held = geometry::mapped(bounds, to_pixels);
+    let held = match area {
+        None => held,
+        Some(area) => match geometry::overlap(held, geometry::mapped(area, to_pixels)) {
+            Some(part) => part,
+            None => return Ok(None),
+        },
+    };
+    Region::around(held).map(Some)
+}
+
 fn on_cpu(
     nodes: &[Node],
     whole: Region,
@@ -295,6 +337,7 @@ fn on_cpu(
 mod tests {
     use kernkraft_fs::NoProgress;
 
+    use std::slice::from_ref;
     use std::sync::Arc;
 
     use super::*;
@@ -384,7 +427,7 @@ mod tests {
     fn painted(painter: &mut Painter, layer: &Layer) -> Pixels {
         let mut out = Pixels::default();
         painter
-            .paint(layer, 2.0, &mut out, &NoProgress)
+            .paint(from_ref(layer), 2.0, None, &mut out, &NoProgress)
             .expect("a picture");
         out
     }
@@ -463,6 +506,25 @@ mod tests {
     }
 
     #[test]
+    fn a_part_keeps_no_cut_shadow() {
+        let layer = slide(20.0, 2.0);
+        let mut painter = keeping(ROOM);
+        let mut part = Pixels::default();
+        let corner = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 6.0,
+            height: 6.0,
+        };
+        painter
+            .paint(from_ref(&layer), 2.0, Some(corner), &mut part, &NoProgress)
+            .expect("a part");
+        assert_eq!(effects_made(&painter), 0);
+        assert_eq!(painted(&mut painter, &layer), fresh(&layer));
+        assert_eq!(effects_made(&painter), 2);
+    }
+
+    #[test]
     fn a_painter_that_keeps_nothing_makes_nothing_to_keep() {
         let mut painter = keeping(0);
         painted(&mut painter, &slide(20.0, 2.0));
@@ -528,7 +590,7 @@ mod tests {
         }
         let mut out = Pixels::default();
         painter
-            .paint(&layer, 1.0, &mut out, &NoProgress)
+            .paint(&[layer], 1.0, None, &mut out, &NoProgress)
             .expect("the CPU paints it");
         assert!(matches!(
             painter.backend(),

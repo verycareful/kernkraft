@@ -138,7 +138,13 @@ fn survives(bytes: &[u8]) {
             data: Vec::new(),
         };
         // Too many pixels is an answer too.
-        let _ = cpu_painter().paint(&layer, scale, &mut pixels, &kernkraft_fs::NoProgress);
+        let _ = cpu_painter().paint(
+            &[layer],
+            scale,
+            None,
+            &mut pixels,
+            &kernkraft_fs::NoProgress,
+        );
     }
 }
 

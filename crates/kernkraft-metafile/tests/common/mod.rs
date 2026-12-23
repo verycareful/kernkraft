@@ -138,7 +138,7 @@ pub fn painted(picture: &Picture, scale: f64) -> Pixels {
     };
     let mut drawn = empty(0, 0);
     cpu_painter()
-        .paint(&layer, scale, &mut drawn, &kernkraft_fs::NoProgress)
+        .paint(&[layer], scale, None, &mut drawn, &kernkraft_fs::NoProgress)
         .unwrap();
     let mut canvas = empty(
         (picture.width * scale).round() as u32,

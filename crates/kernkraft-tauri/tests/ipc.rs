@@ -755,6 +755,48 @@ fn ipc_launch_app() {
 }
 
 #[test]
+fn ipc_service_actions() {
+    let (e, v) = setup();
+    let path = e.dir("d").join("a.txt");
+    fs::write(&path, "x").unwrap();
+    let dir = e.xdg.data.join("kio/servicemenus");
+    fs::create_dir_all(&dir).unwrap();
+    let menu = dir.join("svc.desktop");
+    fs::write(
+        &menu,
+        "[Desktop Entry]\nType=Service\nMimeType=text/plain;\nActions=go;\nX-KDE-Submenu=More\n\
+         [Desktop Action go]\nName=Go\nExec=/nonexistent %F\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&menu).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    fs::set_permissions(&menu, permissions).unwrap();
+
+    let answer = invoke(&v, "service_actions", json!({"paths": [wp(&path)]})).unwrap();
+    assert_eq!(
+        answer,
+        json!({
+            "actions": [{"id": "svc.desktop/go", "name": "Go", "icon": null, "submenu": "More"}],
+            "problems": [],
+        })
+    );
+
+    let run = |id: &str, paths: serde_json::Value| {
+        invoke(
+            &v,
+            "run_service_action",
+            json!({"id": id, "paths": paths, "terminal": null}),
+        )
+    };
+    assert_wire_error(
+        run("svc.desktop/no", json!([wp(&path)])),
+        "UnknownServiceAction",
+    );
+    assert_wire_error(run("svc.desktop/go", json!([])), "ServiceActionNotOffered");
+    assert_wire_error(run("svc.desktop/go", json!([wp(&path)])), "Launch");
+}
+
+#[test]
 fn ipc_open_default() {
     let (e, v) = setup();
     let path = e.dir("d").join("a.txt");

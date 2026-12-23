@@ -33,6 +33,7 @@ const STUBS: &[&str] = &[
     "rec-pics",
     "rec-launch",
     "rec-terminal-app",
+    "rec-service",
     "xdg-mime",
     "rec-term",
 ];
@@ -295,6 +296,73 @@ fn a_launched_program_that_fails_at_once_is_an_event() {
             "code": 3,
             "signal": null,
             "stderr": "cannot open display\n",
+        })
+    );
+}
+
+/// Installs a service menu for text files that runs `exec`.
+fn service_menu(e: &Env, name: &str, exec: &str) -> PathBuf {
+    let dir = e.xdg.data.join("kio/servicemenus");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    fs::write(
+        &path,
+        format!(
+            "[Desktop Entry]\nType=Service\nMimeType=text/plain;\nActions=go;\nX-KDE-Submenu=More\n\
+             [Desktop Action go]\nName=Go\nIcon=edit\nExec={exec}\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn a_service_action_is_listed_and_run_by_id() {
+    stubs();
+    let e = env();
+    service_menu(&e, "svc.desktop", "rec-service --go %F");
+    let untrusted = service_menu(&e, "untrusted.desktop", "rec-service %F");
+    fs::set_permissions(&untrusted, fs::Permissions::from_mode(0o644)).unwrap();
+    let dir = e.dir("svc-run");
+    let (a, b) = (file(&dir, "a.txt", b"a"), file(&dir, "b.txt", b"b"));
+
+    let found = e.kk.service_actions(vec![w(&a), w(&b)]).unwrap();
+    assert_eq!(found.actions.len(), 1);
+    assert_eq!(found.actions[0].id, "svc.desktop/go");
+    assert_eq!(found.problems.len(), 1);
+    assert_eq!(found.problems[0].kind, "UntrustedServiceMenu");
+    assert_eq!(found.problems[0].path, Some(w(&untrusted)));
+    // Listing runs nothing.
+    assert!(no_records("rec-service", "svc-run"));
+
+    e.kk.run_service_action("svc.desktop/go".to_owned(), vec![w(&a), w(&b)], None)
+        .unwrap();
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    assert_eq!(
+        records("rec-service", "svc-run", 1),
+        [[text(&dir), "--go".to_owned(), text(&a), text(&b)]]
+    );
+}
+
+#[test]
+fn a_service_action_that_fails_at_once_is_an_event() {
+    stubs();
+    let e = env();
+    let program = e.base.join("svc-fails");
+    fs::write(&program, "#!/bin/sh\necho no codec >&2\nexit 4\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    service_menu(&e, "svc.desktop", &format!("{} %F", program.display()));
+    let a = file(&e.dir("svc-fail"), "a.txt", b"a");
+    e.kk.run_service_action("svc.desktop/go".to_owned(), vec![w(&a)], None)
+        .unwrap();
+    assert_eq!(
+        e.wait_event(EVENT_LAUNCH_FAILED),
+        serde_json::json!({
+            "id": "svc.desktop/go",
+            "code": 4,
+            "signal": null,
+            "stderr": "no codec\n",
         })
     );
 }

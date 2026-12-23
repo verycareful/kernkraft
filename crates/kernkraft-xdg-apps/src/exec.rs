@@ -69,6 +69,20 @@ enum Item<'a> {
 /// Field codes the specification lists as deprecated: removed, not an error.
 const DEPRECATED: &[char] = &['d', 'D', 'n', 'N', 'v', 'm'];
 
+/// The deprecated codes that stood for something about the files (their
+/// folders, names or device). An `Exec` with one asks for files, though not
+/// for their paths.
+const DEPRECATED_FILE: &[char] = &['d', 'D', 'n', 'N', 'v'];
+
+/// What an `Exec` without a file code does with the files it is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WithoutFileCode {
+    /// [`AppsError::NoFileArgument`].
+    Refuse,
+    /// The program starts once per file, with the path as its last argument.
+    Append,
+}
+
 /// One piece of an argument as written in `Exec`.
 #[derive(Debug)]
 enum Piece {
@@ -98,11 +112,32 @@ pub fn expand_exec(
     entry: &DesktopEntry,
     targets: Targets<'_>,
 ) -> Result<Vec<Vec<OsString>>, AppsError> {
+    expand(entry, targets, WithoutFileCode::Refuse)
+}
+
+/// As [`expand_exec`] for the action of a KDE service menu: an `Exec` with no
+/// file code starts once per file with the path added at the end, as if it
+/// ended in `%f` (KIO's `DesktopExecParser::resultingArguments`). One whose
+/// only file codes are deprecated ones is [`AppsError::NoFileArgument`]: it
+/// asks for a folder or a name, and a path would be the wrong argument.
+pub(crate) fn expand_action_exec(
+    entry: &DesktopEntry,
+    files: &[PathBuf],
+) -> Result<Vec<Vec<OsString>>, AppsError> {
+    expand(entry, Targets::Files(files), WithoutFileCode::Append)
+}
+
+fn expand(
+    entry: &DesktopEntry,
+    targets: Targets<'_>,
+    without_file_code: WithoutFileCode,
+) -> Result<Vec<Vec<OsString>>, AppsError> {
     let invalid = |reason: &str| AppsError::InvalidExec {
         id: entry.id.clone(),
         reason: reason.to_string(),
     };
     let mut args = tokenize(&entry.exec).map_err(|r| invalid(&r))?;
+    let deprecated_file = has_code(&args, DEPRECATED_FILE);
     // Deprecated codes expand to nothing, so they go first; an argument they
     // leave empty (and that was not quoted) disappears with them.
     for arg in &mut args {
@@ -120,13 +155,8 @@ pub fn expand_exec(
         _ => {}
     }
 
-    let has = |codes: &[char]| {
-        args.iter()
-            .flat_map(|a| a.pieces.iter())
-            .any(|p| matches!(p, Piece::Code(c) if codes.contains(c)))
-    };
-    let single = has(&['f', 'u']);
-    let multi = has(&['F', 'U']);
+    let mut single = has_code(&args, &['f', 'u']);
+    let multi = has_code(&args, &['F', 'U']);
     if single && multi {
         return Err(invalid("both a single-file and a file-list code"));
     }
@@ -146,14 +176,25 @@ pub fn expand_exec(
     let items: Vec<Item<'_>> = match targets {
         Targets::Files(files) => {
             if !single && !multi && !files.is_empty() {
-                return Err(AppsError::NoFileArgument {
-                    id: entry.id.clone(),
+                if without_file_code == WithoutFileCode::Refuse || deprecated_file {
+                    return Err(AppsError::NoFileArgument {
+                        id: entry.id.clone(),
+                    });
+                }
+                // With no program, the path added below would be run.
+                if args.is_empty() {
+                    return Err(invalid("nothing to run"));
+                }
+                args.push(Arg {
+                    pieces: vec![Piece::Code('f')],
+                    quoted: false,
                 });
+                single = true;
             }
             files.iter().map(Item::File).collect()
         }
         Targets::Url(url) => {
-            if !has(&['u', 'U']) {
+            if !has_code(&args, &['u', 'U']) {
                 return Err(AppsError::NoUrlArgument {
                     id: entry.id.clone(),
                 });
@@ -179,6 +220,13 @@ pub fn expand_exec(
         out.push(argv);
     }
     Ok(out)
+}
+
+/// Whether any argument holds one of the field codes `codes`.
+fn has_code(args: &[Arg], codes: &[char]) -> bool {
+    args.iter()
+        .flat_map(|a| a.pieces.iter())
+        .any(|p| matches!(p, Piece::Code(c) if codes.contains(c)))
 }
 
 /// Splits `Exec` into arguments, applying the quoting rules.

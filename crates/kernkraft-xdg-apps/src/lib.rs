@@ -9,7 +9,9 @@
 //! `update-mime-database` writes is not in it) for [`MimeDb`];
 //! Desktop Entry Specification 1.5 for [`DesktopEntry`] and [`expand_exec`];
 //! MIME Applications Associations 1.0.1 for [`AppRegistry`]; the Default
-//! Terminal Execution Specification (proposed) for the terminal lists.
+//! Terminal Execution Specification (proposed) for the terminal lists. KDE
+//! service menus ([`service_actions`]) follow KDE's own implementation: they
+//! have no specification.
 //!
 //! Every public function is synchronous, takes paths and owned data, and
 //! reports failure as [`AppsError`].
@@ -23,6 +25,7 @@ mod mime;
 mod mimeapps;
 mod open;
 mod own_env;
+mod service_menu;
 mod stamp;
 mod terminal;
 mod terminal_spec;
@@ -38,4 +41,5 @@ pub use mime::{MimeDb, SNIFF_LEN};
 pub use mimeapps::AppRegistry;
 pub use open::{default_groups, launch_groups, open_default, DefaultGroup, GroupOutcome};
 pub use own_env::set_own_default;
+pub use service_menu::{run_service_action, service_actions, ServiceAction, ServiceActions};
 pub use terminal::{open_terminal, terminal_command, terminal_command_for, TerminalPrefs};

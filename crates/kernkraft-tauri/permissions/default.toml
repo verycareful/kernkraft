@@ -62,6 +62,8 @@ permissions = [
     "allow-open-url",
     "allow-set-default-app",
     "allow-open-terminal",
+    "allow-service-actions",
+    "allow-run-service-action",
     "allow-mime-of",
     "allow-volumes-list",
     "allow-volumes-problems-take",

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! Applications: which ones open a file, the defaults, launching, the
-//! terminal, and a file's type.
+//! actions of KDE service menus, the terminal, and a file's type.
 //!
 //! Specifications: Desktop Entry Specification 1.5 (entries, `Exec`) and
 //! MIME Applications Associations 1.0.1 (`mimeapps.list`), through
@@ -22,18 +22,20 @@
 //! name only.
 //!
 //! A program started by [`Kernkraft::launch_app`], [`Kernkraft::open_default`],
-//! [`Kernkraft::open_url`] or [`Kernkraft::open_terminal`] that exits with a
-//! failure within `kernkraft_xdg_apps::LAUNCH_FAILURE_WINDOW` of its start is
-//! reported afterwards as [`EVENT_LAUNCH_FAILED`]: the command itself has
-//! already answered that it started.
+//! [`Kernkraft::open_url`], [`Kernkraft::run_service_action`] or
+//! [`Kernkraft::open_terminal`] that exits with a failure within
+//! `kernkraft_xdg_apps::LAUNCH_FAILURE_WINDOW` of its start is reported
+//! afterwards as [`EVENT_LAUNCH_FAILED`]: the command itself has already
+//! answered that it started.
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use kernkraft_xdg_apps::{
-    launch_in_terminal, open_default, open_terminal, set_default, AppRegistry, DesktopEntry,
-    GroupOutcome, LaunchFailure, LaunchReport, MimeDb, Targets, TerminalPrefs,
+    launch_in_terminal, open_default, open_terminal, run_service_action, service_actions,
+    set_default, AppRegistry, DesktopEntry, GroupOutcome, LaunchFailure, LaunchReport, MimeDb,
+    ServiceAction, ServiceActions, Targets, TerminalPrefs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Runtime};
@@ -81,7 +83,8 @@ impl From<GroupOutcome> for WireOpened {
 pub const EVENT_LAUNCH_FAILED: &str = "kernkraft://launch-failed";
 
 /// The payload of [`EVENT_LAUNCH_FAILED`]: a program started for application
-/// `id` (`terminal` for [`Kernkraft::open_terminal`]; for a `Terminal=true`
+/// `id` (the action's ID for [`Kernkraft::run_service_action`], `terminal`
+/// for [`Kernkraft::open_terminal`]; for a `Terminal=true`
 /// application, the terminal emulator) exited with a failure soon after it
 /// started. Exactly one of `code`, its non-zero exit code, and `signal`, the
 /// signal that ended it, is set. `stderr` is the start of what it wrote to
@@ -214,6 +217,45 @@ pub struct WireAppDefault {
 pub struct WireMime {
     pub mime: String,
     pub is_text: bool,
+}
+
+/// An action of a KDE service menu. `id` is what
+/// [`Kernkraft::run_service_action`] takes; `icon` is the `Icon` key as
+/// written; `submenu` is the title of the submenu to show it in, if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireServiceAction {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub submenu: Option<String>,
+}
+
+impl From<ServiceAction> for WireServiceAction {
+    fn from(a: ServiceAction) -> WireServiceAction {
+        WireServiceAction {
+            id: a.id,
+            name: a.name,
+            icon: a.icon,
+            submenu: a.submenu,
+        }
+    }
+}
+
+/// The service menu actions for a selection, and the service menu files and
+/// actions that were left out because they are not trusted or not usable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireServiceActions {
+    pub actions: Vec<WireServiceAction>,
+    pub problems: Vec<WireError>,
+}
+
+impl From<ServiceActions> for WireServiceActions {
+    fn from(a: ServiceActions) -> WireServiceActions {
+        WireServiceActions {
+            actions: a.actions.into_iter().map(WireServiceAction::from).collect(),
+            problems: a.skipped.iter().map(WireError::from).collect(),
+        }
+    }
 }
 
 fn problems(registry: &AppRegistry) -> Vec<WireError> {
@@ -401,6 +443,39 @@ impl<R: Runtime> Kernkraft<R> {
             app,
             Targets::Url(&url),
             None,
+            &prefs,
+            &self.launch_report(),
+        )?)
+    }
+
+    /// The actions KDE service menus offer for `paths`, all of them together
+    /// (`kernkraft_xdg_apps::service_actions`). The service menus are read on
+    /// each call and at no other time, and nothing in them is run.
+    pub fn service_actions(&self, paths: Vec<WirePath>) -> Result<WireServiceActions, WireError> {
+        let paths = decode(paths)?;
+        Ok(service_actions(self.base()?, self.mime()?, &paths).into())
+    }
+
+    /// Runs service menu action `id` on `paths`
+    /// (`kernkraft_xdg_apps::run_service_action`). Its service menu is read
+    /// again first: `UntrustedServiceMenu` when the file is neither
+    /// executable nor owned by root now, `ServiceActionNotOffered` when it
+    /// does not apply to `paths`, and `UnknownServiceAction` when there is no
+    /// such action. `terminal` is the user's Terminal setting, as for
+    /// [`Kernkraft::launch_app`].
+    pub fn run_service_action(
+        &self,
+        id: String,
+        paths: Vec<WirePath>,
+        terminal: Option<String>,
+    ) -> Result<(), WireError> {
+        let paths = decode(paths)?;
+        let prefs = self.terminal_prefs(terminal.as_deref())?;
+        Ok(run_service_action(
+            self.base()?,
+            self.mime()?,
+            &id,
+            &paths,
             &prefs,
             &self.launch_report(),
         )?)

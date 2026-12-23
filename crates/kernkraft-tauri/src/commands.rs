@@ -24,7 +24,7 @@ use kernkraft_theme::{Follow, UserChoice};
 use kernkraft_volumes::{Device, DiskId};
 use tauri::{AppHandle, Runtime, Window};
 
-use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened};
+use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened, WireServiceActions};
 use crate::code_cmds::{
     WireChecked, WireCodeChange, WireCodeDocument, WireCodeLanguage, WireHighlights,
 };
@@ -359,6 +359,26 @@ pub(crate) async fn open_default<R: Runtime>(
 ) -> Result<Vec<WireOpened>, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.open_default(paths, terminal)).await
+}
+
+#[tauri::command]
+pub(crate) async fn service_actions<R: Runtime>(
+    app: AppHandle<R>,
+    paths: Vec<WirePath>,
+) -> Result<WireServiceActions, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.service_actions(paths)).await
+}
+
+#[tauri::command]
+pub(crate) async fn run_service_action<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    paths: Vec<WirePath>,
+    terminal: Option<String>,
+) -> Result<(), WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.run_service_action(id, paths, terminal)).await
 }
 
 #[tauri::command]

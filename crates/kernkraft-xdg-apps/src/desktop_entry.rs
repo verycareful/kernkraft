@@ -6,8 +6,8 @@
 //! Specification: Desktop Entry Specification 1.5.
 //! - "Basic format of the file": `[Group]` headers, `Key=Value` lines,
 //!   `#` comments and blank lines; spaces around `=` are ignored; only the
-//!   `[Desktop Entry]` group is read here (other groups, such as
-//!   `[Desktop Action ...]`, are skipped).
+//!   `[Desktop Entry]` group of an application is read (other groups, such
+//!   as `[Desktop Action ...]`, are skipped).
 //! - "Possible value types": the escapes `\s \n \t \r \\` in a string, `\;`
 //!   inside a list, lists ended or separated by `;`, booleans `true` and
 //!   `false`.
@@ -26,7 +26,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::AppsError;
 
-const GROUP: &str = "Desktop Entry";
+pub(crate) const GROUP: &str = "Desktop Entry";
 const TYPE_APPLICATION: &str = "Application";
 
 /// An application's desktop entry, reduced to the keys kernkraft acts on.

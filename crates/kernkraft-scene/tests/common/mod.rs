@@ -7,7 +7,8 @@
 
 use kernkraft_fs::NoProgress;
 use kernkraft_scene::{
-    BlendMode, Effect, FillRule, Layer, LayerId, Paint, Painter, Path, Pixels, Rect, Rgba, Step,
+    BlendMode, Effect, FillRule, Layer, LayerId, Paint, Painter, PainterOptions, Path, Pixels,
+    Rect, Rgba, Step,
 };
 
 pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
@@ -55,6 +56,17 @@ pub fn grouped(
     }
 }
 
+/// A painter on the CPU, whatever this machine has: it takes a GPU only with
+/// a state folder it can write to, and nothing can be made under a device
+/// file. The tests' expected values are for the CPU.
+pub fn cpu_painter() -> Painter {
+    Painter::new(PainterOptions {
+        state_dir: "/dev/null/painter".into(),
+        cache_bytes: 0,
+        allow_software_gpu: false,
+    })
+}
+
 pub fn painted(steps: Vec<Step>) -> Pixels {
     painted_at(steps, 1.0)
 }
@@ -62,7 +74,7 @@ pub fn painted(steps: Vec<Step>) -> Pixels {
 pub fn painted_at(steps: Vec<Step>, scale: f64) -> Pixels {
     let layer = Layer::new(LayerId(1), steps).unwrap();
     let mut out = Pixels::default();
-    Painter::new()
+    cpu_painter()
         .paint(&layer, scale, &mut out, &NoProgress)
         .unwrap();
     out

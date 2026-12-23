@@ -13,9 +13,10 @@ use skia_safe::{
 use crate::error::SceneError;
 use crate::geometry::{self, Transform};
 use crate::paint::Rgba;
-use crate::painter::{Walk, MOST_PIXELS};
+use crate::painter::MOST_PIXELS;
 use crate::prepare::{cast_map, Node};
 use crate::scene::{Effect, Fade};
+use crate::walk::Walk;
 
 /// How many sigmas a blur's reach is.
 const SIGMAS: f32 = 3.0;

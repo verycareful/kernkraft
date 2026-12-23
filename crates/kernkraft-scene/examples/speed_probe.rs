@@ -16,8 +16,8 @@ use kernkraft_font::FontList;
 use kernkraft_fs::NoProgress;
 use kernkraft_scene::{
     Adjust, Bitmap, BlendMode, Cap, Compound, Crop, Dash, Effect, Fade, FillRule, Glyph, Join,
-    Layer, LayerId, Paint, Painter, Path, Pixels, Rect, Rgba, Space, Step, Stops, Stroke,
-    Transform,
+    Layer, LayerId, Paint, Painter, PainterOptions, Path, Pixels, Rect, Rgba, Space, Step, Stops,
+    Stroke, Transform,
 };
 use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::frame::{Frame, Insets};
@@ -28,6 +28,9 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 
 /// The label of the build, so that a table cannot be taken for another's.
 const LABEL: &str = include_str!("../../../VERSION");
+
+/// What the GPU may keep between paintings: Skia's own default.
+const CACHE: usize = 256 << 20;
 
 /// A 16:9 slide in points (12192000 by 6858000 EMU, ECMA-376-1 19.2.1.36).
 const SLIDE: (f64, f64) = (960.0, 540.0);
@@ -387,6 +390,16 @@ fn fonts() -> FontSet {
     FontSet::new(Vec::new(), Arc::new(FontList::default()))
 }
 
+/// The painter an app would have. Its crash flag goes in the folder the probe
+/// is run from, which a phone lets a plain program write to.
+fn painter() -> Painter {
+    Painter::new(PainterOptions {
+        state_dir: ".".into(),
+        cache_bytes: CACHE,
+        allow_software_gpu: false,
+    })
+}
+
 fn paint_all(painter: &mut Painter, layers: &[Layer], scale: f64, out: &mut Pixels) -> Outcome<()> {
     for layer in layers {
         painter.paint(layer, scale, out, &NoProgress)?;
@@ -439,7 +452,7 @@ fn sampled<const N: usize>(
 /// the whole phrase, then lays the box out and paints its layer. The parts are
 /// the whole, the layout, the layer's steps and bounds, and the painting.
 fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
-    let mut painter = Painter::new();
+    let mut painter = painter();
     let fonts = fonts();
     let mut out = Pixels::default();
     let base = item
@@ -468,7 +481,7 @@ fn typed(mut item: TextBox, scale: f64) -> Outcome<[Timed; 4]> {
 /// move, grow and change colour, and five boxes whose text grows with them.
 /// Each frame rebuilds and repaints those ten.
 fn morph(scale: f64) -> Outcome<Timed> {
-    let mut painter = Painter::new();
+    let mut painter = painter();
     let fonts = fonts();
     let boxes = many_boxes();
     let mut out = Pixels::default();
@@ -541,7 +554,7 @@ fn measure(width: f64, height: f64, image: &Arc<Bitmap>) -> Outcome<Vec<Row>> {
         rows.push(("  of which painting".to_owned(), painted, None));
     }
 
-    let mut painter = Painter::new();
+    let mut painter = painter();
     let fonts = fonts();
     for (slide, name) in SLIDES {
         let layers = slide_layers(slide, image, &fonts)?;
@@ -581,6 +594,7 @@ fn measure(width: f64, height: f64, image: &Arc<Bitmap>) -> Outcome<Vec<Row>> {
 
 fn main() -> Outcome<()> {
     println!("speed probe, label {}", LABEL.trim());
+    println!("painted by {:?}", painter().backend());
     println!("milliseconds, median / 95th percentile; one thread; no screen copy, photo decoding or file reading");
     let image = photo();
     for (i, (screen, width, height)) in SCREENS.into_iter().enumerate() {

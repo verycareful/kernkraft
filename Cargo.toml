@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.3.1+0.37"
+version = "0.3.1+0.38"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -80,6 +80,11 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 # archive that is taken: they must match `crates/kernkraft-scene/skia.sha256`.
 skia-safe = { version = "=0.159.0", default-features = false, features = ["binary-cache", "embed-icudtl", "gl", "jpeg", "pdf", "vulkan"] }
 skia-bindings = { version = "=0.159.0", default-features = false, features = ["no-compile"] }
+# Vulkan's bindings (MIT OR Apache-2.0) and the run-time loading of the Vulkan
+# and EGL libraries (ISC): the painter opens the GPU with them, so that a
+# machine without one of these libraries still starts.
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+libloading = "0.8"
 # Font parsing, outlines and metrics (Google fontations; no unsafe, maintained).
 # skrifa reads TrueType and OpenType; read-fonts reads a bare CFF program (the
 # FontFile3 of a PDF) and the name and cmap tables of a font read in part.

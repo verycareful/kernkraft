@@ -17,9 +17,10 @@ use skia_safe::{
 use crate::error::SceneError;
 use crate::geometry::{self, Point, Rect, Transform};
 use crate::paint::{Paint, Rgba, Space, Stops};
-use crate::painter::{matrix, Region, Walk};
+use crate::painter::Region;
 use crate::path::Polyline;
 use crate::scene::{Adjust, Bitmap, Crop};
+use crate::walk::{matrix, Walk};
 
 /// The weights of red, green and blue in a grey of the same lightness
 /// (ITU-R BT.709).
@@ -424,6 +425,12 @@ impl Picture {
                 height: bottom - top,
             },
         }))
+    }
+
+    /// The pixels across and down that are drawn from.
+    pub fn size(&self) -> (u32, u32) {
+        let side = |length: i32| u32::try_from(length).unwrap_or(0);
+        (side(self.image.width()), side(self.image.height()))
     }
 
     /// Draws the picture with `placement` taking the unit square to layer

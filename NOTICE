@@ -169,6 +169,8 @@ deny.toml):
   toml             1     MIT OR Apache-2.0           Alex Crichton and contributors
   roxmltree        0.20  MIT OR Apache-2.0           Yevhenii Reizner
   zip              9.10  MIT                         Mathijs van de Nes and contributors
+  ash              0.38  MIT OR Apache-2.0           Maik Klein and contributors
+  libloading       0.8   ISC                         Simonas Kazlauskas
 
 9. Markdown specifications (test data)
 

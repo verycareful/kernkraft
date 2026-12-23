@@ -326,7 +326,7 @@ fn bounds_contain_every_painted_pixel() {
         let bounds = layer.bounds;
         layer.bounds = rect(-200.0, -200.0, 480.0, 480.0);
         let mut out = Pixels::default();
-        Painter::new()
+        cpu_painter()
             .paint(&layer, 1.0, &mut out, &kernkraft_fs::NoProgress)
             .unwrap();
         let columns = bounds.x.floor() as i64..(bounds.x + bounds.width).ceil() as i64;
@@ -398,7 +398,7 @@ fn cancel_stops_before_the_next_step() {
         asked: AtomicUsize::new(0),
     };
     let mut out = Pixels::default();
-    let result = Painter::new().paint(&layer, 1.0, &mut out, &cancel);
+    let result = cpu_painter().paint(&layer, 1.0, &mut out, &cancel);
     assert!(matches!(result, Err(SceneError::Cancelled)));
     assert_eq!(cancel.asked.load(Ordering::SeqCst), 3);
     assert_eq!(out, Pixels::default());
@@ -407,7 +407,7 @@ fn cancel_stops_before_the_next_step() {
 #[test]
 fn what_cannot_be_painted_is_an_error() {
     let layer = Layer::new(LayerId(1), vec![square(0.0, 0.0, 1e6, Rgba::BLACK)]).unwrap();
-    let result = Painter::new().paint(
+    let result = cpu_painter().paint(
         &layer,
         1.0,
         &mut Pixels::default(),

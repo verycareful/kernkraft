@@ -9,8 +9,19 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_metafile::{read, Limits, MetafileError, Picture};
-use kernkraft_scene::{Layer, LayerId, Painter, Pixels, Step};
+use kernkraft_scene::{Layer, LayerId, Painter, PainterOptions, Pixels, Step};
 use kernkraft_typeset::fonts::FontSet;
+
+/// A painter on the CPU, whatever this machine has: it takes a GPU only with
+/// a state folder it can write to, and nothing can be made under a device
+/// file.
+pub fn cpu_painter() -> Painter {
+    Painter::new(PainterOptions {
+        state_dir: "/dev/null/painter".into(),
+        cache_bytes: 0,
+        allow_software_gpu: false,
+    })
+}
 
 pub fn fonts() -> FontSet {
     FontSet::new(Vec::new(), Arc::new(FontList::default()))
@@ -126,7 +137,7 @@ pub fn painted(picture: &Picture, scale: f64) -> Pixels {
         data: vec![0; width as usize * height as usize * 4],
     };
     let mut drawn = empty(0, 0);
-    Painter::new()
+    cpu_painter()
         .paint(&layer, scale, &mut drawn, &kernkraft_fs::NoProgress)
         .unwrap();
     let mut canvas = empty(

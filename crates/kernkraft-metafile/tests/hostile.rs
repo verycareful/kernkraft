@@ -10,7 +10,7 @@ mod common;
 
 use common::*;
 use kernkraft_metafile::{read, Limits, MetafileError};
-use kernkraft_scene::{Layer, LayerId, Painter, Pixels};
+use kernkraft_scene::{Layer, LayerId, Pixels};
 
 /// A font, brush, pen, shapes, text, a clip and a bitmap, as WMF.
 fn wmf_sample() -> Vec<u8> {
@@ -138,7 +138,7 @@ fn survives(bytes: &[u8]) {
             data: Vec::new(),
         };
         // Too many pixels is an answer too.
-        let _ = Painter::new().paint(&layer, scale, &mut pixels, &kernkraft_fs::NoProgress);
+        let _ = cpu_painter().paint(&layer, scale, &mut pixels, &kernkraft_fs::NoProgress);
     }
 }
 

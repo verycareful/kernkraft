@@ -12,9 +12,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+ash.workspace = true
 kernkraft-font.workspace = true
 kernkraft-fs.workspace = true
 kernkraft-typeset.workspace = true
+libloading.workspace = true
 skia-bindings.workspace = true
 skia-safe.workspace = true
 thiserror.workspace = true

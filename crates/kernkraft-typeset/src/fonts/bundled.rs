@@ -62,7 +62,9 @@ pub(super) fn same_widths(family: &str, bold: bool, italic: bool) -> Option<&'st
 }
 
 /// The bundled face closest to a variant of one of those families, such as
-/// `Calibri Light`: its widths are near, not the same.
+/// `Calibri Light`: its widths are near, not the same. A light family has no
+/// bold face; PowerPoint thickens its letters and keeps their widths, so its
+/// bold takes the regular face.
 pub(super) fn related(family: &str, bold: bool, italic: bool) -> Option<&'static [u8]> {
     let lower = family.to_lowercase();
     SAME_WIDTHS
@@ -72,7 +74,7 @@ pub(super) fn related(family: &str, bold: bool, italic: bool) -> Option<&'static
                 .strip_prefix(&of.to_lowercase())
                 .is_some_and(|rest| rest.starts_with(' '))
         })
-        .and_then(|(_, by)| face(by, bold, italic))
+        .and_then(|(_, by)| face(by, bold && !lower.ends_with(" light"), italic))
 }
 
 /// Every bundled face of a style.

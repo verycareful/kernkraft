@@ -292,3 +292,21 @@ fn a_fill_overlay_is_laid_over_the_fill() {
         }
     ));
 }
+
+#[test]
+fn effects_not_drawn_are_said() {
+    let properties = format!("{}{RED}<a:sp3d><a:bevelT/></a:sp3d>", xfrm(0, 0, 10, 10));
+    let glowing = format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Glow\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr>\
+         <p:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:effectLst><a:glow rad=\"12700\"><a:srgbClr val=\"00FF00\"/></a:glow></a:effectLst></a:rPr><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>",
+        xfrm(0, 0, 50, 50)
+    );
+    let shapes = format!("{}{glowing}", shape(2, "", &properties, ""));
+    let mut deck = Builder::new(vec![Slide::with(&shapes)]).open();
+    deck.layers(FIRST).unwrap();
+    let said: Vec<&str> = deck.problems().iter().map(|p| p.what.as_str()).collect();
+    assert_eq!(
+        said,
+        ["3-D effects are not drawn", "effects on text are not drawn"]
+    );
+}

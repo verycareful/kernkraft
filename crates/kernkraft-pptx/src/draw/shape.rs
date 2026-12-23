@@ -207,6 +207,12 @@ impl<'c> Canvas<'c> {
         around: &Surroundings<'_>,
     ) -> Result<Vec<Step>, PptxError> {
         for &(doc, properties) in levels {
+            let turned_in_depth = xml::a_child(doc, properties, "scene3d")
+                .and_then(|scene| xml::a_child(doc, scene, "camera"))
+                .is_some_and(|camera| xml::attr(doc, camera, "prst") != Some("orthographicFront"));
+            if turned_in_depth || xml::a_child(doc, properties, "sp3d").is_some() {
+                self.report("3-D effects are not drawn".to_owned());
+            }
             if xml::a_child(doc, properties, "effectDag").is_some() {
                 self.report("an effect graph is not drawn".to_owned());
             }
@@ -337,6 +343,9 @@ impl<'c> Canvas<'c> {
         let body = xml::child(doc, shape.node, "txBody")
             .filter(|&body| !shapes::plain_text(doc, body).trim().is_empty());
         if let Some(body) = body {
+            if has_text_effects(doc, body) {
+                self.report("effects on text are not drawn".to_owned());
+            }
             // A diagram's drawing says where its text stands in the diagram.
             let rect = xml::child(doc, shape.node, "txXfrm")
                 .and_then(|x| shapes::frame(doc, x))
@@ -612,4 +621,12 @@ fn style_text(style: ShapeStyle) -> StyleText {
         colour: style.font_colour,
         ..StyleText::default()
     }
+}
+
+/// Whether any run under `node` asks for effects of its own.
+fn has_text_effects(doc: &XmlDoc, node: NodeId) -> bool {
+    let asks = xml::local(doc, node) == "rPr"
+        && xml::a_child(doc, node, "effectLst")
+            .is_some_and(|list| doc.children(list).next().is_some());
+    asks || doc.children(node).any(|c| has_text_effects(doc, c))
 }

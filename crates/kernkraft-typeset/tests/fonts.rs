@@ -316,3 +316,18 @@ fn stand_ins_have_the_widths_of_their_families() {
         advances_equal(&pdf, family, base_font);
     }
 }
+
+#[test]
+fn a_light_family_in_bold_keeps_the_widths_of_the_regular() {
+    let set = FontSet::new(Vec::new(), Arc::default());
+    // PowerPoint thickens `Calibri Light` for bold and keeps its widths.
+    let bold = FontRequest {
+        bold: true,
+        ..request("Calibri Light", "a")
+    };
+    let chosen = |request: &FontRequest<'_>| {
+        let choices = set.choose(request).unwrap();
+        choices[0].1
+    };
+    assert_eq!(chosen(&bold), chosen(&request("Calibri Light", "a")));
+}

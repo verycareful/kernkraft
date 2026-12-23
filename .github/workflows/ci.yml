@@ -6,10 +6,11 @@ name: CI
 on:
   # One run per commit: a push to main, or a pull request. A tag names a
   # commit main has already run, and a pull request's branch runs through
-  # its pull request.
+  # its pull request. workflow_dispatch starts a run by hand on any branch.
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

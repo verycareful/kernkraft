@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! The operations that open a file, make new ones and keep nothing: merge,
-//! split by ranges, extract and compact a file.
+//! split by ranges, extract, compact a file and a new blank document.
 //!
 //! Each output is a new file made through `kernkraft-fs`'s atomic writer
 //! with `Expect::Nothing`: it is created, never replaces anything, and a
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use kernkraft_fs::{Expect, Progress};
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::write::{save_compact, save_rewrite};
-use kernkraft_pdf::{extract, merge, parse_ranges, split_ranges};
+use kernkraft_pdf::{extract, merge, new_document, parse_ranges, split_ranges, PageSize};
 use serde::Deserialize;
 
 use crate::engine::Engine;
@@ -75,6 +75,29 @@ pub struct SplitRequest {
     /// job; the write of each new file does.
     #[serde(default)]
     pub job: Option<JobId>,
+}
+
+/// A new document of blank pages, in points.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewDocumentRequest {
+    pub width: f64,
+    pub height: f64,
+    pub pages: u32,
+    pub out: PathBuf,
+    /// The job that can cancel this request and watch it (see
+    /// [`crate::jobs`]).
+    #[serde(default)]
+    pub job: Option<JobId>,
+}
+
+/// Writes the new file `out`, which is given back.
+pub fn new_file(engine: &Engine, request: NewDocumentRequest) -> Result<PathBuf, WireError> {
+    let running = engine.jobs.begin(request.job, None)?;
+    let size = PageSize::new(request.width, request.height)?;
+    let document = new_document(size, request.pages, engine.options())?;
+    save_new(&document, &request.out, &running)?;
+    Ok(request.out)
 }
 
 /// Concatenates the sources, in order, into the new file `out`, which is

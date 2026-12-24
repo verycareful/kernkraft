@@ -17,8 +17,8 @@ use kernkraft_pdf::colour::Rgb;
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::syntax::{ObjectId, Value};
 use kernkraft_pdf::{
-    add_text, block_style, block_styles, blocks_by_distance, BlockStyle, Follow, NewText, PdfError,
-    TextStyle,
+    add_text, block_style, block_styles, blocks_by_distance, new_document, BlockStyle, Follow,
+    NewText, PageSize, PdfError, TextStyle,
 };
 
 fn text_of_document(doc: &Document) -> TextPage {
@@ -265,6 +265,19 @@ fn a_page_with_no_text_takes_the_list_face_closest_to_helvetica_in_black() {
     let shown = content(&made.document);
     assert!(shown.contains("/KernFont1 12 Tf"), "{shown}");
     assert!(shown.contains("0 0 0 rg"), "{shown}");
+    assert_eq!(text_of_document(&made.document).text().trim(), "AB");
+}
+
+#[test]
+fn text_can_be_added_to_a_blank_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = super::edit::font_list(&dir);
+    let doc = new_document(PageSize::LETTER, 1, &OPTIONS).unwrap();
+    let page = text_of_document(&doc);
+    let new = NewText::new("AB", (0.25, 0.2), 0.5)
+        .with_style(TextStyle::default().with_size(12.0))
+        .with_fonts(&list);
+    let made = add_text(&doc, 1, Follow::Nearest(&page), &new, &NoProgress).unwrap();
     assert_eq!(text_of_document(&made.document).text().trim(), "AB");
 }
 

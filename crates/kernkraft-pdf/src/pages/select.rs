@@ -104,7 +104,8 @@ pub(crate) fn pages_in_order(
     }
     let unchanged = order.len() == all.len() && order.iter().copied().eq(1..=count);
     if !unchanged && labels::has_labels(&rewriter, catalog)? {
-        labels::remap(&mut rewriter, catalog, order)?;
+        let order: Vec<Option<u32>> = order.iter().copied().map(Some).collect();
+        labels::remap(&mut rewriter, catalog, &order)?;
     }
     document.apply(rewriter.finish())
 }

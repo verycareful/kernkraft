@@ -14,7 +14,7 @@ use kernkraft_pdf::file::{ReadLimits, SectionForm};
 use kernkraft_pdf_engine::open::Source;
 use kernkraft_pdf_engine::save::CompactRequest;
 use kernkraft_pdf_engine::stateless::{
-    self, CompactFileRequest, ExtractRequest, MergeRequest, SplitRequest,
+    self, CompactFileRequest, ExtractRequest, MergeRequest, NewDocumentRequest, SplitRequest,
 };
 use kernkraft_pdf_engine::Engine;
 
@@ -116,4 +116,25 @@ fn merge_extract_and_split_keep_the_table() {
     for path in made {
         assert_eq!(form(&path), SectionForm::Table, "{}", path.display());
     }
+}
+
+#[test]
+fn a_new_document_is_written_once_and_never_over_a_file() {
+    let engine = Engine::new(OPTIONS);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("new.pdf");
+    let request = || NewDocumentRequest {
+        width: 612.0,
+        height: 792.0,
+        pages: 2,
+        out: out.clone(),
+        job: None,
+    };
+    assert_eq!(stateless::new_file(&engine, request()).unwrap(), out);
+    let made = Document::open(&out, &OPTIONS, "").unwrap();
+    assert_eq!(made.page_count().unwrap(), 2);
+    assert_eq!(
+        stateless::new_file(&engine, request()).unwrap_err().kind,
+        "Exists"
+    );
 }

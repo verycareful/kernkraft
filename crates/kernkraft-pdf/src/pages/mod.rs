@@ -19,6 +19,7 @@
 //! becomes null (see `references`). The tagged structure, the form and
 //! the labels are kept whole by a merge as well.
 
+mod blank;
 mod destinations;
 mod forms;
 mod labels;
@@ -33,6 +34,7 @@ mod trees;
 
 use std::collections::HashSet;
 
+pub use blank::{insert_blank_pages, new_document, PageSize};
 pub use merge::merge;
 pub use split::{extract, split_by_bookmarks, split_per_page, split_ranges, START_PART_TITLE};
 

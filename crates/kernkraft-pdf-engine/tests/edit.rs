@@ -366,3 +366,22 @@ fn the_language_of_new_text_reaches_the_library_from_the_wire() {
     let notes = edited["notes"].to_string();
     assert!(notes.contains("Test CJK SC"), "{notes}");
 }
+
+#[test]
+fn blank_pages_are_put_in_and_taken_out_again_by_undo() {
+    let engine = Engine::new(OPTIONS);
+    let handle = open(&engine);
+    let request = |op: Value| -> ApplyRequest {
+        serde_json::from_value(json!({ "handle": handle, "op": op })).unwrap()
+    };
+    let answer = engine
+        .apply(request(
+            json!({ "op": "insertBlankPages", "at": 1, "count": 2 }),
+        ))
+        .unwrap();
+    let pages = answer["pages"].as_u64().unwrap();
+    let back = engine
+        .undo(kernkraft_pdf_engine::HandleRequest { handle })
+        .unwrap();
+    assert_eq!(back["pages"].as_u64().unwrap() + 2, pages);
+}

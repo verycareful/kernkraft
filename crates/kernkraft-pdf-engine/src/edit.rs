@@ -13,9 +13,9 @@ use kernkraft_fs::Progress;
 use kernkraft_pdf::doc::Document;
 use kernkraft_pdf::text::TextBlock;
 use kernkraft_pdf::{
-    add_annotation, add_text, delete_annotation, edit_annotation, edit_text, remove, reorder,
-    rotate, AnnotationEdit, Follow, FontSubstitution, NewAnnotation, NewShape, NewText, Rotation,
-    TextEdit, TextStyle,
+    add_annotation, add_text, delete_annotation, edit_annotation, edit_text, insert_blank_pages,
+    remove, reorder, rotate, AnnotationEdit, Follow, FontSubstitution, NewAnnotation, NewShape,
+    NewText, PageSize, Rotation, TextEdit, TextStyle,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,6 +69,14 @@ pub enum Op {
     },
     Remove {
         pages: Vec<u32>,
+    },
+    /// `count` blank pages, the first of them page `at`. `size` is their
+    /// width and height in points; without it each takes the size of the
+    /// page before it, or of the first page where they stand before it.
+    InsertBlankPages {
+        at: u32,
+        count: u32,
+        size: Option<[f64; 2]>,
     },
     AddMarkup {
         kind: MarkupKind,
@@ -266,6 +274,12 @@ fn make(
         }
         Op::Reorder { order } => Made::new(reorder(document, &order)?, Changed::All),
         Op::Remove { pages } => Made::new(remove(document, &pages)?, Changed::All),
+        Op::InsertBlankPages { at, count, size } => {
+            let size = size
+                .map(|[width, height]| PageSize::new(width, height))
+                .transpose()?;
+            Made::new(insert_blank_pages(document, at, count, size)?, Changed::All)
+        }
         Op::AddMarkup {
             kind,
             page,

@@ -9,7 +9,8 @@
 //! labels of the new page order are written again as the runs they now
 //! make: a page whose label does not follow the previous page's begins a
 //! range of its own, with the label dictionary the page had and the
-//! number it had in it (`St`).
+//! number it had in it (`St`). A new page is numbered on from the page
+//! before it.
 
 use super::rewrite::{direct, integer, Rewriter};
 use super::trees::{self, NUMS_KEY};
@@ -40,11 +41,11 @@ struct Label {
 
 /// Writes the labels so that the page at index `i` of the new document
 /// (counted from 0) has the label page `order[i]` (counted from 1) has in
-/// the document, for `catalog`'s `PageLabels`.
+/// the document, for `catalog`'s `PageLabels`. `None` is a new page.
 pub(crate) fn remap(
     rewriter: &mut Rewriter<'_>,
     catalog: ObjectId,
-    order: &[u32],
+    order: &[Option<u32>],
 ) -> Result<(), PdfError> {
     let document = rewriter.document;
     let Some(root) = rewriter
@@ -64,15 +65,36 @@ pub(crate) fn remap(
     }
     ranges.sort_by_key(|range| range.first);
     let mut pairs: Vec<(Object, Object)> = Vec::new();
-    let mut previous: Option<(Option<Label>, i64)> = None;
+    // A new page before every page of the document is numbered from the
+    // start of the first one's range.
+    let first = match order.iter().flatten().next() {
+        Some(&page) => label_of(document, &ranges, i64::from(page) - 1)?,
+        None => None,
+    };
+    let mut previous: Option<(Option<Label>, Option<i64>)> = None;
     for (index, &page) in order.iter().enumerate() {
-        let source = i64::from(page) - 1;
-        let label = label_of(document, &ranges, source)?;
+        let source = page.map(|page| i64::from(page) - 1);
+        let label = match source {
+            Some(source) => label_of(document, &ranges, source)?,
+            None => match &previous {
+                Some((before, _)) => before.as_ref().map(|before| Label {
+                    range: before.range,
+                    number: before.number + 1,
+                }),
+                None => first.as_ref().map(|label| Label {
+                    range: label.range,
+                    number: DEFAULT_START,
+                }),
+            },
+        };
         let continues = match (&previous, &label) {
             (Some((Some(before), page_before)), Some(now)) => {
                 before.range == now.range
                     && now.number == before.number + 1
-                    && source == page_before + 1
+                    && match (source, page_before) {
+                        (Some(source), Some(before)) => source == before + 1,
+                        _ => true,
+                    }
             }
             (Some((None, _)), None) => true,
             _ => false,

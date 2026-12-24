@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use kernkraft_fs::NoProgress;
-use kernkraft_spell::{DictionarySource, SpellError, Speller, TextKind, UserWords};
+use kernkraft_spell::{utf16_places, DictionarySource, SpellError, Speller, TextKind, UserWords};
 use serde::Serialize;
 use tauri::Runtime;
 
@@ -73,17 +73,8 @@ pub struct WireMisspelling {
 }
 
 fn wire(error: &SpellError) -> WireError {
-    let kind = match error {
-        SpellError::NoDictionary(_) => "NoDictionary",
-        SpellError::Unreadable { .. } => "Unreadable",
-        SpellError::BadDictionary { .. } => "BadDictionary",
-        SpellError::Encoding { .. } => "Encoding",
-        SpellError::TooLarge { .. } => "TooLarge",
-        SpellError::Cancelled => "Cancelled",
-        _ => "Spelling",
-    };
     WireError {
-        kind: kind.to_owned(),
+        kind: error.kind().to_owned(),
         message: error.to_string(),
         path: None,
         details: None,
@@ -128,19 +119,12 @@ impl<R: Runtime> Kernkraft<R> {
             .speller()
             .check(text, language, kind, &NoProgress)
             .map_err(|e| wire(&e))?;
-        // The words come in order, so the text is counted once.
-        let (mut byte, mut units) = (0, 0);
-        Ok(words
+        Ok(utf16_places(text, words)
             .into_iter()
-            .map(|w| {
-                units += text[byte..w.range.start].encode_utf16().count();
-                byte = w.range.start;
-                let to = units + text[w.range].encode_utf16().count();
-                WireMisspelling {
-                    from: units,
-                    to,
-                    word: w.word,
-                }
+            .map(|w| WireMisspelling {
+                from: w.range.start,
+                to: w.range.end,
+                word: w.word,
             })
             .collect())
     }

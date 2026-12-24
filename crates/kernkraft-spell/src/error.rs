@@ -24,3 +24,18 @@ pub enum SpellError {
     #[error("the check was cancelled")]
     Cancelled,
 }
+
+impl SpellError {
+    /// The variant's name, which an application branches on.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            SpellError::NoDictionary(_) => "NoDictionary",
+            SpellError::Unreadable { .. } => "Unreadable",
+            SpellError::BadDictionary { .. } => "BadDictionary",
+            SpellError::Encoding { .. } => "Encoding",
+            SpellError::TooLarge { .. } => "TooLarge",
+            SpellError::Cancelled => "Cancelled",
+        }
+    }
+}

@@ -43,6 +43,26 @@ pub struct Misspelling {
     pub word: String,
 }
 
+/// Each misspelling's place as UTF-16 code units of `text`, the way Java and
+/// JavaScript count, with the word. `words` stand in the order they are in
+/// the text, as [`Speller::check`] gives them, so the text is counted once.
+#[must_use]
+pub fn utf16_places(text: &str, words: Vec<Misspelling>) -> Vec<Misspelling> {
+    let (mut byte, mut units) = (0, 0);
+    words
+        .into_iter()
+        .map(|w| {
+            units += text[byte..w.range.start].encode_utf16().count();
+            byte = w.range.start;
+            let to = units + text[w.range].encode_utf16().count();
+            Misspelling {
+                range: units..to,
+                word: w.word,
+            }
+        })
+        .collect()
+}
+
 /// The words between two looks at whether a check was cancelled.
 const WORDS_PER_LOOK: usize = 256;
 

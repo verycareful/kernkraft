@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use kernkraft_fs::{NoProgress, Progress};
-use kernkraft_spell::{DictionarySource, SpellError, Speller, TextKind, UserWords};
+use kernkraft_spell::{utf16_places, DictionarySource, SpellError, Speller, TextKind, UserWords};
 
 fn bundled() -> Speller {
     Speller::new(vec![DictionarySource::Bundled], UserWords::default())
@@ -252,4 +252,21 @@ impl Progress for Cancelled {
 fn a_cancelled_check_stops() {
     let asked = bundled().check("some words", "en-US", TextKind::Plain, &Cancelled);
     assert_eq!(asked, Err(SpellError::Cancelled));
+}
+
+#[test]
+fn places_are_counted_in_utf16_code_units() {
+    let text = "😀 teh cat, teh";
+    let speller = Speller::new(vec![DictionarySource::Bundled], UserWords::default());
+    let words = speller
+        .check(text, "en-US", TextKind::Plain, &NoProgress)
+        .unwrap();
+    let places: Vec<_> = utf16_places(text, words)
+        .into_iter()
+        .map(|w| (w.range.start, w.range.end, w.word))
+        .collect();
+    assert_eq!(
+        places,
+        [(3, 6, "teh".to_owned()), (12, 15, "teh".to_owned())]
+    );
 }

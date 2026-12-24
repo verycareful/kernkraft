@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The `Java_dev_kern_pdfbridge_KernkraftPdf_*` and
-//! `Java_dev_kern_markdownbridge_KernkraftMarkdown_*` symbols. Each reads its
+//! The `Java_dev_kern_*` symbols of the classes the crate names. Each reads its
 //! request string, calls the function of this crate that does the work and
 //! returns its answer as a Java string. The work, and every panic net, is
 //! in the functions they call: these are shells.
@@ -15,8 +14,11 @@ use kernkraft_pdf_engine::WireError;
 
 use crate::bridge::bridge;
 use crate::code;
+use crate::epub::books;
 use crate::guard::respond;
 use crate::markdown;
+use crate::slides::{self, with_slides};
+use crate::spell::spelling;
 use crate::stateless;
 use crate::syntax;
 
@@ -78,6 +80,10 @@ export!(
 export!(
     Java_dev_kern_pdfbridge_KernkraftPdf_nativeCompactFile,
     stateless::compact_file
+);
+export!(
+    Java_dev_kern_pdfbridge_KernkraftPdf_nativeNewDocument,
+    stateless::new_document
 );
 export!(Java_dev_kern_pdfbridge_KernkraftPdf_nativeOpen, |r| bridge(
 )
@@ -143,37 +149,68 @@ export!(Java_dev_kern_pdfbridge_KernkraftPdf_nativeRenderSize, |r| {
     bridge().render_size(r)
 });
 
-/// Draws a page into a direct `ByteBuffer`. The application allocates it
-/// after `renderSize` and holds it, unused by any other thread, until this
-/// returns.
-#[no_mangle]
-pub extern "system" fn Java_dev_kern_pdfbridge_KernkraftPdf_nativeRender<'local>(
-    mut env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    request: JString<'local>,
-    buffer: JByteBuffer<'local>,
-) -> JString<'local> {
-    env.with_env(|env| {
-        let reply = match read(env, &request) {
+/// Reads `request` and gives `operation` the request and the bytes of the
+/// direct `buffer` to fill.
+fn answer_into<'local>(
+    env: &mut Env<'local>,
+    request: &JString<'_>,
+    buffer: &JByteBuffer<'_>,
+    operation: impl FnOnce(&str, &mut [u8]) -> String,
+) -> jni::errors::Result<JString<'local>> {
+    let reply = match read(env, request) {
+        Err(error) => respond(|| Err(error)),
+        Ok(text) => match direct(env, buffer) {
             Err(error) => respond(|| Err(error)),
-            Ok(text) => match direct(env, &buffer) {
-                Err(error) => respond(|| Err(error)),
-                Ok((address, capacity)) => {
-                    // SAFETY: the JVM guarantees that `capacity` bytes from
-                    // `address` belong to `buffer` while the buffer object is
-                    // alive, and `buffer` is a local reference that is alive
-                    // until this function returns. The application does not
-                    // touch the buffer during the call (documented on this
-                    // export), so nothing else reads or writes these bytes.
-                    let pixels = unsafe { std::slice::from_raw_parts_mut(address, capacity) };
-                    bridge().render(&text, pixels)
-                }
-            },
-        };
-        give(env, &reply)
-    })
-    .resolve::<ThrowRuntimeExAndDefault>()
+            Ok((address, capacity)) => {
+                // SAFETY: the JVM guarantees that `capacity` bytes from
+                // `address` belong to `buffer` while the buffer object is
+                // alive, and `buffer` is a local reference that is alive
+                // until the export returns. The application does not touch
+                // the buffer during the call (documented on the macro that
+                // defines these exports), so nothing else reads or writes
+                // these bytes.
+                let bytes = unsafe { std::slice::from_raw_parts_mut(address, capacity) };
+                operation(&text, bytes)
+            }
+        },
+    };
+    give(env, &reply)
 }
+
+/// Defines the export `$symbol`, which answers `$operation` applied to the
+/// request string and a direct `ByteBuffer` to fill. The application holds
+/// the buffer, unused by any other thread, until the call returns.
+macro_rules! export_into {
+    ($symbol:ident, $operation:expr) => {
+        #[no_mangle]
+        pub extern "system" fn $symbol<'local>(
+            mut env: EnvUnowned<'local>,
+            _class: JClass<'local>,
+            request: JString<'local>,
+            buffer: JByteBuffer<'local>,
+        ) -> JString<'local> {
+            env.with_env(|env| answer_into(env, &request, &buffer, $operation))
+                .resolve::<ThrowRuntimeExAndDefault>()
+        }
+    };
+}
+
+// Draws a page; the application allocates the buffer after `renderSize`.
+export_into!(Java_dev_kern_pdfbridge_KernkraftPdf_nativeRender, |r, b| {
+    bridge().render(r, b)
+});
+export_into!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeRender,
+    |r, b| with_slides(|s| s.render(r, b))
+);
+export_into!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeThumbnail,
+    |r, b| with_slides(|s| s.thumbnail(r, b))
+);
+export_into!(
+    Java_dev_kern_epubbridge_KernkraftEpub_nativeImage,
+    |r, b| books().image(r, b)
+);
 
 /// The address and capacity of a direct buffer.
 fn direct(env: &Env<'_>, buffer: &JByteBuffer<'_>) -> Result<(*mut u8, usize), WireError> {
@@ -239,4 +276,186 @@ export!(
 export!(
     Java_dev_kern_markdownbridge_KernkraftMarkdown_nativeCodeClose,
     code::close
+);
+
+// Decks; see the slides module.
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeInit,
+    slides::init
+);
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeOpen, |r| {
+    with_slides(|s| s.open(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeClose,
+    |r| with_slides(|s| s.close(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSlide,
+    |r| with_slides(|s| s.slide(r))
+);
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeText, |r| {
+    with_slides(|s| s.text(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSearch,
+    |r| with_slides(|s| s.search(r))
+);
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeEdit, |r| {
+    with_slides(|s| s.edit(r))
+});
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeUndo, |r| {
+    with_slides(|s| s.undo(r))
+});
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeRedo, |r| {
+    with_slides(|s| s.redo(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeCompose,
+    |r| with_slides(|s| s.compose(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeCommit,
+    |r| with_slides(|s| s.commit(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeParagraphs,
+    |r| with_slides(|s| s.paragraphs(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeCaret,
+    |r| with_slides(|s| s.caret(r))
+);
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeHit, |r| {
+    with_slides(|s| s.hit(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeHitLayer,
+    |r| with_slides(|s| s.hit_layer(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSelection,
+    |r| with_slides(|s| s.selection(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeMoveCaret,
+    |r| with_slides(|s| s.move_caret(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSelectionStyle,
+    |r| with_slides(|s| s.selection_style(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopyStyle,
+    |r| with_slides(|s| s.copy_style(r))
+);
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeFind, |r| {
+    with_slides(|s| s.find(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeLayouts,
+    |r| with_slides(|s| s.layouts(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeThemes,
+    |r| with_slides(|s| s.themes(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeNewDeck,
+    |r| with_slides(|s| s.new_deck(r))
+);
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeSave, |r| {
+    with_slides(|s| s.save(r))
+});
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopy, |r| {
+    with_slides(|s| s.copy(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeGuides,
+    |r| with_slides(|s| s.guides(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeInsertPicture,
+    |r| with_slides(|s| s.insert_picture(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSpelling,
+    |r| with_slides(|s| s.spelling(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSetSystemFonts,
+    |r| with_slides(|s| s.set_system_fonts(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSetLimits,
+    |r| with_slides(|s| s.set_limits(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeTryGpuAgain,
+    |r| with_slides(|s| s.try_gpu_again(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeCancelJob,
+    |r| with_slides(|s| s.cancel_job(r))
+);
+
+// Books; see the epub module.
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeOpen, |r| {
+    books().open(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeCreate, |r| {
+    books().create(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeClose, |r| {
+    books().close(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeBlocks, |r| {
+    books().blocks(r)
+});
+export!(
+    Java_dev_kern_epubbridge_KernkraftEpub_nativeImageInfo,
+    |r| { books().image_info(r) }
+);
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeEdit, |r| {
+    books().edit(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeUndo, |r| {
+    books().undo(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeRedo, |r| {
+    books().redo(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeFind, |r| {
+    books().find(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeReplace, |r| {
+    books().replace(r)
+});
+export!(Java_dev_kern_epubbridge_KernkraftEpub_nativeSave, |r| {
+    books().save(r)
+});
+export!(
+    Java_dev_kern_epubbridge_KernkraftEpub_nativeCancelJob,
+    |r| { books().cancel_job(r) }
+);
+
+// Spelling; see the spell module.
+export!(
+    Java_dev_kern_spellbridge_KernkraftSpell_nativeSetDictionaries,
+    |r| { spelling().set_dictionaries(r) }
+);
+export!(
+    Java_dev_kern_spellbridge_KernkraftSpell_nativeLanguages,
+    |r| { spelling().languages(r) }
+);
+export!(Java_dev_kern_spellbridge_KernkraftSpell_nativeCheck, |r| {
+    spelling().check(r)
+});
+export!(
+    Java_dev_kern_spellbridge_KernkraftSpell_nativeSuggest,
+    |r| { spelling().suggest(r) }
+);
+export!(
+    Java_dev_kern_spellbridge_KernkraftSpell_nativeSetWords,
+    |r| { spelling().set_words(r) }
 );

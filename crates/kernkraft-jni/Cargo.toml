@@ -3,7 +3,7 @@
 
 [package]
 name = "kernkraft-jni"
-description = "JNI adapter exposing kernkraft-pdf-engine, kernkraft-markdown, kernkraft-syntax and kernkraft-code to Kern Android: JSON request strings, pixels into a direct buffer"
+description = "JNI adapter exposing kernkraft-pdf-engine, the slides and EPUB engines, spelling, kernkraft-markdown, kernkraft-syntax and kernkraft-code to Kern Android: JSON request strings, pixels into a direct buffer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -29,6 +29,10 @@ kernkraft-pdf-engine.workspace = true
 kernkraft-markdown.workspace = true
 kernkraft-syntax.workspace = true
 kernkraft-code.workspace = true
+kernkraft-epub-engine.workspace = true
+kernkraft-fs.workspace = true
+kernkraft-slides-engine.workspace = true
+kernkraft-spell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

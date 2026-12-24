@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! Decks through the string layer the exports wrap.
+
+mod common;
+
+use common::{failure_kind, ok};
+use kernkraft_jni::slides::{with_slides, Slides};
+use kernkraft_slides_engine::Memory;
+use serde_json::json;
+
+fn slides(dir: &std::path::Path) -> Slides {
+    Slides::new(dir.join("painter"), Memory::default())
+}
+
+#[test]
+fn a_new_deck_is_opened_drawn_edited_and_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let slides = slides(dir.path());
+    let theme = ok(&slides.themes("{}"))["themes"][0]["name"].clone();
+    let path = dir.path().join("d.pptx");
+    let request = json!({ "theme": theme, "width": 720.0, "height": 405.0, "path": path });
+    ok(&slides.new_deck(&request.to_string()));
+    let opened = ok(&slides.open(&json!({ "path": path }).to_string()));
+    let handle = opened["handle"].as_i64().unwrap();
+    let slide = opened["slides"][0]["id"].as_u64().unwrap();
+    let answer = ok(&slides.slide(&json!({ "handle": handle, "slide": slide }).to_string()));
+    let layer = &answer["background"];
+    let render = json!({
+        "handle": handle, "slide": slide, "layer": layer["id"],
+        "revision": layer["revision"], "scale": 1.0,
+    })
+    .to_string();
+    let bounds: Vec<f64> = layer["bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    let fits = 4 * (bounds[2].ceil() as usize + 1) * (bounds[3].ceil() as usize + 1);
+    let mut buffer = vec![0; fits];
+    let drawn = ok(&slides.render(&render, &mut buffer));
+    let size = 4 * drawn["width"].as_u64().unwrap() * drawn["height"].as_u64().unwrap();
+    assert!(size > 0 && size <= fits as u64, "{drawn} {layer}");
+    assert_eq!(
+        failure_kind(&slides.render(&render, &mut [0; 4])),
+        "BufferTooSmall"
+    );
+    let words = ok(&slides
+        .spelling(&json!({ "handle": handle, "slide": slide, "language": "en-US" }).to_string()));
+    assert_eq!(words["marks"], json!([]));
+    let saved = ok(&slides.save(&json!({ "handle": handle }).to_string()));
+    assert_eq!(saved["saved"], json!(true));
+    assert_eq!(
+        ok(&slides.close(&json!({ "handle": handle }).to_string()))["closed"],
+        json!(true)
+    );
+}
+
+#[test]
+fn requests_that_do_not_parse_and_calls_before_init_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let slides = slides(dir.path());
+    assert_eq!(failure_kind(&slides.open("{")), "BadRequest");
+    assert_eq!(failure_kind(&slides.themes(r#"{"extra":1}"#)), "BadRequest");
+    assert_eq!(
+        failure_kind(&with_slides(|s| s.themes("{}"))),
+        "NotInitialised"
+    );
+}

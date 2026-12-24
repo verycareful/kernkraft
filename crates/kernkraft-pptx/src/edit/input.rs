@@ -183,7 +183,54 @@ fn targets(part: &Part, slide: SlideId) -> Vec<TextTarget> {
     out
 }
 
+/// A paragraph of a slide's text, and the language each part of it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageText {
+    pub target: TextTarget,
+    pub paragraph: usize,
+    /// The text, as places count it.
+    pub text: String,
+    /// The bytes of the text in order, each with the tag the deck gives
+    /// them, if it gives one.
+    pub languages: Vec<(Option<String>, std::ops::Range<usize>)>,
+}
+
 impl EditSession {
+    /// Every paragraph of a slide's own shapes and tables that has text,
+    /// with its languages.
+    pub fn language_texts(&mut self, slide: SlideId) -> Result<Vec<LanguageText>, PptxError> {
+        let part = self.deck.part(self.deck.slide_part(slide)?)?;
+        let mut found = Vec::new();
+        for target in targets(&part, slide) {
+            let Some(set) = self.deck.body(target)? else {
+                continue;
+            };
+            for (paragraph, one) in set.text.paragraphs.iter().enumerate() {
+                let mut text = String::new();
+                let mut languages: Vec<(Option<String>, std::ops::Range<usize>)> = Vec::new();
+                for run in &one.runs {
+                    let from = text.len();
+                    text.push_str(&run.text);
+                    match languages.last_mut() {
+                        Some((language, range)) if *language == run.language => {
+                            range.end = text.len();
+                        }
+                        _ => languages.push((run.language.clone(), from..text.len())),
+                    }
+                }
+                if !text.is_empty() {
+                    found.push(LanguageText {
+                        target,
+                        paragraph,
+                        text,
+                        languages,
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// The text of each paragraph of a body, as places count it. A shape with
     /// no body has one empty paragraph.
     pub fn paragraphs(&self, target: TextTarget) -> Result<Vec<String>, PptxError> {

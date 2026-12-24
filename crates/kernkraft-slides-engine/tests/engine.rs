@@ -13,6 +13,7 @@ use kernkraft_slides_engine::{
     Engine, FontsRequest, HandleRequest, Memory, OpenRequest, RenderRequest, SearchRequest,
     SlideRequest, ThumbnailRequest,
 };
+use kernkraft_spell::{DictionarySource, Speller, UserWords};
 use serde_json::{json, Value};
 
 /// An engine whose painter is the processor's: a folder that cannot be
@@ -345,4 +346,56 @@ fn a_new_deck_lists_its_layouts_takes_a_picture_and_saves() {
         json!({ "handle": handle, "path": path, "copy": true }),
     ));
     assert!(copy.is_err());
+}
+
+#[test]
+fn a_slide_is_marked_in_each_texts_own_language() {
+    let engine = engine();
+    let runs =
+        |lang: &str, text: &str| format!(r#"<a:r><a:rPr lang="{lang}"/><a:t>{text}</a:t></a:r>"#);
+    let body = format!(
+        "<p:txBody><a:bodyPr/><a:p>{}{}{}</a:p></p:txBody>",
+        runs("en-US", "\u{1F600} color colour "),
+        runs("en-GB", "colour col"),
+        runs("en-GB", "or"),
+    );
+    let german = format!(
+        "<p:txBody><a:bodyPr/><a:p>{}</a:p></p:txBody>",
+        runs("de-DE", "Wort"),
+    );
+    let one =
+        shape(2, "", &xfrm(10, 10, 600, 50), "").replace("</p:sp>", &format!("{body}</p:sp>"));
+    let two =
+        shape(3, "", &xfrm(10, 100, 600, 50), "").replace("</p:sp>", &format!("{german}</p:sp>"));
+    let builder = Builder::new(vec![Slide::with(&format!("{one}{two}"))]);
+    let fields = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+        })
+        .unwrap();
+    let handle = fields["handle"].as_i64().unwrap();
+    let speller = Speller::new(vec![DictionarySource::Bundled], UserWords::default());
+    let marked = engine
+        .spelling(
+            request(json!({ "handle": handle, "slide": 256, "language": "en-US" })),
+            &speller,
+        )
+        .unwrap();
+    let marks = marked["marks"].as_array().unwrap();
+    let words: Vec<(&str, u64, &str)> = marks
+        .iter()
+        .map(|m| {
+            (
+                m["word"].as_str().unwrap(),
+                m["from"]["offset"].as_u64().unwrap(),
+                m["language"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // The emoji is two UTF-16 units. "colour" is wrong only in American
+    // text, "color" only in British, and the word split over two runs is one.
+    assert_eq!(words, [("colour", 9, "en-US"), ("color", 23, "en-GB")]);
+    assert_eq!(marks[0]["target"]["shape"], json!(2));
+    assert_eq!(marked["missing"], json!(["de-DE"]));
 }

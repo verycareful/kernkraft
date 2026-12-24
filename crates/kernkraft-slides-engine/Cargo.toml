@@ -18,6 +18,7 @@ kernkraft-fs.workspace = true
 kernkraft-pdf-engine.workspace = true
 kernkraft-pptx.workspace = true
 kernkraft-scene.workspace = true
+kernkraft-spell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

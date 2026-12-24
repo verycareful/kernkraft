@@ -37,10 +37,10 @@ use store::Store;
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
-    Edge, EditSession, End, FindOptions, Guide, LineSpacing, LinkTarget, List, Look, MergeKind,
-    Move, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange,
-    Question, RunStyle, Saved, SelectionStyle, Shadow, Sides, SlideOp, State, StyleOptions,
-    TableOp, TextCaret, TextPosition, TextQuad, TextRange, TextTarget, Tone,
+    Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
+    MergeKind, Move, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange,
+    PictureChange, Question, RunStyle, Saved, SelectionStyle, Shadow, Sides, SlideOp, State,
+    StyleOptions, TableOp, TextCaret, TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
 pub use new::{new_deck, themes, DeckTheme};

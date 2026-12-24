@@ -7,6 +7,7 @@
 mod deck;
 mod editing;
 mod painting;
+mod spelling;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ pub use editing::{
 };
 pub use kernkraft_pptx::Question;
 use painting::PaintThread;
+pub use spelling::SpellingRequest;
 
 /// What an engine may hold, set by the application for its device.
 #[derive(Debug, Clone, Copy, Deserialize)]

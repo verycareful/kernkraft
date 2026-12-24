@@ -30,7 +30,7 @@ use crate::PptxError;
 use body::{Body, ItemKind, BREAK};
 use history::{Change, History, Typing};
 
-pub use input::{FindOptions, SelectionStyle, State, TextCaret, TextQuad};
+pub use input::{FindOptions, LanguageText, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
 pub use objects::{
     Cells, Depth, Edge, End, Guide, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,

@@ -386,7 +386,7 @@ impl Texts {
     }
 }
 
-fn target_fields(target: TextTarget) -> Value {
+pub(crate) fn target_fields(target: TextTarget) -> Value {
     json!({
         "slide": target.slide.0,
         "shape": target.shape,

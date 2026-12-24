@@ -45,7 +45,8 @@ const MOST_LINE: f64 = 1584.0;
 const DEFAULT_TABLE_STYLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
 /// Where an object goes among those that share its parent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Depth {
     Front,
     Back,
@@ -54,7 +55,8 @@ pub enum Depth {
 }
 
 /// What objects are lined up by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Edge {
     Left,
     Centre,
@@ -65,15 +67,18 @@ pub enum Edge {
 }
 
 /// The outline a shape is given.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum NewGeometry {
     Preset(String),
     /// Contours in points from the box's top left corner.
+    #[serde(skip)]
     Custom(Path),
 }
 
 /// Where an end of a new connector is.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum End {
     At(f64, f64),
     /// Joined to a connection site of an object.
@@ -84,7 +89,8 @@ pub enum End {
 }
 
 /// How shapes are made into one, as PowerPoint names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum MergeKind {
     Union,
     /// What one shape covers and no other, an odd number of times over.
@@ -97,7 +103,8 @@ pub enum MergeKind {
 }
 
 /// What a shape or a line is painted with.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum NewFill {
     /// Nothing of the object's own: the theme's or the layout's.
     Inherited,
@@ -121,7 +128,8 @@ pub enum NewFill {
 }
 
 /// Changes to a line. `None` leaves a property as it is.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NewLine {
     pub fill: Option<NewFill>,
     /// In points.
@@ -133,7 +141,8 @@ pub struct NewLine {
     pub end: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Shadow {
     pub colour: ColourChoice,
     pub transparency: f64,
@@ -144,7 +153,8 @@ pub struct Shadow {
 }
 
 /// An object's effects; all `None` is no effect at all.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NewEffects {
     pub shadow: Option<Shadow>,
     /// Colour and radius in points.
@@ -155,7 +165,8 @@ pub struct NewEffects {
 }
 
 /// How a picture's colours are changed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Tone {
     Grayscale,
     /// Faded, to stand behind text.
@@ -164,7 +175,8 @@ pub enum Tone {
     Duotone(ColourChoice),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PictureChange {
     /// The shares of the whole picture cut from each side. The box shrinks or
     /// grows so that what stays does not move.
@@ -185,23 +197,33 @@ pub enum PictureChange {
 
 /// A change to the objects of one slide. Rectangles and distances are in slide
 /// points; objects are named by their ids.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ObjectOp {
     InsertShape {
         geometry: NewGeometry,
+        #[serde(deserialize_with = "rect")]
         at: Rect,
     },
     InsertTextBox {
+        #[serde(deserialize_with = "rect")]
         at: Rect,
     },
     /// A PNG, JPEG, GIF, BMP or TIFF, kept as it is.
+    #[serde(skip)]
     InsertPicture {
         data: Arc<[u8]>,
+        #[serde(deserialize_with = "rect")]
         at: Rect,
     },
     InsertTable {
         rows: usize,
         columns: usize,
+        #[serde(deserialize_with = "rect")]
         at: Rect,
     },
     InsertConnector {
@@ -234,6 +256,7 @@ pub enum ObjectOp {
         dpi: u32,
     },
     /// Puts what [`EditSession::copy`] gave on the slide.
+    #[serde(skip)]
     Paste {
         data: Arc<[u8]>,
     },
@@ -255,6 +278,7 @@ pub enum ObjectOp {
     /// Puts the object's box, before it is turned, at `to`.
     Resize {
         shape: u32,
+        #[serde(deserialize_with = "rect")]
         to: Rect,
     },
     /// Turns each object about its own middle.
@@ -2227,4 +2251,15 @@ fn cropped(frame: Frame, old: [f64; 4], new: [f64; 4]) -> Frame {
         },
         ..frame
     }
+}
+
+/// A box written as left, top, width and height.
+fn rect<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Rect, D::Error> {
+    let [x, y, width, height] = <[f64; 4] as serde::Deserialize>::deserialize(from)?;
+    Ok(Rect {
+        x,
+        y,
+        width,
+        height,
+    })
 }

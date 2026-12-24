@@ -41,7 +41,12 @@ const PRESENTATION: [&str; 2] = [
     "http://purl.oclc.org/ooxml/presentationml/main",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum SlideOp {
     /// A new slide with the placeholders of a layout of [`crate::Deck::layouts`],
     /// standing at place `at` in the list.
@@ -98,6 +103,7 @@ pub enum SlideOp {
     },
     /// The slides [`EditSession::copy_slides`] took, from this deck or
     /// another, put at place `at`.
+    #[serde(skip)]
     Paste {
         at: usize,
         data: Vec<u8>,
@@ -106,7 +112,8 @@ pub enum SlideOp {
 }
 
 /// How a pasted slide looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Look {
     /// As it did: its layout and master come with it.
     Source,

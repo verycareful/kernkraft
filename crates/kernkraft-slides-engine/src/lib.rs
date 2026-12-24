@@ -4,11 +4,13 @@
 //! Open decks behind handles. Each request is typed, and answered as JSON
 //! fields, with pixels apart, as `kernkraft-pdf-engine` answers for PDFs.
 
+mod deck;
 mod editing;
 mod painting;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use kernkraft_drawing::{turn_of, turned, Frame};
@@ -24,6 +26,7 @@ use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub use deck::{CopyRequest, GuidesRequest, NewRequest, PictureRequest, SaveRequest};
 pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
     MoveRequest, RangeRequest, TargetRequest,
@@ -58,6 +61,8 @@ struct Session {
     revision: u64,
     /// The layers edited since, each with its revision.
     changed: HashMap<(u32, u64), u64>,
+    /// The slides changed as a whole since, each with its revision.
+    redrawn: HashMap<u32, u64>,
     /// The style last copied.
     copied: Option<CopiedStyle>,
 }
@@ -66,6 +71,7 @@ impl Session {
     fn revision_of(&self, slide: u32, layer: u64) -> u64 {
         self.changed
             .get(&(slide, layer))
+            .or_else(|| self.redrawn.get(&slide))
             .copied()
             .unwrap_or(self.base)
     }
@@ -73,6 +79,8 @@ impl Session {
 
 pub struct Engine {
     sessions: Registry<Session>,
+    /// What was last copied, for this deck or another.
+    clipboard: Mutex<deck::Clipboard>,
     jobs: Jobs,
     fonts: RwLock<Arc<FontList>>,
     memory: RwLock<Memory>,
@@ -278,6 +286,7 @@ impl Engine {
     pub fn new(state_dir: PathBuf, memory: Memory) -> Engine {
         Engine {
             sessions: Registry::new(),
+            clipboard: Mutex::default(),
             jobs: Jobs::default(),
             fonts: RwLock::new(Arc::new(FontList::default())),
             memory: RwLock::new(memory),
@@ -331,6 +340,7 @@ impl Engine {
             base: 1,
             revision: 1,
             changed: HashMap::new(),
+            redrawn: HashMap::new(),
             copied: None,
         });
         let mut fields = object(fields);
@@ -490,6 +500,7 @@ impl Engine {
                 session.revision += 1;
                 session.base = session.revision;
                 session.changed.clear();
+                session.redrawn.clear();
                 Ok(())
             })?;
         }

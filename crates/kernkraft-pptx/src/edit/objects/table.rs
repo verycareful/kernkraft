@@ -13,7 +13,8 @@ use crate::edit::typed;
 use crate::{xml, PptxError};
 
 /// A block of cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Cells {
     pub row: usize,
     pub column: usize,
@@ -22,7 +23,8 @@ pub struct Cells {
 }
 
 /// The borders of a block: its own sides and those between its cells.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Sides {
     pub left: bool,
     pub right: bool,
@@ -33,7 +35,8 @@ pub struct Sides {
 }
 
 /// Which parts of its style a table uses.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct StyleOptions {
     pub first_row: bool,
     pub last_row: bool,
@@ -43,7 +46,12 @@ pub struct StyleOptions {
     pub banded_columns: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum TableOp {
     /// Adds rows before the row numbered `at`, or after the last.
     InsertRows {

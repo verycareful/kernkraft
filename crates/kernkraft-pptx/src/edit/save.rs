@@ -81,7 +81,8 @@ impl DeckKind {
 }
 
 /// What the user has to agree to before a save goes ahead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Question {
     /// The file is signed, and the signature does not hold for an edited one.
     RemovesSignature,

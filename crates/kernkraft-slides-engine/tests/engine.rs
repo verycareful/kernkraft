@@ -237,3 +237,112 @@ fn edits_given_together_are_all_made_or_none() {
     engine.undo(HandleRequest { handle }).unwrap();
     assert_eq!(paragraphs(&engine), json!(["Find these Words"]));
 }
+
+fn edit(engine: &Engine, handle: i64, one: Value) -> Value {
+    let made = engine.edit(request(json!({ "handle": handle, "edits": [one] })));
+    Value::Object(made.unwrap())
+}
+
+#[test]
+fn an_object_edit_moves_it_and_names_the_layer() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let moved = edit(
+        &engine,
+        handle,
+        json!({ "type": "object", "slide": 256, "op": { "type": "move", "shapes": [2], "by": [5.0, 0.0] } }),
+    );
+    assert_eq!(moved["layers"][0]["slide"], 256);
+    assert_eq!(layers(&engine, handle)["layers"][0]["rect"][0], 15.0);
+}
+
+#[test]
+fn a_slide_changed_as_a_whole_makes_older_drawings_outdated() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let first = layers(&engine, handle)["layers"][0].clone();
+    let (id, revision) = (
+        first["id"].as_u64().unwrap(),
+        first["revision"].as_u64().unwrap(),
+    );
+    let made = edit(
+        &engine,
+        handle,
+        json!({ "type": "slides", "op": { "type": "setBackground", "slides": [256], "fill": { "solid": { "colour": { "rgb": "00FF00" }, "transparency": 0.0 } } } }),
+    );
+    assert_eq!(made["redrawn"], json!([256]));
+    assert!(engine.render(render(handle, id, revision)).is_err());
+    let now = layers(&engine, handle)["layers"][0]["revision"]
+        .as_u64()
+        .unwrap();
+    assert!(engine.render(render(handle, id, now)).is_ok());
+}
+
+#[test]
+fn slides_and_objects_copied_in_one_deck_paste_into_another() {
+    let engine = engine();
+    let (from, _) = opened(&engine);
+    let (into, _) = opened(&engine);
+    engine
+        .copy(request(
+            json!({ "handle": from, "slide": 256, "shapes": [2] }),
+        ))
+        .unwrap();
+    let pasted = edit(&engine, into, json!({ "type": "paste", "slide": 256 }));
+    assert_eq!(pasted["shapes"].as_array().unwrap().len(), 1);
+    engine
+        .copy(request(json!({ "handle": from, "slides": [256] })))
+        .unwrap();
+    let pasted = edit(
+        &engine,
+        into,
+        json!({ "type": "pasteSlides", "at": 1, "look": "target" }),
+    );
+    assert_eq!(pasted["slides"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_new_deck_lists_its_layouts_takes_a_picture_and_saves() {
+    let engine = engine();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("new.pptx");
+    let theme = engine.themes()["themes"][0]["name"].clone();
+    engine
+        .new_deck(request(
+            json!({ "theme": theme, "width": 960.0, "height": 540.0, "path": path }),
+        ))
+        .unwrap();
+    let opened = engine
+        .open(OpenRequest {
+            path: path.clone(),
+            job: None,
+        })
+        .unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let layouts = engine.layouts(HandleRequest { handle }).unwrap();
+    assert_eq!(layouts["layouts"].as_array().unwrap().len(), 11);
+    let picture = folder.path().join("dot.png");
+    image::RgbaImage::new(2, 2).save(&picture).unwrap();
+    let made = engine
+        .insert_picture(request(
+            json!({ "handle": handle, "slide": 256, "path": picture, "at": [10.0, 10.0, 20.0, 20.0] }),
+        ))
+        .unwrap();
+    assert_eq!(made["modified"], true);
+    let guides = engine
+        .guides(request(
+            json!({ "handle": handle, "slide": 256, "moving": [] }),
+        ))
+        .unwrap();
+    assert!(!guides["guides"].as_array().unwrap().is_empty());
+    let saved = engine.save(request(json!({ "handle": handle }))).unwrap();
+    assert_eq!(
+        (&saved["saved"], &saved["modified"]),
+        (&json!(true), &json!(false))
+    );
+    // A file in the way is kept.
+    let copy = engine.save(request(
+        json!({ "handle": handle, "path": path, "copy": true }),
+    ));
+    assert!(copy.is_err());
+}

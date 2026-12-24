@@ -29,10 +29,11 @@ const BULLET_HANG: i64 = 285_750;
 const NUMBER_HANG: i64 = 342_900;
 const LEVEL_STEP: i64 = 457_200;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ColourChoice {
     /// `RRGGBB`.
-    Rgb(u32),
+    Rgb(#[serde(deserialize_with = "hex")] u32),
     /// A theme colour as `ST_SchemeColorVal` names it, such as `accent1`.
     Theme(String),
 }
@@ -349,4 +350,13 @@ impl Body<'_> {
         let name = xml::local(self.doc, mark).to_owned();
         self.place(properties, &PARAGRAPH_ORDER, &name, Some(mark))
     }
+}
+
+/// A colour written as six hex digits.
+fn hex<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+    let text = <String as serde::Deserialize>::deserialize(from)?;
+    u32::from_str_radix(&text, 16)
+        .ok()
+        .filter(|_| text.len() == 6)
+        .ok_or_else(|| serde::de::Error::custom("a colour is six hex digits"))
 }

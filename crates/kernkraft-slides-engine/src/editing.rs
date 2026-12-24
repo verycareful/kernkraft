@@ -10,12 +10,13 @@ use std::collections::HashMap;
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     Affinity, Alignment, CapsChoice, Changed, ColourChoice, CopiedStyle, EditSession, FindOptions,
-    LineSpacing, LinkTarget, List, Move, Op, ParagraphChange, PptxError, RunStyle, SlideId, State,
-    TextPosition, TextRange, TextTarget,
+    LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op, ParagraphChange, PptxError, RunStyle,
+    SlideId, SlideOp, State, TextPosition, TextRange, TextTarget,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::deck::Clipboard;
 use crate::{object, wire, Engine, Session};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -179,6 +180,24 @@ pub enum Edit {
     /// Gives the range the style last copied.
     ApplyStyle {
         range: Range,
+    },
+    /// Changes the objects of a slide.
+    Object {
+        slide: u32,
+        op: ObjectOp,
+    },
+    /// Changes the list of slides, or slides as a whole.
+    Slides {
+        op: SlideOp,
+    },
+    /// Puts the objects last copied on a slide.
+    Paste {
+        slide: u32,
+    },
+    /// Puts the slides last copied at place `at`.
+    PasteSlides {
+        at: usize,
+        look: Look,
     },
 }
 
@@ -432,7 +451,12 @@ fn paragraph(change: &Paragraph) -> ParagraphChange {
     }
 }
 
-fn op(deck: &EditSession, copied: Option<&CopiedStyle>, edit: &Edit) -> Result<Op, WireError> {
+fn op(
+    deck: &EditSession,
+    copied: Option<&CopiedStyle>,
+    clipboard: &Clipboard,
+    edit: &Edit,
+) -> Result<Op, WireError> {
     // Read afresh for each edit: the ones before may have moved the places.
     let mut texts = Texts::default();
     Ok(match edit {
@@ -520,16 +544,49 @@ fn op(deck: &EditSession, copied: Option<&CopiedStyle>, edit: &Edit) -> Result<O
                 .cloned()
                 .ok_or_else(|| WireError::bad_request("no style has been copied"))?,
         },
+        Edit::Object { slide, op } => Op::Object {
+            slide: SlideId(*slide),
+            op: op.clone(),
+        },
+        Edit::Slides { op } => Op::Slides(op.clone()),
+        Edit::Paste { slide } => Op::Object {
+            slide: SlideId(*slide),
+            op: ObjectOp::Paste {
+                data: clipboard
+                    .objects
+                    .clone()
+                    .ok_or_else(|| WireError::bad_request("no objects have been copied"))?,
+            },
+        },
+        Edit::PasteSlides { at, look } => Op::Slides(SlideOp::Paste {
+            at: *at,
+            data: clipboard
+                .slides
+                .clone()
+                .ok_or_else(|| WireError::bad_request("no slides have been copied"))?,
+            look: *look,
+        }),
     })
 }
 
 /// What a change answers: the layers to render again with their new
 /// revisions, and where the deck and the caret stand.
-fn changed(session: &mut Session, changed: &Changed) -> Result<Fields, WireError> {
-    if !changed.layers.is_empty() {
+pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields, WireError> {
+    // A slide with no layer named is drawn again as a whole.
+    let whole: Vec<u32> = changed
+        .slides
+        .iter()
+        .filter(|s| !changed.layers.iter().any(|(slide, _)| slide == *s))
+        .map(|s| s.0)
+        .collect();
+    if !changed.layers.is_empty() || !whole.is_empty() {
         session.revision += 1;
     }
     let revision = session.revision;
+    for &slide in &whole {
+        session.changed.retain(|&(of, _), _| of != slide);
+        session.redrawn.insert(slide, revision);
+    }
     let mut layers = Vec::new();
     for &(slide, layer) in &changed.layers {
         session.changed.insert((slide.0, layer), revision);
@@ -551,7 +608,22 @@ fn changed(session: &mut Session, changed: &Changed) -> Result<Fields, WireError
             .map(|s| json!({ "id": s.id.0, "name": s.name, "hidden": s.hidden }))
             .collect::<Vec<_>>()
     });
+    let deck = session.edit.deck();
+    let (width, height) = deck.size();
+    let sections: Vec<Value> = deck
+        .sections()
+        .iter()
+        .map(|s| {
+            let slides: Vec<u32> = s.slides.iter().map(|id| id.0).collect();
+            json!({ "name": s.name, "slides": slides })
+        })
+        .collect();
     Ok(object(json!({
+        "redrawn": whole,
+        "width": width,
+        "height": height,
+        "sections": sections,
+        "shapes": changed.shapes,
         "layers": layers,
         "slides": slides,
         "caret": caret,
@@ -581,12 +653,14 @@ impl Engine {
     /// Applies the edits in order. With a name, or more than one, they are
     /// one step of undo, and all or none are made.
     pub fn edit(&self, request: EditRequest) -> Result<Fields, WireError> {
+        // Read before the deck is taken: a paste needs what was copied.
+        let clipboard = self.clipboard().clone();
         self.sessions.with(request.handle, |session| {
             let copied = session.copied.clone();
             let copied = copied.as_ref();
             let made = match (request.edits.as_slice(), &request.name) {
                 ([one], None) => {
-                    let op = op(&session.edit, copied, one)?;
+                    let op = op(&session.edit, copied, &clipboard, one)?;
                     session.edit.apply(op).map_err(|e| wire(&e))?
                 }
                 (edits, name) => {
@@ -595,7 +669,7 @@ impl Engine {
                         .edit
                         .group(name.as_deref().unwrap_or("edit"), |deck| {
                             for one in edits {
-                                match op(deck, copied, one) {
+                                match op(deck, copied, &clipboard, one) {
                                     Ok(next) => deck.apply(next)?,
                                     Err(error) => {
                                         refused = Some(error);

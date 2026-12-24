@@ -19,6 +19,7 @@ kernkraft-metafile.workspace = true
 kernkraft-opc.workspace = true
 kernkraft-scene.workspace = true
 kernkraft-typeset.workspace = true
+serde.workspace = true
 image = { workspace = true, features = ["bmp"] }
 jiff.workspace = true
 thiserror.workspace = true

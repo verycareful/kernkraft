@@ -52,7 +52,8 @@ impl Default for OpenOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(transparent)]
 pub struct SlideId(pub u32);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

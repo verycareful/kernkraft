@@ -21,6 +21,13 @@ use crate::prepare::Node;
 use crate::store::Store;
 use crate::walk::{pixels_info, Walk};
 
+/// One of the two ways to a GPU.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Way {
+    OpenGlEs,
+    Vulkan,
+}
+
 /// Why one of the two ways to a GPU was not taken.
 pub(crate) enum Refusal {
     /// It does not work, with why.
@@ -35,6 +42,15 @@ impl Refusal {
             Refusal::Broken(why) => why.clone(),
             Refusal::Software(name) => format!("only a software GPU, {name}"),
         }
+    }
+}
+
+/// Why the CPU paints where neither way was taken.
+pub(crate) fn neither(opengl: &Refusal, vulkan: &Refusal) -> CpuReason {
+    let why = format!("OpenGL ES: {}; Vulkan: {}", opengl.told(), vulkan.told());
+    match (opengl, vulkan) {
+        (Refusal::Broken(_), Refusal::Broken(_)) => CpuReason::NoGpu(why),
+        _ => CpuReason::SoftwareGpu(why),
     }
 }
 
@@ -64,22 +80,11 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    /// OpenGL ES, else Vulkan, else why the CPU has to paint.
-    pub fn open(allow_software: bool, cache_bytes: usize) -> Result<Gpu, CpuReason> {
-        let opengl = match egl::open(allow_software) {
-            Ok((device, context, chip)) => {
-                let device = Device::OpenGlEs(device);
-                return Ok(Gpu::new(context, device, Api::OpenGlEs, chip, cache_bytes));
-            }
-            Err(refused) => refused,
-        };
-        Gpu::vulkan(allow_software, cache_bytes, opengl.told()).map_err(|vulkan| {
-            let why = format!("OpenGL ES: {}; Vulkan: {}", opengl.told(), vulkan.told());
-            match (opengl, vulkan) {
-                (Refusal::Broken(_), Refusal::Broken(_)) => CpuReason::NoGpu(why),
-                _ => CpuReason::SoftwareGpu(why),
-            }
-        })
+    /// OpenGL ES, the first of the order.
+    pub fn opengl(allow_software: bool, cache_bytes: usize) -> Result<Gpu, Refusal> {
+        let (device, context, chip) = egl::open(allow_software)?;
+        let device = Device::OpenGlEs(device);
+        Ok(Gpu::new(context, device, Api::OpenGlEs, chip, cache_bytes))
     }
 
     /// Vulkan alone, which is what follows OpenGL ES, with why that was not
@@ -99,6 +104,13 @@ impl Gpu {
 
     pub fn api(&self) -> &Api {
         &self.api
+    }
+
+    pub fn way(&self) -> Way {
+        match self.device {
+            Device::OpenGlEs(_) => Way::OpenGlEs,
+            Device::Vulkan { .. } => Way::Vulkan,
+        }
     }
 
     fn new(

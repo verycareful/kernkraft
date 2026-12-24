@@ -458,23 +458,69 @@ impl Progress for Crash {
 /// The folder a crashing child is told to keep its state in.
 const STATE: &str = "KERN_SCENE_STATE";
 
+/// Only a body for other tests to run as a process of its own: told a state
+/// folder, it dies while its GPU is painting.
 #[test]
-fn a_set_crash_flag_starts_on_the_cpu() {
-    const NAME: &str = "a_set_crash_flag_starts_on_the_cpu";
-    if std::env::var(CHILD).as_deref() == Ok(NAME) {
-        let state = std::env::var(STATE).unwrap();
-        let mut gpu = painter(FsPath::new(&state), true);
-        assert!(matches!(gpu.backend(), Backend::Gpu { .. }));
-        let _ = gpu.paint(&[scene()], 1.0, None, &mut Pixels::default(), &Crash);
+fn dies_while_painting() {
+    let Ok(state) = std::env::var(STATE) else {
         return;
+    };
+    let mut gpu = painter(FsPath::new(&state), true);
+    assert!(matches!(gpu.backend(), Backend::Gpu { .. }));
+    let _ = gpu.paint(&[scene()], 1.0, None, &mut Pixels::default(), &Crash);
+}
+
+/// Runs a painter with `environment` that dies while painting.
+fn crash(state: &FsPath, environment: &[(&str, &str)]) {
+    let mut environment = environment.to_vec();
+    environment.push((STATE, state.to_str().unwrap()));
+    let child = in_child("dies_while_painting", &environment).unwrap();
+    assert!(!child.status.success(), "{}", text(&child));
+}
+
+#[test]
+fn a_crash_in_opengl_starts_on_vulkan_and_says_why() {
+    let test = "a_crash_in_opengl_starts_on_vulkan_and_says_why";
+    if let Some(child) = in_child(test, &[HEADLESS]) {
+        return passed(&child);
     }
     let state = tempfile::tempdir().unwrap();
-    let folder = state.path().to_str().unwrap();
-    let child = in_child(NAME, &[(STATE, folder)]).unwrap();
-    assert!(!child.status.success(), "{}", text(&child));
+    crash(state.path(), &[HEADLESS]);
+
+    let next = painter(state.path(), true);
+    let Backend::Gpu {
+        api: Api::Vulkan { opengl_refused },
+        ..
+    } = next.backend()
+    else {
+        panic!("{:?}", next.backend());
+    };
+    assert!(opengl_refused.contains("crashed"), "{opengl_refused}");
+    drop(next);
+    // The crash is told once: the start after it takes OpenGL ES again.
+    assert!(matches!(
+        painter(state.path(), true).backend(),
+        Backend::Gpu {
+            api: Api::OpenGlEs,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_crash_in_vulkan_starts_on_the_cpu() {
+    let test = "a_crash_in_vulkan_starts_on_the_cpu";
+    if let Some(child) = in_child(test, &[NO_EGL]) {
+        return passed(&child);
+    }
+    let state = tempfile::tempdir().unwrap();
+    crash(state.path(), &[NO_EGL]);
 
     let mut next = painter(state.path(), true);
-    assert_eq!(next.backend(), &Backend::Cpu(CpuReason::AfterCrash));
+    let Backend::Cpu(CpuReason::AfterCrash(why)) = next.backend() else {
+        panic!("{:?}", next.backend());
+    };
+    assert!(why.starts_with("Vulkan: "), "{why}");
     assert!(matches!(next.try_gpu_again(), Backend::Gpu { .. }));
     drop(next);
     // The crash is told once: the start after it takes the GPU again.
@@ -482,6 +528,23 @@ fn a_set_crash_flag_starts_on_the_cpu() {
         painter(state.path(), true).backend(),
         Backend::Gpu { .. }
     ));
+}
+
+#[test]
+fn a_crash_in_opengl_with_no_vulkan_starts_on_the_cpu_and_keeps_both_reasons() {
+    let test = "a_crash_in_opengl_with_no_vulkan_starts_on_the_cpu_and_keeps_both_reasons";
+    if let Some(child) = in_child(test, &NO_VULKAN) {
+        return passed(&child);
+    }
+    let state = tempfile::tempdir().unwrap();
+    crash(state.path(), &NO_VULKAN);
+
+    let next = painter(state.path(), true);
+    let Backend::Cpu(CpuReason::AfterCrash(why)) = next.backend() else {
+        panic!("{:?}", next.backend());
+    };
+    assert!(why.starts_with("OpenGL ES: "), "{why}");
+    assert!(why.contains("; Vulkan: "), "{why}");
 }
 
 #[test]

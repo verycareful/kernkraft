@@ -5,7 +5,7 @@
 //! and paints a layer into premultiplied RGBA pixels on whichever it holds.
 //! The order is OpenGL ES, then Vulkan, then the CPU. A GPU that fails while
 //! painting is given up for the next in that order, and the picture is painted
-//! again there.
+//! again there. One that crashed the last run is passed over the same way.
 
 use std::cell::RefCell;
 
@@ -17,7 +17,7 @@ use crate::crash::CrashFlag;
 use crate::error::SceneError;
 use crate::geometry::{self, Rect, Transform};
 use crate::glyphs::Outlines;
-use crate::gpu::{Gpu, GpuError};
+use crate::gpu::{self, Gpu, GpuError, Refusal, Way};
 use crate::prepare::{self, Node};
 use crate::scene::Layer;
 use crate::store::Store;
@@ -27,6 +27,9 @@ use crate::walk::{pixels_info, Walk};
 /// 256 MiB of finished picture and holds a slide at more than four times a 4K
 /// screen.
 pub(crate) const MOST_PIXELS: u64 = 1 << 26;
+
+/// Why a way to the GPU that the last run died in is not taken.
+const CRASHED: &str = "the last run crashed while it was at work";
 
 /// A painted picture: premultiplied RGBA, rows from the top, with the pixel of
 /// the scaled layer space its first pixel is.
@@ -90,8 +93,9 @@ pub struct Painter {
 
 impl Painter {
     /// Opens the GPU, or settles on the CPU and says why. The CPU is always
-    /// there, so this cannot fail. After a run that died while painting on the
-    /// GPU, this one starts on the CPU.
+    /// there, so this cannot fail. After a run that died while OpenGL ES was
+    /// at work this one starts on Vulkan, and after one that died in Vulkan on
+    /// the CPU.
     pub fn new(options: PainterOptions) -> Painter {
         let mut painter = Painter {
             options,
@@ -99,12 +103,19 @@ impl Painter {
             store: RefCell::default(),
             outlines: Outlines::default(),
             gpu: None,
-            backend: Backend::Cpu(CpuReason::AfterCrash),
+            // Whichever arm follows says what paints.
+            backend: Backend::Cpu(CpuReason::NoGpu(String::new())),
         };
         match painter.open_flag() {
-            // The reason stays as it was made: this start is told of the crash.
-            Ok(true) => {}
-            Ok(false) => painter.start_first(),
+            Ok(None) => painter.start_first(),
+            Ok(Some(Way::OpenGlEs)) => painter.start_vulkan(CRASHED.to_owned(), |vulkan| {
+                let vulkan = vulkan.told();
+                CpuReason::AfterCrash(format!("OpenGL ES: {CRASHED}; Vulkan: {vulkan}"))
+            }),
+            Ok(Some(Way::Vulkan)) => {
+                let why = format!("Vulkan: {CRASHED}");
+                painter.backend = Backend::Cpu(CpuReason::AfterCrash(why));
+            }
             Err(why) => painter.backend = Backend::Cpu(why),
         }
         painter.share_cache();
@@ -121,11 +132,11 @@ impl Painter {
         self.store.get_mut().set_budget(budget);
     }
 
-    /// Opens the crash flag. True where the last run died with it set; it is
-    /// then cleared, so that one start only is told.
-    fn open_flag(&mut self) -> Result<bool, CpuReason> {
+    /// Opens the crash flag. Where the last run died with it set, the way it
+    /// names; the flag is then cleared, so that one start only is told.
+    fn open_flag(&mut self) -> Result<Option<Way>, CpuReason> {
         let opened = CrashFlag::open(&self.options.state_dir).and_then(|(flag, died)| {
-            if died {
+            if died.is_some() {
                 flag.clear()?;
             }
             Ok((flag, died))
@@ -145,7 +156,7 @@ impl Painter {
     pub fn try_gpu_again(&mut self) -> &Backend {
         if self.gpu.is_none() {
             let opened = match self.flag {
-                Some(_) => Ok(false),
+                Some(_) => Ok(None),
                 None => self.open_flag(),
             };
             match opened {
@@ -174,28 +185,55 @@ impl Painter {
         self.options.cache_bytes - self.options.cache_bytes / 2
     }
 
-    /// Takes the first GPU of the order.
+    /// Takes the first GPU of the order that works.
     fn start_first(&mut self) {
         let (software, cache) = (self.options.allow_software_gpu, self.gpu_cache());
-        self.start_gpu(|| Gpu::open(software, cache));
+        match self.under_flag(Way::OpenGlEs, || Gpu::opengl(software, cache)) {
+            Some(Ok(gpu)) => self.take(gpu),
+            Some(Err(opengl)) => {
+                self.start_vulkan(opengl.told(), |vulkan| gpu::neither(&opengl, &vulkan));
+            }
+            None => {}
+        }
     }
 
-    /// Opens a GPU with `open` under the crash flag: a driver can crash while
-    /// it starts as well as while it paints.
-    fn start_gpu(&mut self, open: impl FnOnce() -> Result<Gpu, CpuReason>) {
-        let Some(flag) = &self.flag else { return };
-        let found = flag.set().and_then(|()| {
-            let found = open();
+    /// Takes Vulkan, OpenGL ES having been passed over for `opengl_refused`.
+    /// Where Vulkan is refused too, `else_cpu` says why the CPU paints.
+    fn start_vulkan(
+        &mut self,
+        opengl_refused: String,
+        else_cpu: impl FnOnce(Refusal) -> CpuReason,
+    ) {
+        let (software, cache) = (self.options.allow_software_gpu, self.gpu_cache());
+        let open = || Gpu::vulkan(software, cache, opengl_refused);
+        match self.under_flag(Way::Vulkan, open) {
+            Some(Ok(gpu)) => self.take(gpu),
+            Some(Err(vulkan)) => self.backend = Backend::Cpu(else_cpu(vulkan)),
+            None => {}
+        }
+    }
+
+    fn take(&mut self, gpu: Gpu) {
+        self.backend = gpu.backend();
+        self.gpu = Some(gpu);
+    }
+
+    /// Runs `open` with the crash flag naming `way`: a driver can crash while
+    /// it starts as well as while it paints. None, with the reason kept, where
+    /// the flag cannot be written.
+    fn under_flag<T>(&mut self, way: Way, open: impl FnOnce() -> T) -> Option<T> {
+        let flag = self.flag.as_ref()?;
+        let opened = flag.set(way).and_then(|()| {
+            let opened = open();
             flag.clear()?;
-            Ok(found)
+            Ok(opened)
         });
-        match found {
-            Ok(Ok(gpu)) => {
-                self.backend = gpu.backend();
-                self.gpu = Some(gpu);
+        match opened {
+            Ok(opened) => Some(opened),
+            Err(error) => {
+                self.backend = Backend::Cpu(self.unwritable(&error));
+                None
             }
-            Ok(Err(why)) => self.backend = Backend::Cpu(why),
-            Err(error) => self.backend = Backend::Cpu(self.unwritable(&error)),
         }
     }
 
@@ -260,15 +298,10 @@ impl Painter {
         self.store.get_mut().clear();
         self.gpu = None;
         match api {
-            Api::OpenGlEs => {
-                let (software, cache) = (self.options.allow_software_gpu, self.gpu_cache());
-                self.start_gpu(|| {
-                    Gpu::vulkan(software, cache, why.clone()).map_err(|vulkan| {
-                        let vulkan = vulkan.told();
-                        CpuReason::Lost(format!("OpenGL ES: {why}; Vulkan: {vulkan}"))
-                    })
-                });
-            }
+            Api::OpenGlEs => self.start_vulkan(why.clone(), |vulkan| {
+                let vulkan = vulkan.told();
+                CpuReason::Lost(format!("OpenGL ES: {why}; Vulkan: {vulkan}"))
+            }),
             Api::Vulkan { opengl_refused } => {
                 let why = format!("OpenGL ES: {opengl_refused}; Vulkan: {why}");
                 self.backend = Backend::Cpu(CpuReason::Lost(why));
@@ -291,7 +324,7 @@ impl Painter {
             let (Some(gpu), Some(flag)) = (&mut self.gpu, &self.flag) else {
                 return Ok(false);
             };
-            let painted = match flag.set() {
+            let painted = match flag.set(gpu.way()) {
                 Err(error) => Err(GpuError::Lost(format!(
                     "the crash flag cannot be written: {error}"
                 ))),

@@ -46,8 +46,9 @@ pub enum CpuReason {
     NoGpu(String),
     /// No GPU is taken and at least one way found only a software one.
     SoftwareGpu(String),
-    /// The last run died while the GPU was painting.
-    AfterCrash,
+    /// The last run died while a GPU was at work: in Vulkan, or in OpenGL ES
+    /// with Vulkan refused too.
+    AfterCrash(String),
     /// A GPU failed while this painter used it, and nothing after it in the
     /// order works.
     Lost(String),

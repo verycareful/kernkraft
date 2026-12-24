@@ -168,7 +168,7 @@ fn backend(backend: &Backend) -> Value {
             let (why, detail) = match reason {
                 CpuReason::NoGpu(detail) => ("NoGpu", detail.as_str()),
                 CpuReason::SoftwareGpu(detail) => ("SoftwareGpu", detail.as_str()),
-                CpuReason::AfterCrash => ("AfterCrash", ""),
+                CpuReason::AfterCrash(detail) => ("AfterCrash", detail.as_str()),
                 CpuReason::Lost(detail) => ("Lost", detail.as_str()),
             };
             json!({ "gpu": false, "reason": why, "detail": detail })

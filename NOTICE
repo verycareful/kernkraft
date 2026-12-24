@@ -171,6 +171,7 @@ deny.toml):
   zip              9.10  MIT                         Mathijs van de Nes and contributors
   ash              0.38  MIT OR Apache-2.0           Maik Klein and contributors
   libloading       0.8   ISC                         Simonas Kazlauskas
+  spellbook        0.4   MPL-2.0                     Michael Davis
 
 9. Markdown specifications (test data)
 
@@ -344,6 +345,27 @@ Their texts are in crates/kernkraft-scene/LICENSES/skia-archive.txt. This
 software is based in part on the work of the Independent JPEG Group, and, on
 Android, of the FreeType Team. On Linux the build also links the system's
 fontconfig, FreeType and C++ standard library.
+
+
+16. English dictionaries
+
+crates/kernkraft-spell/dictionaries/ holds, unchanged, the two English
+Hunspell dictionaries that are compiled into kernkraft-spell, taken from
+https://github.com/LibreOffice/dictionaries (en/, commit
+79195b017e6d70151337856c59e7d13d311d6630).
+
+  en_US.aff, en_US.dic (version 2020.12.07)
+    Source:  SCOWL, http://wordlist.sourceforge.net
+    Holder:  Copyright 2000-2018 by Kevin Atkinson, and the others named in
+             dictionaries/README_en_US.txt
+    Licence: the permissive terms written out in
+             dictionaries/README_en_US.txt
+
+  en_GB.aff, en_GB.dic
+    Holder:  Kevin Atkinson, David Bartlett, Brian Kelk, Andrew Brown and
+             Marco A.G.Pinto, as dictionaries/README_en_GB.txt says
+    Licence: GNU Lesser General Public License (LGPL-3.0);
+             dictionaries/LGPL-3.0.txt with dictionaries/GPL-3.0.txt
 
 
 Appendix A. Unicode License v3

@@ -1062,6 +1062,76 @@ pub(crate) async fn slides_find<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_layouts<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HandleRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_layouts(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_copy<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::CopyRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_copy(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_guides<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::GuidesRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_guides(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_themes<R: Runtime>(app: AppHandle<R>) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_themes()).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_new<R: Runtime>(
+    app: AppHandle<R>,
+    path: WirePath,
+    theme: String,
+    width: f64,
+    height: f64,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_new(path, theme, width, height)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_save<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    path: Option<WirePath>,
+    copy: bool,
+    replace: bool,
+    accepted: Vec<kernkraft_slides_engine::Question>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_save(handle, path, copy, replace, accepted)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_insert_picture<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    path: WirePath,
+    at: [f64; 4],
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_insert_picture(handle, slide, path, at)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_cancel<R: Runtime>(
     app: AppHandle<R>,
     job: u64,

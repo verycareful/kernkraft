@@ -105,4 +105,11 @@ permissions = [
     "allow-slides-set-system-fonts",
     "allow-slides-set-limits",
     "allow-slides-try-gpu-again",
+    "allow-slides-layouts",
+    "allow-slides-themes",
+    "allow-slides-new",
+    "allow-slides-save",
+    "allow-slides-copy",
+    "allow-slides-guides",
+    "allow-slides-insert-picture",
 ]

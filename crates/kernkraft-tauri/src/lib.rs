@@ -206,6 +206,13 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_set_system_fonts,
             commands::slides_set_limits,
             commands::slides_try_gpu_again,
+            commands::slides_layouts,
+            commands::slides_themes,
+            commands::slides_new,
+            commands::slides_save,
+            commands::slides_copy,
+            commands::slides_guides,
+            commands::slides_insert_picture,
         ])
         .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {

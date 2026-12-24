@@ -110,4 +110,11 @@ pub const COMMANDS: &[&str] = &[
     "slides_set_system_fonts",
     "slides_set_limits",
     "slides_try_gpu_again",
+    "slides_layouts",
+    "slides_themes",
+    "slides_new",
+    "slides_save",
+    "slides_copy",
+    "slides_guides",
+    "slides_insert_picture",
 ];

@@ -18,9 +18,10 @@ use std::sync::Mutex;
 use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
-    CaretRequest, ComposeRequest, EditRequest, Engine, FindRequest, FontsRequest, HandleRequest,
-    HitLayerRequest, HitRequest, Memory, MoveRequest, OpenRequest, RangeRequest, RenderRequest,
-    SearchOptions, SearchRequest, SlideRequest, TargetRequest, ThumbnailRequest,
+    CaretRequest, ComposeRequest, CopyRequest, EditRequest, Engine, FindRequest, FontsRequest,
+    GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory, MoveRequest, NewRequest,
+    OpenRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest, SearchOptions,
+    SearchRequest, SlideRequest, TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -214,6 +215,80 @@ impl<R: Runtime> Kernkraft<R> {
     /// Every place a query stands in the slides' own text.
     pub fn slides_find(&self, request: FindRequest) -> Result<Fields, WireError> {
         Ok(self.slides().find(request)?)
+    }
+
+    /// The layouts a slide of the deck can be given.
+    pub fn slides_layouts(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().layouts(request)?)
+    }
+
+    /// The themes a new deck can have.
+    pub fn slides_themes(&self) -> Result<Fields, WireError> {
+        Ok(self.slides().themes())
+    }
+
+    /// A new deck at `path`, where nothing is yet.
+    pub fn slides_new(
+        &self,
+        path: WirePath,
+        theme: String,
+        width: f64,
+        height: f64,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().new_deck(NewRequest {
+            theme,
+            width,
+            height,
+            path,
+        })?)
+    }
+
+    /// Saves the deck, saves it as `path`, or with `copy` writes it there and
+    /// stays with its own file.
+    pub fn slides_save(
+        &self,
+        handle: i64,
+        path: Option<WirePath>,
+        copy: bool,
+        replace: bool,
+        accepted: Vec<Question>,
+    ) -> Result<Fields, WireError> {
+        let path = path.map(PathBuf::try_from).transpose()?;
+        Ok(self.slides().save(SaveRequest {
+            handle,
+            path,
+            copy,
+            replace,
+            accepted,
+        })?)
+    }
+
+    /// Keeps objects or slides to paste into this deck or another.
+    pub fn slides_copy(&self, request: CopyRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().copy(request)?)
+    }
+
+    /// The lines a dragged object snaps to.
+    pub fn slides_guides(&self, request: GuidesRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().guides(request)?)
+    }
+
+    /// Puts a picture file on a slide.
+    pub fn slides_insert_picture(
+        &self,
+        handle: i64,
+        slide: u32,
+        path: WirePath,
+        at: [f64; 4],
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().insert_picture(PictureRequest {
+            handle,
+            slide,
+            path,
+            at,
+        })?)
     }
 
     pub fn slides_cancel(&self, job: JobId) -> Result<Fields, WireError> {

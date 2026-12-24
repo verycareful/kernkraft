@@ -31,6 +31,7 @@ pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
     MoveRequest, RangeRequest, TargetRequest,
 };
+pub use kernkraft_pptx::Question;
 use painting::PaintThread;
 
 /// What an engine may hold, set by the application for its device.

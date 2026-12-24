@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-themes"
+description = "Enables the slides_themes command without any pre-configured scope."
+commands.allow = ["slides_themes"]
+
+[[permission]]
+identifier = "deny-slides-themes"
+description = "Denies the slides_themes command without any pre-configured scope."
+commands.deny = ["slides_themes"]

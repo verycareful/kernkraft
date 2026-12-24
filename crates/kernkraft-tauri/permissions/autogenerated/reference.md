@@ -105,6 +105,13 @@ Allows every kernkraft command
 - `allow-slides-set-system-fonts`
 - `allow-slides-set-limits`
 - `allow-slides-try-gpu-again`
+- `allow-slides-layouts`
+- `allow-slides-themes`
+- `allow-slides-new`
+- `allow-slides-save`
+- `allow-slides-copy`
+- `allow-slides-guides`
+- `allow-slides-insert-picture`
 
 ## Permission Table
 
@@ -1652,6 +1659,32 @@ Denies the slides_compose command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-copy`
+
+</td>
+<td>
+
+Enables the slides_copy command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-copy`
+
+</td>
+<td>
+
+Denies the slides_copy command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-copy-style`
 
 </td>
@@ -1730,6 +1763,32 @@ Denies the slides_find command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-guides`
+
+</td>
+<td>
+
+Enables the slides_guides command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-guides`
+
+</td>
+<td>
+
+Denies the slides_guides command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-hit`
 
 </td>
@@ -1782,6 +1841,58 @@ Denies the slides_hit_layer command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-insert-picture`
+
+</td>
+<td>
+
+Enables the slides_insert_picture command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-insert-picture`
+
+</td>
+<td>
+
+Denies the slides_insert_picture command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-layouts`
+
+</td>
+<td>
+
+Enables the slides_layouts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-layouts`
+
+</td>
+<td>
+
+Denies the slides_layouts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-move-caret`
 
 </td>
@@ -1801,6 +1912,32 @@ Enables the slides_move_caret command without any pre-configured scope.
 <td>
 
 Denies the slides_move_caret command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-new`
+
+</td>
+<td>
+
+Enables the slides_new command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-new`
+
+</td>
+<td>
+
+Denies the slides_new command without any pre-configured scope.
 
 </td>
 </tr>
@@ -1905,6 +2042,32 @@ Enables the slides_render command without any pre-configured scope.
 <td>
 
 Denies the slides_render command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-save`
+
+</td>
+<td>
+
+Enables the slides_save command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-save`
+
+</td>
+<td>
+
+Denies the slides_save command without any pre-configured scope.
 
 </td>
 </tr>
@@ -2087,6 +2250,32 @@ Enables the slides_text command without any pre-configured scope.
 <td>
 
 Denies the slides_text command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-themes`
+
+</td>
+<td>
+
+Enables the slides_themes command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-themes`
+
+</td>
+<td>
+
+Denies the slides_themes command without any pre-configured scope.
 
 </td>
 </tr>

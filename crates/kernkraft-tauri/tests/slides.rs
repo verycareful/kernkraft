@@ -55,3 +55,36 @@ fn a_deck_is_edited_and_undone_over_the_commands() {
     let undone = invoke(&window, "slides_undo", request).unwrap();
     assert_eq!(undone["modified"], false);
 }
+
+#[test]
+fn a_deck_is_made_changed_and_saved_over_the_commands() {
+    let e = env();
+    let window = e.webview("main");
+    let themes = invoke(&window, "slides_themes", json!({})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = json!(kernkraft_tauri::WirePath::from(
+        &folder.path().join("new.pptx")
+    ));
+    let args = json!({ "path": path, "theme": themes["themes"][0]["name"], "width": 960.0, "height": 540.0 });
+    invoke(&window, "slides_new", args).unwrap();
+    let opened = invoke(&window, "slides_open", json!({ "path": path })).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let request = json!({ "request": { "handle": handle } });
+    let layouts = invoke(&window, "slides_layouts", request).unwrap();
+    let add = json!({ "type": "slides", "op": { "type": "add", "at": 1, "layout": layouts["layouts"][1]["id"] } });
+    let request = json!({ "request": { "handle": handle, "edits": [add] } });
+    let made = invoke(&window, "slides_edit", request).unwrap();
+    assert_eq!(made["slides"].as_array().unwrap().len(), 2);
+    let request = json!({ "request": { "handle": handle, "slide": 256, "moving": [] } });
+    invoke(&window, "slides_guides", request).unwrap();
+    let request = json!({ "request": { "handle": handle, "slides": [256] } });
+    invoke(&window, "slides_copy", request).unwrap();
+    let args =
+        json!({ "handle": handle, "path": null, "copy": false, "replace": false, "accepted": [] });
+    let saved = invoke(&window, "slides_save", args).unwrap();
+    assert_eq!(saved["saved"], true);
+    let args =
+        json!({ "handle": handle, "slide": 256, "path": path, "at": [0.0, 0.0, 10.0, 10.0] });
+    // Not a picture: refused.
+    assert!(invoke(&window, "slides_insert_picture", args).is_err());
+}

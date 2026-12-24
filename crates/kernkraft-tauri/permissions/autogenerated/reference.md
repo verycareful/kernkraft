@@ -50,6 +50,19 @@ Allows every kernkraft command
 - `allow-pdf-extract`
 - `allow-pdf-compact-file`
 - `allow-pdf-split`
+- `allow-pdf-new`
+- `allow-epub-open`
+- `allow-epub-create`
+- `allow-epub-close`
+- `allow-epub-blocks`
+- `allow-epub-image`
+- `allow-epub-edit`
+- `allow-epub-undo`
+- `allow-epub-redo`
+- `allow-epub-find`
+- `allow-epub-replace`
+- `allow-epub-save`
+- `allow-epub-cancel`
 - `allow-thumb-request`
 - `allow-thumb-cancel`
 - `allow-theme-get`
@@ -520,6 +533,318 @@ Denies the entry_of command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-epub-blocks`
+
+</td>
+<td>
+
+Enables the epub_blocks command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-blocks`
+
+</td>
+<td>
+
+Denies the epub_blocks command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-cancel`
+
+</td>
+<td>
+
+Enables the epub_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-cancel`
+
+</td>
+<td>
+
+Denies the epub_cancel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-close`
+
+</td>
+<td>
+
+Enables the epub_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-close`
+
+</td>
+<td>
+
+Denies the epub_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-create`
+
+</td>
+<td>
+
+Enables the epub_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-create`
+
+</td>
+<td>
+
+Denies the epub_create command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-edit`
+
+</td>
+<td>
+
+Enables the epub_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-edit`
+
+</td>
+<td>
+
+Denies the epub_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-find`
+
+</td>
+<td>
+
+Enables the epub_find command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-find`
+
+</td>
+<td>
+
+Denies the epub_find command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-image`
+
+</td>
+<td>
+
+Enables the epub_image command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-image`
+
+</td>
+<td>
+
+Denies the epub_image command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-open`
+
+</td>
+<td>
+
+Enables the epub_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-open`
+
+</td>
+<td>
+
+Denies the epub_open command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-redo`
+
+</td>
+<td>
+
+Enables the epub_redo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-redo`
+
+</td>
+<td>
+
+Denies the epub_redo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-replace`
+
+</td>
+<td>
+
+Enables the epub_replace command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-replace`
+
+</td>
+<td>
+
+Denies the epub_replace command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-save`
+
+</td>
+<td>
+
+Enables the epub_save command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-save`
+
+</td>
+<td>
+
+Denies the epub_save command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-epub-undo`
+
+</td>
+<td>
+
+Enables the epub_undo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-epub-undo`
+
+</td>
+<td>
+
+Denies the epub_undo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-launch-app`
 
 </td>
@@ -955,6 +1280,32 @@ Enables the pdf_merge command without any pre-configured scope.
 <td>
 
 Denies the pdf_merge command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-pdf-new`
+
+</td>
+<td>
+
+Enables the pdf_new command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-pdf-new`
+
+</td>
+<td>
+
+Denies the pdf_new command without any pre-configured scope.
 
 </td>
 </tr>

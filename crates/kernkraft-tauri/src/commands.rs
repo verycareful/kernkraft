@@ -1216,3 +1216,150 @@ pub(crate) async fn spell_set_words<R: Runtime>(
     })
     .await
 }
+
+#[tauri::command]
+pub(crate) async fn pdf_new<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    out: WirePath,
+    width: f64,
+    height: f64,
+    pages: u32,
+    job: Option<u64>,
+) -> Result<WirePath, WireError> {
+    let kk = app.kernkraft();
+    let origin = origin(&window);
+    blocking(move || kk.pdf_new(out, width, height, pages, job, origin)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_open<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    path: WirePath,
+    job: Option<u64>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    let origin = origin(&window);
+    opening(kk, window, move |kk| kk.epub_open(path, job, origin)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_create<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    path: WirePath,
+    title: String,
+    author: String,
+    language: String,
+    chapter_title: String,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    let origin = origin(&window);
+    opening(kk, window, move |kk| {
+        kk.epub_create(path, title, author, language, chapter_title, origin)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_close<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_close(handle)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_blocks<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    chapter: String,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_blocks(handle, chapter)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_edit<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_epub_engine::EditRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_edit(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_undo<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_undo(handle)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_redo<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_redo(handle)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_find<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    query: String,
+    match_case: bool,
+    whole_word: bool,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_find(handle, query, match_case, whole_word)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_replace<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    matches: Vec<kernkraft_epub_engine::WireMatch>,
+    with: String,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_replace(handle, matches, with)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_save<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    path: Option<WirePath>,
+    copy: bool,
+    replace: bool,
+    accepted: Vec<kernkraft_epub_engine::WireQuestion>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_save(handle, path, copy, replace, accepted)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_cancel<R: Runtime>(
+    app: AppHandle<R>,
+    job: u64,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.epub_cancel(job)).await
+}
+
+#[tauri::command]
+pub(crate) async fn epub_image<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    entry: String,
+) -> Result<tauri::ipc::Response, WireError> {
+    let kk = app.kernkraft();
+    let picture = blocking(move || kk.epub_image(handle, entry)).await?;
+    Ok(tauri::ipc::Response::new(picture))
+}

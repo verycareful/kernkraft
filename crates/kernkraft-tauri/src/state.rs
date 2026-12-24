@@ -14,6 +14,7 @@ use kernkraft_xdg_apps::{AppRegistry, MimeDb};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::code_cmds::CodeState;
+use crate::epub_cmds::EpubState;
 use crate::error::{PluginError, WireError};
 use crate::journal::SharedJournal;
 use crate::ops::Registry;
@@ -85,6 +86,7 @@ pub(crate) struct Inner<R: Runtime> {
     pub pdf: PdfState,
     pub code: CodeState,
     pub slides: SlidesState,
+    pub epub: EpubState,
     pub spell: SpellState,
 }
 
@@ -121,6 +123,7 @@ impl<R: Runtime> Kernkraft<R> {
             pdf: PdfState::default(),
             code: CodeState::default(),
             slides,
+            epub: EpubState::default(),
             spell: SpellState::new(config.dictionary_folders),
         }))
     }
@@ -156,13 +159,14 @@ impl<R: Runtime> Kernkraft<R> {
         self.watches_shutdown(label);
     }
 
-    /// Closes the PDF and code documents and decks opened from window
+    /// Closes the PDF and code documents, decks and books opened from window
     /// `label`, or from any window for `None`, and stops the PDF work it
     /// started.
     pub(crate) fn close_documents(&self, label: Option<&str>) {
         self.pdf_shutdown(label);
         self.code_shutdown(label);
         self.slides_shutdown(label);
+        self.epub_shutdown(label);
     }
 }
 

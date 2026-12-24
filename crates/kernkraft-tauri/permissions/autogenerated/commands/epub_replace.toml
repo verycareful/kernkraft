@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-epub-replace"
+description = "Enables the epub_replace command without any pre-configured scope."
+commands.allow = ["epub_replace"]
+
+[[permission]]
+identifier = "deny-epub-replace"
+description = "Denies the epub_replace command without any pre-configured scope."
+commands.deny = ["epub_replace"]

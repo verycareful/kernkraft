@@ -20,7 +20,7 @@
 //! PDF documents are opened into sessions the plugin holds (the `pdf_*`
 //! commands; see `pdf_cmds`), which go with the window that opened them.
 //! PowerPoint decks are opened the same way (the `slides_*` commands; see
-//! `slides_cmds`).
+//! `slides_cmds`), and EPUB books (the `epub_*` commands; see `epub_cmds`).
 //! Spelling is checked by the `spell_*` commands, with positions in UTF-16
 //! code units, and a deck's slides by `slides_spelling`, each text in its
 //! own language. The bundled English dictionaries and the system's Hunspell
@@ -42,6 +42,7 @@
 mod apps_cmds;
 mod code_cmds;
 mod commands;
+mod epub_cmds;
 mod error;
 mod fs_cmds;
 mod journal;
@@ -187,6 +188,19 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::code_highlight,
             commands::code_check,
             commands::code_close,
+            commands::pdf_new,
+            commands::epub_open,
+            commands::epub_create,
+            commands::epub_close,
+            commands::epub_blocks,
+            commands::epub_image,
+            commands::epub_edit,
+            commands::epub_undo,
+            commands::epub_redo,
+            commands::epub_find,
+            commands::epub_replace,
+            commands::epub_save,
+            commands::epub_cancel,
             commands::slides_open,
             commands::slides_close,
             commands::slides_slide,

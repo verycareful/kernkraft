@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pdf-new"
+description = "Enables the pdf_new command without any pre-configured scope."
+commands.allow = ["pdf_new"]
+
+[[permission]]
+identifier = "deny-pdf-new"
+description = "Denies the pdf_new command without any pre-configured scope."
+commands.deny = ["pdf_new"]

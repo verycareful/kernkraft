@@ -2474,6 +2474,7 @@ dependencies = [
  "inotify",
  "kernkraft-bus",
  "kernkraft-code",
+ "kernkraft-epub-engine",
  "kernkraft-fs",
  "kernkraft-markdown",
  "kernkraft-pdf",

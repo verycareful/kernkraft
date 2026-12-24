@@ -47,7 +47,7 @@ use kernkraft_pdf_engine::open::Source;
 use kernkraft_pdf_engine::read::{PageFontsRequest, SearchRequest, TextRequest};
 use kernkraft_pdf_engine::render::RenderRequest;
 use kernkraft_pdf_engine::stateless::{
-    self, CompactFileRequest, ExtractRequest, MergeRequest, SplitRequest,
+    self, CompactFileRequest, ExtractRequest, MergeRequest, NewDocumentRequest, SplitRequest,
 };
 use kernkraft_pdf_engine::{Engine, Fields, HandleRequest, PageRequest};
 use serde::{Deserialize, Serialize};
@@ -445,6 +445,31 @@ impl<R: Runtime> Kernkraft<R> {
         };
         let _owned = self.own_job(job, origin);
         one_path(stateless::merge_files(self.engine(), request)?)
+    }
+
+    /// A new document of `pages` blank pages, `width` by `height` points, at
+    /// `out`, which must not exist.
+    pub fn pdf_new(
+        &self,
+        out: WirePath,
+        width: f64,
+        height: f64,
+        pages: u32,
+        job: Option<JobId>,
+        origin: Option<String>,
+    ) -> Result<WirePath, WireError> {
+        let request = NewDocumentRequest {
+            width,
+            height,
+            pages,
+            out: PathBuf::try_from(out)?,
+            job,
+        };
+        let _owned = self.own_job(job, origin);
+        Ok(WirePath::from(&stateless::new_file(
+            self.engine(),
+            request,
+        )?))
     }
 
     /// The listed pages of the source (counted from 1, in the order the new

@@ -315,9 +315,8 @@ impl Tree<'_> {
         let Some(into) = xml::a_child(self.doc, first, "txBody") else {
             return Ok(());
         };
-        for row in block.row..block.row + block.rows {
-            for column in block.column..block.column + block.columns {
-                let cell = grid.cells[row][column];
+        for row in &grid.cells[block.row..block.row + block.rows] {
+            for &cell in &row[block.column..block.column + block.columns] {
                 let Some(body) = xml::a_child(self.doc, cell, "txBody") else {
                     continue;
                 };

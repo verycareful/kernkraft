@@ -17,6 +17,10 @@ use crate::charset::{self, Decoded};
 use crate::markup::{self, Change, Dialect, Id, Kind, Markup, CDATA_END, CDATA_START};
 use crate::{EpubError, Style};
 
+mod paragraphs;
+
+pub(crate) use paragraphs::Restructured;
+
 /// Elements that start on a line of their own.
 const BLOCKS: [&str; 33] = [
     "address",
@@ -63,6 +67,9 @@ const CLOSED: [&str; 4] = ["a", "sup", "sub", "ruby"];
 const SPACE: &str = " ";
 const LINE_BREAK: &str = "\n";
 const NO_BREAK_SPACE: &str = "\u{a0}";
+/// Elements that are a block with no text when all they hold is a line
+/// break, which a reader shows as an empty line. A `p` is one with or without.
+const BLANK_WITH_BREAK: [&str; 10] = ["dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p"];
 /// Spaces that a run of counts as one.
 const SPACES: &str = " \t\u{c}\u{a0}";
 const WHITE_SPACE: &str = " \t\u{c}\u{a0}\r\n";
@@ -171,8 +178,11 @@ struct Segment {
     tokens: Vec<Token>,
     /// White space is kept as written.
     pre: bool,
-    /// An empty paragraph, shown only in a chapter with nothing else.
+    /// An empty paragraph, shown only in a chapter with nothing else, unless
+    /// it holds a line break.
     blank: bool,
+    /// A blank that holds a line break.
+    broken: bool,
 }
 
 impl Segment {
@@ -243,6 +253,8 @@ struct Walker<'a> {
     segments: Vec<Segment>,
     tokens: Vec<Token>,
     pictures: Vec<Segment>,
+    /// The line breaks met so far.
+    breaks: usize,
 }
 
 fn is_block(name: &str) -> bool {
@@ -270,6 +282,7 @@ impl Walker<'_> {
         }
         let pre = pre || name == "pre";
         let before = self.segments.len();
+        let breaks = self.breaks;
         match name {
             "br" => self.line_break(id, pre),
             "img" | "image" => {
@@ -279,6 +292,7 @@ impl Walker<'_> {
                     tokens: Vec::new(),
                     pre: false,
                     blank: false,
+                    broken: false,
                 });
             }
             "hr" => self.segments.push(Segment {
@@ -287,6 +301,7 @@ impl Walker<'_> {
                 tokens: Vec::new(),
                 pre: false,
                 blank: false,
+                broken: false,
             }),
             _ => {
                 for &child in &self.markup.node(id).children {
@@ -296,13 +311,15 @@ impl Walker<'_> {
         }
         if block {
             self.flush(pre);
-            if name == "p" && self.segments.len() == before {
+            let broken = self.breaks > breaks && BLANK_WITH_BREAK.contains(&name);
+            if (name == "p" || broken) && self.segments.len() == before {
                 self.segments.push(Segment {
-                    kind: BlockKind::Paragraph,
+                    kind: self.kind(id),
                     owner: id,
                     tokens: Vec::new(),
                     pre,
                     blank: true,
+                    broken,
                 });
             }
         }
@@ -379,6 +396,7 @@ impl Walker<'_> {
     }
 
     fn line_break(&mut self, id: Id, pre: bool) {
+        self.breaks += 1;
         let node = self.markup.node(id);
         let piece = Piece {
             from: node.span.start,
@@ -420,6 +438,7 @@ impl Walker<'_> {
                 tokens,
                 pre,
                 blank: false,
+                broken: false,
             });
         }
         self.segments.append(&mut self.pictures);
@@ -456,6 +475,7 @@ impl Chapter {
             segments: Vec::new(),
             tokens: Vec::new(),
             pictures: Vec::new(),
+            breaks: 0,
         };
         match markup.first("body") {
             Some(body) => walker.walk(body, false),
@@ -470,7 +490,7 @@ impl Chapter {
         let written = segments
             .iter()
             .any(|s| !s.blank && !matches!(s.kind, BlockKind::Heading(_)));
-        segments.retain(|s| !s.blank || !written);
+        segments.retain(|s| !s.blank || s.broken || !written);
         Ok(Chapter {
             cells: cells(&markup),
             markup,
@@ -493,40 +513,6 @@ impl Chapter {
             .get(block)
             .filter(|s| s.holds_text())
             .map(Segment::text)
-    }
-
-    /// Where the block at `block` stands in the chapter once `edits` are
-    /// written and read again. A block left empty by them is not there.
-    pub fn position_after(
-        &self,
-        edits: &BTreeMap<usize, String>,
-        block: usize,
-    ) -> Result<usize, EpubError> {
-        let shown = |at: usize| {
-            let segment = &self.segments[at];
-            visible(&edits.get(&at).cloned().unwrap_or_else(|| segment.text()))
-        };
-        if block >= self.segments.len() || !self.segments[block].holds_text() {
-            return Err(EpubError::NoBlock(block));
-        }
-        if edits.is_empty() {
-            return Ok(block);
-        }
-        if shown(block).is_empty() {
-            return Err(EpubError::NoBlock(block));
-        }
-        let before = (0..block)
-            .filter(|&at| self.segments[at].holds_text() && !shown(at).is_empty())
-            .count();
-        let result = Chapter::read(&self.write(edits)?, self.markup.source.len(), &self.entry)?;
-        result
-            .segments
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.holds_text() && !visible(&s.text()).is_empty())
-            .nth(before)
-            .map(|(at, _)| at)
-            .ok_or(EpubError::NoBlock(block))
     }
 
     /// The blocks, with no picture entries resolved.
@@ -643,12 +629,7 @@ impl Chapter {
         let no_place = || EpubError::NoPlace {
             entry: self.entry.clone(),
         };
-        let mut changes = Vec::new();
-        for (&index, text) in edits {
-            let segment = self.segments.get(index).filter(|s| s.holds_text());
-            let segment = segment.ok_or(EpubError::NoBlock(index))?;
-            self.changes(segment, text, &mut changes);
-        }
+        let changes = self.edit_changes(edits)?;
         let out = markup::splice(&self.markup.source, changes).ok_or_else(no_place)?;
         let bytes = self.decoded.encode(&out).ok_or_else(no_place)?;
 
@@ -673,6 +654,17 @@ impl Chapter {
             return Err(no_place());
         }
         Ok(bytes)
+    }
+
+    /// What `edits` change in the source.
+    fn edit_changes(&self, edits: &BTreeMap<usize, String>) -> Result<Vec<Change>, EpubError> {
+        let mut changes = Vec::new();
+        for (&index, text) in edits {
+            let segment = self.segments.get(index).filter(|s| s.holds_text());
+            let segment = segment.ok_or(EpubError::NoBlock(index))?;
+            self.changes(segment, text, &mut changes);
+        }
+        Ok(changes)
     }
 
     /// The blocks as they read after `edits`, one for each block of this

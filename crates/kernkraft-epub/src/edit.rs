@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::book::{depth, Book, State};
-use crate::chapter::{visible, BlockKind, Chapter};
+use crate::chapter::{visible, BlockKind, Chapter, Restructured};
 use crate::container::{folder, resolve};
 use crate::markup::{Change, Id};
 use crate::nav::{Toc, TocKind};
@@ -48,6 +48,18 @@ pub enum BookOp {
         to: usize,
         style: Style,
         on: bool,
+    },
+    /// Enter at byte `at` of a block's text: the block becomes two, or in
+    /// preformatted text gets a new line.
+    Split {
+        chapter: String,
+        block: usize,
+        at: usize,
+    },
+    /// Backspace at the start of a block: it joins the one before.
+    Join {
+        chapter: String,
+        block: usize,
     },
     /// Makes a paragraph or heading a heading of this level, or a paragraph.
     SetKind {
@@ -92,6 +104,15 @@ pub struct Changed {
     pub metadata: bool,
     /// The chapter an operation added.
     pub added: Option<String>,
+    /// Where the caret belongs after a split or a join.
+    pub caret: Option<Caret>,
+}
+
+/// A place in a chapter: a block, and a byte of its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caret {
+    pub block: usize,
+    pub offset: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -280,6 +301,8 @@ impl Book {
             } => self.restyle(chapter, block, |current, at| {
                 current.format(at, from..to, style, on)
             }),
+            BookOp::Split { chapter, block, at } => self.split(chapter, block, at),
+            BookOp::Join { chapter, block } => self.join(chapter, block),
             BookOp::SetKind {
                 chapter,
                 block,
@@ -337,8 +360,9 @@ impl Book {
     ) -> Result<Changed, EpubError> {
         let path = self.info(&id)?.path.clone();
         let state = self.text_state(&path)?;
-        let at = state.chapter.position_after(&state.texts, block)?;
         let current = Chapter::read(&state.bytes, depth(&self.limits), &path)?;
+        let found = state.chapter.locate(&state.texts, block, &current)?;
+        let at = found.segment.ok_or(EpubError::NoBlock(block))?;
         let bytes = change(&current, at)?;
         if bytes == *state.bytes {
             return Ok(Changed::default());
@@ -348,6 +372,58 @@ impl Book {
             ..Changed::default()
         };
         self.commit(vec![(path, bytes_state(bytes))], changed, None)
+    }
+
+    fn split(&mut self, id: String, block: usize, at: usize) -> Result<Changed, EpubError> {
+        let path = self.info(&id)?.path.clone();
+        let state = self.text_state(&path)?;
+        let current = Chapter::read(&state.bytes, depth(&self.limits), &path)?;
+        let found = state.chapter.locate(&state.texts, block, &current)?;
+        // In preformatted text a new line is a character like any other.
+        let shown = found.segment.map(|s| current.blocks().swap_remove(s));
+        if let Some(shown) = shown.filter(|b| b.kind == BlockKind::Preformatted) {
+            if !shown.text.is_char_boundary(at) {
+                return Err(EpubError::BadValue(format!("the place {at}")));
+            }
+            let mut text = shown.text;
+            text.insert(at, '\n');
+            let mut changed = self.set_text(id, block, text)?;
+            changed.caret = Some(Caret {
+                block,
+                offset: at + 1,
+            });
+            return Ok(changed);
+        }
+        let made = current.split(found, at)?;
+        self.restructure(id, path, made)
+    }
+
+    fn join(&mut self, id: String, block: usize) -> Result<Changed, EpubError> {
+        let previous = block
+            .checked_sub(1)
+            .ok_or(EpubError::Refused("there is no block before the first"))?;
+        let path = self.info(&id)?.path.clone();
+        let state = self.text_state(&path)?;
+        let current = Chapter::read(&state.bytes, depth(&self.limits), &path)?;
+        let second = state.chapter.locate(&state.texts, block, &current)?;
+        let first = state.chapter.locate(&state.texts, previous, &current)?;
+        let made = current.join(first, second)?;
+        self.restructure(id, path, made)
+    }
+
+    /// Takes a chapter whose blocks were split or joined, as one step.
+    fn restructure(
+        &mut self,
+        id: String,
+        path: String,
+        made: Restructured,
+    ) -> Result<Changed, EpubError> {
+        let changed = Changed {
+            chapters: vec![id],
+            caret: Some(made.caret),
+            ..Changed::default()
+        };
+        self.commit(vec![(path, bytes_state(made.bytes))], changed, None)
     }
 
     /// The package document with `changes` made.

@@ -1091,7 +1091,7 @@ fn block_is_words(workbook: &Workbook, formula: &str) -> bool {
         .is_none_or(|cells| cells.iter().flatten().any(|c| matches!(c, Cell::Text(_))))
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -1106,13 +1106,7 @@ fn plain(local: &str) -> Name<'_> {
     }
 }
 
-/// Changes the chart part `doc` and its `workbook` as `op` says. Says whether
-/// the workbook changed; where it did, its bytes replace the part's.
-pub fn edit(
-    doc: &mut XmlDoc,
-    workbook: Option<&mut Workbook>,
-    op: &ChartOp,
-) -> Result<bool, ChartError> {
+fn open(doc: &mut XmlDoc) -> Result<Chart<'_>, ChartError> {
     let root = doc.root();
     let namespace = doc
         .name(root)
@@ -1128,11 +1122,26 @@ pub fn edit(
         "http://schemas.openxmlformats.org/drawingml/2006/main"
     }
     .to_owned();
-    let mut chart = Chart {
+    Ok(Chart {
         doc,
         namespace,
         drawing,
-    };
+    })
+}
+
+/// Writes every cache of the part from the workbook's cells.
+pub(crate) fn fill_caches(doc: &mut XmlDoc, workbook: &Workbook) -> Result<(), ChartError> {
+    open(doc)?.refresh_all(workbook)
+}
+
+/// Changes the chart part `doc` and its `workbook` as `op` says. Says whether
+/// the workbook changed; where it did, its bytes replace the part's.
+pub fn edit(
+    doc: &mut XmlDoc,
+    workbook: Option<&mut Workbook>,
+    op: &ChartOp,
+) -> Result<bool, ChartError> {
+    let mut chart = open(doc)?;
     let needs_book = ChartError::Unsupported("its workbook is missing or cannot be read");
     match op {
         ChartOp::SetCells { cells } => {

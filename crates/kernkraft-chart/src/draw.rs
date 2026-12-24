@@ -91,7 +91,11 @@ pub fn mark_of(
             _ => SYMBOLS[series.index as usize % SYMBOLS.len()].to_owned(),
         };
         let format = own.map(|m| m.format.clone()).unwrap_or_default();
-        let colour = canvas.line_colour(&series.format, canvas.accent(series.index));
+        // A series with no line still marks its points in its own colour.
+        let mut colour = canvas.line_colour(&series.format, canvas.accent(series.index));
+        if colour.a == 0 {
+            colour = canvas.accent(series.index);
+        }
         Mark {
             symbol,
             size: own.and_then(|m| m.size).unwrap_or(MARKER_SIZE),

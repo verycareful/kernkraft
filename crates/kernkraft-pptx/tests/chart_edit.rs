@@ -16,8 +16,8 @@ use common::{Builder, Slide};
 use kernkraft_fs::NoProgress;
 use kernkraft_opc::{Archive, Limits};
 use kernkraft_pptx::{
-    Cell, CellEdit, ChartKind, ChartOp, Deck, EditSession, Op, OpenOptions, Saved, SlideId,
-    Stacking,
+    Cell, CellEdit, ChartKind, ChartOp, Deck, EditSession, ObjectOp, Op, OpenOptions, Saved,
+    SlideId, Stacking, ALL_KINDS,
 };
 
 const SHEET: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -169,4 +169,61 @@ fn a_data_edit_writes_the_workbook_and_undo_gives_the_first_parts_back() {
     for (name, bytes) in &before {
         assert_eq!(undone.get(name), Some(bytes), "{name}");
     }
+}
+
+#[test]
+fn each_new_kind_is_inserted_moved_saved_and_taken_away() {
+    let path = Builder::new(vec![Slide::with("")]).file();
+    let mut edit = open(&path);
+    let object = |op| Op::Object { slide: FIRST, op };
+    let mut made = Vec::new();
+    for kind in ALL_KINDS {
+        let at: ObjectOp = serde_json::from_value(serde_json::json!({
+            "type": "insertChart", "kind": kind, "at": [10.0, 10.0, 400.0, 300.0]
+        }))
+        .unwrap();
+        let changed = edit.apply(object(at)).unwrap();
+        let shape = changed.shapes[0];
+        assert!(!made.contains(&shape));
+        made.push(shape);
+        assert!(
+            edit.chart_data(FIRST, shape).unwrap().cells.len() > 1,
+            "{kind:?}"
+        );
+        edit.apply(object(ObjectOp::Move {
+            shapes: vec![shape],
+            by: (5.0, 5.0),
+        }))
+        .unwrap();
+        let drawn = edit.deck_mut().layers(FIRST).unwrap();
+        assert!(drawn.layers.len() > made.len(), "{kind:?}");
+    }
+    assert!(
+        edit.deck().problems().is_empty(),
+        "{:?}",
+        edit.deck().problems()
+    );
+    save(&mut edit);
+    let mut again = open(&path);
+    for &shape in &made {
+        again.chart_data(FIRST, shape).unwrap();
+    }
+    let moved = String::from_utf8(parts(&path)["ppt/slides/slide1.xml"].clone()).unwrap();
+    // Both what newer and older programs show moved.
+    assert!(!moved.contains("<a:off x=\"127000\" y=\"127000\"/>"));
+    again
+        .apply(object(ObjectOp::Delete { shapes: made }))
+        .unwrap();
+    save(&mut again);
+    let left = parts(&path);
+    assert!(
+        !left
+            .keys()
+            .any(|k| k.contains("chart") || k.ends_with(".xlsx")),
+        "{:?}",
+        left.keys()
+    );
+    assert!(!String::from_utf8(left["ppt/slides/slide1.xml"].clone())
+        .unwrap()
+        .contains("AlternateContent"));
 }

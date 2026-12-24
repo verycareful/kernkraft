@@ -5,6 +5,8 @@
 //! away (ECMA-376 Part 1, 19.3 and 20.1.7). Places are worked out in slide
 //! points and written back in the units of the group that holds the object.
 
+use super::chart;
+use kernkraft_chart::{NewKind, Stacking};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::Arc;
@@ -220,6 +222,14 @@ pub enum ObjectOp {
         #[serde(deserialize_with = "rect")]
         at: Rect,
     },
+    /// A chart of a kind, with sample data in its workbook.
+    InsertChart {
+        kind: NewKind,
+        #[serde(default)]
+        stacking: Stacking,
+        #[serde(deserialize_with = "rect")]
+        at: Rect,
+    },
     InsertTable {
         rows: usize,
         columns: usize,
@@ -367,6 +377,7 @@ impl ObjectOp {
             ObjectOp::InsertShape { .. } => "insertShape",
             ObjectOp::InsertTextBox { .. } => "insertTextBox",
             ObjectOp::InsertPicture { .. } => "insertPicture",
+            ObjectOp::InsertChart { .. } => "insertChart",
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
             ObjectOp::Merge { .. } => "mergeShapes",
@@ -429,7 +440,14 @@ pub(super) struct Tree<'a> {
 }
 
 fn walk(doc: &XmlDoc, node: NodeId, groups: &mut Vec<NodeId>, top: u32, out: &mut Vec<Found>) {
-    for shape in doc.children(node).filter_map(|n| shapes::read(doc, n)) {
+    // A newer chart stands in alternate content, which is edited as one.
+    let read = |n| {
+        shapes::read(doc, n).or_else(|| {
+            let shape = shapes::read(doc, chart::wrapped_chart(doc, n)?.0)?;
+            Some(Shape { node: n, ..shape })
+        })
+    };
+    for shape in doc.children(node).filter_map(read) {
         let top = if groups.is_empty() { shape.id } else { top };
         out.push(Found {
             groups: groups.clone(),
@@ -453,6 +471,7 @@ fn identity(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
 }
 
 fn xfrm_of(doc: &XmlDoc, node: NodeId, kind: ShapeKind) -> Option<NodeId> {
+    let node = chart::wrapped_chart(doc, node).map_or(node, |w| w.0);
     match kind {
         ShapeKind::Frame => xml::child(doc, node, "xfrm"),
         ShapeKind::Group => xml::a_child(doc, xml::child(doc, node, "grpSpPr")?, "xfrm"),
@@ -664,6 +683,13 @@ impl Tree<'_> {
         kind: ShapeKind,
         frame: Frame,
     ) -> Result<(), PptxError> {
+        if let Some((choice, fallback)) = chart::wrapped_chart(self.doc, node) {
+            // What older programs show goes where the chart goes.
+            if let Some(fallback) = fallback {
+                self.write_frame(fallback, ShapeKind::Shape, frame)?;
+            }
+            return self.write_frame(choice, kind, frame);
+        }
         let before = xfrm_of(self.doc, node, kind).and_then(|x| shapes::frame(self.doc, x));
         let xfrm = match xfrm_of(self.doc, node, kind) {
             Some(xfrm) => xfrm,
@@ -1619,6 +1645,12 @@ impl EditSession {
             self.define_table_style(drafts)?;
         }
         let (width, height) = self.deck.size();
+        let chart = match op {
+            ObjectOp::InsertChart { kind, stacking, .. } => {
+                Some(self.new_chart(drafts, slide, *kind, *stacking)?)
+            }
+            _ => None,
+        };
         let picture = match op {
             ObjectOp::InsertPicture { data, .. } => Some(self.picture(drafts, slide, data)?),
             _ => None,
@@ -1633,6 +1665,7 @@ impl EditSession {
                 &mut resized,
                 &mut made,
                 picture.as_deref(),
+                chart.as_ref(),
             )
         })?;
         // A box that grows or shrinks with its text is fitted anew.
@@ -1657,6 +1690,7 @@ fn object(
     resized: &mut Vec<(u32, u32)>,
     made: &mut Vec<u32>,
     picture: Option<&str>,
+    made_chart: Option<&chart::MadeChart>,
 ) -> Result<Vec<u32>, PptxError> {
     let mut tops = Vec::new();
     let mut moved: Vec<Found> = Vec::new();
@@ -1702,6 +1736,15 @@ fn object(
                  <p:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
             ))?;
             tree.add(node, ShapeKind::Picture, plain_frame(*at))?;
+            made.push(id);
+            tops.push(id);
+        }
+        ObjectOp::InsertChart { at, .. } => {
+            let made_chart = made_chart.ok_or(PptxError::BadPosition)?;
+            let (id, name) = tree.next("Chart");
+            let xml = made_chart.frame(id, &name, xml::is_strict(tree.doc));
+            let node = tree.build_one(&xml)?;
+            tree.add(node, ShapeKind::Frame, plain_frame(*at))?;
             made.push(id);
             tops.push(id);
         }

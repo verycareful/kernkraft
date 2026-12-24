@@ -205,7 +205,20 @@ fn axes(
         Some(_) => canvas.measure("100%", &look)?.0 + TICK_ROOM,
         None => 0.0,
     };
-    let below = high + TICK_ROOM;
+    // Labels wider than their bands are turned.
+    let across = (room.width - left - TICK_ROOM - right) / categories.len().max(1) as f64;
+    let category_look = category.map_or_else(|| model.look.clone(), |a| a.look.over(&model.look));
+    let mut widest: f64 = 0.0;
+    for words in categories {
+        widest = widest.max(canvas.measure(words, &category_look)?.0);
+    }
+    let turned = widest > across;
+    let below = TICK_ROOM
+        + if turned {
+            (widest + high) * std::f64::consts::FRAC_1_SQRT_2
+        } else {
+            high
+        };
     let plot = Rect {
         x: room.x + left + TICK_ROOM,
         y: room.y + high / 2.0,
@@ -246,11 +259,15 @@ fn axes(
     let foot = plot.y + plot.height;
     canvas.hairline((plot.x, foot), (plot.x + plot.width, foot), GRID, HAIR);
     if category.is_none_or(|a| !a.hidden) {
-        let look = category.map_or_else(|| model.look.clone(), |a| a.look.over(&model.look));
         let band = plot.width / categories.len().max(1) as f64;
+        let (hold, turn) = if turned {
+            (Hold { x: 1.0, y: 0.0 }, -45.0)
+        } else {
+            (TOP, 0.0)
+        };
         for (i, words) in categories.iter().enumerate() {
             let x = plot.x + band * (i as f64 + 0.5);
-            canvas.write(words, &look, (x, foot + TICK_ROOM), TOP, 0.0)?;
+            canvas.write(words, &category_look, (x, foot + TICK_ROOM), hold, turn)?;
         }
     }
     Ok(frame)

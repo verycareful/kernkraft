@@ -151,3 +151,15 @@ fn a_chart_of_nothing_draws_its_area() {
     let (_, problems) = draw("", "");
     assert_eq!(problems.len(), 1);
 }
+
+#[test]
+fn a_scatter_series_with_no_line_still_shows_its_points() {
+    let plot = "<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>\
+        <c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:xVal><c:numLit><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>1</c:v></c:pt></c:numLit></c:xVal>\
+        <c:yVal><c:numLit><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>2</c:v></c:pt></c:numLit></c:yVal></c:ser>\
+        <c:axId val=\"1\"/><c:axId val=\"2\"/></c:scatterChart>\
+        <c:valAx><c:axId val=\"1\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:valAx>\
+        <c:valAx><c:axId val=\"2\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>";
+    let (steps, _) = draw(plot, "");
+    assert_eq!(filled(&steps, Rgba::opaque(0, 255, 0)).len(), 1);
+}

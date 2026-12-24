@@ -51,7 +51,7 @@ pub use edit::{
 };
 pub use error::PptxError;
 pub use kernkraft_chart::{
-    AxisOf, Cell, CellEdit, ChartKind, ChartOp, ChartPart, LegendAt, Stacking,
+    AxisOf, Cell, CellEdit, ChartKind, ChartOp, ChartPart, LegendAt, NewKind, Stacking, ALL_KINDS,
 };
 pub use new::{new_deck, themes, DeckTheme};
 pub use shapes::ShapeKind;

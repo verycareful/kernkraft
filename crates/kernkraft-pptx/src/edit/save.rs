@@ -20,10 +20,11 @@ use super::{EditSession, RELATIONSHIPS};
 
 /// The relationship types that stand only for something the markup names, so
 /// that one no element names any more can go.
-const NAMED_BY_MARKUP: [&str; 6] = [
+const NAMED_BY_MARKUP: [&str; 7] = [
     "/hyperlink",
     "/image",
     "/chart",
+    "/chartEx",
     "/audio",
     "/video",
     "/media",

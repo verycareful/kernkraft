@@ -314,10 +314,17 @@ fn cpu_picture(layer: &Layer, scale: f64) -> Pixels {
 
 #[test]
 fn vulkan_and_cpu_pictures_are_within_tolerance() {
+    let test = "vulkan_and_cpu_pictures_are_within_tolerance";
+    if let Some(child) = in_child(test, &[NO_EGL]) {
+        return passed(&child);
+    }
     let state = tempfile::tempdir().unwrap();
     let mut gpu = painter(state.path(), true);
     assert!(
-        matches!(gpu.backend(), Backend::Gpu { api: Api::Vulkan, chip } if !chip.is_empty()),
+        matches!(
+            gpu.backend(),
+            Backend::Gpu { api: Api::Vulkan { .. }, chip } if !chip.is_empty()
+        ),
         "{:?}",
         gpu.backend()
     );
@@ -330,7 +337,8 @@ fn vulkan_and_cpu_pictures_are_within_tolerance() {
 
 #[test]
 fn opengl_and_cpu_pictures_are_within_tolerance() {
-    if let Some(child) = in_child("opengl_and_cpu_pictures_are_within_tolerance", &NO_VULKAN) {
+    let test = "opengl_and_cpu_pictures_are_within_tolerance";
+    if let Some(child) = in_child(test, &[HEADLESS]) {
         return passed(&child);
     }
     let state = tempfile::tempdir().unwrap();
@@ -343,7 +351,7 @@ fn opengl_and_cpu_pictures_are_within_tolerance() {
         matches!(
             gpu.backend(),
             Backend::Gpu {
-                api: Api::OpenGlEs { .. },
+                api: Api::OpenGlEs,
                 ..
             }
         ),
@@ -353,20 +361,44 @@ fn opengl_and_cpu_pictures_are_within_tolerance() {
 }
 
 #[test]
-fn no_vulkan_1_1_takes_opengl_and_says_why() {
-    if let Some(child) = in_child("no_vulkan_1_1_takes_opengl_and_says_why", &NO_VULKAN) {
+fn opengl_is_taken_where_vulkan_works_too() {
+    let test = "opengl_is_taken_where_vulkan_works_too";
+    if let Some(child) = in_child(test, &[HEADLESS]) {
+        return passed(&child);
+    }
+    let state = tempfile::tempdir().unwrap();
+    let gpu = painter(state.path(), true);
+    assert!(
+        matches!(
+            gpu.backend(),
+            Backend::Gpu {
+                api: Api::OpenGlEs,
+                ..
+            }
+        ),
+        "{:?}",
+        gpu.backend()
+    );
+}
+
+#[test]
+fn opengl_refused_gives_vulkan_and_says_why() {
+    let test = "opengl_refused_gives_vulkan_and_says_why";
+    if let Some(child) = in_child(test, &[NO_EGL]) {
         return passed(&child);
     }
     let state = tempfile::tempdir().unwrap();
     let gpu = painter(state.path(), true);
     let Backend::Gpu {
-        api: Api::OpenGlEs { vulkan_refused },
+        api: Api::Vulkan { opengl_refused },
         chip,
     } = gpu.backend()
     else {
         panic!("{:?}", gpu.backend());
     };
-    assert!(!vulkan_refused.is_empty() && !chip.is_empty());
+    // Why the loader or EGL refused is in it, whichever of the two it was.
+    assert!(opengl_refused.contains("EGL"), "{opengl_refused}");
+    assert!(!chip.is_empty());
 }
 
 #[test]
@@ -379,8 +411,10 @@ fn a_software_gpu_counts_as_none() {
     let Backend::Cpu(CpuReason::SoftwareGpu(names)) = painter.backend() else {
         panic!("{:?}", painter.backend());
     };
-    // Both ways to it are named: Vulkan's and OpenGL ES's.
+    // Both ways to it are named, OpenGL ES's first.
     assert_eq!(names.matches("llvmpipe").count(), 2, "{names}");
+    assert!(names.starts_with("OpenGL ES: "), "{names}");
+    assert!(names.contains("; Vulkan: "), "{names}");
 }
 
 #[test]
@@ -394,7 +428,8 @@ fn neither_api_gives_the_cpu_and_says_why() {
     let Backend::Cpu(CpuReason::NoGpu(why)) = painter.backend() else {
         panic!("{:?}", painter.backend());
     };
-    assert!(why.contains("Vulkan") && why.contains("OpenGL ES"), "{why}");
+    assert!(why.starts_with("OpenGL ES: "), "{why}");
+    assert!(why.contains("; Vulkan: "), "{why}");
     let layer = scene();
     assert_eq!(paint(&mut painter, &layer, 1.0), cpu_picture(&layer, 1.0));
 }
@@ -577,13 +612,14 @@ fn a_picture_wider_than_the_gpu_takes_is_painted_whole() {
 
 #[test]
 fn vulkan_painting_breaks_no_validation_rule() {
-    let Some(child) = in_child("vulkan_painting_breaks_no_validation_rule", &VALIDATED) else {
+    let validated = [VALIDATED[0], VALIDATED[1], NO_EGL];
+    let Some(child) = in_child("vulkan_painting_breaks_no_validation_rule", &validated) else {
         let state = tempfile::tempdir().unwrap();
         let mut gpu = painter(state.path(), true);
         assert!(matches!(
             gpu.backend(),
             Backend::Gpu {
-                api: Api::Vulkan,
+                api: Api::Vulkan { .. },
                 ..
             }
         ));
@@ -621,30 +657,6 @@ fn a_gpu_paints_a_part_as_it_paints_the_whole() {
                 is_near_part_of(&part, &whole);
             }
         }
-        return;
-    };
-    passed(&output);
-}
-
-#[test]
-fn a_painter_asked_for_opengl_does_not_try_vulkan() {
-    let Some(output) = in_child(
-        "a_painter_asked_for_opengl_does_not_try_vulkan",
-        &SOFTWARE_ONLY,
-    ) else {
-        let state = tempfile::tempdir().unwrap();
-        let painter = Painter::over_opengl(PainterOptions {
-            state_dir: state.path().to_owned(),
-            cache_bytes: 1 << 26,
-            allow_software_gpu: true,
-        });
-        assert!(matches!(
-            painter.backend(),
-            Backend::Gpu {
-                api: Api::OpenGlEs { vulkan_refused },
-                ..
-            } if vulkan_refused == "not asked for"
-        ));
         return;
     };
     passed(&output);

@@ -159,8 +159,8 @@ fn backend(backend: &Backend) -> Value {
     match backend {
         Backend::Gpu { api, chip } => {
             let api = match api {
-                kernkraft_scene::Api::Vulkan => "vulkan",
-                kernkraft_scene::Api::OpenGlEs { .. } => "opengl",
+                kernkraft_scene::Api::OpenGlEs => "opengl",
+                kernkraft_scene::Api::Vulkan { .. } => "vulkan",
             };
             json!({ "gpu": true, "api": api, "chip": chip })
         }

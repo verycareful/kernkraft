@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! The GPU: Vulkan where it works, else OpenGL ES. Skia draws into textures
+//! The GPU: OpenGL ES where it works, else Vulkan. Skia draws into textures
 //! off screen and the pixels are read back.
 
 mod egl;
@@ -22,7 +22,7 @@ use crate::store::Store;
 use crate::walk::{pixels_info, Walk};
 
 /// Why one of the two ways to a GPU was not taken.
-enum Refusal {
+pub(crate) enum Refusal {
     /// It does not work, with why.
     Broken(String),
     /// It works, but the only device is software, with its name.
@@ -30,7 +30,7 @@ enum Refusal {
 }
 
 impl Refusal {
-    fn told(&self) -> String {
+    pub fn told(&self) -> String {
         match self {
             Refusal::Broken(why) => why.clone(),
             Refusal::Software(name) => format!("only a software GPU, {name}"),
@@ -64,54 +64,41 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    /// Vulkan, else OpenGL ES, else why the CPU has to paint. Without
-    /// `vulkan`, OpenGL ES alone is tried.
-    pub fn open(vulkan: bool, allow_software: bool, cache_bytes: usize) -> Result<Gpu, CpuReason> {
-        let tried = if vulkan {
-            vulkan::open(allow_software)
-        } else {
-            Err(Refusal::Broken("not asked for".to_owned()))
-        };
-        let refused = match tried {
+    /// OpenGL ES, else Vulkan, else why the CPU has to paint.
+    pub fn open(allow_software: bool, cache_bytes: usize) -> Result<Gpu, CpuReason> {
+        let opengl = match egl::open(allow_software) {
             Ok((device, context, chip)) => {
-                return Ok(Gpu::new(
-                    context,
-                    Device::Vulkan {
-                        _device: Box::new(device),
-                    },
-                    Api::Vulkan,
-                    chip,
-                    cache_bytes,
-                ));
+                let device = Device::OpenGlEs(device);
+                return Ok(Gpu::new(context, device, Api::OpenGlEs, chip, cache_bytes));
             }
             Err(refused) => refused,
         };
-        match egl::open(allow_software) {
-            Ok((device, context, chip)) => {
-                let api = Api::OpenGlEs {
-                    vulkan_refused: refused.told(),
-                };
-                Ok(Gpu::new(
-                    context,
-                    Device::OpenGlEs(device),
-                    api,
-                    chip,
-                    cache_bytes,
-                ))
+        Gpu::vulkan(allow_software, cache_bytes, opengl.told()).map_err(|vulkan| {
+            let why = format!("OpenGL ES: {}; Vulkan: {}", opengl.told(), vulkan.told());
+            match (opengl, vulkan) {
+                (Refusal::Broken(_), Refusal::Broken(_)) => CpuReason::NoGpu(why),
+                _ => CpuReason::SoftwareGpu(why),
             }
-            Err(also) => Err(match (&refused, &also) {
-                (Refusal::Broken(vulkan), Refusal::Broken(gl)) => {
-                    CpuReason::NoGpu(format!("Vulkan: {vulkan}; OpenGL ES: {gl}"))
-                }
-                (Refusal::Software(name), Refusal::Broken(_))
-                | (Refusal::Broken(_), Refusal::Software(name)) => {
-                    CpuReason::SoftwareGpu(name.clone())
-                }
-                (Refusal::Software(vulkan), Refusal::Software(gl)) => {
-                    CpuReason::SoftwareGpu(format!("{vulkan}; {gl}"))
-                }
-            }),
-        }
+        })
+    }
+
+    /// Vulkan alone, which is what follows OpenGL ES, with why that was not
+    /// taken or was given up.
+    pub fn vulkan(
+        allow_software: bool,
+        cache_bytes: usize,
+        opengl_refused: String,
+    ) -> Result<Gpu, Refusal> {
+        let (device, context, chip) = vulkan::open(allow_software)?;
+        let device = Device::Vulkan {
+            _device: Box::new(device),
+        };
+        let api = Api::Vulkan { opengl_refused };
+        Ok(Gpu::new(context, device, api, chip, cache_bytes))
+    }
+
+    pub fn api(&self) -> &Api {
+        &self.api
     }
 
     fn new(

@@ -21,11 +21,10 @@ pub struct PainterOptions {
 /// How a GPU is driven.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Api {
-    /// Vulkan 1.1 or newer.
-    Vulkan,
-    /// OpenGL ES through EGL, where Vulkan 1.1 is missing or fails, with why
-    /// it was passed over.
-    OpenGlEs { vulkan_refused: String },
+    /// OpenGL ES through EGL, taken before any other.
+    OpenGlEs,
+    /// Vulkan 1.1 or newer, where OpenGL ES is refused or fails, with why.
+    Vulkan { opengl_refused: String },
 }
 
 /// What paints.
@@ -39,15 +38,17 @@ pub enum Backend {
     Cpu(CpuReason),
 }
 
-/// Why the CPU paints.
+/// Why the CPU paints. Where both ways to a GPU were tried, the text gives
+/// why each was not taken, OpenGL ES's first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuReason {
-    /// Neither Vulkan nor OpenGL ES works, or the crash flag cannot be kept.
+    /// Neither OpenGL ES nor Vulkan works, or the crash flag cannot be kept.
     NoGpu(String),
-    /// The only GPU is software, with its name.
+    /// No GPU is taken and at least one way found only a software one.
     SoftwareGpu(String),
     /// The last run died while the GPU was painting.
     AfterCrash,
-    /// The GPU failed while this painter used it.
+    /// A GPU failed while this painter used it, and nothing after it in the
+    /// order works.
     Lost(String),
 }

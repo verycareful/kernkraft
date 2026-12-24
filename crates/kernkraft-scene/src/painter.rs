@@ -3,15 +3,16 @@
 
 //! The painter: it takes the GPU where one works and the CPU where none does,
 //! and paints a layer into premultiplied RGBA pixels on whichever it holds.
-//! A GPU that fails while painting is given up, and the picture is painted
-//! again on the CPU.
+//! The order is OpenGL ES, then Vulkan, then the CPU. A GPU that fails while
+//! painting is given up for the next in that order, and the picture is painted
+//! again there.
 
 use std::cell::RefCell;
 
 use kernkraft_fs::Progress;
 use skia_safe::surfaces;
 
-use crate::backend::{Backend, CpuReason, PainterOptions};
+use crate::backend::{Api, Backend, CpuReason, PainterOptions};
 use crate::crash::CrashFlag;
 use crate::error::SceneError;
 use crate::geometry::{self, Rect, Transform};
@@ -83,8 +84,6 @@ pub struct Painter {
     store: RefCell<Store>,
     /// Glyph outlines read before, which are the same on every device.
     outlines: Outlines,
-    /// Whether Vulkan is tried before OpenGL ES.
-    vulkan: bool,
     gpu: Option<Gpu>,
     backend: Backend,
 }
@@ -94,29 +93,18 @@ impl Painter {
     /// there, so this cannot fail. After a run that died while painting on the
     /// GPU, this one starts on the CPU.
     pub fn new(options: PainterOptions) -> Painter {
-        Painter::open(options, true)
-    }
-
-    /// As [`Painter::new`], with OpenGL ES taken and Vulkan never tried: for
-    /// measuring one against the other on a device that has both.
-    pub fn over_opengl(options: PainterOptions) -> Painter {
-        Painter::open(options, false)
-    }
-
-    fn open(options: PainterOptions, vulkan: bool) -> Painter {
         let mut painter = Painter {
             options,
             flag: None,
             store: RefCell::default(),
             outlines: Outlines::default(),
-            vulkan,
             gpu: None,
             backend: Backend::Cpu(CpuReason::AfterCrash),
         };
         match painter.open_flag() {
             // The reason stays as it was made: this start is told of the crash.
             Ok(true) => {}
-            Ok(false) => painter.start_gpu(),
+            Ok(false) => painter.start_first(),
             Err(why) => painter.backend = Backend::Cpu(why),
         }
         painter.share_cache();
@@ -165,7 +153,7 @@ impl Painter {
                 Ok(_) => {
                     // What the CPU kept is not what the GPU would draw.
                     self.store.get_mut().clear();
-                    self.start_gpu();
+                    self.start_first();
                 }
                 Err(why) => self.backend = Backend::Cpu(why),
             }
@@ -181,13 +169,23 @@ impl Painter {
         ))
     }
 
-    /// Opens the GPU under the crash flag: a driver can crash while it starts
-    /// as well as while it paints.
-    fn start_gpu(&mut self) {
+    /// The bytes the GPU's own cache may take.
+    fn gpu_cache(&self) -> usize {
+        self.options.cache_bytes - self.options.cache_bytes / 2
+    }
+
+    /// Takes the first GPU of the order.
+    fn start_first(&mut self) {
+        let (software, cache) = (self.options.allow_software_gpu, self.gpu_cache());
+        self.start_gpu(|| Gpu::open(software, cache));
+    }
+
+    /// Opens a GPU with `open` under the crash flag: a driver can crash while
+    /// it starts as well as while it paints.
+    fn start_gpu(&mut self, open: impl FnOnce() -> Result<Gpu, CpuReason>) {
         let Some(flag) = &self.flag else { return };
         let found = flag.set().and_then(|()| {
-            let cache = self.options.cache_bytes - self.options.cache_bytes / 2;
-            let found = Gpu::open(self.vulkan, self.options.allow_software_gpu, cache);
+            let found = open();
             flag.clear()?;
             Ok(found)
         });
@@ -253,8 +251,34 @@ impl Painter {
         Ok(())
     }
 
-    /// Paints on the GPU, if one is held. False where the CPU has the picture
-    /// to paint, from the start or because the GPU just failed.
+    /// Lets a GPU that failed with `why` go, and takes the next of the order:
+    /// Vulkan after OpenGL ES, and the CPU after Vulkan.
+    fn give_up(&mut self, why: String) {
+        let Some(gpu) = &self.gpu else { return };
+        let api = gpu.api().clone();
+        // What the store holds is the lost context's.
+        self.store.get_mut().clear();
+        self.gpu = None;
+        match api {
+            Api::OpenGlEs => {
+                let (software, cache) = (self.options.allow_software_gpu, self.gpu_cache());
+                self.start_gpu(|| {
+                    Gpu::vulkan(software, cache, why.clone()).map_err(|vulkan| {
+                        let vulkan = vulkan.told();
+                        CpuReason::Lost(format!("OpenGL ES: {why}; Vulkan: {vulkan}"))
+                    })
+                });
+            }
+            Api::Vulkan { opengl_refused } => {
+                let why = format!("OpenGL ES: {opengl_refused}; Vulkan: {why}");
+                self.backend = Backend::Cpu(CpuReason::Lost(why));
+            }
+        }
+        self.share_cache();
+    }
+
+    /// Paints on a GPU, if one is held, going down the order while they fail.
+    /// False where the CPU has the picture to paint.
     fn on_gpu(
         &mut self,
         nodes: &[Node],
@@ -263,47 +287,34 @@ impl Painter {
         data: &mut [u8],
         cancel: &dyn Progress,
     ) -> Result<bool, SceneError> {
-        let (Some(gpu), Some(flag)) = (&mut self.gpu, &self.flag) else {
-            return Ok(false);
-        };
-        let painted = match flag.set() {
-            Err(error) => Err(GpuError::Lost(format!(
-                "the crash flag cannot be written: {error}"
-            ))),
-            Ok(()) => {
-                let painted = gpu.paint(nodes, whole, to_pixels, data, cancel, &self.store);
-                match flag.clear() {
-                    Err(error) => Err(GpuError::Lost(format!(
-                        "the crash flag cannot be cleared: {error}"
-                    ))),
-                    Ok(()) => painted,
+        loop {
+            let (Some(gpu), Some(flag)) = (&mut self.gpu, &self.flag) else {
+                return Ok(false);
+            };
+            let painted = match flag.set() {
+                Err(error) => Err(GpuError::Lost(format!(
+                    "the crash flag cannot be written: {error}"
+                ))),
+                Ok(()) => {
+                    let painted = gpu.paint(nodes, whole, to_pixels, data, cancel, &self.store);
+                    match flag.clear() {
+                        Err(error) => Err(GpuError::Lost(format!(
+                            "the crash flag cannot be cleared: {error}"
+                        ))),
+                        Ok(()) => painted,
+                    }
+                }
+            };
+            match painted {
+                Ok(()) => return Ok(true),
+                Err(GpuError::Scene(error)) => return Err(error),
+                Err(GpuError::Lost(why)) => {
+                    // Whatever that GPU left is not part of the next picture.
+                    data.fill(0);
+                    self.give_up(why);
                 }
             }
-        };
-        match painted {
-            Ok(()) => Ok(true),
-            Err(GpuError::Scene(error)) => Err(error),
-            Err(GpuError::Lost(why)) => {
-                self.store.get_mut().clear();
-                self.gpu = None;
-                self.share_cache();
-                self.backend = Backend::Cpu(CpuReason::Lost(why));
-                // Whatever the GPU left is not part of the CPU's picture.
-                data.fill(0);
-                Ok(false)
-            }
         }
-    }
-}
-
-impl Drop for Painter {
-    fn drop(&mut self) {
-        // The store's pictures are freed while their context is the thread's.
-        // An error leaves nothing to do.
-        if let Some(gpu) = &self.gpu {
-            let _ = gpu.make_current();
-        }
-        self.store.get_mut().clear();
     }
 }
 
@@ -367,6 +378,7 @@ mod tests {
     use kernkraft_typeset::fonts::{FontRequest, FontSet};
 
     use super::*;
+    use crate::backend::Api;
     use crate::paint::{Paint, Rgba};
     use crate::path::{FillRule, Path};
     use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Fade, Glyph, LayerId, Step};
@@ -660,38 +672,131 @@ mod tests {
         assert_eq!(painter.store.borrow().held(), held);
     }
 
+    /// Names the test a child process is to run.
+    const CHILD: &str = "KERN_SCENE_CHILD";
+    /// Has EGL's default display be one with no window system.
+    const HEADLESS: (&str, &str) = ("EGL_PLATFORM", "surfaceless");
+
+    /// True in the child, which runs the body. The parent runs the test again
+    /// with `environment` and passes as the child does.
+    fn in_child(test: &str, environment: &[(&str, &str)]) -> bool {
+        if std::env::var(CHILD).as_deref() == Ok(test) {
+            return true;
+        }
+        let exe = std::env::current_exe().expect("the test program");
+        let name = format!("painter::tests::{test}");
+        let output = std::process::Command::new(exe)
+            .args([name.as_str(), "--exact", "--nocapture"])
+            .env(CHILD, test)
+            .envs(environment.iter().copied())
+            .output()
+            .expect("the test runs");
+        let all = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && all.contains("1 passed"),
+            "{all}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        false
+    }
+
+    /// Takes the GPU that is painting away, as Skia sees a device that is gone.
+    fn lose(painter: &mut Painter) {
+        painter.gpu.as_mut().expect("a GPU").abandon();
+    }
+
     #[test]
-    fn a_lost_device_repaints_and_says_why() {
+    fn a_lost_opengl_repaints_on_vulkan_and_a_lost_vulkan_on_the_cpu() {
+        let test = "a_lost_opengl_repaints_on_vulkan_and_a_lost_vulkan_on_the_cpu";
+        if !in_child(test, &[HEADLESS]) {
+            return;
+        }
         let state = tempfile::tempdir().expect("a folder for the flag");
         let mut painter = Painter::new(PainterOptions {
             state_dir: state.path().to_owned(),
-            cache_bytes: 1 << 26,
+            cache_bytes: ROOM,
             allow_software_gpu: true,
         });
-        assert!(matches!(painter.backend(), Backend::Gpu { .. }));
-        let square = Step::Fill {
-            path: Path::rect(Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 4.0,
-                height: 4.0,
-            }),
-            paint: Paint::Solid(Rgba::BLACK),
-            rule: FillRule::NonZero,
-        };
-        let layer = Layer::new(LayerId(1), vec![square]).expect("a layer");
-        // Skia takes an abandoned context for a device that is gone.
-        if let Some(gpu) = &mut painter.gpu {
-            gpu.abandon();
-        }
-        let mut out = Pixels::default();
-        painter
-            .paint(&[layer], 1.0, None, &mut out, &NoProgress)
-            .expect("the CPU paints it");
         assert!(matches!(
             painter.backend(),
-            Backend::Cpu(CpuReason::Lost(why)) if !why.is_empty()
+            Backend::Gpu {
+                api: Api::OpenGlEs,
+                ..
+            }
         ));
-        assert_eq!(out.data, [0, 0, 0, 255].repeat(16));
+        // Shadows the store holds are the lost GPU's and go with it.
+        let layer = slide(20.0, 2.0);
+        let expected = painted(&mut painter, &layer);
+
+        lose(&mut painter);
+        let on_vulkan = painted(&mut painter, &layer);
+        let Backend::Gpu {
+            api: Api::Vulkan { opengl_refused },
+            ..
+        } = painter.backend()
+        else {
+            panic!("{:?}", painter.backend());
+        };
+        assert!(
+            opengl_refused.contains("stopped answering"),
+            "{opengl_refused}"
+        );
+        assert_eq!(
+            (on_vulkan.width, on_vulkan.height),
+            (expected.width, expected.height)
+        );
+        assert!(on_vulkan.data.iter().any(|&byte| byte != 0));
+
+        lose(&mut painter);
+        assert_eq!(painted(&mut painter, &layer), fresh(&layer));
+        let Backend::Cpu(CpuReason::Lost(why)) = painter.backend() else {
+            panic!("{:?}", painter.backend());
+        };
+        assert!(why.starts_with("OpenGL ES: "), "{why}");
+        assert!(why.contains("; Vulkan: "), "{why}");
+
+        // Asked again, the order starts from the top.
+        assert!(matches!(
+            painter.try_gpu_again(),
+            Backend::Gpu {
+                api: Api::OpenGlEs,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_lost_opengl_with_no_vulkan_repaints_on_the_cpu_and_keeps_both_reasons() {
+        let test = "a_lost_opengl_with_no_vulkan_repaints_on_the_cpu_and_keeps_both_reasons";
+        let no_vulkan = [
+            HEADLESS,
+            ("VK_DRIVER_FILES", "/dev/null/none"),
+            ("VK_ICD_FILENAMES", "/dev/null/none"),
+        ];
+        if !in_child(test, &no_vulkan) {
+            return;
+        }
+        let state = tempfile::tempdir().expect("a folder for the flag");
+        let mut painter = Painter::new(PainterOptions {
+            state_dir: state.path().to_owned(),
+            cache_bytes: ROOM,
+            allow_software_gpu: true,
+        });
+        lose(&mut painter);
+        let layer = slide(20.0, 2.0);
+        assert_eq!(painted(&mut painter, &layer), fresh(&layer));
+        let Backend::Cpu(CpuReason::Lost(why)) = painter.backend() else {
+            panic!("{:?}", painter.backend());
+        };
+        assert!(why.contains("stopped answering"), "{why}");
+        assert!(why.contains("; Vulkan: "), "{why}");
+        // The flag is clear: the next start takes the GPU.
+        drop(painter);
+        let next = Painter::new(PainterOptions {
+            state_dir: state.path().to_owned(),
+            cache_bytes: ROOM,
+            allow_software_gpu: true,
+        });
+        assert!(matches!(next.backend(), Backend::Gpu { .. }));
     }
 }

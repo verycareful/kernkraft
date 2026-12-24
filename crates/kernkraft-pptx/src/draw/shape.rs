@@ -25,7 +25,7 @@ use crate::{Kind, Origin, PptxError};
 use super::{Canvas, GroupLook, Local, LocalText, Source};
 
 /// A shape and the placeholders it takes after, nearest first.
-struct Levels<'a> {
+pub(super) struct Levels<'a> {
     own: (&'a Part, NodeId),
     after: Vec<(&'a Part, NodeId)>,
     /// The master's text style, for a placeholder.
@@ -33,18 +33,18 @@ struct Levels<'a> {
 }
 
 impl<'a> Levels<'a> {
-    fn all(&self) -> impl Iterator<Item = (&'a Part, NodeId)> + '_ {
+    pub(super) fn all(&self) -> impl Iterator<Item = (&'a Part, NodeId)> + '_ {
         std::iter::once(self.own).chain(self.after.iter().copied())
     }
 
-    fn properties(&self) -> impl Iterator<Item = (&'a XmlDoc, NodeId)> + '_ {
+    pub(super) fn properties(&self) -> impl Iterator<Item = (&'a XmlDoc, NodeId)> + '_ {
         self.all()
             .filter_map(|(part, node)| Some((&part.doc, xml::child(&part.doc, node, "spPr")?)))
     }
 }
 
 impl<'c> Canvas<'c> {
-    fn levels<'a>(&'a self, source: Source<'a>, shape: &Shape) -> Levels<'a> {
+    pub(super) fn levels<'a>(&'a self, source: Source<'a>, shape: &Shape) -> Levels<'a> {
         let own = (source.part, shape.node);
         match &shape.placeholder {
             Some(placeholder) if source.origin == Origin::Slide => {
@@ -136,7 +136,7 @@ impl<'c> Canvas<'c> {
 
     /// The fill, line and effects of a shape: its own, else its
     /// placeholders', else its style's.
-    fn looks(
+    pub(super) fn looks(
         &'c self,
         levels: &[(&XmlDoc, NodeId)],
         style: Option<&ShapeStyle>,
@@ -603,10 +603,10 @@ impl<'c> Canvas<'c> {
     }
 }
 
-struct Looks<'a> {
-    fill: (Fill, Palette<'a>),
-    line: Option<(Line, Palette<'a>)>,
-    effects: Option<(Vec<EffectSpec>, Palette<'a>)>,
+pub(super) struct Looks<'a> {
+    pub(super) fill: (Fill, Palette<'a>),
+    pub(super) line: Option<(Line, Palette<'a>)>,
+    pub(super) effects: Option<(Vec<EffectSpec>, Palette<'a>)>,
 }
 
 fn group(steps: Vec<Step>, clip: Option<Path>) -> Step {

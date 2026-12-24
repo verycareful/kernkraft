@@ -113,6 +113,14 @@ pub struct SlideRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ObjectRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenderRequest {
     pub handle: i64,
     pub slide: u32,
@@ -445,6 +453,32 @@ impl Engine {
         let scale = f64::from(request.width) / width;
         let (pixels, backend) = self.painter(|p| p.paint(layer, scale, Some(area), &running))?;
         Ok(picture(pixels, backend))
+    }
+
+    /// Every object of a slide, hidden ones and those inside groups
+    /// included.
+    pub fn objects(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let objects = session
+                .edit
+                .deck()
+                .objects(SlideId(request.slide))
+                .map_err(|e| wire(&e))?;
+            Ok(object(json!({ "objects": objects })))
+        })
+    }
+
+    /// What one object of a slide shows: its fill, line, effects, text box
+    /// and adjustments.
+    pub fn object_details(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let details = session
+                .edit
+                .deck_mut()
+                .object_details(SlideId(request.slide), request.shape)
+                .map_err(|e| wire(&e))?;
+            Ok(object(json!(details)))
+        })
     }
 
     pub fn text(&self, request: SlideRequest) -> Result<Fields, WireError> {

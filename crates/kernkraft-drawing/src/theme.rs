@@ -47,6 +47,14 @@ impl Slot {
         (Slot::FollowedHyperlink, "folHlink"),
     ];
 
+    /// The name `clrScheme` and `schemeClr` give the slot.
+    pub(crate) fn name(self) -> &'static str {
+        Slot::ALL
+            .iter()
+            .find(|(slot, _)| *slot == self)
+            .map_or("dk1", |(_, name)| name)
+    }
+
     fn parse(name: &str) -> Option<Slot> {
         Slot::ALL.iter().find(|s| s.1 == name).map(|s| s.0)
     }

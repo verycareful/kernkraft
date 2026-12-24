@@ -433,3 +433,23 @@ fn layers_carets_and_styles_say_where_they_belong() {
     assert_eq!(style["link"], link);
     assert_eq!(style["baseline"], serde_json::json!(0.0));
 }
+
+#[test]
+fn objects_and_what_one_shows_are_asked_for() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let listed = engine.objects(SlideRequest { handle, slide: 256 }).unwrap();
+    assert_eq!(
+        listed["objects"][1],
+        json!({ "shape": 3, "kind": "shape", "name": "Shape 3", "hidden": false, "group": null })
+    );
+    let found = engine
+        .object_details(request(
+            json!({ "handle": handle, "slide": 256, "shape": 2 }),
+        ))
+        .unwrap();
+    assert_eq!(found["fill"]["paint"]["kind"], "solid");
+    assert_eq!(found["fill"]["paint"]["colour"]["rgb"], 0xFF_0000);
+    assert_eq!(found["textBox"]["anchor"], "top");
+    assert_eq!(found["bounds"]["width"], 20.0);
+}

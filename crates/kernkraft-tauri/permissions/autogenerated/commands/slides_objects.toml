@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-objects"
+description = "Enables the slides_objects command without any pre-configured scope."
+commands.allow = ["slides_objects"]
+
+[[permission]]
+identifier = "deny-slides-objects"
+description = "Denies the slides_objects command without any pre-configured scope."
+commands.deny = ["slides_objects"]

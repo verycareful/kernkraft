@@ -346,6 +346,14 @@ export!(
     |r| with_slides(|s| s.selection_style(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeObjects,
+    |r| with_slides(|s| s.objects(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeObjectDetails,
+    |r| with_slides(|s| s.object_details(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopyStyle,
     |r| with_slides(|s| s.copy_style(r))
 );

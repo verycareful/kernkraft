@@ -35,6 +35,11 @@ use parts::Parts;
 use store::Store;
 
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
+pub use draw::{
+    Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails, GlowDetails,
+    HandleDetails, LineDetails, ObjectDetails, ObjectEntry, Paint, PointDetails, ShadowDetails,
+    StopDetails, TextBoxDetails,
+};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
@@ -45,6 +50,7 @@ pub use edit::{
 };
 pub use error::PptxError;
 pub use new::{new_deck, themes, DeckTheme};
+pub use shapes::ShapeKind;
 
 /// Which part a layer's shape stands in. Shapes are numbered within their
 /// part only.
@@ -364,6 +370,18 @@ impl Deck {
         self.with_canvas(target.slide, &problems, |canvas, part| {
             canvas.body_text(part, target.shape, target.cell)
         })
+    }
+
+    /// Every object of a slide, hidden ones and those inside groups
+    /// included.
+    pub fn objects(&self, id: SlideId) -> Result<Vec<ObjectEntry>, PptxError> {
+        Ok(draw::objects(&*self.part(self.slide_part(id)?)?))
+    }
+
+    /// What one object of a slide shows.
+    pub fn object_details(&mut self, id: SlideId, shape: u32) -> Result<ObjectDetails, PptxError> {
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(id, &problems, |canvas, part| canvas.details(part, shape))
     }
 
     /// The id of the layer that holds the target's shape, which is its top

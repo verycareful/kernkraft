@@ -10,7 +10,8 @@ use kernkraft_scene::Rect;
 
 use crate::xml;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ShapeKind {
     Shape,
     Connector,

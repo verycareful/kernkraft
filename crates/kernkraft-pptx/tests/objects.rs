@@ -11,8 +11,8 @@ mod common;
 use common::{xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
     Cells, Changed, ColourChoice, Depth, Edge, EditSession, End, MergeKind, NewEffects, NewFill,
-    NewGeometry, NewLine, ObjectOp, Op, PictureChange, Shadow, Sides, SlideId, StyleOptions,
-    TableOp, TextAnchor, TextBoxChange, TextDirection, TextFit, TextTarget, Tone,
+    NewGeometry, NewLine, ObjectOp, Op, Paint, PictureChange, Shadow, ShapeKind, Sides, SlideId,
+    StyleOptions, TableOp, TextAnchor, TextBoxChange, TextDirection, TextFit, TextTarget, Tone,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -1298,4 +1298,188 @@ fn a_text_box_setting_out_of_range_changes_nothing() {
             .is_err());
     }
     assert!(!xml(&edit).contains("txBody"));
+}
+
+fn details(edit: &mut EditSession, shape: u32) -> kernkraft_pptx::ObjectDetails {
+    edit.deck_mut().object_details(SLIDE, shape).unwrap()
+}
+
+fn close(found: [f64; 2], wanted: [f64; 2]) -> bool {
+    (found[0] - wanted[0]).abs() < 0.01 && (found[1] - wanted[1]).abs() < 0.01
+}
+
+#[test]
+fn a_shape_says_what_it_shows() {
+    let themed = "<a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill>\
+                  <a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill>\
+                  <a:prstDash val=\"sysDash\"/><a:tailEnd type=\"triangle\"/></a:ln>";
+    let shape = boxed(2, 100, 100, 200, 100, themed).replace("prst=\"rect\"", "prst=\"roundRect\"");
+    let mut edit = session(&shape);
+    let found = details(&mut edit, 2);
+    assert_eq!(
+        (found.kind, found.name.as_str(), found.hidden),
+        (ShapeKind::Shape, "Shape 2", false)
+    );
+    let bounds = found.bounds.unwrap();
+    assert_eq!(
+        [bounds.x, bounds.y, bounds.width, bounds.height],
+        [100.0, 100.0, 200.0, 100.0]
+    );
+    let fill = found.fill.unwrap();
+    assert!(fill.own);
+    match fill.paint {
+        Paint::Solid { colour } => assert_eq!(colour.theme, Some("accent1")),
+        other => panic!("{other:?}"),
+    }
+    let line = found.line.unwrap();
+    assert_eq!(
+        (line.own, line.width, line.dash, line.start, line.end),
+        (true, 2.0, "sysDash", "none", "triangle")
+    );
+    match line.paint {
+        Paint::Solid { colour } => assert_eq!((colour.rgb, colour.theme), (0x00FF00, None)),
+        other => panic!("{other:?}"),
+    }
+    // The corner is a sixth of the shorter side, on the top edge.
+    let adjustments: Vec<(&str, i64)> = found
+        .adjustments
+        .iter()
+        .map(|a| (a.name.as_str(), a.value))
+        .collect();
+    assert_eq!(adjustments, [("adj", 16667)]);
+    assert!(
+        close(found.handles[0].at, [16.667, 0.0]),
+        "{:?}",
+        found.handles
+    );
+    assert_eq!(found.handles[0].first.as_ref().unwrap().adjustment, "adj");
+    let text = found.text_box.unwrap();
+    assert_eq!(text.insets, [7.2, 3.6, 7.2, 3.6]);
+    assert_eq!((text.anchor, text.fit), (TextAnchor::Top, TextFit::None));
+}
+
+#[test]
+fn what_is_written_is_what_is_shown() {
+    let mut edit = session(&boxed(2, 100, 100, 200, 100, ""));
+    let found = details(&mut edit, 2);
+    let fill = found.fill.unwrap();
+    assert_eq!((fill.own, fill.paint), (false, Paint::None));
+    apply(
+        &mut edit,
+        ObjectOp::SetTextBox {
+            shapes: vec![2],
+            change: TextBoxChange {
+                anchor: Some(TextAnchor::Middle),
+                direction: Some(TextDirection::Vertical),
+                columns: Some(2),
+                ..TextBoxChange::default()
+            },
+        },
+    );
+    apply(
+        &mut edit,
+        ObjectOp::SetAlt {
+            shape: 2,
+            title: "A chart".to_owned(),
+            description: "Sales by month".to_owned(),
+        },
+    );
+    apply(
+        &mut edit,
+        ObjectOp::SetHidden {
+            shapes: vec![2],
+            hidden: true,
+        },
+    );
+    let found = details(&mut edit, 2);
+    let text = found.text_box.unwrap();
+    assert_eq!(
+        (text.anchor, text.direction, text.columns),
+        (TextAnchor::Middle, TextDirection::Vertical, 2)
+    );
+    assert_eq!(
+        (
+            found.title.as_str(),
+            found.description.as_str(),
+            found.hidden
+        ),
+        ("A chart", "Sales by month", true)
+    );
+}
+
+#[test]
+fn hidden_and_grouped_objects_are_listed_and_placed_on_the_slide() {
+    let children = boxed(3, 10, 20, 30, 40, "<a:grpFill/>");
+    let turned = group(
+        2,
+        " rot=\"5400000\"",
+        [100, 100, 200, 100],
+        [0, 0, 100, 100],
+        &children,
+    );
+    let mut edit = session(&turned);
+    apply(
+        &mut edit,
+        ObjectOp::SetHidden {
+            shapes: vec![3],
+            hidden: true,
+        },
+    );
+    let listed: Vec<(u32, bool, Option<u32>)> = edit
+        .deck()
+        .objects(SLIDE)
+        .unwrap()
+        .iter()
+        .map(|o| (o.shape, o.hidden, o.group))
+        .collect();
+    assert_eq!(listed, [(2, false, None), (3, true, Some(2))]);
+    // As ungrouping places it, turned with its group.
+    let bounds = details(&mut edit, 3).bounds.unwrap();
+    assert_eq!(
+        [
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            bounds.rotation
+        ],
+        [180.0, 80.0, 60.0, 40.0, 90.0]
+    );
+}
+
+#[test]
+fn the_points_of_a_custom_outline_are_numbered_as_they_are_moved() {
+    let outline = "<a:custGeom><a:pathLst><a:path w=\"100\" h=\"100\">\
+                   <a:moveTo><a:pt x=\"0\" y=\"0\"/></a:moveTo>\
+                   <a:lnTo><a:pt x=\"100\" y=\"50\"/></a:lnTo>\
+                   <a:lnTo><a:pt x=\"0\" y=\"100\"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>";
+    let shape = boxed(2, 100, 100, 200, 100, "")
+        .replace("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>", outline);
+    let mut edit = session(&shape);
+    let at = |edit: &mut EditSession| -> Vec<(usize, usize, usize, [f64; 2])> {
+        details(edit, 2)
+            .points
+            .iter()
+            .map(|p| (p.path, p.command, p.point, p.at))
+            .collect()
+    };
+    assert_eq!(
+        at(&mut edit),
+        [
+            (0, 0, 0, [0.0, 0.0]),
+            (0, 1, 0, [200.0, 50.0]),
+            (0, 2, 0, [0.0, 100.0])
+        ]
+    );
+    apply(
+        &mut edit,
+        ObjectOp::MovePoint {
+            shape: 2,
+            path: 0,
+            command: 1,
+            point: 0,
+            to: (150.0, 25.0),
+        },
+    );
+    assert_eq!(at(&mut edit)[1], (0, 1, 0, [150.0, 25.0]));
 }

@@ -430,6 +430,25 @@ impl Colour {
         Colour::inside(doc, node)?.ok_or_else(|| xml::missing(doc, node, "colour"))
     }
 
+    /// The name `schemeClr` gives a theme colour that is changed by nothing
+    /// but its opacity, such as `accent1`; `None` for any other colour.
+    pub fn theme_name(&self) -> Option<&'static str> {
+        let opacity_only = self.changes.iter().all(|c| {
+            matches!(
+                c,
+                Change::Alpha(_) | Change::AlphaOffset(_) | Change::AlphaModulate(_)
+            )
+        });
+        match self.base {
+            Base::Scheme(name) if opacity_only => match name {
+                SchemeName::Mapped(index) => ColourMap::NAMES.get(index).copied(),
+                SchemeName::Direct(slot) => Some(slot.name()),
+                SchemeName::Placeholder => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn resolve(&self, palette: &Palette<'_>) -> Result<LinearRgba, DrawingError> {
         let mut colour = match self.base {
             Base::Srgb(rgb) => LinearRgba::from_srgb(rgb.map(|v| f64::from(v) / 255.0)),

@@ -20,8 +20,8 @@ use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     CaretRequest, ComposeRequest, CopyRequest, EditRequest, Engine, FindRequest, FontsRequest,
     GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory, MoveRequest, NewRequest,
-    OpenRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest, SearchOptions,
-    SearchRequest, SlideRequest, SpellingRequest, TargetRequest, ThumbnailRequest,
+    ObjectRequest, OpenRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest,
+    SearchOptions, SearchRequest, SlideRequest, SpellingRequest, TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -212,6 +212,16 @@ impl<R: Runtime> Kernkraft<R> {
     /// The look of the selected text.
     pub fn slides_selection_style(&self, request: RangeRequest) -> Result<Fields, WireError> {
         Ok(self.slides().selection_style(request)?)
+    }
+
+    /// Every object of a slide, hidden ones included.
+    pub fn slides_objects(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().objects(request)?)
+    }
+
+    /// What one object of a slide shows.
+    pub fn slides_object_details(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().object_details(request)?)
     }
 
     /// Copies a style for the format painter.

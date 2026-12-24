@@ -265,6 +265,29 @@ pub fn outline(
     worked(definition, preset, size, adjust)
 }
 
+/// Each adjustment of a geometry by name, with the value the shape sets it to
+/// or the geometry's own. A value that is not a plain number is left out.
+pub fn adjustment_values(
+    geometry: &Geometry,
+    adjust: &Adjustments,
+) -> Result<Vec<(String, i64)>, DrawingError> {
+    let definition = match geometry {
+        Geometry::Preset(name) => {
+            preset::definition(name).ok_or_else(|| DrawingError::UnknownShape(name.clone()))?
+        }
+        Geometry::Custom(custom) => &custom.0,
+    };
+    Ok(definition
+        .adjustments
+        .iter()
+        .filter_map(|one| {
+            let set = adjust.0.iter().find(|a| a.name == one.name).unwrap_or(one);
+            let value = set.formula.strip_prefix("val ")?.trim().parse().ok()?;
+            Some((one.name.to_string(), value))
+        })
+        .collect())
+}
+
 /// The paths of a preset text warp (20.1.9.19) in a box of this size.
 pub(crate) fn warp_outline(
     name: &str,

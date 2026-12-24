@@ -220,6 +220,8 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_selection,
             commands::slides_move_caret,
             commands::slides_selection_style,
+            commands::slides_objects,
+            commands::slides_object_details,
             commands::slides_copy_style,
             commands::slides_find,
             commands::slides_cancel,

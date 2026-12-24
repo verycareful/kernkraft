@@ -112,6 +112,8 @@ permissions = [
     "allow-slides-selection",
     "allow-slides-move-caret",
     "allow-slides-selection-style",
+    "allow-slides-objects",
+    "allow-slides-object-details",
     "allow-slides-copy-style",
     "allow-slides-find",
     "allow-slides-cancel",

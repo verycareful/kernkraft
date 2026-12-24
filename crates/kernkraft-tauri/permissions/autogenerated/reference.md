@@ -112,6 +112,8 @@ Allows every kernkraft command
 - `allow-slides-selection`
 - `allow-slides-move-caret`
 - `allow-slides-selection-style`
+- `allow-slides-objects`
+- `allow-slides-object-details`
 - `allow-slides-copy-style`
 - `allow-slides-find`
 - `allow-slides-cancel`
@@ -2294,6 +2296,58 @@ Enables the slides_new command without any pre-configured scope.
 <td>
 
 Denies the slides_new command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-object-details`
+
+</td>
+<td>
+
+Enables the slides_object_details command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-object-details`
+
+</td>
+<td>
+
+Denies the slides_object_details command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-objects`
+
+</td>
+<td>
+
+Enables the slides_objects command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-objects`
+
+</td>
+<td>
+
+Denies the slides_objects command without any pre-configured scope.
 
 </td>
 </tr>

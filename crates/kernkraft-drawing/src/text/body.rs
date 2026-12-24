@@ -75,6 +75,16 @@ impl BodyProperties {
         }
     }
 
+    /// What the `bodyPr` elements say together, given the nearest first: each
+    /// setting is taken from the nearest that has it.
+    pub fn of(nearest_first: &[(&XmlDoc, NodeId)]) -> Result<BodyProperties, DrawingError> {
+        let mut body = BodyProperties::default();
+        for &(doc, node) in nearest_first.iter().rev() {
+            body.apply(doc, node)?;
+        }
+        Ok(body)
+    }
+
     /// Reads the `bodyPr` elements of the source, the inherited ones first so
     /// that the nearer replace them.
     pub(crate) fn read(source: &TextSource<'_>) -> Result<BodyProperties, DrawingError> {

@@ -4,8 +4,15 @@
 //! A slide turned into layers, one for each top-level object (ECMA-376
 //! Part 1, 19.3).
 
+mod details;
 mod frame;
 mod shape;
+
+pub use details::{
+    objects, Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails,
+    GlowDetails, HandleDetails, LineDetails, ObjectDetails, ObjectEntry, Paint, PointDetails,
+    ShadowDetails, StopDetails, TextBoxDetails,
+};
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

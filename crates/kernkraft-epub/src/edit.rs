@@ -261,6 +261,14 @@ impl Book {
         }
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.history.done.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.history.undone.is_empty()
+    }
+
     pub fn undo(&mut self) -> Option<Changed> {
         let mut step = self.history.done.pop_back()?;
         step.typing = None;

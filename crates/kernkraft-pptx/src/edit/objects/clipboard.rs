@@ -548,6 +548,7 @@ impl EditSession {
         changed: &mut Changed,
         slide: SlideId,
         data: &[u8],
+        by: Option<(f64, f64)>,
     ) -> Result<(), PptxError> {
         let clip = Clip::read(data)?;
         let from = XmlDoc::parse(clip.objects.clone().into(), &self.deck.options.limits)?;
@@ -629,7 +630,10 @@ impl EditSession {
                 let shape = shapes::read(tree.doc, node).ok_or(PptxError::BadPosition)?;
                 made.push(shape.id);
             }
-            tree.step_aside(&made)?;
+            match by {
+                Some(by) => tree.shift(&made, by)?,
+                None => tree.step_aside(&made)?,
+            }
             Ok(made.clone())
         })?;
         changed.shapes.extend(made);
@@ -663,11 +667,17 @@ impl Tree<'_> {
         if by == 0.0 {
             return Ok(());
         }
-        for found in new {
-            let mut frame = self.placed(found)?;
-            frame.rect.x += by;
-            frame.rect.y += by;
-            self.place(found, frame)?;
+        self.shift(pasted, (by, by))
+    }
+
+    /// Moves the slide's top level objects `ids` by `by` points.
+    fn shift(&mut self, ids: &[u32], by: (f64, f64)) -> Result<(), PptxError> {
+        for id in ids {
+            let found = self.find(*id)?;
+            let mut frame = self.placed(&found)?;
+            frame.rect.x += by.0;
+            frame.rect.y += by.1;
+            self.place(&found, frame)?;
         }
         Ok(())
     }

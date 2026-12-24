@@ -368,7 +368,13 @@ fn random_object_changes_undone_give_the_first_model() {
         let at = rect(below(200) as f64, below(200) as f64, 30.0, 20.0);
         if below(20) == 0 {
             if let Ok(clip) = edit.copy(SLIDE, &[id]) {
-                apply(&mut edit, ObjectOp::Paste { data: clip.into() });
+                apply(
+                    &mut edit,
+                    ObjectOp::Paste {
+                        data: clip.into(),
+                        by: None,
+                    },
+                );
             }
             continue;
         }
@@ -997,7 +1003,14 @@ fn objects_are_copied_with_their_joins() {
         boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "") + &connector(4, (2, 3), (3, 1));
     let mut edit = session(&shapes);
     let clip = edit.copy(SLIDE, &[2, 4, 3]).unwrap();
-    let made = apply(&mut edit, ObjectOp::Paste { data: clip.into() }).shapes;
+    let made = apply(
+        &mut edit,
+        ObjectOp::Paste {
+            data: clip.into(),
+            by: None,
+        },
+    )
+    .shapes;
     assert_eq!(made, [5, 6, 7]);
     // Beside the ones they were copied from.
     assert_eq!(place(&edit, 5), [18, 18, 20, 20]);
@@ -1014,7 +1027,14 @@ fn a_child_of_a_group_is_pasted_where_it_stood() {
     let mut edit = session(&shapes);
     let clip = edit.copy(SLIDE, &[3]).unwrap();
     let mut other = session("");
-    let id = apply(&mut other, ObjectOp::Paste { data: clip.into() }).shapes[0];
+    let id = apply(
+        &mut other,
+        ObjectOp::Paste {
+            data: clip.into(),
+            by: None,
+        },
+    )
+    .shapes[0];
     assert_eq!(place(&other, id), [20, 20, 20, 20]);
 }
 
@@ -1080,7 +1100,14 @@ fn a_paste_brings_the_parts_it_needs() {
     let clip = edit.copy(SLIDE, &[2, 3]).unwrap();
     assert!(holds(&clip, "WORKBOOK"));
     let mut other = session("");
-    let made = apply(&mut other, ObjectOp::Paste { data: clip.into() }).shapes;
+    let made = apply(
+        &mut other,
+        ObjectOp::Paste {
+            data: clip.into(),
+            by: None,
+        },
+    )
+    .shapes;
     assert_eq!(made.len(), 2);
     let slide = xml(&other);
     assert!(slide.contains("r:id=\"rId"), "{slide}");
@@ -1096,7 +1123,13 @@ fn a_paste_brings_the_parts_it_needs() {
 fn a_chart_pasted_beside_itself_has_parts_of_its_own() {
     let mut edit = charted();
     let clip = edit.copy(SLIDE, &[2]).unwrap();
-    apply(&mut edit, ObjectOp::Paste { data: clip.into() });
+    apply(
+        &mut edit,
+        ObjectOp::Paste {
+            data: clip.into(),
+            by: None,
+        },
+    );
     let slide = xml(&edit);
     let ids: Vec<&str> = slide
         .split("<c:chart ")
@@ -1114,6 +1147,7 @@ fn what_is_not_a_clipboard_is_refused() {
     for end in (0..clip.len()).step_by(7) {
         let cut = ObjectOp::Paste {
             data: clip[..end].to_vec().into(),
+            by: None,
         };
         assert!(
             edit.apply(Op::Object {
@@ -1125,4 +1159,53 @@ fn what_is_not_a_clipboard_is_refused() {
         );
     }
     assert_eq!(order(&edit), [2, 3]);
+}
+
+#[test]
+fn a_paste_offset_stands_where_the_copy_stood_and_that_far_on_in_one_step() {
+    let shapes = boxed(2, 100, 100, 50, 40, RED) + &boxed(3, 200, 150, 50, 40, RED);
+    let mut edit = session(&shapes);
+    let clip = edit.copy(SLIDE, &[2, 3]).unwrap();
+    let made = apply(
+        &mut edit,
+        ObjectOp::Paste {
+            data: clip.into(),
+            by: Some((30.0, -10.0)),
+        },
+    )
+    .shapes;
+    assert_eq!(place(&edit, made[0]), [130, 90, 50, 40]);
+    assert_eq!(place(&edit, made[1]), [230, 140, 50, 40]);
+    // One step: one undo takes both the paste and the offset back.
+    edit.undo().unwrap();
+    assert!(!xml(&edit).contains(&format!("cNvPr id=\"{}\"", made[0])));
+}
+
+#[test]
+fn objects_are_hidden_and_shown_again() {
+    let mut edit = session(&(boxed(2, 100, 100, 50, 40, RED) + &boxed(3, 200, 150, 50, 40, RED)));
+    let changed = apply(
+        &mut edit,
+        ObjectOp::SetHidden {
+            shapes: vec![2, 3],
+            hidden: true,
+        },
+    );
+    let slide = xml(&edit);
+    assert!(
+        from(&slide, 2).starts_with("cNvPr id=\"2\" name=\"Shape 2\" hidden=\"1\""),
+        "{slide}"
+    );
+    assert!(from(&slide, 3).contains("hidden=\"1\""));
+    assert!(!changed.layers.is_empty());
+    apply(
+        &mut edit,
+        ObjectOp::SetHidden {
+            shapes: vec![2],
+            hidden: false,
+        },
+    );
+    let slide = xml(&edit);
+    assert!(!from(&slide, 2)[..from(&slide, 2).find('>').unwrap()].contains("hidden"));
+    assert!(from(&slide, 3).contains("hidden=\"1\""));
 }

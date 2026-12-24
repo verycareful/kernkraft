@@ -190,9 +190,12 @@ pub enum Edit {
     Slides {
         op: SlideOp,
     },
-    /// Puts the objects last copied on a slide.
+    /// Puts the objects last copied on a slide, `by` points from where they
+    /// were copied, or stepped aside from what stands there.
     Paste {
         slide: u32,
+        #[serde(default)]
+        by: Option<(f64, f64)>,
     },
     /// Puts the slides last copied at place `at`.
     PasteSlides {
@@ -549,13 +552,14 @@ fn op(
             op: op.clone(),
         },
         Edit::Slides { op } => Op::Slides(op.clone()),
-        Edit::Paste { slide } => Op::Object {
+        Edit::Paste { slide, by } => Op::Object {
             slide: SlideId(*slide),
             op: ObjectOp::Paste {
                 data: clipboard
                     .objects
                     .clone()
                     .ok_or_else(|| WireError::bad_request("no objects have been copied"))?,
+                by: *by,
             },
         },
         Edit::PasteSlides { at, look } => Op::Slides(SlideOp::Paste {

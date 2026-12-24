@@ -255,10 +255,18 @@ pub enum ObjectOp {
         shapes: Vec<u32>,
         dpi: u32,
     },
-    /// Puts what [`EditSession::copy`] gave on the slide.
+    /// Puts what [`EditSession::copy`] gave on the slide. With `by`, each
+    /// object stands where it was copied from and `by` points on; without,
+    /// the objects step down and right until none stands on another.
     #[serde(skip)]
     Paste {
         data: Arc<[u8]>,
+        by: Option<(f64, f64)>,
+    },
+    /// Hides objects, or shows hidden ones.
+    SetHidden {
+        shapes: Vec<u32>,
+        hidden: bool,
     },
     /// Changes a table.
     Table {
@@ -378,6 +386,8 @@ impl ObjectOp {
             ObjectOp::SetAdjust { .. } => "adjust",
             ObjectOp::SetGeometry { .. } => "shapeOutline",
             ObjectOp::MovePoint { .. } => "editPoints",
+            ObjectOp::SetHidden { hidden: true, .. } => "hide",
+            ObjectOp::SetHidden { hidden: false, .. } => "show",
         }
     }
 }
@@ -1582,8 +1592,8 @@ impl EditSession {
         drafts: &mut Drafts,
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
-        if let ObjectOp::Paste { data } = op {
-            return self.paste(drafts, changed, slide, data);
+        if let ObjectOp::Paste { data, by } = op {
+            return self.paste(drafts, changed, slide, data, *by);
         }
         if let ObjectOp::CompressPictures { shapes, dpi } = op {
             return self.compress(drafts, changed, slide, shapes, *dpi);
@@ -1927,6 +1937,17 @@ fn object(
             let who = identity(tree.doc, found.shape.node).ok_or(PptxError::BadPosition)?;
             tree.set(who, "name", name)?;
             tops.push(found.top);
+        }
+        ObjectOp::SetHidden { shapes, hidden } => {
+            for found in tree.found(shapes)? {
+                let who = identity(tree.doc, found.shape.node).ok_or(PptxError::BadPosition)?;
+                if *hidden {
+                    tree.set(who, "hidden", "1")?;
+                } else {
+                    tree.doc.remove_attr(who, None, "hidden");
+                }
+                moved.push(found);
+            }
         }
         ObjectOp::SetAlt {
             shape,

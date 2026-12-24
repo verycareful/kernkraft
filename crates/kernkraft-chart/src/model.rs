@@ -255,8 +255,8 @@ pub struct Group {
     pub hole: f64,
     /// Percent.
     pub bubble_scale: f64,
-    /// How many of the last points stand in the second pie.
-    pub split: usize,
+    /// The points that stand in the second pie or bar.
+    pub second: Vec<usize>,
     /// Percent of the first pie's size.
     pub second_size: f64,
     /// Whether line and scatter points are marked.

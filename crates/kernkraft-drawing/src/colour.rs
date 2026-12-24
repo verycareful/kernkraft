@@ -369,6 +369,15 @@ pub struct Colour {
 }
 
 impl Colour {
+    /// An sRGB colour with nothing done to it, for what a document leaves to
+    /// the program that shows it.
+    pub fn rgb(rgb: [u8; 3]) -> Colour {
+        Colour {
+            base: Base::Srgb(rgb),
+            changes: Vec::new(),
+        }
+    }
+
     pub fn srgb(rgb: [u8; 3]) -> Colour {
         Colour {
             base: Base::Srgb(rgb),

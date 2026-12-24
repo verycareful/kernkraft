@@ -4,6 +4,7 @@
 //! Graphic frames (19.3.1.21): tables, and the stored pictures of what Kern
 //! does not draw yet.
 
+use kernkraft_chart::{Surface as ChartSurface, Workbook};
 use kernkraft_drawing::{
     alternate_children, table_steps, table_style, turn_of, turned, Frame, Surroundings,
     TableSource, TextContext,
@@ -63,7 +64,14 @@ impl Canvas<'_> {
             }
             return Ok((self.stand_in("Object", size)?, Kind::Object));
         }
-        if uri.ends_with("/chart") || uri.ends_with("/chartex") {
+        if uri.ends_with("/chart") {
+            if let Some(drawn) = self.chart(source, data, size)? {
+                return Ok((drawn, Kind::Chart));
+            }
+            return Ok((self.stand_in("Chart", size)?, Kind::Chart));
+        }
+        // The newer kinds of chart (`cx:chart`).
+        if uri.ends_with("/chartex") {
             return Ok((self.stand_in("Chart", size)?, Kind::Chart));
         }
         Ok((self.stand_in("Object", size)?, Kind::Other))
@@ -131,6 +139,62 @@ impl Canvas<'_> {
             steps: drawn.steps,
             texts,
         })
+    }
+
+    /// A chart, from its part's cached values or its embedded workbook.
+    /// `None` where the frame names no chart part.
+    fn chart(
+        &self,
+        source: Source<'_>,
+        data: NodeId,
+        size: Frame,
+    ) -> Result<Option<Local>, PptxError> {
+        let doc = &source.part.doc;
+        let name = doc
+            .children(data)
+            .find(|&c| xml::local(doc, c) == "chart")
+            .and_then(|c| xml::related(doc, c, "id"))
+            .and_then(|id| source.part.target(id));
+        let Some(name) = name else {
+            return Ok(None);
+        };
+        let part = current(self.package, self.edited, name, self.limits)?;
+        // A workbook that cannot be read leaves the chart its caches.
+        let workbook = match part.of_kind("/package") {
+            Some(name) => {
+                match Workbook::from_bytes(self.package.part(name)?.into_owned(), self.limits) {
+                    Ok(book) => Some(book),
+                    Err(_) => {
+                        self.report("a chart's workbook cannot be read".to_owned());
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        let surface = ChartSurface {
+            theme: self.theme,
+            map: self.map,
+            fonts: self.fonts,
+        };
+        let drawn = kernkraft_chart::read(&part.doc, workbook.as_ref()).and_then(|model| {
+            kernkraft_chart::steps(&model, (size.rect.width, size.rect.height), surface)
+        });
+        match drawn {
+            Ok((steps, problems)) => {
+                for problem in problems {
+                    self.report(format!("chart: {problem}"));
+                }
+                Ok(Some(Local {
+                    steps,
+                    texts: Vec::new(),
+                }))
+            }
+            Err(error) => {
+                self.report(format!("a chart cannot be drawn: {error}"));
+                Ok(None)
+            }
+        }
     }
 
     /// The drawing PowerPoint keeps of a diagram, if the file has it

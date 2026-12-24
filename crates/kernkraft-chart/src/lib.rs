@@ -2,15 +2,24 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! Charts (ECMA-376 Part 1, clause 21.2): the part read into a model, from
-//! its cached values or its embedded workbook.
+//! its cached values or its embedded workbook, and drawn as steps.
 
+mod canvas;
+mod cartesian;
+mod draw;
 mod error;
 pub mod format;
 pub mod model;
+mod polar;
 mod read;
 pub mod scale;
+mod stats;
+mod surface;
+mod table;
 mod workbook;
 
+pub use canvas::Surface;
+pub use draw::steps;
 pub use error::ChartError;
 pub use read::read;
 pub use workbook::{Cell, Workbook};

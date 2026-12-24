@@ -456,6 +456,36 @@ impl<'a> Reader<'a> {
         self.child(node, name).map(|c| self.format(c)).transpose()
     }
 
+    /// The points of a pie's second plot, as `splitType` picks them
+    /// (21.2.3.40).
+    fn second_pie(&self, node: NodeId, series: &Series) -> Vec<usize> {
+        let count = series.values.len();
+        let value = |i: usize| series.values[i].unwrap_or(0.0).abs();
+        let total: f64 = (0..count).map(value).sum();
+        let at = self.number(node, "splitPos");
+        let below = |limit: f64| (0..count).filter(|&i| value(i) < limit).collect();
+        match (self.val(node, "splitType"), at) {
+            (Some("val"), Some(at)) => below(at),
+            (Some("percent"), Some(at)) => below(total * at / 100.0),
+            (Some("cust"), _) => self
+                .child(node, "custSplit")
+                .map(|list| {
+                    self.all(list, "secondPiePt")
+                        .into_iter()
+                        .filter_map(|p| self.attr(p, "val")?.parse().ok())
+                        .filter(|&i| i < count)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            // By position, which by default is the last third, rounded up.
+            (_, at) => {
+                // A whole number of points.
+                let last = at.map_or(count.div_ceil(3), |a| a.max(0.0) as usize);
+                (count.saturating_sub(last)..count).collect()
+            }
+        }
+    }
+
     fn group(&self, node: NodeId) -> Result<Option<Group>, ChartError> {
         let element = self.name(node);
         let Some(kind) = element.strip_suffix("Chart") else {
@@ -497,11 +527,6 @@ impl<'a> Reader<'a> {
             series.push(self.series(one, horizontal)?);
         }
         series.sort_by_key(|s| s.order);
-        let split = self
-            .number(node, "splitPos")
-            .filter(|&n| n >= 0.0)
-            // A whole number of points, far below `usize`'s limit.
-            .map(|n| n.min(MOST_POINTS as f64) as usize);
         let up_down = match self.child(node, "upDownBars") {
             Some(bars) => Some((
                 self.lines(bars, "upBars")?.unwrap_or_default(),
@@ -509,7 +534,10 @@ impl<'a> Reader<'a> {
             )),
             None => None,
         };
-        let points = series.first().map_or(0, |s| s.values.len());
+        let second = match series.first() {
+            Some(first) if matches!(plot, Plot::OfPie { .. }) => self.second_pie(node, first),
+            _ => Vec::new(),
+        };
         Ok(Some(Group {
             plot,
             three_d: three_d || self.flag(node, "bubble3D", false) && plot != Plot::Bubble,
@@ -521,8 +549,7 @@ impl<'a> Reader<'a> {
             first_slice: self.number(node, "firstSliceAng").unwrap_or(0.0),
             hole: self.number(node, "holeSize").unwrap_or(HOLE),
             bubble_scale: self.number(node, "bubbleScale").unwrap_or(100.0),
-            // By default, PowerPoint takes the last third of the points.
-            split: split.unwrap_or(points / 3),
+            second,
             second_size: self.number(node, "secondPieSize").unwrap_or(SECOND_SIZE),
             markers: match plot {
                 Plot::Line => self.flag(node, "marker", false),

@@ -8,18 +8,19 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use kernkraft_font::{Program, Segment as GlyphSegment};
 use skia_safe::{Image, Path as SkiaPath, PathBuilder, PathFillType, Point as SkiaPoint};
 
 use crate::brush::Picture;
 use crate::error::SceneError;
 use crate::geometry::{self, Point, Rect, Transform};
+use crate::glyphs::Outlines;
 use crate::key::Key;
-use crate::paint::Paint;
+use crate::paint::{Paint, Rgba};
 use crate::path::{FillRule, Path, Segment};
 use crate::reuse::EFFECT;
 use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Glyph, Step};
 use crate::stroke::outlines;
+use crate::walk::matrix;
 use crate::Face;
 
 pub(crate) enum Node {
@@ -29,6 +30,14 @@ pub(crate) enum Node {
         paint: Paint,
         /// The picture of a repeated paint, made ready when first drawn.
         tile: OnceCell<Option<Image>>,
+        bounds: Rect,
+    },
+    /// Letters in one opaque colour, each a kept outline and the map that
+    /// places it in layer space. Drawn one by one, so that Skia finds again
+    /// what it made of each the last time.
+    Glyphs {
+        glyphs: Vec<(SkiaPath, Transform)>,
+        colour: Rgba,
         bounds: Rect,
     },
     Image {
@@ -60,6 +69,7 @@ impl Node {
     pub fn bounds(&self) -> Rect {
         match self {
             Node::Shape { bounds, .. }
+            | Node::Glyphs { bounds, .. }
             | Node::Image { bounds, .. }
             | Node::Group { bounds, .. } => *bounds,
         }
@@ -68,7 +78,7 @@ impl Node {
 
 /// The box that holds everything `steps` paint.
 pub(crate) fn bounds(steps: &[Step]) -> Result<Rect, SceneError> {
-    let nodes = prepare(steps)?;
+    let nodes = prepare(steps, &mut Outlines::default())?;
     Ok(union_of(&nodes).unwrap_or(Rect {
         x: 0.0,
         y: 0.0,
@@ -141,7 +151,10 @@ fn shape(outlines: Vec<SkiaPath>, paint: &Paint) -> Option<Node> {
     })
 }
 
-pub(crate) fn prepare(steps: &[Step]) -> Result<Vec<Node>, SceneError> {
+pub(crate) fn prepare(
+    steps: &[Step],
+    outlines_kept: &mut Outlines,
+) -> Result<Vec<Node>, SceneError> {
     let mut nodes = Vec::new();
     for step in steps {
         let node = match step {
@@ -169,7 +182,7 @@ pub(crate) fn prepare(steps: &[Step]) -> Result<Vec<Node>, SceneError> {
                 transform,
             } => {
                 finite_map(transform)?;
-                glyph_outlines(face, glyphs, transform)?.and_then(|path| shape(vec![path], paint))
+                letters(face, glyphs, paint, transform, outlines_kept)?
             }
             Step::Image {
                 image,
@@ -205,7 +218,14 @@ pub(crate) fn prepare(steps: &[Step]) -> Result<Vec<Node>, SceneError> {
                 blend,
                 clip,
                 effects,
-            } => group(steps, *opacity, *blend, clip.as_ref(), effects)?,
+            } => group(
+                steps,
+                *opacity,
+                *blend,
+                clip.as_ref(),
+                effects,
+                outlines_kept,
+            )?,
         };
         nodes.extend(node);
     }
@@ -218,9 +238,10 @@ fn group(
     blend: BlendMode,
     clip: Option<&Path>,
     effects: &[Effect],
+    outlines_kept: &mut Outlines,
 ) -> Result<Option<Node>, SceneError> {
     finite(&[opacity])?;
-    let nodes = prepare(steps)?;
+    let nodes = prepare(steps, outlines_kept)?;
     let content = content(steps, clip, effects);
     let Some(mut object) = union_of(&nodes) else {
         return Ok(None);
@@ -351,36 +372,79 @@ fn check(effect: &Effect) -> Result<(), SceneError> {
     }
 }
 
-/// The outlines of all the glyphs as one path in layer space.
-fn glyph_outlines(
-    face: &Face,
+/// The map from a glyph's outline, one em high at zero, to the step's space.
+fn placing(glyph: &Glyph) -> Transform {
+    let sized = Transform {
+        xx: glyph.size,
+        yy: glyph.size,
+        x0: glyph.x,
+        y0: glyph.y,
+        ..Transform::default()
+    };
+    match glyph.turn_about {
+        None => sized,
+        // A quarter anticlockwise about the point, `y` down.
+        Some((x, y)) => geometry::then(
+            &sized,
+            &Transform {
+                xx: 0.0,
+                xy: 1.0,
+                x0: x - y,
+                yx: -1.0,
+                yy: 0.0,
+                y0: y + x,
+            },
+        ),
+    }
+}
+
+/// The node of a run of glyphs. In one opaque colour they are kept apart. Any
+/// other paint goes over their union at once, so that a see-through letter is
+/// no darker where it meets the next.
+fn letters(
+    face: &Arc<Face>,
     glyphs: &[Glyph],
+    paint: &Paint,
     transform: &Transform,
-) -> Result<Option<SkiaPath>, SceneError> {
-    let (data, index) = face.program();
-    let program = Program::parse(data, index)?.with_variations(face.variations())?;
-    let [a, b, c, d, e, f] = program.font_matrix().map(f64::from);
-    let mut path = Path::new();
+    outlines_kept: &mut Outlines,
+) -> Result<Option<Node>, SceneError> {
     for glyph in glyphs {
         finite(&[glyph.x, glyph.y, glyph.size])?;
-        let place = |p: kernkraft_font::Point| {
-            let (u, v) = (f64::from(p.x), f64::from(p.y));
-            let em = (a * u + c * v + e, b * u + d * v + f);
-            let mut at = (glyph.x + glyph.size * em.0, glyph.y - glyph.size * em.1);
-            if let Some((x, y)) = glyph.turn_about {
-                at = (x + (at.1 - y), y - (at.0 - x));
-            }
-            transform.apply(at)
-        };
-        for segment in program.outline(glyph.id)?.segments {
-            match segment {
-                GlyphSegment::MoveTo(p) => path.move_to(place(p)),
-                GlyphSegment::LineTo(p) => path.line_to(place(p)),
-                GlyphSegment::QuadTo(c, p) => path.quad_to(place(c), place(p)),
-                GlyphSegment::CubicTo(g, h, p) => path.cubic_to(place(g), place(h), place(p)),
-                GlyphSegment::Close => path.close(),
-            }
+        if let Some((x, y)) = glyph.turn_about {
+            finite(&[x, y])?;
         }
     }
-    Ok(skia(&path, FillRule::NonZero))
+    let mut placed = Vec::with_capacity(glyphs.len());
+    let mut bounds = None;
+    let kept = outlines_kept.of(face, glyphs)?;
+    for (glyph, path) in glyphs.iter().zip(kept) {
+        let Some(path) = path else { continue };
+        let place = geometry::then(&placing(glyph), transform);
+        let held = geometry::mapped(box_of(&path), &place);
+        // A letter placed past the last number draws nothing.
+        if [held.x, held.y, held.width, held.height]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            bounds = geometry::union(bounds, Some(held));
+            placed.push((path, place));
+        }
+    }
+    let Some(bounds) = bounds else {
+        return Ok(None);
+    };
+    Ok(match *paint {
+        Paint::Solid(colour) if colour.a == u8::MAX => Some(Node::Glyphs {
+            glyphs: placed,
+            colour,
+            bounds,
+        }),
+        _ => {
+            let mut union = PathBuilder::new_with_fill_type(PathFillType::Winding);
+            for (path, place) in &placed {
+                union.add_path_with_transform(path, &matrix(place), None);
+            }
+            filled(union.detach()).and_then(|union| shape(vec![union], paint))
+        }
+    })
 }

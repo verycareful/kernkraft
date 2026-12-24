@@ -15,6 +15,7 @@ use crate::backend::{Backend, CpuReason, PainterOptions};
 use crate::crash::CrashFlag;
 use crate::error::SceneError;
 use crate::geometry::{self, Rect, Transform};
+use crate::glyphs::Outlines;
 use crate::gpu::{Gpu, GpuError};
 use crate::prepare::{self, Node};
 use crate::scene::Layer;
@@ -80,6 +81,8 @@ pub struct Painter {
     /// Decoded pictures, shadows and reflections of paintings before. On a GPU
     /// its pictures are the GPU's, so it is emptied before the GPU is let go.
     store: RefCell<Store>,
+    /// Glyph outlines read before, which are the same on every device.
+    outlines: Outlines,
     /// Whether Vulkan is tried before OpenGL ES.
     vulkan: bool,
     gpu: Option<Gpu>,
@@ -105,6 +108,7 @@ impl Painter {
             options,
             flag: None,
             store: RefCell::default(),
+            outlines: Outlines::default(),
             vulkan,
             gpu: None,
             backend: Backend::Cpu(CpuReason::AfterCrash),
@@ -219,7 +223,7 @@ impl Painter {
         let mut bounds = None;
         let mut drawing = 0;
         for layer in layers {
-            let own = prepare::prepare(&layer.steps)?;
+            let own = prepare::prepare(&layer.steps, &mut self.outlines)?;
             // A layer that draws nothing has no place in the picture.
             if !own.is_empty() {
                 drawing += 1;
@@ -360,10 +364,12 @@ mod tests {
     use std::slice::from_ref;
     use std::sync::Arc;
 
+    use kernkraft_typeset::fonts::{FontRequest, FontSet};
+
     use super::*;
     use crate::paint::{Paint, Rgba};
     use crate::path::{FillRule, Path};
-    use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Fade, LayerId, Step};
+    use crate::scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Fade, Glyph, LayerId, Step};
     use crate::store::Made;
 
     fn square(x: f64, side: f64, colour: Rgba) -> Step {
@@ -562,6 +568,56 @@ mod tests {
         assert_eq!(effects_made(&painter), 0);
         assert_eq!(painted(&mut painter, &layer), fresh(&layer));
         assert_eq!(effects_made(&painter), 2);
+    }
+
+    /// Letters of the bundled stand-in for Calibri, one over the next.
+    fn letters(fonts: &FontSet, text: &str, paint: Paint) -> Step {
+        let chosen = fonts
+            .choose(&FontRequest {
+                family: "Calibri",
+                bold: false,
+                italic: false,
+                text,
+                language: None,
+            })
+            .expect("a face");
+        let face = fonts.face(chosen[0].1).expect("the face");
+        let (data, index) = face.program();
+        let program = kernkraft_font::Program::parse(data, index).expect("a font");
+        let glyphs = text
+            .chars()
+            .zip(0..)
+            .map(|(c, place)| Glyph {
+                id: program.glyph_by_unicode(c).expect("a glyph"),
+                x: f64::from(place) * 6.0,
+                y: 20.0,
+                size: 24.0,
+                turn_about: None,
+            })
+            .collect();
+        Step::Glyphs {
+            face,
+            glyphs,
+            paint,
+            transform: Transform::default(),
+        }
+    }
+
+    #[test]
+    fn a_letters_outline_is_read_once_across_paintings() {
+        let fonts = FontSet::new(Vec::new(), Arc::default());
+        let layer = |text| {
+            let step = letters(&fonts, text, Paint::Solid(Rgba::BLACK));
+            Layer::new(LayerId(3), vec![step]).expect("a layer")
+        };
+        let mut painter = keeping(ROOM);
+        painted(&mut painter, &layer("noon on"));
+        // n, o and the space.
+        assert_eq!(painter.outlines.read, 3);
+        let typed = layer("noon on a moon");
+        assert_eq!(painted(&mut painter, &typed), fresh(&typed));
+        // Only a and m are new.
+        assert_eq!(painter.outlines.read, 5);
     }
 
     #[test]

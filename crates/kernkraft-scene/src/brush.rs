@@ -73,6 +73,19 @@ pub(crate) fn shape(
     })
 }
 
+/// Draws each outline, placed by its own map, in `solid`.
+pub(crate) fn letters(canvas: &Canvas, glyphs: &[(SkiaPath, Transform)], solid: Rgba) {
+    let mut brush = SkiaPaint::default();
+    brush.set_anti_alias(true);
+    brush.set_color(colour(solid));
+    for (path, place) in glyphs {
+        canvas.save();
+        canvas.concat(&matrix(place));
+        canvas.draw_path(path, &brush);
+        canvas.restore();
+    }
+}
+
 /// What fills with `paint`, or none where it paints nothing.
 fn brush(
     walk: &Walk<'_>,

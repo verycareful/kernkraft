@@ -142,6 +142,9 @@ impl Walk<'_> {
                         _ => draw(self, map)?,
                     }
                 }
+                Node::Glyphs { glyphs, colour, .. } => {
+                    self.placed(map, || brush::letters(self.canvas, glyphs, *colour));
+                }
                 Node::Image {
                     image,
                     placement,

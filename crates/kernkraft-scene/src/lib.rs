@@ -17,6 +17,7 @@ mod crash;
 mod effects;
 mod error;
 mod geometry;
+mod glyphs;
 mod gpu;
 mod key;
 mod paint;

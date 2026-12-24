@@ -21,7 +21,8 @@ use kernkraft_pdf_engine::jobs::{Jobs, Running};
 use kernkraft_pdf_engine::registry::Registry;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest, WireError};
 use kernkraft_pptx::{
-    CopiedStyle, Deck, EditSession, Kind, Layer, OpenOptions, PptxError, SlideDrawing, SlideId,
+    CopiedStyle, Deck, EditSession, Kind, Layer, OpenOptions, Origin, PptxError, SlideDrawing,
+    SlideId,
 };
 use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
 use serde::Deserialize;
@@ -197,8 +198,16 @@ fn kind(kind: Kind) -> &'static str {
 }
 
 fn layer_fields(layer: &Layer, revision: u64) -> Value {
+    let origin = match layer.origin {
+        Origin::Background => "background",
+        Origin::Master => "master",
+        Origin::Layout => "layout",
+        Origin::Slide => "slide",
+    };
     json!({
         "id": layer.scene.id.0,
+        "origin": origin,
+        "shape": layer.shape,
         "revision": revision,
         "rect": four(layer.rect),
         "bounds": four(layer.scene.bounds),

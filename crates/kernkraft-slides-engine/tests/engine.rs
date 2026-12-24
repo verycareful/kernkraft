@@ -399,3 +399,37 @@ fn a_slide_is_marked_in_each_texts_own_language() {
     assert_eq!(marks[0]["target"]["shape"], json!(2));
     assert_eq!(marked["missing"], json!(["de-DE"]));
 }
+
+#[test]
+fn layers_carets_and_styles_say_where_they_belong() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let slide = layers(&engine, handle);
+    let layer = &slide["layers"][0];
+    assert_eq!(layer["origin"], "slide");
+    assert_eq!(
+        layer["id"].as_u64().unwrap() & 0xffff_ffff,
+        layer["shape"].as_u64().unwrap()
+    );
+    let caret = engine
+        .caret(request(serde_json::json!({
+            "handle": handle,
+            "target": { "slide": 256, "shape": 3 },
+            "at": { "paragraph": 0, "offset": 0 },
+        })))
+        .unwrap();
+    assert_eq!(caret["layer"], slide["layers"][1]["id"]);
+    let link = serde_json::json!({ "url": "https://example.org/" });
+    edit(
+        &engine,
+        handle,
+        serde_json::json!({ "type": "setLink", "range": range(handle, 0, 2)["range"], "link": link }),
+    );
+    let style = engine
+        .selection_style(request(serde_json::json!({
+            "handle": handle, "range": range(handle, 1, 1)["range"],
+        })))
+        .unwrap();
+    assert_eq!(style["link"], link);
+    assert_eq!(style["baseline"], serde_json::json!(0.0));
+}

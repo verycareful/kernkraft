@@ -365,6 +365,16 @@ impl Deck {
         })
     }
 
+    /// The id of the layer that holds the target's shape, which is its top
+    /// level object: a shape in a group is drawn in the group's layer.
+    pub fn layer_holding(&self, target: TextTarget) -> Result<u64, PptxError> {
+        let part = self.part(self.slide_part(target.slide)?)?;
+        let tree = shapes::tree(&part.doc).ok_or(PptxError::BadPosition)?;
+        let (_, top) =
+            shapes::find(&part.doc, tree, target.shape).ok_or(PptxError::NoShape(target.shape))?;
+        Ok(Deck::layer_of(top))
+    }
+
     /// Every text body of one top level object of a slide.
     pub(crate) fn layer_texts(
         &mut self,

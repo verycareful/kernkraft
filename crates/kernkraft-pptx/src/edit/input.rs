@@ -6,7 +6,8 @@
 //! selected text. Points are in the layer's space: slide points, before the
 //! top level object is turned.
 
-use kernkraft_drawing::{Strike, Underline};
+use kernkraft_drawing::{Link, Strike, Underline};
+use kernkraft_opc::Target;
 use kernkraft_scene::Transform;
 use kernkraft_typeset::bullet::BulletKind;
 use kernkraft_typeset::paragraph::Align;
@@ -19,8 +20,8 @@ use crate::xml;
 use crate::PptxError;
 
 use super::{
-    body, body_at, locate, Affinity, Alignment, Changed, CopiedStyle, EditSession, Move, Op,
-    RunStyle, TextPosition, TextRange, TextTarget,
+    body, body_at, locate, Affinity, Alignment, Changed, CopiedStyle, EditSession, LinkTarget,
+    Move, Op, RunStyle, TextPosition, TextRange, TextTarget,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,6 +52,12 @@ pub struct SelectionStyle {
     /// Whether the paragraphs are bulleted, and numbered.
     pub bullet: State,
     pub numbered: State,
+    /// How far above the baseline the text stands, as a percentage of its
+    /// size, where all of it stands alike.
+    pub baseline: Option<f64>,
+    /// Where the selection leads: the link all of it has, or at a caret the
+    /// link the caret stands in or beside.
+    pub link: Option<LinkTarget>,
 }
 
 /// The caret as a segment.
@@ -439,6 +446,7 @@ impl EditSession {
         let set = self.set(range.target)?;
         let mut runs = Vec::new();
         let mut paragraphs = Vec::new();
+        let mut after = None;
         for index in range.from.paragraph..=range.to.paragraph {
             let paragraph = set
                 .text
@@ -465,6 +473,9 @@ impl EditSession {
                     if start < from || before.is_none() {
                         before = Some((run, look));
                     }
+                    if start <= from && from < end {
+                        after = look.link.clone();
+                    }
                 } else if start < to && end > from {
                     runs.push((run, look));
                     any = true;
@@ -482,7 +493,17 @@ impl EditSession {
                     .is_some_and(|b| matches!(b.kind, BulletKind::Number { .. }) == numbered)
             }))
         };
+        let link = match range.is_caret() {
+            true => runs.iter().find_map(|(_, l)| l.link.clone()).or(after),
+            false => same(runs.iter().map(|(_, l)| l.link.clone())).flatten(),
+        };
+        let link = match link {
+            Some(link) => self.link_target(range.target.slide, &link)?,
+            None => None,
+        };
         Ok(SelectionStyle {
+            baseline: same(runs.iter().map(|(r, _)| r.baseline)),
+            link,
             bold: state(runs.iter().map(|(r, _)| r.font.bold)),
             italic: state(runs.iter().map(|(r, _)| r.font.italic)),
             underline: state(runs.iter().map(|(_, l)| l.underline != Underline::None)),
@@ -500,6 +521,47 @@ impl EditSession {
             bullet: bullet(false),
             numbered: bullet(true),
         })
+    }
+
+    /// Where a run's link leads, or `None` for one Kern cannot follow: a
+    /// program, a macro, or a relationship the slide does not have.
+    fn link_target(&self, slide: SlideId, link: &Link) -> Result<Option<LinkTarget>, PptxError> {
+        let jump = |to: &str| {
+            link.action
+                .as_deref()
+                .and_then(|a| a.strip_prefix("ppaction://hlinkshowjump?jump="))
+                == Some(to)
+        };
+        if jump("nextslide") {
+            return Ok(Some(LinkTarget::NextSlide));
+        }
+        if jump("previousslide") {
+            return Ok(Some(LinkTarget::PreviousSlide));
+        }
+        if jump("firstslide") {
+            return Ok(Some(LinkTarget::FirstSlide));
+        }
+        if jump("lastslide") {
+            return Ok(Some(LinkTarget::LastSlide));
+        }
+        let part = self.deck.part(self.deck.slide_part(slide)?)?;
+        let to_slide = link.action.as_deref() == Some("ppaction://hlinksldjump");
+        if link.action.is_some() && !to_slide {
+            return Ok(None);
+        }
+        Ok(part
+            .rels
+            .iter()
+            .find(|r| r.id == link.relationship)
+            .and_then(|r| match &r.target {
+                Target::External(url) if !to_slide => Some(LinkTarget::Url(url.clone())),
+                Target::Part(name) if to_slide => self
+                    .deck
+                    .slides()
+                    .find(|s| self.deck.slide_part(s.id).is_ok_and(|p| p == name))
+                    .map(|s| LinkTarget::Slide(s.id)),
+                _ => None,
+            }))
     }
 
     /// The own formatting of the text at the start of `range`, and of its

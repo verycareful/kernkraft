@@ -13,7 +13,7 @@ use kernkraft_pptx::{
     LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op, ParagraphChange, PptxError, RunStyle,
     SlideId, SlideOp, State, TextPosition, TextRange, TextTarget,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::deck::Clipboard;
@@ -116,7 +116,7 @@ pub enum ListKind {
     Numbered { scheme: String, start: u16 },
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Link {
     Url(String),
@@ -641,6 +641,18 @@ fn affinity(upstream: bool) -> Affinity {
     }
 }
 
+/// A link as `setLink` takes it, so that what is read can be given back.
+fn link_wire(link: LinkTarget) -> Link {
+    match link {
+        LinkTarget::Url(url) => Link::Url(url),
+        LinkTarget::Slide(id) => Link::Slide(id.0),
+        LinkTarget::NextSlide => Link::NextSlide,
+        LinkTarget::PreviousSlide => Link::PreviousSlide,
+        LinkTarget::FirstSlide => Link::FirstSlide,
+        LinkTarget::LastSlide => Link::LastSlide,
+    }
+}
+
 fn state(state: State) -> &'static str {
     match state {
         State::Off => "off",
@@ -746,7 +758,13 @@ impl Engine {
                 .edit
                 .column(to, at, affinity)
                 .map_err(|e| wire(&e))?;
+            let layer = session
+                .edit
+                .deck()
+                .layer_holding(to)
+                .map_err(|e| wire(&e))?;
             Ok(object(json!({
+                "layer": layer,
                 "top": [caret.top.0, caret.top.1],
                 "bottom": [caret.bottom.0, caret.bottom.1],
                 "column": column,
@@ -858,6 +876,8 @@ impl Engine {
                 "level": style.level,
                 "bullet": state(style.bullet),
                 "numbered": state(style.numbered),
+                "baseline": style.baseline,
+                "link": style.link.map(link_wire),
             })))
         })
     }
@@ -885,7 +905,13 @@ impl Engine {
                 .find(&request.query, options)
                 .map_err(|e| wire(&e))?;
             for range in found {
+                let layer = session
+                    .edit
+                    .deck()
+                    .layer_holding(range.target)
+                    .map_err(|e| wire(&e))?;
                 matches.push(json!({
+                    "layer": layer,
                     "target": target_fields(range.target),
                     "from": texts.position(&session.edit, range.target, range.from)?,
                     "to": texts.position(&session.edit, range.target, range.to)?,

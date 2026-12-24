@@ -12,7 +12,7 @@ use common::{xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
     Cells, Changed, ColourChoice, Depth, Edge, EditSession, End, MergeKind, NewEffects, NewFill,
     NewGeometry, NewLine, ObjectOp, Op, PictureChange, Shadow, Sides, SlideId, StyleOptions,
-    TableOp, TextTarget, Tone,
+    TableOp, TextAnchor, TextBoxChange, TextDirection, TextFit, TextTarget, Tone,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -1208,4 +1208,94 @@ fn objects_are_hidden_and_shown_again() {
     let slide = xml(&edit);
     assert!(!from(&slide, 2)[..from(&slide, 2).find('>').unwrap()].contains("hidden"));
     assert!(from(&slide, 3).contains("hidden=\"1\""));
+}
+
+/// The attribute `name` of the `bodyPr` of object `id`.
+fn body(edit: &EditSession, id: u32, name: &str) -> Option<String> {
+    let slide = xml(edit);
+    let at = from(&slide, id);
+    let element = &at[at.find("<a:bodyPr").unwrap()..];
+    let element = &element[..element.find('>').unwrap()];
+    let value = &element[element.find(&format!(" {name}=\""))? + name.len() + 3..];
+    Some(value[..value.find('"').unwrap()].to_owned())
+}
+
+#[test]
+fn text_box_settings_are_written_to_the_body() {
+    let mut edit = session(&boxed(2, 100, 100, 200, 100, RED));
+    apply(
+        &mut edit,
+        ObjectOp::SetTextBox {
+            shapes: vec![2],
+            change: TextBoxChange {
+                insets: Some([1.0, 2.0, 3.0, 4.0]),
+                anchor: Some(TextAnchor::Bottom),
+                wrap: Some(false),
+                direction: Some(TextDirection::Vertical270),
+                columns: Some(3),
+                column_spacing: Some(6.0),
+                fit: Some(TextFit::Grow),
+            },
+        },
+    );
+    let attribute = |name| body(&edit, 2, name).unwrap();
+    for (name, value) in [
+        ("lIns", "12700"),
+        ("tIns", "25400"),
+        ("rIns", "38100"),
+        ("bIns", "50800"),
+        ("anchor", "b"),
+        ("wrap", "none"),
+        ("vert", "vert270"),
+        ("numCol", "3"),
+        ("spcCol", "76200"),
+    ] {
+        assert_eq!(attribute(name), value, "{name}");
+    }
+    assert!(from(&xml(&edit), 2).contains("spAutoFit"));
+    // One fit takes the other's place, and what is not named stays.
+    apply(
+        &mut edit,
+        ObjectOp::SetTextBox {
+            shapes: vec![2],
+            change: TextBoxChange {
+                fit: Some(TextFit::None),
+                ..TextBoxChange::default()
+            },
+        },
+    );
+    let slide = xml(&edit);
+    assert!(!slide.contains("spAutoFit"), "{slide}");
+    assert_eq!(slide.matches("noAutofit").count(), 1);
+    assert_eq!(body(&edit, 2, "anchor").as_deref(), Some("b"));
+}
+
+#[test]
+fn a_text_box_setting_out_of_range_changes_nothing() {
+    let mut edit = session(&boxed(2, 100, 100, 200, 100, RED));
+    for change in [
+        TextBoxChange {
+            columns: Some(0),
+            ..TextBoxChange::default()
+        },
+        TextBoxChange {
+            columns: Some(17),
+            ..TextBoxChange::default()
+        },
+        TextBoxChange {
+            insets: Some([0.0, -1.0, 0.0, 0.0]),
+            ..TextBoxChange::default()
+        },
+    ] {
+        assert!(edit
+            .apply(Op::Object {
+                slide: SLIDE,
+                op: ObjectOp::SetTextBox {
+                    shapes: vec![2],
+                    change
+                },
+            })
+            .is_err());
+    }
+    assert!(!xml(&edit).contains("txBody"));
 }

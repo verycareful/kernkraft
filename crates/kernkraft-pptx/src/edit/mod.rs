@@ -34,7 +34,8 @@ pub use input::{FindOptions, LanguageText, SelectionStyle, State, TextCaret, Tex
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
 pub use objects::{
     Cells, Depth, Edge, End, Guide, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
-    PictureChange, Shadow, Sides, StyleOptions, TableOp, Tone,
+    PictureChange, Shadow, Sides, StyleOptions, TableOp, TextAnchor, TextBoxChange, TextDirection,
+    TextFit, Tone,
 };
 pub use save::{DeckKind, Question, Saved};
 pub use slides::{Look, SlideOp};

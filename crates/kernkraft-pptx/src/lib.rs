@@ -40,7 +40,8 @@ pub use edit::{
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
     MergeKind, Move, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange,
     PictureChange, Question, RunStyle, Saved, SelectionStyle, Shadow, Sides, SlideOp, State,
-    StyleOptions, TableOp, TextCaret, TextPosition, TextQuad, TextRange, TextTarget, Tone,
+    StyleOptions, TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit,
+    TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
 pub use new::{new_deck, themes, DeckTheme};

@@ -263,6 +263,11 @@ pub enum ObjectOp {
         data: Arc<[u8]>,
         by: Option<(f64, f64)>,
     },
+    /// Changes the text boxes of shapes.
+    SetTextBox {
+        shapes: Vec<u32>,
+        change: TextBoxChange,
+    },
     /// Hides objects, or shows hidden ones.
     SetHidden {
         shapes: Vec<u32>,
@@ -386,6 +391,7 @@ impl ObjectOp {
             ObjectOp::SetAdjust { .. } => "adjust",
             ObjectOp::SetGeometry { .. } => "shapeOutline",
             ObjectOp::MovePoint { .. } => "editPoints",
+            ObjectOp::SetTextBox { .. } => "textBox",
             ObjectOp::SetHidden { hidden: true, .. } => "hide",
             ObjectOp::SetHidden { hidden: false, .. } => "show",
         }
@@ -393,6 +399,9 @@ impl ObjectOp {
 }
 
 mod clipboard;
+mod text_box;
+
+pub use text_box::{TextAnchor, TextBoxChange, TextDirection, TextFit};
 
 pub(super) use clipboard::REFERENCES;
 pub(super) mod paint;
@@ -1937,6 +1946,13 @@ fn object(
             let who = identity(tree.doc, found.shape.node).ok_or(PptxError::BadPosition)?;
             tree.set(who, "name", name)?;
             tops.push(found.top);
+        }
+        ObjectOp::SetTextBox { shapes, change } => {
+            for found in tree.found(shapes)? {
+                tree.set_text_box(&found, change)?;
+                resized.push((found.shape.id, found.top));
+                moved.push(found);
+            }
         }
         ObjectOp::SetHidden { shapes, hidden } => {
             for found in tree.found(shapes)? {

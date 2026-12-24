@@ -172,15 +172,39 @@ impl Writer {
         data: &[u8],
         replaced: Option<&[u8]>,
     ) -> Result<(), OpcError> {
+        self.add(name, data, replaced, false)
+    }
+
+    /// As [`Writer::write`], but stored as it is, never compressed.
+    pub(crate) fn store(
+        &mut self,
+        name: &[u8],
+        data: &[u8],
+        replaced: Option<&[u8]>,
+    ) -> Result<(), OpcError> {
+        self.add(name, data, replaced, true)
+    }
+
+    fn add(
+        &mut self,
+        name: &[u8],
+        data: &[u8],
+        replaced: Option<&[u8]>,
+        stored: bool,
+    ) -> Result<(), OpcError> {
         let failed = |source| OpcError::Io {
             path: String::from_utf8_lossy(name).into_owned().into(),
             source,
         };
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(data).map_err(failed)?;
-        let deflated = encoder.finish().map_err(failed)?;
+        let deflated = if stored {
+            Vec::new()
+        } else {
+            let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(data).map_err(failed)?;
+            encoder.finish().map_err(failed)?
+        };
         // Pictures and media are packed already, and only grow.
-        let (method, packed) = if deflated.len() < data.len() {
+        let (method, packed) = if !stored && deflated.len() < data.len() {
             (DEFLATED, deflated.as_slice())
         } else {
             (STORED, data)
@@ -196,7 +220,8 @@ impl Writer {
                 let held = record.get(CENTRAL_LEN..CENTRAL_LEN + length);
                 (held.ok_or_else(broken)?, read16(record, FLAGS)? & UTF8_NAME)
             }
-            None => (name, 0),
+            // A name that is not ASCII is UTF-8, and says so (APPNOTE).
+            None => (name, if name.is_ascii() { 0 } else { UTF8_NAME }),
         };
         let name_length = u16::try_from(name.len()).map_err(|_| broken())?;
 

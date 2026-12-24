@@ -19,7 +19,7 @@ use crate::{Limits, OpcError};
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     pub(crate) name: String,
-    deflated: bool,
+    pub(crate) deflated: bool,
     /// The local header, the data and whatever follows it up to the next
     /// record, within the file.
     pub(crate) local: Range<usize>,

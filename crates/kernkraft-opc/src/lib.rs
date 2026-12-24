@@ -6,6 +6,7 @@
 //! (section 6.2), the content type of each, and the relationships between
 //! them (section 6.5).
 
+mod archive;
 mod compound;
 mod content_types;
 mod error;
@@ -29,6 +30,7 @@ use kernkraft_fs::Progress;
 use content_types::ContentTypes;
 use zip::Entry;
 
+pub use archive::Archive;
 pub use error::OpcError;
 pub use limits::Limits;
 pub use part::PartName;

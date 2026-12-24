@@ -198,21 +198,15 @@ impl Package {
         }
         for (at, (meant, found)) in self.items.iter().zip(&written.items).enumerate() {
             let differs = || format!("{} is not as it should be", meant.name);
-            let Content::Kept(found_entry) = &found.content else {
-                return Err(differs());
-            };
-            let new = |data: &[u8]| {
-                crate::zip::unpack(&written.bytes, found_entry).is_ok_and(|held| *held == *data)
-            };
             let same = match &meant.content {
                 Content::Kept(_) if at == self.types_at && self.types.changed() => {
-                    new(&self.types.to_bytes())
+                    let types = Content::Written {
+                        data: self.types.to_bytes(),
+                        replaced: None,
+                    };
+                    holds(&self.bytes, &types, &written.bytes, found)
                 }
-                Content::Kept(entry) => {
-                    self.bytes[entry.data.clone()] == written.bytes[found_entry.data.clone()]
-                        && (entry.size, entry.crc) == (found_entry.size, found_entry.crc)
-                }
-                Content::Written { data, .. } => new(data),
+                content => holds(&self.bytes, content, &written.bytes, found),
             };
             if meant.name != found.name || !same {
                 return Err(differs());
@@ -224,5 +218,22 @@ impl Package {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether the entry `found` of the archive in `written` holds what `meant`,
+/// an entry of the archive in `source`, does.
+pub(crate) fn holds(source: &[u8], meant: &Content, written: &[u8], found: &Item) -> bool {
+    let Content::Kept(found) = &found.content else {
+        return false;
+    };
+    match meant {
+        Content::Kept(entry) => {
+            source[entry.data.clone()] == written[found.data.clone()]
+                && (entry.size, entry.crc) == (found.size, found.crc)
+        }
+        Content::Written { data, .. } => {
+            crate::zip::unpack(written, found).is_ok_and(|held| *held == **data)
+        }
     }
 }

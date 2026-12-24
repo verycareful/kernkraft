@@ -263,6 +263,7 @@ impl Deck {
         );
         let canvas = Canvas {
             package: &self.package,
+            edited: &self.edited,
             limits,
             presentation: &self.presentation,
             layout: &layout,

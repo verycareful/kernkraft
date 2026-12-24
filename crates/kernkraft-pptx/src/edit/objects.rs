@@ -387,6 +387,7 @@ mod clipboard;
 pub(super) use clipboard::REFERENCES;
 pub(super) mod paint;
 mod table;
+mod table_style;
 
 pub use clipboard::Guide;
 pub use table::{Cells, Sides, StyleOptions, TableOp};
@@ -1586,6 +1587,17 @@ impl EditSession {
         }
         if let ObjectOp::CompressPictures { shapes, dpi } = op {
             return self.compress(drafts, changed, slide, shapes, *dpi);
+        }
+        let names_default = match op {
+            ObjectOp::InsertTable { .. } => true,
+            ObjectOp::Table {
+                op: TableOp::SetStyle { id: Some(id), .. },
+                ..
+            } => id == DEFAULT_TABLE_STYLE,
+            _ => false,
+        };
+        if names_default {
+            self.define_table_style(drafts)?;
         }
         let (width, height) = self.deck.size();
         let picture = match op {

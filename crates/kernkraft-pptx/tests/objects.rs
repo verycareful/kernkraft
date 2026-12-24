@@ -45,8 +45,13 @@ fn apply(edit: &mut EditSession, op: ObjectOp) -> Changed {
     edit.apply(Op::Object { slide: SLIDE, op }).unwrap()
 }
 
+/// The list of table styles, which an inserted table writes to; its tests are
+/// in `table_style.rs`.
+const STYLES: &str = "/ppt/tableStyles.xml";
+
 fn xml(edit: &EditSession) -> String {
     edit.changed_parts()
+        .filter(|(name, _)| name.as_str() != STYLES)
         .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
         .collect()
 }
@@ -454,7 +459,8 @@ fn random_object_changes_undone_give_the_first_model() {
     let first = Builder::new(vec![Slide::with(&shapes)]).bytes();
     let package =
         kernkraft_opc::Package::from_bytes(first, &kernkraft_opc::Limits::default()).unwrap();
-    for (name, bytes) in edit.changed_parts() {
+    // A style list an undone table made is left unnamed, and a save drops it.
+    for (name, bytes) in edit.changed_parts().filter(|(n, _)| n.as_str() != STYLES) {
         assert_eq!(bytes, package.part(name).unwrap().as_ref());
     }
 }

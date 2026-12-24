@@ -67,7 +67,7 @@ pub fn theme_override(
 }
 
 /// The part as it stands: edited, or as the package has it.
-fn current(
+pub(crate) fn current(
     package: &Package,
     edited: &BTreeMap<PartName, Arc<Part>>,
     name: &PartName,

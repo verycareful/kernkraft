@@ -8,12 +8,14 @@ mod frame;
 mod shape;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kernkraft_drawing::{
     carry, composed, fill_step, turn_of, turned, ColourMap, Fill, Frame, GroupTransform, Palette,
     ShapeStyle, StyleRef, Surroundings, Text, Theme,
 };
-use kernkraft_opc::{Limits, NodeId, Package};
+use kernkraft_opc::{Limits, NodeId, Package, PartName};
 use kernkraft_scene::{FillRule, LayerId, Path, Rect, Step, Transform};
 use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::line::TextLayout;
@@ -28,6 +30,8 @@ use crate::{Kind, Layer, Origin, PptxError, ShapeText, SlideDrawing, TextLine};
 /// What every part of one slide is drawn with.
 pub struct Canvas<'a> {
     pub package: &'a Package,
+    /// The parts an edit session changed, which stand over the package's.
+    pub edited: &'a BTreeMap<PartName, Arc<Part>>,
     pub limits: &'a Limits,
     pub presentation: &'a Presentation,
     pub layout: &'a Layout,

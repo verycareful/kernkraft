@@ -12,6 +12,7 @@ use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{Rect, Transform};
 
 use crate::deck::{load, Part};
+use crate::parts::current;
 use crate::shapes::{self, ShapeKind};
 use crate::xml;
 use crate::{Kind, PptxError};
@@ -79,7 +80,7 @@ impl Canvas<'_> {
             .and_then(|p| xml::a_child(doc, p, "tableStyleId"))
             .map(|n| doc.text(n));
         let styles = match self.presentation.part.of_kind("/tableStyles") {
-            Some(name) => Some(load(self.package, name, self.limits)?),
+            Some(name) => Some(current(self.package, self.edited, name, self.limits)?),
             None => None,
         };
         let style = id.as_deref().and_then(|id| {

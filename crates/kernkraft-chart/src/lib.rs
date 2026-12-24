@@ -6,6 +6,9 @@
 
 mod canvas;
 mod cartesian;
+pub mod chartex;
+mod chartex_draw;
+mod chartex_tree;
 mod draw;
 mod error;
 pub mod format;
@@ -19,6 +22,8 @@ mod table;
 mod workbook;
 
 pub use canvas::Surface;
+pub use chartex::read_ex;
+pub use chartex_draw::steps_ex;
 pub use draw::steps;
 pub use error::ChartError;
 pub use read::read;

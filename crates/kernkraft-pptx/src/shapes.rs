@@ -40,10 +40,19 @@ pub struct Shape {
     pub placeholder: Option<Placeholder>,
 }
 
-/// The shapes directly inside a tree or group. Newer content is replaced by
-/// its fallback: Kern draws none of the extensions yet.
+/// The extensions Kern draws itself: the newer chart kinds. A map chart
+/// (`2016/5/10`) keeps to its fallback, the picture PowerPoint stored, since
+/// its regions need online data.
+const UNDERSTOOD: [&str; 3] = [
+    "http://schemas.microsoft.com/office/drawing/2014/chartex",
+    "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
+    "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex",
+];
+
+/// The shapes directly inside a tree or group. Newer content Kern does not
+/// draw is replaced by its fallback.
 pub fn children(doc: &XmlDoc, tree: NodeId) -> Vec<Shape> {
-    alternate_children(doc, tree, &[])
+    alternate_children(doc, tree, &UNDERSTOOD)
         .into_iter()
         .filter_map(|node| read(doc, node))
         .collect()

@@ -72,6 +72,9 @@ impl Canvas<'_> {
         }
         // The newer kinds of chart (`cx:chart`).
         if uri.ends_with("/chartex") {
+            if let Some(drawn) = self.chart(source, data, size)? {
+                return Ok((drawn, Kind::Chart));
+            }
             return Ok((self.stand_in("Chart", size)?, Kind::Chart));
         }
         Ok((self.stand_in("Object", size)?, Kind::Other))
@@ -177,9 +180,15 @@ impl Canvas<'_> {
             map: self.map,
             fonts: self.fonts,
         };
-        let drawn = kernkraft_chart::read(&part.doc, workbook.as_ref()).and_then(|model| {
-            kernkraft_chart::steps(&model, (size.rect.width, size.rect.height), surface)
-        });
+        let room = (size.rect.width, size.rect.height);
+        let newer = xml::attr(doc, data, "uri").is_some_and(|u| u.ends_with("/chartex"));
+        let drawn = if newer {
+            kernkraft_chart::read_ex(&part.doc, workbook.as_ref())
+                .and_then(|model| kernkraft_chart::steps_ex(&model, room, surface))
+        } else {
+            kernkraft_chart::read(&part.doc, workbook.as_ref())
+                .and_then(|model| kernkraft_chart::steps(&model, room, surface))
+        };
         match drawn {
             Ok((steps, problems)) => {
                 for problem in problems {

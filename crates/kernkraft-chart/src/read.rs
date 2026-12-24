@@ -30,28 +30,28 @@ const SIZE_UNITS: f64 = 100.0;
 /// Parts of a degree in `ST_Angle`.
 const ANGLE_UNITS: f64 = 60_000.0;
 
-struct Reader<'a> {
-    doc: &'a XmlDoc,
-    workbook: Option<&'a Workbook>,
+pub(crate) struct Reader<'a> {
+    pub(crate) doc: &'a XmlDoc,
+    pub(crate) workbook: Option<&'a Workbook>,
 }
 
 impl<'a> Reader<'a> {
-    fn name(&self, node: NodeId) -> &'a str {
+    pub(crate) fn name(&self, node: NodeId) -> &'a str {
         self.doc.name(node).local
     }
 
-    fn children(&self, node: NodeId) -> Vec<NodeId> {
+    pub(crate) fn children(&self, node: NodeId) -> Vec<NodeId> {
         alternate_children(self.doc, node, &[])
     }
 
-    fn all(&self, node: NodeId, name: &str) -> Vec<NodeId> {
+    pub(crate) fn all(&self, node: NodeId, name: &str) -> Vec<NodeId> {
         self.children(node)
             .into_iter()
             .filter(|&c| self.name(c) == name)
             .collect()
     }
 
-    fn child(&self, node: NodeId, name: &str) -> Option<NodeId> {
+    pub(crate) fn child(&self, node: NodeId, name: &str) -> Option<NodeId> {
         self.children(node)
             .into_iter()
             .find(|&c| self.name(c) == name)
@@ -61,7 +61,7 @@ impl<'a> Reader<'a> {
         names.iter().try_fold(node, |at, name| self.child(at, name))
     }
 
-    fn attr(&self, node: NodeId, name: &str) -> Option<&'a str> {
+    pub(crate) fn attr(&self, node: NodeId, name: &str) -> Option<&'a str> {
         self.doc.attr(node, None, name)
     }
 
@@ -88,7 +88,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn format(&self, node: NodeId) -> Result<Format, ChartError> {
+    pub(crate) fn format(&self, node: NodeId) -> Result<Format, ChartError> {
         let Some(properties) = self.child(node, "spPr") else {
             return Ok(Format::default());
         };
@@ -143,14 +143,17 @@ impl<'a> Reader<'a> {
         Ok(look)
     }
 
-    fn look(&self, node: NodeId) -> Result<TextLook, ChartError> {
+    pub(crate) fn look(&self, node: NodeId) -> Result<TextLook, ChartError> {
         match self.child(node, "txPr") {
             Some(body) => self.body_look(body),
             None => Ok(TextLook::default()),
         }
     }
 
-    fn paragraphs(&self, body: NodeId) -> Result<Vec<Vec<(String, TextLook)>>, ChartError> {
+    pub(crate) fn paragraphs(
+        &self,
+        body: NodeId,
+    ) -> Result<Vec<Vec<(String, TextLook)>>, ChartError> {
         let mut paragraphs = Vec::new();
         for p in self.all(body, "p") {
             let base = match self.path(p, &["pPr", "defRPr"]) {

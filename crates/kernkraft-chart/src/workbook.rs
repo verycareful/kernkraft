@@ -119,6 +119,19 @@ impl Workbook {
         Ok(XmlDoc::parse(bytes, &self.limits)?)
     }
 
+    /// The cells a formula names, as its columns from the left.
+    pub fn columns(&self, formula: &str) -> Option<Vec<Vec<Option<Cell>>>> {
+        let (_, range) = formula.trim().rsplit_once('!')?;
+        let (first, last) = range.split_once(':').unwrap_or((range, range));
+        let width = cell_name(first)?.0.abs_diff(cell_name(last)?.0) as usize + 1;
+        let cells = self.range(formula)?;
+        Some(
+            (0..width)
+                .map(|x| cells.iter().skip(x).step_by(width).cloned().collect())
+                .collect(),
+        )
+    }
+
     /// The cells a formula such as `Sheet1!$B$2:$B$5` names, in rows and then
     /// columns. `None` where it names no range of a sheet here.
     pub fn range(&self, formula: &str) -> Option<Vec<Option<Cell>>> {

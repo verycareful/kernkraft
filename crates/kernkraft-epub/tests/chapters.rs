@@ -422,3 +422,28 @@ fn a_book_of_epub_3_records_when_it_was_changed() {
     let after = text_entry(&path, "EPUB/package.opf");
     assert!(!after.contains("2001-02-03T04:05:06Z"), "{after}");
 }
+
+#[test]
+fn a_new_title_reaches_the_ncx_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.epub");
+    let new = NewBook {
+        title: "Old".to_owned(),
+        author: String::new(),
+        language: "en".to_owned(),
+        chapter_title: "One".to_owned(),
+    };
+    let mut book = Book::create(&path, new).unwrap();
+    book.apply(BookOp::SetMetadata {
+        title: Some("New & more".to_owned()),
+        authors: None,
+        language: None,
+    })
+    .unwrap();
+    book.save(&[]).unwrap();
+    let ncx = text_entry(&path, "EPUB/toc.ncx");
+    assert!(
+        ncx.contains("<docTitle><text>New &amp; more</text></docTitle>"),
+        "{ncx}"
+    );
+}

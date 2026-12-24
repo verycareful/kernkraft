@@ -667,7 +667,15 @@ impl Book {
         if changes.is_empty() {
             return Ok(Changed::default());
         }
-        let entries = vec![self.package_with(changes)?];
+        let mut entries = vec![self.package_with(changes)?];
+        // EPUB 2's readers show the NCX's own copy of the title.
+        if let Some(title) = title.as_deref().map(str::trim) {
+            if let Some(toc) = self.toc(TocKind::Ncx)? {
+                if let Some(toc) = toc.retitle(title)? {
+                    entries.push((toc.path.clone(), bytes_state(toc.bytes()?)));
+                }
+            }
+        }
         let changed = Changed {
             metadata: true,
             ..Changed::default()

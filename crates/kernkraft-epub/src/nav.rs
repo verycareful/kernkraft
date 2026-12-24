@@ -242,6 +242,19 @@ impl Toc {
         }
     }
 
+    /// The NCX with the book's title in its `docTitle`; `None` where it has
+    /// none or it is that already.
+    pub fn retitle(&self, title: &str) -> Result<Option<Toc>, EpubError> {
+        let markup = &self.markup;
+        let text = markup
+            .first("doctitle")
+            .and_then(|d| markup.children_named(d, "text").next());
+        match text.filter(|&t| markup.text(t) != title) {
+            Some(text) => Ok(Some(self.reparse(vec![markup.set_text(text, title)])?)),
+            None => Ok(None),
+        }
+    }
+
     /// A new entry that leads to `entry`, as written source.
     pub fn new_point(&self, entry: &str, title: &str) -> String {
         let href = escape(&relative(folder(&self.path), entry));

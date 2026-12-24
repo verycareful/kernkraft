@@ -1483,3 +1483,42 @@ fn the_points_of_a_custom_outline_are_numbered_as_they_are_moved() {
     );
     assert_eq!(at(&mut edit)[1], (0, 1, 0, [150.0, 25.0]));
 }
+
+#[test]
+fn a_table_says_its_size_and_merged_cells() {
+    let mut edit = session("");
+    let id = apply(
+        &mut edit,
+        ObjectOp::InsertTable {
+            rows: 3,
+            columns: 4,
+            at: kernkraft_scene::Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 400.0,
+                height: 120.0,
+            },
+        },
+    )
+    .shapes[0];
+    apply(
+        &mut edit,
+        ObjectOp::Table {
+            shape: id,
+            op: TableOp::MergeCells(Cells {
+                row: 0,
+                column: 1,
+                rows: 2,
+                columns: 2,
+            }),
+        },
+    );
+    let table = details(&mut edit, id).table.unwrap();
+    assert_eq!((table.rows, table.columns), (3, 4));
+    let merged: Vec<(usize, usize, usize, usize)> = table
+        .merged
+        .iter()
+        .map(|m| (m.row, m.column, m.rows, m.columns))
+        .collect();
+    assert_eq!(merged, [(0, 1, 2, 2)]);
+}

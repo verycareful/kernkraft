@@ -37,8 +37,8 @@ use store::Store;
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use draw::{
     Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails, GlowDetails,
-    HandleDetails, LineDetails, ObjectDetails, ObjectEntry, Paint, PointDetails, ShadowDetails,
-    StopDetails, TextBoxDetails,
+    HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint, PointDetails,
+    ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
 };
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,

@@ -56,6 +56,26 @@ pub struct ObjectDetails {
     pub handles: Vec<HandleDetails>,
     /// The points of a custom outline that can be moved.
     pub points: Vec<PointDetails>,
+    pub table: Option<TableDetails>,
+}
+
+/// The size of a table and its merged cells.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableDetails {
+    pub rows: usize,
+    pub columns: usize,
+    pub merged: Vec<MergedCell>,
+}
+
+/// A cell that stands over others: the first of them, and how far it reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedCell {
+    pub row: usize,
+    pub column: usize,
+    pub rows: usize,
+    pub columns: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -278,7 +298,11 @@ impl<'c> Canvas<'c> {
             adjustments: Vec::new(),
             handles: Vec::new(),
             points: Vec::new(),
+            table: None,
         };
+        if shape.kind == ShapeKind::Frame {
+            details.table = table(doc, shape.node);
+        }
         if !matches!(
             shape.kind,
             ShapeKind::Shape | ShapeKind::Connector | ShapeKind::Picture
@@ -566,6 +590,44 @@ fn text_box(levels: &super::shape::Levels<'_>) -> Result<TextBoxDetails, PptxErr
             Autofit::Shrink { .. } => TextFit::Shrink,
             Autofit::Grow => TextFit::Grow,
         },
+    })
+}
+
+/// The table a graphic frame holds, if it holds one.
+fn table(doc: &XmlDoc, frame: NodeId) -> Option<TableDetails> {
+    let graphic = xml::a_child(doc, frame, "graphic")?;
+    let table = xml::a_child(doc, xml::a_child(doc, graphic, "graphicData")?, "tbl")?;
+    let columns = xml::a_child(doc, table, "tblGrid").map_or(0, |grid| {
+        doc.children(grid)
+            .filter(|&c| xml::local(doc, c) == "gridCol")
+            .count()
+    });
+    let span = |cell, name| xml::number::<usize>(doc, cell, name).unwrap_or(1).max(1);
+    let mut rows = 0;
+    let mut merged = Vec::new();
+    for row in doc.children(table).filter(|&c| xml::local(doc, c) == "tr") {
+        // The covered cells are written too, so a cell's place is its column.
+        let cells = doc.children(row).filter(|&c| xml::local(doc, c) == "tc");
+        for (column, cell) in cells.enumerate() {
+            let (down, across) = (span(cell, "rowSpan"), span(cell, "gridSpan"));
+            let covered = ["hMerge", "vMerge"]
+                .iter()
+                .any(|name| xml::flag(doc, cell, name) == Some(true));
+            if !covered && (down > 1 || across > 1) {
+                merged.push(MergedCell {
+                    row: rows,
+                    column,
+                    rows: down,
+                    columns: across,
+                });
+            }
+        }
+        rows += 1;
+    }
+    Some(TableDetails {
+        rows,
+        columns,
+        merged,
     })
 }
 

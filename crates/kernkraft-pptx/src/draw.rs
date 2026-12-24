@@ -10,8 +10,8 @@ mod shape;
 
 pub use details::{
     objects, Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails,
-    GlowDetails, HandleDetails, LineDetails, ObjectDetails, ObjectEntry, Paint, PointDetails,
-    ShadowDetails, StopDetails, TextBoxDetails,
+    GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint,
+    PointDetails, ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
 };
 
 use std::cell::RefCell;

@@ -21,7 +21,7 @@ use kernkraft_slides_engine::{
     CaretRequest, ComposeRequest, CopyRequest, EditRequest, Engine, FindRequest, FontsRequest,
     GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory, MoveRequest, NewRequest,
     OpenRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest, SearchOptions,
-    SearchRequest, SlideRequest, TargetRequest, ThumbnailRequest,
+    SearchRequest, SlideRequest, SpellingRequest, TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -143,6 +143,13 @@ impl<R: Runtime> Kernkraft<R> {
             options: SearchOptions { match_case },
             job,
         })?)
+    }
+
+    /// The words of a slide no dictionary knows. The answer has `marks`,
+    /// each with `target`, `from`, `to`, `word` and `language`, and the
+    /// languages `missing` a dictionary.
+    pub fn slides_spelling(&self, request: SpellingRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().spelling(request, self.speller())?)
     }
 
     /// Applies edits to a deck's text. The answer has `layers` to render

@@ -33,6 +33,7 @@ use crate::fs_cmds::{WireEntry, WireSame, WireUndoOutcome, WireUndoState, WireUs
 use crate::markdown_cmds::{WireDiagnostic, WireRendered};
 use crate::ops::{OpId, WireReport};
 use crate::pdf_cmds::WirePdfSource;
+use crate::spell_cmds::{WireLanguages, WireMisspelling};
 use crate::state::{blocking, Kernkraft, KernkraftExt};
 use crate::text_cmds::{WireExpect, WireStamp, WireText};
 use crate::theme_cmds::WireTheme;
@@ -1162,4 +1163,56 @@ pub(crate) async fn slides_try_gpu_again<R: Runtime>(
 ) -> Result<Fields, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.slides_try_gpu_again()).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_spelling<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::SpellingRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_spelling(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn spell_languages<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<WireLanguages, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || Ok(kk.spell_languages())).await
+}
+
+#[tauri::command]
+pub(crate) async fn spell_check<R: Runtime>(
+    app: AppHandle<R>,
+    text: String,
+    language: String,
+    markdown: bool,
+) -> Result<Vec<WireMisspelling>, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.spell_check(&text, &language, markdown)).await
+}
+
+#[tauri::command]
+pub(crate) async fn spell_suggest<R: Runtime>(
+    app: AppHandle<R>,
+    word: String,
+    language: String,
+    most: usize,
+) -> Result<Vec<String>, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.spell_suggest(&word, &language, most)).await
+}
+
+#[tauri::command]
+pub(crate) async fn spell_set_words<R: Runtime>(
+    app: AppHandle<R>,
+    words: Vec<String>,
+) -> Result<(), WireError> {
+    let kk = app.kernkraft();
+    blocking(move || {
+        kk.spell_set_words(&words);
+        Ok(())
+    })
+    .await
 }

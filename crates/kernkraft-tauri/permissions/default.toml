@@ -112,4 +112,9 @@ permissions = [
     "allow-slides-copy",
     "allow-slides-guides",
     "allow-slides-insert-picture",
+    "allow-slides-spelling",
+    "allow-spell-languages",
+    "allow-spell-check",
+    "allow-spell-suggest",
+    "allow-spell-set-words",
 ]

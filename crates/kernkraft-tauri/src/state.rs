@@ -19,6 +19,7 @@ use crate::journal::SharedJournal;
 use crate::ops::Registry;
 use crate::pdf_cmds::PdfState;
 use crate::slides_cmds::SlidesState;
+use crate::spell_cmds::SpellState;
 use crate::theme_cmds::ThemeState;
 use crate::thumb_cmds::Thumbs;
 use crate::volumes_cmds::VolumesState;
@@ -40,6 +41,10 @@ pub struct Config {
     /// directories, and the theme sources. Also the default for `trash` and
     /// `mime_data_dirs` when those are `None`.
     pub base_dirs: Option<BaseDirs>,
+    /// The folders of Hunspell dictionaries read besides the bundled English
+    /// ones, most important first. `None` takes the system's,
+    /// `/usr/share/hunspell`, where there is one.
+    pub dictionary_folders: Option<Vec<PathBuf>>,
 }
 
 /// The plugin's state, shared by every command. Cloning it is cheap; every
@@ -80,6 +85,7 @@ pub(crate) struct Inner<R: Runtime> {
     pub pdf: PdfState,
     pub code: CodeState,
     pub slides: SlidesState,
+    pub spell: SpellState,
 }
 
 impl<R: Runtime> Kernkraft<R> {
@@ -115,6 +121,7 @@ impl<R: Runtime> Kernkraft<R> {
             pdf: PdfState::default(),
             code: CodeState::default(),
             slides,
+            spell: SpellState::new(config.dictionary_folders),
         }))
     }
 

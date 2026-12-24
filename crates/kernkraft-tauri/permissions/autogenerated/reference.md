@@ -112,6 +112,11 @@ Allows every kernkraft command
 - `allow-slides-copy`
 - `allow-slides-guides`
 - `allow-slides-insert-picture`
+- `allow-slides-spelling`
+- `allow-spell-languages`
+- `allow-spell-check`
+- `allow-spell-suggest`
+- `allow-spell-set-words`
 
 ## Permission Table
 
@@ -2231,6 +2236,32 @@ Denies the slides_slide command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-spelling`
+
+</td>
+<td>
+
+Enables the slides_spelling command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-spelling`
+
+</td>
+<td>
+
+Denies the slides_spelling command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-text`
 
 </td>
@@ -2354,6 +2385,110 @@ Enables the slides_undo command without any pre-configured scope.
 <td>
 
 Denies the slides_undo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-spell-check`
+
+</td>
+<td>
+
+Enables the spell_check command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-spell-check`
+
+</td>
+<td>
+
+Denies the spell_check command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-spell-languages`
+
+</td>
+<td>
+
+Enables the spell_languages command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-spell-languages`
+
+</td>
+<td>
+
+Denies the spell_languages command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-spell-set-words`
+
+</td>
+<td>
+
+Enables the spell_set_words command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-spell-set-words`
+
+</td>
+<td>
+
+Denies the spell_set_words command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-spell-suggest`
+
+</td>
+<td>
+
+Enables the spell_suggest command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-spell-suggest`
+
+</td>
+<td>
+
+Denies the spell_suggest command without any pre-configured scope.
 
 </td>
 </tr>

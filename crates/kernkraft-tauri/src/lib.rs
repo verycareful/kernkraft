@@ -21,6 +21,10 @@
 //! commands; see `pdf_cmds`), which go with the window that opened them.
 //! PowerPoint decks are opened the same way (the `slides_*` commands; see
 //! `slides_cmds`).
+//! Spelling is checked by the `spell_*` commands, with positions in UTF-16
+//! code units, and a deck's slides by `slides_spelling`, each text in its
+//! own language. The bundled English dictionaries and the system's Hunspell
+//! folder are read; see `spell_cmds`.
 //! Markdown renders to the preview page's body (`markdown_render`), and
 //! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
 //! Code files are named (`code_language`), and an open one is told of each
@@ -47,6 +51,7 @@ mod pdf_cmds;
 mod preview_scheme;
 mod search_cmds;
 mod slides_cmds;
+mod spell_cmds;
 mod state;
 mod text_cmds;
 mod theme_cmds;
@@ -76,6 +81,7 @@ pub use ops::{
 pub use pdf_cmds::WirePdfSource;
 pub use preview_scheme::{preview_response, PREVIEW_CSP, PREVIEW_SCHEME};
 pub use search_cmds::{SearchHitEvent, WireScanDone, EVENT_SEARCH_HIT, SEARCH_BATCH, SEARCH_FLUSH};
+pub use spell_cmds::{WireLanguage, WireLanguages, WireMisspelling};
 pub use state::{Config, Kernkraft, KernkraftExt};
 pub use text_cmds::{WireExpect, WireReadOnly, WireStamp, WireText};
 pub use theme_cmds::{WireTheme, EVENT_THEME_CHANGED};
@@ -213,6 +219,11 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_copy,
             commands::slides_guides,
             commands::slides_insert_picture,
+            commands::slides_spelling,
+            commands::spell_languages,
+            commands::spell_check,
+            commands::spell_suggest,
+            commands::spell_set_words,
         ])
         .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {

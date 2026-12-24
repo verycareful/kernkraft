@@ -15,4 +15,8 @@ pub enum ChartError {
     Package(#[from] OpcError),
     #[error(transparent)]
     Text(#[from] TypesetError),
+    #[error("{0} names no cell of the chart's workbook")]
+    NoCell(String),
+    #[error("not possible for this chart: {0}")]
+    Unsupported(&'static str),
 }

@@ -18,7 +18,11 @@ kernkraft-font.workspace = true
 kernkraft-opc.workspace = true
 kernkraft-scene.workspace = true
 kernkraft-typeset.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

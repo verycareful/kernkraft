@@ -481,6 +481,17 @@ impl Engine {
         })
     }
 
+    /// The cells behind a chart, as its data editor shows them.
+    pub fn chart_data(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let data = session
+                .edit
+                .chart_data(SlideId(request.slide), request.shape)
+                .map_err(|e| wire(&e))?;
+            Ok(object(json!(data)))
+        })
+    }
+
     pub fn text(&self, request: SlideRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
             let drawing = drawn(session, request.slide)?;

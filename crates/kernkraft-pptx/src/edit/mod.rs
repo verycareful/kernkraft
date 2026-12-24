@@ -5,6 +5,7 @@
 //! slide's XML, is one step of undo, and says which layers to ask for again.
 
 mod body;
+pub(crate) mod chart;
 mod history;
 mod input;
 mod objects;
@@ -180,6 +181,12 @@ pub enum Op {
         slide: SlideId,
         op: ObjectOp,
     },
+    /// Changes the chart the frame `shape` shows.
+    Chart {
+        slide: SlideId,
+        shape: u32,
+        op: kernkraft_chart::ChartOp,
+    },
     /// Changes the list of slides, or a slide as a whole.
     Slides(SlideOp),
 }
@@ -187,6 +194,7 @@ pub enum Op {
 impl Op {
     fn name(&self) -> &'static str {
         match self {
+            Op::Chart { .. } => "chart",
             Op::InsertText { .. } => "typing",
             Op::DeleteText { .. } => "delete",
             Op::SplitParagraph { .. } => "newParagraph",
@@ -643,6 +651,9 @@ impl EditSession {
                 self.on_body(drafts, range.target, |b| apply_style(b, range, style))?;
             }
             Op::Object { slide, op } => self.draft_object(*slide, op, drafts, changed)?,
+            Op::Chart { slide, shape, op } => {
+                self.draft_chart(*slide, *shape, op, drafts, changed)?;
+            }
         }
         Ok(())
     }

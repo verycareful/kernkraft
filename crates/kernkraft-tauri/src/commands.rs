@@ -1063,6 +1063,15 @@ pub(crate) async fn slides_object_details<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_chart_data<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::ObjectRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_chart_data(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_copy_style<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::RangeRequest,

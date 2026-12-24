@@ -119,6 +119,7 @@ pub const COMMANDS: &[&str] = &[
     "slides_selection_style",
     "slides_objects",
     "slides_object_details",
+    "slides_chart_data",
     "slides_copy_style",
     "slides_find",
     "slides_cancel",

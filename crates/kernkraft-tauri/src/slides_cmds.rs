@@ -224,6 +224,11 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.slides().object_details(request)?)
     }
 
+    /// The cells behind a chart.
+    pub fn slides_chart_data(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().chart_data(request)?)
+    }
+
     /// Copies a style for the format painter.
     pub fn slides_copy_style(&self, request: RangeRequest) -> Result<Fields, WireError> {
         Ok(self.slides().copy_style(request)?)

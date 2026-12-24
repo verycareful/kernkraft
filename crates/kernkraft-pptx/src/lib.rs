@@ -40,6 +40,7 @@ pub use draw::{
     HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint, PointDetails,
     ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
 };
+pub use edit::chart::ChartData;
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
@@ -49,6 +50,9 @@ pub use edit::{
     TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
+pub use kernkraft_chart::{
+    AxisOf, Cell, CellEdit, ChartKind, ChartOp, ChartPart, LegendAt, Stacking,
+};
 pub use new::{new_deck, themes, DeckTheme};
 pub use shapes::ShapeKind;
 

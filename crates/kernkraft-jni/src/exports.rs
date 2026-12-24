@@ -354,6 +354,10 @@ export!(
     |r| with_slides(|s| s.object_details(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeChartData,
+    |r| with_slides(|s| s.chart_data(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopyStyle,
     |r| with_slides(|s| s.copy_style(r))
 );

@@ -103,6 +103,7 @@ impl Slides {
     operation!(selection_style, RangeRequest);
     operation!(objects, SlideRequest);
     operation!(object_details, ObjectRequest);
+    operation!(chart_data, ObjectRequest);
     operation!(copy_style, RangeRequest);
     operation!(find, FindRequest);
     operation!(layouts, HandleRequest);

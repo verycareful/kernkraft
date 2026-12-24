@@ -114,6 +114,7 @@ Allows every kernkraft command
 - `allow-slides-selection-style`
 - `allow-slides-objects`
 - `allow-slides-object-details`
+- `allow-slides-chart-data`
 - `allow-slides-copy-style`
 - `allow-slides-find`
 - `allow-slides-cancel`
@@ -1932,6 +1933,32 @@ Enables the slides_caret command without any pre-configured scope.
 <td>
 
 Denies the slides_caret command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-chart-data`
+
+</td>
+<td>
+
+Enables the slides_chart_data command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-chart-data`
+
+</td>
+<td>
+
+Denies the slides_chart_data command without any pre-configured scope.
 
 </td>
 </tr>

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-chart"
+description = "Charts (DrawingML charts): model, number formats, axes and drawing steps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+kernkraft-drawing.workspace = true
+kernkraft-font.workspace = true
+kernkraft-opc.workspace = true
+kernkraft-scene.workspace = true
+kernkraft-typeset.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

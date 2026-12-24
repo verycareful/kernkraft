@@ -1245,10 +1245,19 @@ fn areas(
         let mut outline = upper.clone();
         outline.extend(lower.iter().rev());
         let colour = canvas.accent(series.index);
+        // In a stack, only the last series has its top showing.
         if group.three_d {
             let front = canvas.colour_of(&series.format, colour);
             let (dx, dy) = (plane.depth.0 * share, plane.depth.1 * share);
-            for edge in upper.windows(2) {
+            let back = |p: (f64, f64)| (p.0 + dx, p.1 - dy);
+            if let (Some(&top), Some(&foot)) = (upper.last(), lower.last()) {
+                canvas.solid(
+                    Path::polygon(&[top, back(top), back(foot), foot]),
+                    faces(front).1,
+                );
+            }
+            let topmost = !stacked(group) || j + 1 == group.series.len();
+            for edge in upper.windows(2).filter(|_| topmost) {
                 let (a, b) = (edge[0], edge[1]);
                 canvas.solid(
                     Path::polygon(&[a, (a.0 + dx, a.1 - dy), (b.0 + dx, b.1 - dy), b]),
@@ -1341,6 +1350,36 @@ fn bubbles(
     Ok(())
 }
 
+/// The names along the depth of a chart whose series stand one behind
+/// another, where it has a series axis.
+fn series_names(canvas: &mut Canvas<'_>, model: &Model, plane: Plane) -> Result<(), ChartError> {
+    let axis = model
+        .axes
+        .iter()
+        .find(|a| a.kind == AxisKind::Series && !a.deleted && !a.no_labels);
+    let group = model
+        .groups
+        .iter()
+        .find(|g| g.three_d && g.grouping == Grouping::Standard);
+    let (Some(axis), Some(group)) = (axis, group) else {
+        return Ok(());
+    };
+    let look = axis.look.over(&model.look);
+    let (right, foot) = (
+        plane.rect.x + plane.rect.width,
+        plane.rect.y + plane.rect.height,
+    );
+    for (j, series) in group.series.iter().enumerate() {
+        let along = (j as f64 + 0.5) / group.series.len() as f64;
+        let at = (
+            right + plane.depth.0 * along + TICK,
+            foot - plane.depth.1 * along,
+        );
+        canvas.write(&draw::name_of(series), &look, at, LEFT, 0.0)?;
+    }
+    Ok(())
+}
+
 /// How far the back wall of a three-dimensional chart is from its front.
 fn depth(model: &Model, pairs: &[Pair], rect: Rect) -> (f64, f64) {
     let Some(group) = model.groups.iter().find(|g| g.three_d) else {
@@ -1399,6 +1438,20 @@ pub fn draw(
     };
     // Divided again now that the axes' lengths are known.
     let pairs = pairs(model, (rect.width, rect.height), size);
+    let mut rect = rect;
+    if manual.is_none() {
+        let named = model
+            .axes
+            .iter()
+            .any(|a| a.kind == AxisKind::Series && !a.deleted && !a.no_labels);
+        if named {
+            let mut widest = 0f64;
+            for series in model.groups.iter().flat_map(|g| &g.series) {
+                widest = widest.max(canvas.measure(&draw::name_of(series), &model.look)?.0);
+            }
+            rect.width = (rect.width - widest - PAD).max(1.0);
+        }
+    }
     let (dx, dy) = depth(model, &pairs, rect);
     let plane = Plane {
         rect: Rect {
@@ -1436,6 +1489,7 @@ pub fn draw(
     if let Some(pair) = pairs.first() {
         gridlines(canvas, model, pair, plane)?;
     }
+    series_names(canvas, model, plane)?;
     let mut waiting = Vec::new();
     // Areas lie under bars, and bars under lines.
     let rank = |g: &Group| match g.plot {

@@ -144,6 +144,21 @@ fn disc(
             let (format, accent) = colour(canvas, w);
             let side = shade(canvas.colour_of(&format, accent), -0.3);
             let c = centre(w);
+            // The cuts whose face is turned towards the eye.
+            for (angle, facing) in [(w.from, w.from - PI / 2.0), (w.to, w.to + PI / 2.0)] {
+                if facing.cos() < 0.0 {
+                    let rim = around(c, disc.radius, angle, disc.squash);
+                    canvas.solid(
+                        Path::polygon(&[
+                            c,
+                            rim,
+                            (rim.0, rim.1 + disc.thick),
+                            (c.0, c.1 + disc.thick),
+                        ]),
+                        side,
+                    );
+                }
+            }
             let rim = arc(c, disc.radius, w.from, w.to, disc.squash);
             for edge in rim.windows(2) {
                 let (a, b) = (edge[0], edge[1]);

@@ -37,6 +37,12 @@ fn value_axis(model: &Model) -> Option<&Axis> {
     model.axes.iter().find(|a| a.kind == AxisKind::Value)
 }
 
+/// Whether the eye is straight above, which shows contours.
+fn from_above(model: &Model) -> bool {
+    let tilt = model.view.map_or(VIEW.0, |v| v.rotate_x).to_radians();
+    tilt.cos().abs() < 0.05
+}
+
 fn scale(model: &Model, group: &Group) -> Scale {
     let values = || {
         group
@@ -52,6 +58,9 @@ fn scale(model: &Model, group: &Group) -> Scale {
             max: a.max,
             major: a.major,
             headroom: false,
+            // Contours have no axis to stand along, and PowerPoint draws
+            // half as many bands.
+            intervals: if from_above(model) { 5 } else { 10 },
             ..Asked::default()
         }),
     )
@@ -120,8 +129,7 @@ pub fn draw(canvas: &mut Canvas<'_>, model: &Model, room: Rect) -> Result<(), Ch
     let view = model.view;
     let tilt = view.map_or(VIEW.0, |v| v.rotate_x).to_radians();
     let turn = view.map_or(VIEW.1, |v| v.rotate_y).to_radians();
-    // Whether the eye is straight above, which shows contours.
-    let above = tilt.cos().abs() < 0.05;
+    let above = from_above(model);
     let deep = if above { 1.0 } else { DEEP };
     // From the cube (x along the categories, y up, z back along the series,
     // each about the middle) to the eye: across, up and away.

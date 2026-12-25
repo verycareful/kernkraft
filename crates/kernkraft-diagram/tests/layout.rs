@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use kernkraft_diagram::{Diagram, Measure};
+use kernkraft_diagram::{Diagram, DiagramError, Measure};
 use kernkraft_drawing::Theme;
 use kernkraft_font::FontList;
 use kernkraft_opc::{Limits, NodeId, XmlDoc};
@@ -510,4 +510,28 @@ fn constraint_order_and_font_equalising() {
     let together = draw(words(), &row("op=\"equ\""), 400.0, 200.0);
     assert_eq!(together[0].sizes, together[1].sizes);
     assert_eq!(together[0].sizes[0], apart[1].sizes[0]);
+}
+
+#[test]
+fn a_loop_that_calls_itself_twice_down_a_long_chain_is_refused() {
+    // Each step down the chain doubles the turns and makes no node, so only a
+    // count of the turns ends it before the chain does.
+    let layout = parse(&format!(
+        "<dgm:layoutDef xmlns:dgm=\"{DGM}\" uniqueId=\"test\"><dgm:layoutNode name=\"root\">\
+         <dgm:forEach name=\"down\" axis=\"ch\" ptType=\"node\"><dgm:forEach ref=\"down\"/>\
+         <dgm:forEach ref=\"down\"/></dgm:forEach></dgm:layoutNode></dgm:layoutDef>"
+    ));
+    let chain: Vec<(&str, Option<usize>)> =
+        (0..60).map(|at: usize| ("x", at.checked_sub(1))).collect();
+    let theme = theme();
+    let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+    let measure = Measure {
+        theme: &theme,
+        fonts: &fonts,
+    };
+    let diagram = Diagram::read(data(&chain), &layout, None, None).unwrap();
+    assert!(matches!(
+        diagram.drawing(400.0, 200.0, &measure),
+        Err(DiagramError::TooLarge(_))
+    ));
 }

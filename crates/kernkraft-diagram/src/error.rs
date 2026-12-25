@@ -11,7 +11,7 @@ pub enum DiagramError {
     NotA(&'static str),
     #[error("the diagram names the point {0:?}, which it does not have")]
     NoPoint(String),
-    #[error("the diagram's layout makes more than {0} shapes or nests too deeply")]
+    #[error("the diagram's layout passes the limit of {0} on shapes, turns of its loops or depth")]
     TooLarge(usize),
     #[error(transparent)]
     Drawing(#[from] DrawingError),

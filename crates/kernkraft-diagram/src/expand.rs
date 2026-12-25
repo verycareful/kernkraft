@@ -15,6 +15,9 @@ use crate::DiagramError;
 
 /// Far more shapes than any real diagram makes: each is drawn and fitted.
 const MOST_NODES: usize = 4_000;
+/// Far more turns of the layout's loops than a diagram of that many nodes
+/// takes: a loop that calls itself makes no node and can turn without end.
+const MOST_TURNS: usize = 200_000;
 /// Deeper than any real layout's loops nest.
 const MOST_DEPTH: usize = 96;
 
@@ -47,6 +50,8 @@ struct Run<'a> {
     data: &'a DataModel,
     layout: &'a LayoutDefinition,
     nodes: Vec<PresNode>,
+    /// How often a list of items has been followed.
+    turns: usize,
 }
 
 impl Run<'_> {
@@ -308,6 +313,10 @@ impl Run<'_> {
         if depth > MOST_DEPTH {
             return Err(DiagramError::TooLarge(MOST_DEPTH));
         }
+        self.turns += 1;
+        if self.turns > MOST_TURNS {
+            return Err(DiagramError::TooLarge(MOST_TURNS));
+        }
         for item in items {
             match item {
                 Item::Algorithm(a) => self.nodes[node].algorithm = a.clone(),
@@ -384,6 +393,7 @@ pub(crate) fn expand(data: &DataModel, layout: &LayoutDefinition) -> Result<Tree
         data,
         layout,
         nodes: Vec::new(),
+        turns: 0,
     };
     run.make(&layout.root, data.root, None, 0)?;
     Ok(Tree { nodes: run.nodes })

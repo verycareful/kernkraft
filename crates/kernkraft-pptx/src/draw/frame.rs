@@ -183,10 +183,10 @@ impl Canvas<'_> {
         let room = (size.rect.width, size.rect.height);
         let newer = xml::attr(doc, data, "uri").is_some_and(|u| u.ends_with("/chartex"));
         let drawn = if newer {
-            kernkraft_chart::read_ex(&part.doc, workbook.as_ref())
+            kernkraft_chart::read_ex(&part.doc, workbook.as_ref(), self.short_date)
                 .and_then(|model| kernkraft_chart::steps_ex(&model, room, surface))
         } else {
-            kernkraft_chart::read(&part.doc, workbook.as_ref())
+            kernkraft_chart::read(&part.doc, workbook.as_ref(), self.short_date)
                 .and_then(|model| kernkraft_chart::steps(&model, room, surface))
         };
         match drawn {

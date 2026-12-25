@@ -62,7 +62,7 @@ fn series(layout: &str, inside: &str) -> String {
 }
 
 fn draw(xml: &str) -> Vec<Step> {
-    let model = read_ex(&parse(xml), None).unwrap();
+    let model = read_ex(&parse(xml), None, None).unwrap();
     let theme = Theme::read(&parse(&theme())).unwrap();
     let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
     let surface = Surface {

@@ -38,6 +38,9 @@ pub struct OpenOptions {
     /// The time date fields show; the system's clock at opening where
     /// `None`.
     pub now: Option<jiff::civil::DateTime>,
+    /// The system's short date pattern (`dd/MM/yyyy`), in which dates that
+    /// follow the system are shown; the file's own form where `None`.
+    pub short_date: Option<String>,
 }
 
 impl Default for OpenOptions {
@@ -48,6 +51,7 @@ impl Default for OpenOptions {
             memory: MEMORY,
             history: HISTORY,
             now: None,
+            short_date: None,
         }
     }
 }

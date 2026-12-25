@@ -60,15 +60,22 @@ impl<R: Runtime> Kernkraft<R> {
 
     /// Opens the deck at `path`. The answer has `handle`, `slides`, `width`,
     /// `height`, `readOnly`, `replacedFonts`, `problems` and `backend`.
-    /// `origin` is the window the deck belongs to.
+    /// `origin` is the window the deck belongs to. `date_format` is the
+    /// system's short date pattern (`dd/MM/yyyy`) for chart dates that follow
+    /// the system.
     pub fn slides_open(
         &self,
         path: WirePath,
         job: Option<JobId>,
+        date_format: Option<String>,
         origin: Option<String>,
     ) -> Result<Fields, WireError> {
         let path = PathBuf::try_from(path)?;
-        let fields = self.slides().open(OpenRequest { path, job })?;
+        let fields = self.slides().open(OpenRequest {
+            path,
+            job,
+            date_format,
+        })?;
         if let (Some(label), Some(handle)) = (origin, fields.get("handle").and_then(|h| h.as_i64()))
         {
             lock(&self.0.slides.owners).insert(handle, label);

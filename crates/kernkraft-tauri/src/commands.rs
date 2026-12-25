@@ -857,10 +857,14 @@ pub(crate) async fn slides_open<R: Runtime>(
     window: Window<R>,
     path: WirePath,
     job: Option<u64>,
+    date_format: Option<String>,
 ) -> Result<Fields, WireError> {
     let kk = app.kernkraft();
     let origin = origin(&window);
-    opening(kk, window, move |kk| kk.slides_open(path, job, origin)).await
+    opening(kk, window, move |kk| {
+        kk.slides_open(path, job, date_format, origin)
+    })
+    .await
 }
 
 #[tauri::command]

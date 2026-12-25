@@ -6,6 +6,7 @@
 use kernkraft_drawing::{alternate_children, Colour, Fill, Line};
 use kernkraft_opc::{NodeId, XmlDoc};
 
+use crate::dates::{ShortDate, SYSTEM_DATE};
 use crate::format;
 use crate::model::*;
 use crate::workbook::{Cell, Workbook};
@@ -33,9 +34,18 @@ const ANGLE_UNITS: f64 = 60_000.0;
 pub(crate) struct Reader<'a> {
     pub(crate) doc: &'a XmlDoc,
     pub(crate) workbook: Option<&'a Workbook>,
+    pub(crate) dates: Option<&'a ShortDate>,
 }
 
 impl<'a> Reader<'a> {
+    /// A number format code as it is shown on this system.
+    pub(crate) fn code(&self, code: &str) -> String {
+        match self.dates {
+            Some(dates) => dates.localise(code).into_owned(),
+            None => code.to_owned(),
+        }
+    }
+
     pub(crate) fn name(&self, node: NodeId) -> &'a str {
         self.doc.name(node).local
     }
@@ -229,7 +239,9 @@ impl<'a> Reader<'a> {
                     .or_else(|| self.child(reference, "multiLvlStrCache"))
             };
             if let Some(cache) = cache {
-                let code = self.child(cache, "formatCode").map(|c| self.doc.text(c));
+                let code = self
+                    .child(cache, "formatCode")
+                    .map(|c| self.code(&self.doc.text(c)));
                 // Of several levels of categories, the first is the nearest
                 // to the axis.
                 let level = self.child(cache, "lvl");
@@ -312,7 +324,7 @@ impl<'a> Reader<'a> {
                 .child(node, "numFmt")
                 .filter(|&f| !matches!(self.attr(f, "sourceLinked"), Some("1" | "true")))
                 .and_then(|f| self.attr(f, "formatCode"))
-                .map(str::to_owned),
+                .map(|code| self.code(code)),
             separator: self.child(node, "separator").map(|s| self.doc.text(s)),
             text,
             look: self.look(node)?,
@@ -675,7 +687,7 @@ impl<'a> Reader<'a> {
             between: self.val(node, "crossBetween") != Some("midCat"),
             number_format: number
                 .and_then(|n| self.attr(n, "formatCode"))
-                .map(str::to_owned),
+                .map(|code| self.code(code)),
             source_linked: number
                 .is_some_and(|n| matches!(self.attr(n, "sourceLinked"), Some("1" | "true"))),
             major_gridlines: self.lines(node, "majorGridlines")?,
@@ -712,6 +724,7 @@ impl<'a> Reader<'a> {
         let area = self.child(chart, "plotArea").ok_or(ChartError::NotAChart)?;
         let mut model = Model {
             date1904: self.flag(root, "date1904", false),
+            short_date: self.dates.map(|_| self.code(SYSTEM_DATE)),
             title_deleted: self.flag(chart, "autoTitleDeleted", false),
             title: self
                 .child(chart, "title")
@@ -786,7 +799,17 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The chart a `chartSpace` part describes.
-pub fn read(doc: &XmlDoc, workbook: Option<&Workbook>) -> Result<Model, ChartError> {
-    Reader { doc, workbook }.model()
+/// The chart a `chartSpace` part describes. Dates that follow the system are
+/// shown as `dates` gives them, or as the file writes them.
+pub fn read(
+    doc: &XmlDoc,
+    workbook: Option<&Workbook>,
+    dates: Option<&ShortDate>,
+) -> Result<Model, ChartError> {
+    Reader {
+        doc,
+        workbook,
+        dates,
+    }
+    .model()
 }

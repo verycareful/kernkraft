@@ -19,6 +19,7 @@ use kernkraft_pptx::{
     Cell, CellEdit, ChartKind, ChartOp, Deck, EditSession, ObjectOp, Op, OpenOptions, Saved,
     SlideId, Stacking, ALL_KINDS,
 };
+use kernkraft_scene::Step;
 
 const SHEET: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -226,4 +227,64 @@ fn each_new_kind_is_inserted_moved_saved_and_taken_away() {
     assert!(!String::from_utf8(left["ppt/slides/slide1.xml"].clone())
         .unwrap()
         .contains("AlternateContent"));
+}
+
+/// How many letters `steps` draw.
+fn glyphs(steps: &[Step]) -> usize {
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Glyphs { glyphs, .. } => glyphs.len(),
+            Step::Group { steps, .. } => self::glyphs(steps),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// The letters drawn on the first slide of a chart whose one category is a
+/// date in Excel's built-in short format, and what is said of the deck.
+fn dated(short_date: Option<&str>) -> (usize, Vec<String>) {
+    let mut builder = builder();
+    let dated = chart()
+        .replace("c:strRef", "c:numRef")
+        .replace(
+            "<c:f>Sheet1!$A$2</c:f></c:numRef>",
+            "<c:f>Sheet1!$A$2</c:f><c:numCache><c:formatCode>m/d/yyyy</c:formatCode>\
+             <c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>45000</c:v></c:pt></c:numCache></c:numRef>",
+        )
+        .replace(
+            "</c:ser></c:barChart>",
+            "</c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+             <c:catAx><c:axId val=\"1\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+             <c:valAx><c:axId val=\"2\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>",
+        );
+    builder.parts[0].1 = dated.into_bytes();
+    let options = OpenOptions {
+        short_date: short_date.map(str::to_owned),
+        ..OpenOptions::default()
+    };
+    let mut deck = builder.open_with(&options);
+    let drawn = deck.layers(FIRST).unwrap();
+    let letters = drawn.layers.iter().map(|l| glyphs(&l.scene.steps)).sum();
+    let problems = deck.problems().iter().map(|p| p.what.clone()).collect();
+    (letters, problems)
+}
+
+#[test]
+fn a_chart_date_is_drawn_as_the_system_writes_dates() {
+    let (filed, none) = dated(None);
+    let (british, ok) = dated(Some("dd/MM/yyyy"));
+    let (american, _) = dated(Some("M/d/yyyy"));
+    // 15/03/2023 has a letter more than 3/15/2023.
+    assert_eq!(british, filed + 1);
+    assert_eq!(american, filed);
+    assert!(none.is_empty() && ok.is_empty(), "{none:?} {ok:?}");
+}
+
+#[test]
+fn a_system_date_that_cannot_be_read_is_said_and_the_file_is_followed() {
+    let (filed, _) = dated(None);
+    let (refused, problems) = dated(Some("soon"));
+    assert_eq!(filed, refused);
+    assert_eq!(problems.len(), 1, "{problems:?}");
 }

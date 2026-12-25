@@ -33,12 +33,12 @@ fn every_new_kind_draws_and_agrees_with_its_workbook() {
         let book = Workbook::from_bytes(made.workbook.clone(), &Limits::default()).unwrap();
         assert!(!book.used().unwrap().1.is_empty(), "{kind:?}");
         let (drawn, problems) = if made.requires.is_some() {
-            let model = read_ex(&doc, None).unwrap();
+            let model = read_ex(&doc, None, None).unwrap();
             assert!(!model.series.is_empty() && !model.data[0].values.is_empty());
             steps_ex(&model, (600.0, 350.0), surface).unwrap()
         } else {
             // From the caches alone, as PowerPoint shows it.
-            let model = read(&doc, None).unwrap();
+            let model = read(&doc, None, None).unwrap();
             let series = &model.groups[0].series[0];
             let values = if series.values.is_empty() {
                 &series.x_values

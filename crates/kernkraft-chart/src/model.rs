@@ -382,6 +382,8 @@ pub struct DataTable {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Model {
     pub date1904: bool,
+    /// The system's short date as a format code, where the app gave one.
+    pub short_date: Option<String>,
     pub title: Option<Title>,
     pub title_deleted: bool,
     pub legend: Option<Legend>,

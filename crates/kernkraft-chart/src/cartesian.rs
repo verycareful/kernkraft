@@ -259,6 +259,7 @@ fn categories(model: &Model, axis: Option<usize>, between: bool) -> Categories {
                 .as_deref()
                 .filter(|_| !axis.source_linked)
                 .or(named.category_format.as_deref())
+                .or(model.short_date.as_deref())
                 .unwrap_or("d/m/yyyy");
             let step = axis
                 .major

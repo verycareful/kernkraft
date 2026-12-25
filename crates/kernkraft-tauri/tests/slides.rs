@@ -88,3 +88,12 @@ fn a_deck_is_made_changed_and_saved_over_the_commands() {
     // Not a picture: refused.
     assert!(invoke(&window, "slides_insert_picture", args).is_err());
 }
+
+#[test]
+fn the_systems_date_format_reaches_the_deck() {
+    let e = env();
+    let args = json!({ "path": square_deck(), "dateFormat": "soon" });
+    let opened = invoke(&e.webview("main"), "slides_open", args).unwrap();
+    let said = opened["problems"][0]["what"].as_str().unwrap();
+    assert!(said.contains("soon"), "{said}");
+}

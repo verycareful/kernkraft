@@ -34,6 +34,7 @@ fn a_cached_chart_is_read_as_it_is_drawn() {
             "<c:legend><c:legendPos val=\"b\"/></c:legend>",
         )),
         None,
+        None,
     )
     .unwrap();
     let group = &model.groups[0];
@@ -61,7 +62,7 @@ fn a_chart_with_no_cache_reads_its_workbook() {
         ["Autumn", ""],
     ];
     let book = workbook(&cells);
-    let model = read(&parse(&chart(UNCACHED, "")), Some(&book)).unwrap();
+    let model = read(&parse(&chart(UNCACHED, "")), Some(&book), None).unwrap();
     let series = &model.groups[0].series[0];
     assert_eq!(series.name.as_deref(), Some("North"));
     assert_eq!(
@@ -73,12 +74,15 @@ fn a_chart_with_no_cache_reads_its_workbook() {
 
 #[test]
 fn a_chart_with_neither_has_no_points() {
-    let model = read(&parse(&chart(UNCACHED, "")), None).unwrap();
+    let model = read(&parse(&chart(UNCACHED, "")), None, None).unwrap();
     assert!(model.groups[0].series[0].values.is_empty());
 }
 
 #[test]
 fn another_part_is_not_a_chart() {
     let other = parse("<a xmlns=\"urn:x\"/>");
-    assert!(matches!(read(&other, None), Err(ChartError::NotAChart)));
+    assert!(matches!(
+        read(&other, None, None),
+        Err(ChartError::NotAChart)
+    ));
 }

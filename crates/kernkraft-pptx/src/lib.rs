@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kernkraft_chart::ShortDate;
 use kernkraft_font::FontList;
 use kernkraft_fs::FileStamp;
 use kernkraft_fs::Progress;
@@ -148,6 +149,8 @@ pub struct Deck {
     edited: BTreeMap<PartName, Arc<Part>>,
     /// The time date fields show.
     now: jiff::civil::DateTime,
+    /// How the system writes a date.
+    short_date: Option<ShortDate>,
     /// The file read, as it was then.
     file: Option<(PathBuf, FileStamp)>,
 }
@@ -170,7 +173,21 @@ impl Deck {
         let presentation = deck::read(&package, &options.limits, progress, &mut problems)?;
         let embedded =
             deck::embedded_fonts(&package, &presentation, &options.limits, &mut problems);
+        let short_date = options.short_date.as_deref().and_then(|pattern| {
+            let read = ShortDate::parse(pattern);
+            if read.is_none() {
+                problems.push(Problem {
+                    slide: None,
+                    what: format!(
+                        "the system's date format {pattern:?} cannot be used: \
+                         chart dates are shown as the file writes them"
+                    ),
+                });
+            }
+            read
+        });
         Ok(Deck {
+            short_date,
             fonts: Arc::new(FontSet::new(embedded, options.fonts.clone())),
             parts: Parts::default(),
             media: Media::default(),
@@ -283,6 +300,7 @@ impl Deck {
             fonts: &self.fonts,
             media: &self.media,
             now: self.now,
+            short_date: self.short_date.as_ref(),
             slide_number: self.presentation.first_number.saturating_add(at as u32),
             problems,
         };

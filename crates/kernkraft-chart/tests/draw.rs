@@ -19,7 +19,7 @@ use kernkraft_typeset::fonts::FontSet;
 const SIZE: (f64, f64) = (500.0, 300.0);
 
 fn draw(plot: &str, after: &str) -> (Vec<Step>, Vec<String>) {
-    let model = read(&parse(&chart(plot, after)), None).unwrap();
+    let model = read(&parse(&chart(plot, after)), None, None).unwrap();
     let theme = Theme::read(&parse(&theme())).unwrap();
     let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
     let surface = Surface {

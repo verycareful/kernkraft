@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use kernkraft_chart::ShortDate;
 use kernkraft_drawing::{
     carry, composed, fill_step, turn_of, turned, ColourMap, Fill, Frame, GroupTransform, Palette,
     ShapeStyle, StyleRef, Surroundings, Text, Theme,
@@ -47,6 +48,7 @@ pub struct Canvas<'a> {
     pub fonts: &'a FontSet,
     pub media: &'a Media,
     pub now: jiff::civil::DateTime,
+    pub short_date: Option<&'a ShortDate>,
     pub slide_number: u32,
     pub problems: &'a RefCell<Vec<String>>,
 }

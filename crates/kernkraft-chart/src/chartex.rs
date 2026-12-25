@@ -6,6 +6,7 @@
 
 use kernkraft_opc::{NodeId, XmlDoc};
 
+use crate::dates::ShortDate;
 use crate::model::{Format, TextLook};
 use crate::read::Reader;
 use crate::workbook::{Cell, Workbook};
@@ -229,7 +230,8 @@ impl Reader<'_> {
                 "numDim" => {
                     let points = match levels.first() {
                         Some(&level) => {
-                            data.format = self.attr(level, "formatCode").map(str::to_owned);
+                            data.format =
+                                self.attr(level, "formatCode").map(|code| self.code(code));
                             self.ex_level(level)
                         }
                         None => self
@@ -261,7 +263,7 @@ impl Reader<'_> {
             number_format: self
                 .child(node, "numFmt")
                 .and_then(|f| self.attr(f, "formatCode"))
-                .map(str::to_owned),
+                .map(|code| self.code(code)),
             look: self.look(node)?,
         })
     }
@@ -371,7 +373,7 @@ impl Reader<'_> {
             number_format: self
                 .child(node, "numFmt")
                 .and_then(|f| self.attr(f, "formatCode"))
-                .map(str::to_owned),
+                .map(|code| self.code(code)),
             look: self.look(node)?,
         })
     }
@@ -425,7 +427,17 @@ impl Reader<'_> {
     }
 }
 
-/// The chart a `cx:chartSpace` part describes.
-pub fn read_ex(doc: &XmlDoc, workbook: Option<&Workbook>) -> Result<ChartEx, ChartError> {
-    Reader { doc, workbook }.chartex()
+/// The chart a `cx:chartSpace` part describes, with `dates` as for
+/// [`crate::read`].
+pub fn read_ex(
+    doc: &XmlDoc,
+    workbook: Option<&Workbook>,
+    dates: Option<&ShortDate>,
+) -> Result<ChartEx, ChartError> {
+    Reader {
+        doc,
+        workbook,
+        dates,
+    }
+    .chartex()
 }

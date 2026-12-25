@@ -30,7 +30,12 @@ fn book() -> Workbook {
 
 /// The model as the part's caches alone give it.
 fn cached(doc: &XmlDoc) -> Model {
-    read(&parse(&String::from_utf8(doc.to_bytes()).unwrap()), None).unwrap()
+    read(
+        &parse(&String::from_utf8(doc.to_bytes()).unwrap()),
+        None,
+        None,
+    )
+    .unwrap()
 }
 
 fn apply(doc: &mut XmlDoc, book: &mut Workbook, op: ChartOp) -> bool {

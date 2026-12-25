@@ -92,10 +92,13 @@ pub struct Engine {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct OpenRequest {
     pub path: PathBuf,
     pub job: Option<JobId>,
+    /// The system's short date pattern (`dd/MM/yyyy`, `M/d/yy`), in which
+    /// chart dates that follow the system are shown.
+    pub date_format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -338,6 +341,7 @@ impl Engine {
         let options = OpenOptions {
             fonts: self.fonts(),
             memory: self.memory().deck,
+            short_date: request.date_format,
             ..OpenOptions::default()
         };
         let deck = Deck::open(&request.path, &options, &running).map_err(|e| wire(&e))?;

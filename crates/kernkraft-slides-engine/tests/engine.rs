@@ -30,6 +30,7 @@ fn opened(engine: &Engine) -> (i64, Value) {
         .open(OpenRequest {
             path: builder.file(),
             job: None,
+            date_format: None,
         })
         .unwrap();
     (fields["handle"].as_i64().unwrap(), Value::Object(fields))
@@ -317,6 +318,7 @@ fn a_new_deck_lists_its_layouts_takes_a_picture_and_saves() {
         .open(OpenRequest {
             path: path.clone(),
             job: None,
+            date_format: None,
         })
         .unwrap();
     let handle = opened["handle"].as_i64().unwrap();
@@ -372,6 +374,7 @@ fn a_slide_is_marked_in_each_texts_own_language() {
         .open(OpenRequest {
             path: builder.file(),
             job: None,
+            date_format: None,
         })
         .unwrap();
     let handle = fields["handle"].as_i64().unwrap();

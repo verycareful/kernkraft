@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use kernkraft_opc::{Name, NodeId, PartName, Relationship, Target, XmlDoc};
 
 use crate::deck::{Part, SlideId};
+use crate::draw::content_xfrm;
 use crate::parts::family;
 use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
@@ -451,9 +452,21 @@ pub(super) fn scale(doc: &mut XmlDoc, factor: f64, shift: (f64, f64)) -> Result<
             _ => {}
         }
     }
-    for shape in shapes::children(doc, tree) {
+    let mut shown = Vec::new();
+    for node in doc.children(tree) {
+        match super::objects::wrapped(doc, node) {
+            // What stands for an object in older programs is scaled with it.
+            Some((choice, fallback)) => {
+                shown.extend(shapes::read(doc, choice));
+                shown.extend(fallback.and_then(|f| shapes::read(doc, f)));
+            }
+            None => shown.extend(shapes::read(doc, node)),
+        }
+    }
+    for shape in shown {
         let place = match shape.kind {
             ShapeKind::Frame => xml::child(doc, shape.node, "xfrm"),
+            ShapeKind::ContentPart => content_xfrm(doc, shape.node),
             ShapeKind::Group => {
                 xml::child(doc, shape.node, "grpSpPr").and_then(|p| xml::a_child(doc, p, "xfrm"))
             }

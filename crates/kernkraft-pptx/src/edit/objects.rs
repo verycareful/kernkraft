@@ -23,10 +23,13 @@ use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
 use kernkraft_scene::{combine, extent, pieces, Path, PathOp, Point, Rect, Segment};
 
 use crate::deck::SlideId;
+use crate::draw::content_xfrm;
+use crate::ink::InkPoint;
 use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::PptxError;
 
+use super::ink;
 use super::{Changed, ColourChoice, Drafts, EditSession, TextTarget};
 
 /// Angles are stored in 60000ths of a degree (20.1.10.3).
@@ -244,6 +247,22 @@ pub enum ObjectOp {
         #[serde(deserialize_with = "rect")]
         at: Rect,
     },
+    /// A stroke of ink, as an object of its own.
+    AddStroke {
+        points: Vec<InkPoint>,
+        /// `RRGGBB`.
+        colour: String,
+        /// In points.
+        width: f64,
+        highlighter: bool,
+    },
+    /// Takes away the ink within `radius` of the eraser's path, or with
+    /// `whole` every stroke the eraser touches.
+    EraseStroke {
+        path: Vec<(f64, f64)>,
+        radius: f64,
+        whole: bool,
+    },
     InsertConnector {
         preset: String,
         from: End,
@@ -414,6 +433,8 @@ impl ObjectOp {
             ObjectOp::Group { .. } => "group",
             ObjectOp::Ungroup { .. } => "ungroup",
             ObjectOp::Delete { .. } => "deleteObjects",
+            ObjectOp::AddStroke { .. } => "draw",
+            ObjectOp::EraseStroke { .. } => "erase",
             ObjectOp::Rename { .. } => "rename",
             ObjectOp::SetAlt { .. } => "altText",
             ObjectOp::SetAdjust { .. } | ObjectOp::DragHandle { .. } => "adjust",
@@ -453,14 +474,21 @@ pub(super) struct Tree<'a> {
     pub doc: &'a mut XmlDoc,
     pub root: NodeId,
     /// The places of placeholders that say none of their own.
-    inherited: &'a HashMap<u32, Frame>,
+    pub inherited: &'a HashMap<u32, Frame>,
+}
+
+/// An object stored twice, as alternate content: the element that is edited,
+/// and what stands for it.
+pub(super) fn wrapped(doc: &XmlDoc, node: NodeId) -> Option<(NodeId, Option<NodeId>)> {
+    chart::wrapped_chart(doc, node).or_else(|| ink::wrapped_ink(doc, node))
 }
 
 fn walk(doc: &XmlDoc, node: NodeId, groups: &mut Vec<NodeId>, top: u32, out: &mut Vec<Found>) {
-    // A newer chart stands in alternate content, which is edited as one.
+    // A newer chart and ink stand in alternate content, which is edited as
+    // one.
     let read = |n| {
         shapes::read(doc, n).or_else(|| {
-            let shape = shapes::read(doc, chart::wrapped_chart(doc, n)?.0)?;
+            let shape = shapes::read(doc, wrapped(doc, n)?.0)?;
             Some(Shape { node: n, ..shape })
         })
     };
@@ -481,16 +509,20 @@ fn walk(doc: &XmlDoc, node: NodeId, groups: &mut Vec<NodeId>, top: u32, out: &mu
 
 /// The element of `node` that says who it is (19.3.1.12).
 fn identity(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
+    let node = ink::wrapped_ink(doc, node).map_or(node, |w| w.0);
     let holder = doc
         .children(node)
         .find(|&c| xml::local(doc, c).starts_with("nv"))?;
-    xml::child(doc, holder, "cNvPr")
+    // A content part's own elements are of the 2010 extensions.
+    doc.children(holder)
+        .find(|&c| xml::local(doc, c) == "cNvPr")
 }
 
 fn xfrm_of(doc: &XmlDoc, node: NodeId, kind: ShapeKind) -> Option<NodeId> {
-    let node = chart::wrapped_chart(doc, node).map_or(node, |w| w.0);
+    let node = wrapped(doc, node).map_or(node, |w| w.0);
     match kind {
         ShapeKind::Frame => xml::child(doc, node, "xfrm"),
+        ShapeKind::ContentPart => content_xfrm(doc, node),
         ShapeKind::Group => xml::a_child(doc, xml::child(doc, node, "grpSpPr")?, "xfrm"),
         _ => xml::a_child(doc, xml::child(doc, node, "spPr")?, "xfrm"),
     }
@@ -700,6 +732,11 @@ impl Tree<'_> {
         kind: ShapeKind,
         frame: Frame,
     ) -> Result<(), PptxError> {
+        if let Some((choice, Some(fallback))) = ink::wrapped_ink(self.doc, node) {
+            let before = xfrm_of(self.doc, choice, kind).and_then(|x| shapes::frame(self.doc, x));
+            self.write_frame(choice, kind, frame)?;
+            return self.follow_ink(fallback, before, frame);
+        }
         if let Some((choice, fallback)) = chart::wrapped_chart(self.doc, node) {
             // What older programs show goes where the chart goes.
             if let Some(fallback) = fallback {
@@ -761,6 +798,37 @@ impl Tree<'_> {
             self.scale_table(node, before.rect, r)?;
         }
         Ok(())
+    }
+
+    /// Keeps the picture of an ink object with it: moved along where only the
+    /// place changed, else to be painted anew.
+    fn follow_ink(
+        &mut self,
+        fallback: NodeId,
+        before: Option<Frame>,
+        after: Frame,
+    ) -> Result<(), PptxError> {
+        // Within an EMU, which is what a file holds.
+        let same = |a: f64, b: f64| (a - b).abs() < 1.0 / EMU_PER_POINT;
+        let held = xfrm_of(self.doc, fallback, ShapeKind::Picture)
+            .and_then(|x| shapes::frame(self.doc, x));
+        match (before, held) {
+            (Some(before), Some(mut held))
+                if same(before.rect.width, after.rect.width)
+                    && same(before.rect.height, after.rect.height)
+                    && same(before.rotation, after.rotation)
+                    && before.flip_horizontal == after.flip_horizontal
+                    && before.flip_vertical == after.flip_vertical =>
+            {
+                held.rect.x += after.rect.x - before.rect.x;
+                held.rect.y += after.rect.y - before.rect.y;
+                self.write_frame(fallback, ShapeKind::Picture, held)
+            }
+            _ => {
+                ink::outdate(self.doc, fallback)?;
+                self.write_frame(fallback, ShapeKind::Picture, after)
+            }
+        }
     }
 
     fn scale_table(&mut self, node: NodeId, from: Rect, to: Rect) -> Result<(), PptxError> {
@@ -985,7 +1053,7 @@ impl Tree<'_> {
             .collect()
     }
 
-    fn delete(&mut self, ids: &[u32]) -> Result<Vec<u32>, PptxError> {
+    pub(super) fn delete(&mut self, ids: &[u32]) -> Result<Vec<u32>, PptxError> {
         let found = self.found(ids)?;
         let gone = self.within(&found);
         for one in &found {
@@ -1460,7 +1528,7 @@ fn fragments(areas: &[Path]) -> Result<Vec<Path>, PptxError> {
 }
 
 /// A point of a box, turned and mirrored with it, on the slide.
-fn apply(frame: Frame, (x, y): (f64, f64)) -> (f64, f64) {
+pub(super) fn apply(frame: Frame, (x, y): (f64, f64)) -> (f64, f64) {
     let t = turn_of(&frame);
     let (x, y) = (frame.rect.x + x, frame.rect.y + y);
     (t.xx * x + t.xy * y + t.x0, t.yx * x + t.yy * y + t.y0)
@@ -1676,6 +1744,28 @@ impl EditSession {
     ) -> Result<(), PptxError> {
         if let ObjectOp::Paste { data, by } = op {
             return self.paste(drafts, changed, slide, data, *by);
+        }
+        if let ObjectOp::AddStroke {
+            points,
+            colour,
+            width,
+            highlighter,
+        } = op
+        {
+            let pen = ink::Pen {
+                colour,
+                width: *width,
+                highlighter: *highlighter,
+            };
+            return self.add_stroke(drafts, changed, slide, points, pen);
+        }
+        if let ObjectOp::EraseStroke {
+            path,
+            radius,
+            whole,
+        } = op
+        {
+            return self.erase_strokes(drafts, changed, slide, path, *radius, *whole);
         }
         if let ObjectOp::CompressPictures { shapes, dpi } = op {
             return self.compress(drafts, changed, slide, shapes, *dpi);
@@ -1907,7 +1997,10 @@ fn object(
             }
         }
         // Done by the session, which holds the pictures and parts.
-        ObjectOp::CompressPictures { .. } | ObjectOp::Paste { .. } => {}
+        ObjectOp::CompressPictures { .. }
+        | ObjectOp::Paste { .. }
+        | ObjectOp::AddStroke { .. }
+        | ObjectOp::EraseStroke { .. } => {}
         ObjectOp::Table { shape, op } => {
             let found = tree.find(*shape)?;
             tree.table(&found, op)?;

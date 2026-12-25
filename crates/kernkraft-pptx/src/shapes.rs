@@ -69,8 +69,14 @@ pub fn read(doc: &XmlDoc, node: NodeId) -> Option<Shape> {
         "contentPart" => (ShapeKind::ContentPart, "nvContentPartPr"),
         _ => return None,
     };
-    let non_visual = xml::child(doc, node, non_visual);
-    let common = non_visual.and_then(|n| xml::child(doc, n, "cNvPr"));
+    // A content part's own elements are of the 2010 extensions, not of
+    // PresentationML.
+    let named = |of: NodeId, name: &str| match kind {
+        ShapeKind::ContentPart => doc.children(of).find(|&c| xml::local(doc, c) == name),
+        _ => xml::child(doc, of, name),
+    };
+    let non_visual = named(node, non_visual);
+    let common = non_visual.and_then(|n| named(n, "cNvPr"));
     let text = |name| {
         common
             .and_then(|c| xml::attr(doc, c, name))

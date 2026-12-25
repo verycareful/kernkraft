@@ -24,6 +24,11 @@ use crate::{Kind, Origin, PptxError};
 
 use super::{Canvas, GroupLook, Local, LocalText, Source};
 
+/// The transform of a content part, in the namespace of its extension.
+pub(crate) fn content_xfrm(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
+    doc.children(node).find(|&c| xml::local(doc, c) == "xfrm")
+}
+
 /// A shape and the placeholders it takes after, nearest first.
 pub(super) struct Levels<'a> {
     own: (&'a Part, NodeId),
@@ -70,6 +75,9 @@ impl<'c> Canvas<'c> {
             ShapeKind::Frame => {
                 xml::child(doc, shape.node, "xfrm").and_then(|x| shapes::frame(doc, x))
             }
+            ShapeKind::ContentPart => {
+                content_xfrm(doc, shape.node).and_then(|x| shapes::frame(doc, x))
+            }
             ShapeKind::Group => xml::child(doc, shape.node, "grpSpPr")
                 .and_then(|p| xml::a_child(doc, p, "xfrm"))
                 .and_then(|x| shapes::frame(doc, x)),
@@ -93,7 +101,7 @@ impl<'c> Canvas<'c> {
             ShapeKind::Connector => Ok((self.sp(source, shape, size, group)?, Kind::Connector)),
             ShapeKind::Picture => self.pic(source, shape.node, size, group),
             ShapeKind::Frame => self.graphic(source, shape.node, size),
-            ShapeKind::ContentPart => Ok((self.outline("Ink", size)?, Kind::Other)),
+            ShapeKind::ContentPart => self.ink(source, shape, size),
             ShapeKind::Group => Ok((Local::default(), Kind::Group)),
         }
     }

@@ -6,9 +6,12 @@
 
 mod details;
 mod frame;
+mod ink;
 mod shape;
 
 pub(crate) use frame::DiagramParts;
+pub(crate) use ink::ink_steps;
+pub(crate) use shape::content_xfrm;
 
 pub use details::{
     objects, Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails,

@@ -151,6 +151,13 @@ impl Builder {
              <Default Extension=\"png\" ContentType=\"image/png\"/>\
              <Override PartName=\"/ppt/presentation.xml\" ContentType=\"{KINDS}.presentation.main+xml\"/>"
         );
+        for (name, _) in &self.parts {
+            if name.starts_with("ppt/ink/") {
+                types.push_str(&format!(
+                    "<Override PartName=\"/{name}\" ContentType=\"application/inkml+xml\"/>"
+                ));
+            }
+        }
         types.push_str("</Types>");
         add("[Content_Types].xml", types);
         add(

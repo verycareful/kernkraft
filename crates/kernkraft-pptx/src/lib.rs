@@ -9,6 +9,7 @@ mod draw;
 mod edit;
 mod error;
 mod fields;
+mod ink;
 mod media;
 mod new;
 mod parts;
@@ -54,6 +55,7 @@ pub use edit::{
     TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
+pub use ink::{InkObject, InkPoint, InkStroke};
 pub use kernkraft_chart::{
     AxisOf, Cell, CellEdit, ChartKind, ChartOp, ChartPart, LegendAt, NewKind, Stacking, ALL_KINDS,
 };
@@ -83,6 +85,7 @@ pub enum Kind {
     Chart,
     Diagram,
     Object,
+    Ink,
     Other,
 }
 

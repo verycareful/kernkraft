@@ -16,6 +16,7 @@ use crate::xml;
 use crate::PptxError;
 
 use super::equation;
+use super::ink;
 use super::objects::REFERENCES;
 use super::{EditSession, RELATIONSHIPS};
 
@@ -260,15 +261,17 @@ impl EditSession {
             .map(|s| &s.part)
             .collect();
         let mut changed: BTreeMap<PartName, (Vec<u8>, Vec<Relationship>)> = BTreeMap::new();
+        let mut painter = None;
         for part in self.deck.edited.values() {
             let mut rels = part.rels.clone();
             if slides.contains(&part.name) {
-                drop_unnamed(part, &mut rels);
+                drop_unnamed(part, read, &mut rels);
                 self.drop_drawings(&part.rels, &mut rels)?;
             }
             let mut doc = part.doc.clone();
             if slides.contains(&part.name) {
                 equation::wrap(&mut doc, &part.name, pictures, &mut out, &mut rels)?;
+                self.ink_pictures(part, &mut doc, &mut out, &mut rels, &mut painter)?;
             }
             changed.insert(part.name.clone(), (doc.to_bytes(), rels));
         }
@@ -343,7 +346,7 @@ impl EditSession {
 }
 
 /// Takes from `rels` those whose element was removed.
-fn drop_unnamed(part: &deck::Part, rels: &mut Vec<Relationship>) {
+fn drop_unnamed(part: &deck::Part, package: &Package, rels: &mut Vec<Relationship>) {
     let doc = &part.doc;
     let namespace = RELATIONSHIPS[usize::from(xml::is_strict(doc))];
     let mut named = HashSet::new();
@@ -354,7 +357,10 @@ fn drop_unnamed(part: &deck::Part, rels: &mut Vec<Relationship>) {
         }
         open.extend(doc.children(node));
     }
+    // Other custom XML parts stand for something without being named.
     rels.retain(|r| {
-        named.contains(r.id.as_str()) || !NAMED_BY_MARKUP.iter().any(|k| r.kind.ends_with(k))
+        named.contains(r.id.as_str())
+            || !(NAMED_BY_MARKUP.iter().any(|k| r.kind.ends_with(k))
+                || ink::leads_to_ink(package, r))
     });
 }

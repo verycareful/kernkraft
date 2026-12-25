@@ -206,6 +206,7 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Chart => "chart",
         Kind::Diagram => "diagram",
         Kind::Object => "object",
+        Kind::Ink => "ink",
         Kind::Other => "other",
     }
 }

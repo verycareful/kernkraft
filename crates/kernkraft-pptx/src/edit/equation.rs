@@ -195,7 +195,7 @@ fn wrap_in(
     Ok(())
 }
 
-fn unused_media(package: &Package) -> Result<PartName, PptxError> {
+pub(super) fn unused_media(package: &Package) -> Result<PartName, PptxError> {
     let mut number = 1usize;
     loop {
         let name = PartName::new(&format!("/ppt/media/image{number}.png"))?;
@@ -249,13 +249,7 @@ impl EditSession {
         if changed.is_empty() {
             return Ok(out);
         }
-        // A state folder that cannot be made keeps the painter on the CPU,
-        // which paints alike everywhere.
-        let mut painter = Painter::new(PainterOptions {
-            state_dir: PathBuf::from("/dev/null/painter"),
-            cache_bytes: 32 << 20,
-            allow_software_gpu: false,
-        });
+        let mut painter = painter();
         for part in changed {
             let Some(slide) = self
                 .deck
@@ -309,6 +303,16 @@ impl EditSession {
     }
 }
 
+/// A painter for the pictures a file keeps. A state folder that cannot be
+/// made keeps it on the CPU, which paints alike everywhere.
+pub(super) fn painter() -> Painter {
+    Painter::new(PainterOptions {
+        state_dir: PathBuf::from("/dev/null/painter"),
+        cache_bytes: 32 << 20,
+        allow_software_gpu: false,
+    })
+}
+
 /// The upright box around `rect` turned by `degrees` about its middle.
 fn around(rect: Rect, degrees: f64) -> Rect {
     let (sine, cosine) = degrees.to_radians().sin_cos();
@@ -323,7 +327,7 @@ fn around(rect: Rect, degrees: f64) -> Rect {
 }
 
 /// The part of `layer` inside `frame`, as a PNG the size of the frame.
-fn painted(
+pub(super) fn painted(
     painter: &mut Painter,
     layer: &kernkraft_scene::Layer,
     frame: Rect,
@@ -341,7 +345,7 @@ fn painted(
             &mut pixels,
             &kernkraft_fs::NoProgress,
         )
-        .map_err(|e| PptxError::Unsupported(format!("painting an equation's picture: {e}")))?;
+        .map_err(|e| PptxError::Unsupported(format!("painting a stored picture: {e}")))?;
     let mut whole = image::RgbaImage::new(width, height);
     let left = pixels.left - (frame.x * scale).round() as i64;
     let top = pixels.top - (frame.y * scale).round() as i64;
@@ -370,7 +374,7 @@ fn painted(
     let mut png = std::io::Cursor::new(Vec::new());
     whole
         .write_to(&mut png, image::ImageFormat::Png)
-        .map_err(|e| PptxError::Unsupported(format!("writing an equation's picture: {e}")))?;
+        .map_err(|e| PptxError::Unsupported(format!("writing a stored picture: {e}")))?;
     Ok(png.into_inner())
 }
 

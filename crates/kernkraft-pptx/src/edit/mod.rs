@@ -10,6 +10,7 @@ pub(crate) mod diagram;
 mod diagram_shapes;
 pub(crate) mod equation;
 mod history;
+mod ink;
 mod input;
 mod objects;
 mod save;

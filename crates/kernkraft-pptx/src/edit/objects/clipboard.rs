@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kernkraft_opc::{Name, NodeId, PartName, Relationship, Target, XmlDoc};
 
-use super::{bounds, xfrm_of, Found, Tree};
+use super::{bounds, wrapped, xfrm_of, Found, Tree};
 use crate::deck::SlideId;
 use crate::edit::{relate, Changed, Drafts, EditSession};
 use crate::shapes;
@@ -563,7 +563,8 @@ impl EditSession {
         self.on_tree(drafts, changed, slide, |tree| {
             let mut nodes = Vec::new();
             for node in from.children(from.root()) {
-                if shapes::read(&from, node).is_none() {
+                let held = wrapped(&from, node).map_or(node, |w| w.0);
+                if shapes::read(&from, held).is_none() {
                     return Err(not_a_clipboard());
                 }
                 let copy = tree.doc.import(&from, node);
@@ -587,11 +588,19 @@ impl EditSession {
                 next = next.max(xml::number(tree.doc, node, "id").unwrap_or(0));
             }
             for node in ours {
-                next = next.saturating_add(1);
-                if let Some(old) = xml::number::<u32>(tree.doc, node, "id") {
-                    renumbered.insert(old, next);
-                }
-                tree.set(node, "id", next)?;
+                let old = xml::number::<u32>(tree.doc, node, "id");
+                // An object and what stands for it share their id.
+                let new = match old.and_then(|id| renumbered.get(&id)) {
+                    Some(&new) => new,
+                    None => {
+                        next = next.saturating_add(1);
+                        if let Some(old) = old {
+                            renumbered.insert(old, next);
+                        }
+                        next
+                    }
+                };
+                tree.set(node, "id", new)?;
             }
             for &node in &all {
                 if matches!(xml::local(tree.doc, node), "stCxn" | "endCxn") {
@@ -627,7 +636,8 @@ impl EditSession {
                 }
             }
             for &node in &nodes {
-                let shape = shapes::read(tree.doc, node).ok_or(PptxError::BadPosition)?;
+                let held = wrapped(tree.doc, node).map_or(node, |w| w.0);
+                let shape = shapes::read(tree.doc, held).ok_or(PptxError::BadPosition)?;
                 made.push(shape.id);
             }
             match by {

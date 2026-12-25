@@ -149,6 +149,11 @@ pub(super) struct MadeDiagram {
 }
 
 impl MadeDiagram {
+    /// The relationship id of the data part.
+    pub(super) fn data_id(&self) -> &str {
+        &self.ids[0]
+    }
+
     /// The frame's XML, with no place yet.
     pub(super) fn frame(&self, id: u32, name: &str, strict: bool) -> String {
         let diagram = DIAGRAM[usize::from(strict)];
@@ -208,6 +213,13 @@ pub enum DiagramOp {
     SetStyle {
         style: String,
     },
+    /// Turns the diagram into a group of the shapes it shows.
+    ToShapes,
+    /// Turns a shape's paragraphs into a diagram of Kern's layout `layout`,
+    /// their levels as the items' levels.
+    FromText {
+        layout: String,
+    },
 }
 
 impl DiagramOp {
@@ -223,6 +235,8 @@ impl DiagramOp {
             DiagramOp::SetLayout { .. } => "diagramLayout",
             DiagramOp::SetColours { .. } => "diagramColours",
             DiagramOp::SetStyle { .. } => "diagramStyle",
+            DiagramOp::ToShapes => "diagramToShapes",
+            DiagramOp::FromText { .. } => "textToDiagram",
         }
     }
 }
@@ -241,13 +255,13 @@ pub struct DiagramData {
 }
 
 /// The parts of one diagram on a slide.
-struct OnSlide {
-    top: u32,
-    size: Frame,
-    data: PartName,
-    layout: PartName,
-    style: Option<PartName>,
-    colours: Option<PartName>,
+pub(super) struct OnSlide {
+    pub top: u32,
+    pub size: Frame,
+    pub data: PartName,
+    pub layout: PartName,
+    pub style: Option<PartName>,
+    pub colours: Option<PartName>,
 }
 
 /// The `relIds` element of the diagram frame `shape`.
@@ -261,7 +275,7 @@ fn rel_ids(doc: &XmlDoc, shape: u32) -> Result<NodeId, PptxError> {
 }
 
 /// The diagram the frame `shape` of `slide` shows.
-fn diagram_of(slide: &Part, shape: u32) -> Result<OnSlide, PptxError> {
+pub(super) fn diagram_of(slide: &Part, shape: u32) -> Result<OnSlide, PptxError> {
     let doc = &slide.doc;
     let tree = shapes::tree(doc).ok_or(PptxError::NoShape(shape))?;
     let (node, top) = shapes::find_shown(doc, tree, shape).ok_or(PptxError::NoShape(shape))?;
@@ -286,7 +300,7 @@ fn diagram_of(slide: &Part, shape: u32) -> Result<OnSlide, PptxError> {
     })
 }
 
-fn refused(error: kernkraft_diagram::DiagramError) -> PptxError {
+pub(super) fn refused(error: kernkraft_diagram::DiagramError) -> PptxError {
     PptxError::Unsupported(format!("SmartArt: {error}"))
 }
 
@@ -362,6 +376,13 @@ impl EditSession {
         drafts: &mut Drafts,
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
+        match op {
+            DiagramOp::ToShapes => return self.turn_into_shapes(drafts, changed, slide, shape),
+            DiagramOp::FromText { layout } => {
+                return self.make_from_text(drafts, changed, slide, shape, own_layout(layout)?);
+            }
+            _ => {}
+        }
         let on = diagram_of(self.drafted(drafts, slide)?, shape)?;
         match op {
             DiagramOp::SetLayout { layout } => {
@@ -416,7 +437,9 @@ impl EditSession {
             }
             DiagramOp::SetLayout { .. }
             | DiagramOp::SetColours { .. }
-            | DiagramOp::SetStyle { .. } => Ok(()),
+            | DiagramOp::SetStyle { .. }
+            | DiagramOp::ToShapes
+            | DiagramOp::FromText { .. } => Ok(()),
         };
         made.map_err(refused)
     }

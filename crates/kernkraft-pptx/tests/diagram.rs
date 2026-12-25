@@ -18,6 +18,7 @@ use kernkraft_pptx::{
     diagram_gallery, Deck, DiagramOp, EditSession, Kind, ObjectOp, Op, OpenOptions, Place,
     PptxError, Saved, SlideId,
 };
+use kernkraft_scene::Step;
 
 const FIRST: SlideId = SlideId(256);
 const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
@@ -472,6 +473,169 @@ fn a_layout_kern_does_not_have_is_refused() {
     );
     assert!(
         matches!(refused, Err(PptxError::BadValue(_))),
+        "{refused:?}"
+    );
+    assert!(!edit.is_modified());
+}
+
+/// Lengths that differ by less than this, in points, are the same: a shape's
+/// place is written in whole EMU and a diagram's text is placed before that.
+const SAME: f64 = 0.001;
+
+/// Each step as text: its kind, path and place.
+fn describe(steps: &[Step], out: &mut Vec<String>) {
+    for step in steps {
+        match step {
+            Step::Fill { path, .. } => out.push(format!("fill {path:?}")),
+            Step::Stroke { path, .. } => out.push(format!("stroke {path:?}")),
+            Step::Glyphs {
+                transform, glyphs, ..
+            } => out.push(format!("glyphs {glyphs:?} {transform:?}")),
+            Step::Image { placement, .. } => out.push(format!("image {placement:?}")),
+            Step::Group { steps, .. } => {
+                out.push("group".to_owned());
+                describe(steps, out);
+                out.push("end".to_owned());
+            }
+        }
+    }
+}
+
+/// What the layers of the first slide draw, the background's left out.
+fn drawn(edit: &mut EditSession) -> Vec<String> {
+    let drawing = edit.deck_mut().layers(FIRST).unwrap();
+    let mut out = Vec::new();
+    for layer in drawing.layers.iter().skip(1) {
+        out.push(format!("layer {:?}", layer.rect));
+        describe(&layer.scene.steps, &mut out);
+    }
+    out
+}
+
+/// A description split into its words and its numbers. A sine of a whole turn
+/// is written with an exponent.
+fn split(text: &str) -> (Vec<&str>, Vec<f64>) {
+    let (mut words, mut numbers) = (Vec::new(), Vec::new());
+    for token in text.split([' ', ',', '(', ')', '[', ']']) {
+        match token.parse::<f64>() {
+            Ok(number) => numbers.push(number),
+            Err(_) => words.push(token),
+        }
+    }
+    (words, numbers)
+}
+
+/// Whether two descriptions read alike, their numbers within [`SAME`].
+fn alike(one: &str, other: &str) -> bool {
+    let ((a_words, a), (b_words, b)) = (split(one), split(other));
+    a_words == b_words && a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| (a - b).abs() < SAME)
+}
+
+fn to_shapes_looks_the_same(layout: &str) {
+    let mut edit = EditSession::new(Builder::new(vec![Slide::with("")]).open());
+    let shape = insert(&mut edit, layout);
+    let before = drawn(&mut edit);
+    of(&mut edit, shape, DiagramOp::ToShapes);
+    let after = drawn(&mut edit);
+    assert!(edit.diagram(FIRST, shape).is_err(), "{layout}");
+    assert_eq!(before.len(), after.len(), "{layout}");
+    for (old, new) in before.iter().zip(&after) {
+        assert!(alike(old, new), "{layout}:\n{old}\n{new}");
+    }
+}
+
+#[test]
+fn a_diagram_turned_into_shapes_looks_the_same() {
+    // Plain boxes and arrows, lines, and text turned from its shape.
+    for layout in ["steps-across", "columns", "tree-down", "inverted-pyramid"] {
+        to_shapes_looks_the_same(layout);
+    }
+}
+
+#[test]
+fn shapes_made_from_a_diagram_are_saved_without_its_parts() {
+    let path = Builder::new(vec![Slide::with("")]).file();
+    let mut edit = open(&path);
+    let shape = insert(&mut edit, "inverted-pyramid");
+    of(&mut edit, shape, DiagramOp::ToShapes);
+    save(&mut edit);
+    assert!(part_names(&path).is_empty(), "{:?}", part_names(&path));
+    let mut again = open(&path);
+    // Each level's text stands upright in a box of its own on the turned
+    // shape.
+    let mut words = shown(again.deck_mut());
+    words.sort();
+    assert_eq!(words, ["Item 1", "Item 2", "Item 3"]);
+    let drawing = again.deck_mut().layers(FIRST).unwrap();
+    assert!(drawing.texts.iter().flat_map(|t| &t.lines).count() == 3);
+}
+
+/// A text box of three paragraphs, the second a level below the first, the
+/// first in bold.
+fn listed() -> Slide {
+    Slide::with(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"5\" name=\"Body &amp; soul\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+         <p:spPr><a:xfrm><a:off x=\"127000\" y=\"127000\"/><a:ext cx=\"7620000\" cy=\"3810000\"/></a:xfrm></p:spPr>\
+         <p:txBody><a:bodyPr/><a:lstStyle/>\
+         <a:p><a:r><a:rPr b=\"1\" sz=\"4000\"/><a:t>Plan</a:t></a:r></a:p>\
+         <a:p><a:pPr lvl=\"1\"/><a:r><a:t>Draft</a:t></a:r></a:p>\
+         <a:p/><a:p><a:r><a:t>Ship</a:t></a:r></a:p></p:txBody></p:sp>",
+    )
+}
+
+#[test]
+fn a_shapes_paragraphs_become_a_diagrams_items() {
+    let path = Builder::new(vec![listed()]).file();
+    let before = parts(&path);
+    let mut edit = open(&path);
+    of(
+        &mut edit,
+        5,
+        DiagramOp::FromText {
+            layout: "tiles".to_owned(),
+        },
+    );
+    let data = edit.diagram(FIRST, 5).unwrap();
+    assert_eq!(data.items.len(), 2);
+    assert_eq!(data.items[0].text, "Plan");
+    assert_eq!(data.items[0].children[0].text, "Draft");
+    assert_eq!(data.items[1].text, "Ship");
+    save(&mut edit);
+    let data = String::from_utf8(parts(&path)["ppt/diagrams/data1.xml"].clone()).unwrap();
+    // The look stays, the size is the layout's to set.
+    assert!(data.contains("<a:rPr b=\"1\"/><a:t>Plan</a:t>"), "{data}");
+    assert!(!data.contains("sz=\"4000\""), "{data}");
+    let mut again = open(&path);
+    assert_eq!(texts(&again, 5), ["Plan", "Ship"]);
+    let _ = again.deck_mut().layers(FIRST).unwrap();
+    assert!(
+        again.deck().problems().is_empty(),
+        "{:?}",
+        again.deck().problems()
+    );
+    edit.undo().unwrap();
+    save(&mut edit);
+    let now = parts(&path);
+    assert_eq!(
+        now.keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>()
+    );
+    for (name, bytes) in &before {
+        assert_eq!(&now[name], bytes, "{name}");
+    }
+}
+
+#[test]
+fn a_shape_with_no_words_does_not_become_a_diagram() {
+    let mut edit = EditSession::new(deck().open());
+    let refused = change(
+        &mut edit,
+        DiagramOp::FromText {
+            layout: "tiles".to_owned(),
+        },
+    );
+    assert!(
+        matches!(refused, Err(PptxError::Unsupported(_))),
         "{refused:?}"
     );
     assert!(!edit.is_modified());

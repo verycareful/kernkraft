@@ -162,21 +162,27 @@ pub fn frame(doc: &XmlDoc, xfrm: NodeId) -> Option<Frame> {
 /// The plain text of a `txBody`: paragraphs on lines of their own, breaks
 /// as line breaks.
 pub fn plain_text(doc: &XmlDoc, body: NodeId) -> String {
-    let mut paragraphs = Vec::new();
-    for p in doc.children(body).filter(|&c| xml::local(doc, c) == "p") {
-        let mut text = String::new();
-        for run in doc.children(p) {
-            match xml::local(doc, run) {
-                "r" | "fld" => {
-                    if let Some(t) = xml::a_child(doc, run, "t") {
-                        text.push_str(&doc.text(t));
-                    }
-                }
-                "br" => text.push('\n'),
-                _ => {}
-            }
-        }
-        paragraphs.push(text);
-    }
+    let paragraphs: Vec<String> = doc
+        .children(body)
+        .filter(|&c| xml::local(doc, c) == "p")
+        .map(|p| paragraph_text(doc, p))
+        .collect();
     paragraphs.join("\n")
+}
+
+/// The words of one paragraph, `\n` for a line break.
+pub fn paragraph_text(doc: &XmlDoc, paragraph: NodeId) -> String {
+    let mut text = String::new();
+    for run in doc.children(paragraph) {
+        match xml::local(doc, run) {
+            "r" | "fld" => {
+                if let Some(t) = xml::a_child(doc, run, "t") {
+                    text.push_str(&doc.text(t));
+                }
+            }
+            "br" => text.push('\n'),
+            _ => {}
+        }
+    }
+    text
 }

@@ -120,6 +120,7 @@ pub const COMMANDS: &[&str] = &[
     "slides_objects",
     "slides_object_details",
     "slides_chart_data",
+    "slides_comments",
     "slides_diagram",
     "slides_diagram_gallery",
     "slides_copy_style",

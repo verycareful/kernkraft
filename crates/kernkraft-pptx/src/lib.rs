@@ -43,6 +43,7 @@ pub use draw::{
     ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
 };
 pub use edit::chart::ChartData;
+pub use edit::comments::{Comment, CommentOp, Reply, ThreadKind};
 pub use edit::diagram::{
     diagram_gallery, DiagramData, DiagramGallery, DiagramOp, GalleryLayout, GalleryLook,
 };
@@ -343,6 +344,11 @@ impl Deck {
         if part.name == self.presentation.part.name {
             return self.relist(Part::clone(&part));
         }
+        // A comment list or its authors change nothing that is drawn.
+        let drawn = self
+            .package
+            .content_type(&part.name)
+            .is_none_or(|t| !t.ends_with("comments+xml") && !t.ends_with("uthors+xml"));
         let mut renamed = false;
         let mut slide_found = false;
         for slide in &mut self.presentation.slides {
@@ -357,7 +363,7 @@ impl Deck {
             }
         }
         // A layout or master changed: every slide over it is drawn again.
-        if !slide_found {
+        if !slide_found && drawn {
             self.parts = Parts::default();
             self.store.clear();
         }

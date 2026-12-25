@@ -105,6 +105,7 @@ impl Slides {
     operation!(objects, SlideRequest);
     operation!(object_details, ObjectRequest);
     operation!(chart_data, ObjectRequest);
+    operation!(comments, SlideRequest);
     operation!(diagram, ObjectRequest);
     operation!(copy_style, RangeRequest);
     operation!(find, FindRequest);

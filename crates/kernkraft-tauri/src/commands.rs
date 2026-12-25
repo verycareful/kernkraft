@@ -1076,6 +1076,15 @@ pub(crate) async fn slides_chart_data<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_comments<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::SlideRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_comments(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_diagram<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::ObjectRequest,

@@ -116,6 +116,7 @@ Allows every kernkraft command
 - `allow-slides-objects`
 - `allow-slides-object-details`
 - `allow-slides-chart-data`
+- `allow-slides-comments`
 - `allow-slides-diagram`
 - `allow-slides-diagram-gallery`
 - `allow-slides-copy-style`
@@ -1988,6 +1989,32 @@ Enables the slides_close command without any pre-configured scope.
 <td>
 
 Denies the slides_close command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-comments`
+
+</td>
+<td>
+
+Enables the slides_comments command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-comments`
+
+</td>
+<td>
+
+Denies the slides_comments command without any pre-configured scope.
 
 </td>
 </tr>

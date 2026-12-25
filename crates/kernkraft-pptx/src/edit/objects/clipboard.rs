@@ -4,6 +4,7 @@
 //! Copying objects with the parts they need, pasting them into the same deck
 //! or another, and the lines a moved object snaps to.
 
+use crate::edit::comments;
 use crate::edit::slides::{self, Look};
 use crate::xml::EMU_PER_POINT;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -776,6 +777,9 @@ impl EditSession {
             open.extend(part.links.iter().filter_map(|l| kind_of(l).map(|(_, n)| n)));
         }
         let shift_needed = (wide, high) != self.deck.size();
+        // Comments name authors the deck they came from holds: from another
+        // open deck they are left behind.
+        let foreign = clip.session != self.token;
         for (number, part) in clip.parts.iter().enumerate() {
             if !needed[number] || here[number] {
                 continue;
@@ -788,6 +792,11 @@ impl EditSession {
                 let name = self.free_name(&part.name, &HashSet::new())?;
                 let mut data = part.data.clone();
                 let drawn = ["slide", "slideLayout", "slideMaster"].contains(&roles[number]);
+                if foreign && roles[number] == "slide" {
+                    let mut doc = xml::parse(&name, &data, &self.deck.options.limits)?;
+                    comments::unmark(&mut doc)?;
+                    data = doc.to_bytes();
+                }
                 if drawn && shift_needed {
                     let mut doc = xml::parse(&name, &data, &self.deck.options.limits)?;
                     let (now_wide, now_high) = self.deck.size();
@@ -830,6 +839,9 @@ impl EditSession {
             };
             let mut wanted = Vec::with_capacity(part.links.len());
             for link in &part.links {
+                if foreign && comments::is_comments(&link.kind) {
+                    continue;
+                }
                 let target = match &link.to {
                     To::External(url) => Some(Target::External(url.clone())),
                     To::Carried(n) => names.get(*n).cloned().flatten().map(Target::Part),

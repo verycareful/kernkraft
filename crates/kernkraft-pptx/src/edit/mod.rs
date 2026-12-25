@@ -6,6 +6,7 @@
 
 mod body;
 pub(crate) mod chart;
+pub(crate) mod comments;
 pub(crate) mod diagram;
 mod diagram_shapes;
 pub(crate) mod equation;
@@ -35,6 +36,7 @@ use crate::PptxError;
 use body::{Body, ItemKind, BREAK};
 use history::{Change, History, Typing};
 
+pub use comments::CommentOp;
 pub use diagram::DiagramOp;
 pub use input::{FindOptions, LanguageText, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
@@ -213,6 +215,11 @@ pub enum Op {
         shape: u32,
         op: DiagramOp,
     },
+    /// Changes the comments of a slide.
+    Comment {
+        slide: SlideId,
+        op: CommentOp,
+    },
     /// Changes the list of slides, or a slide as a whole.
     Slides(SlideOp),
 }
@@ -235,6 +242,7 @@ impl Op {
             Op::ReplaceAll { .. } => "replaceAll",
             Op::ApplyStyle { .. } => "formatPainter",
             Op::Object { op, .. } => op.name(),
+            Op::Comment { op, .. } => op.name(),
             Op::Slides(op) => op.name(),
         }
     }
@@ -248,6 +256,8 @@ pub struct Changed {
     pub layers: Vec<(SlideId, u64)>,
     /// Whether the list of slides reads differently.
     pub structure: bool,
+    /// The slides whose comments read differently.
+    pub comments: Vec<SlideId>,
     /// Where the caret goes.
     pub caret: Option<(TextTarget, TextPosition)>,
     /// The ids of objects the operation made or freed, to be selected.
@@ -269,6 +279,11 @@ impl Changed {
             self.layer(slide, layer);
         }
         self.structure |= later.structure;
+        for slide in later.comments {
+            if !self.comments.contains(&slide) {
+                self.comments.push(slide);
+            }
+        }
         self.caret = later.caret;
         self.shapes = later.shapes;
     }
@@ -586,6 +601,7 @@ impl EditSession {
     ) -> Result<(), PptxError> {
         match op {
             Op::Slides(op) => self.draft_slides(op, drafts, changed)?,
+            Op::Comment { slide, op } => self.draft_comment(drafts, changed, *slide, op)?,
             Op::InsertText { range, text, style } => {
                 let range = range.ordered();
                 let text = typed(text)?;

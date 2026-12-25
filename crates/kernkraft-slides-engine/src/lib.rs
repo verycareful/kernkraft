@@ -510,6 +510,19 @@ impl Engine {
         })
     }
 
+    /// The comments of a slide with their replies, and the kind of comment
+    /// the deck writes.
+    pub fn comments(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let deck = session.edit.deck();
+            let comments = deck
+                .comments(SlideId(request.slide))
+                .map_err(|e| wire(&e))?;
+            let kind = deck.comment_kind().map_err(|e| wire(&e))?;
+            Ok(object(json!({ "kind": kind, "comments": comments })))
+        })
+    }
+
     /// The layouts, colour sets and styles SmartArt can take.
     pub fn diagram_gallery(&self) -> Fields {
         object(json!(kernkraft_pptx::diagram_gallery()))

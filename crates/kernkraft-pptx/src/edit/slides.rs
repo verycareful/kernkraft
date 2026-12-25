@@ -180,7 +180,7 @@ pub(super) fn graft(
 }
 
 /// The end of a parent's children, before any of `after`.
-fn before(doc: &XmlDoc, parent: NodeId, after: &[&str]) -> usize {
+pub(super) fn before(doc: &XmlDoc, parent: NodeId, after: &[&str]) -> usize {
     let mut count = 0;
     for child in doc.children(parent) {
         if after.contains(&xml::local(doc, child)) {
@@ -1380,7 +1380,9 @@ impl EditSession {
                     // Links added since the file was read stand in the copy
                     // under the same ids.
                     let copy = self.copy_part(part, &mut BTreeMap::new())?;
-                    changed.slides.push(self.list_slide(drafts, &copy, at)?);
+                    let slide = self.list_slide(drafts, &copy, at)?;
+                    self.anchor_comments(drafts, &copy, slide)?;
+                    changed.slides.push(slide);
                 }
             }
             SlideOp::Delete { slides } => {

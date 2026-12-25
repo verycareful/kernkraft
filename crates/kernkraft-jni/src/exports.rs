@@ -358,6 +358,10 @@ export!(
     |r| with_slides(|s| s.chart_data(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeComments,
+    |r| with_slides(|s| s.comments(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeDiagram,
     |r| with_slides(|s| s.diagram(r))
 );

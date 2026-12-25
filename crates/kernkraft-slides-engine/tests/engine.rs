@@ -475,3 +475,25 @@ fn an_equation_is_typed_in_and_read_back() {
         json!([{ "paragraph": 0, "offset": 0, "linear": "a/b", "display": false }])
     );
 }
+
+#[test]
+fn a_comment_is_added_and_listed_without_drawing_anything_again() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let made = edit(
+        &engine,
+        handle,
+        json!({ "type": "comment", "slide": 256, "op": { "type": "add", "author": "Ann Lee", "text": "Wider?" } }),
+    );
+    assert_eq!(made["comments"], json!([256]));
+    assert_eq!(made["redrawn"], json!([]));
+    assert_eq!(made["layers"], json!([]));
+    let listed = engine
+        .comments(SlideRequest { handle, slide: 256 })
+        .unwrap();
+    assert_eq!(listed["kind"], "modern");
+    assert_eq!(listed["comments"][0]["author"], "Ann Lee");
+    assert_eq!(listed["comments"][0]["initials"], "AL");
+    assert_eq!(listed["comments"][0]["text"], "Wider?");
+    assert_eq!(listed["comments"][0]["resolved"], false);
+}

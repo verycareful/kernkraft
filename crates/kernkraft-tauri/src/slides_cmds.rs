@@ -237,6 +237,11 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.slides().chart_data(request)?)
     }
 
+    /// The comments of a slide.
+    pub fn slides_comments(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().comments(request)?)
+    }
+
     /// The items and looks of a diagram.
     pub fn slides_diagram(&self, request: ObjectRequest) -> Result<Fields, WireError> {
         Ok(self.slides().diagram(request)?)

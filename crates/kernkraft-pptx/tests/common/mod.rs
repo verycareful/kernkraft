@@ -91,7 +91,13 @@ fn rels(list: &[(String, String, String)]) -> String {
     let body: String = list
         .iter()
         .map(|(id, kind, target)| {
-            format!("<Relationship Id=\"{id}\" Type=\"{R}/{kind}\" Target=\"{target}\"/>")
+            // A kind with a scheme is written as it is.
+            let kind = if kind.starts_with("http") {
+                kind.clone()
+            } else {
+                format!("{R}/{kind}")
+            };
+            format!("<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{target}\"/>")
         })
         .collect();
     format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{body}</Relationships>")

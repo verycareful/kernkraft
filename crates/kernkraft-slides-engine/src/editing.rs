@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
-    Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CopiedStyle, DiagramOp,
-    EditSession, FindOptions, LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op,
+    Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CommentOp, CopiedStyle,
+    DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op,
     ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State, TextPosition, TextRange,
     TextTarget,
 };
@@ -216,6 +216,11 @@ pub enum Edit {
         slide: u32,
         shape: u32,
         op: DiagramOp,
+    },
+    /// Adds, answers, rewrites, resolves or takes away a slide's comments.
+    Comment {
+        slide: u32,
+        op: CommentOp,
     },
     /// Changes the list of slides, or slides as a whole.
     Slides {
@@ -614,6 +619,10 @@ fn op(
             shape: *shape,
             op: op.clone(),
         },
+        Edit::Comment { slide, op } => Op::Comment {
+            slide: SlideId(*slide),
+            op: op.clone(),
+        },
         Edit::Slides { op } => Op::Slides(op.clone()),
         Edit::Paste { slide, by } => Op::Object {
             slide: SlideId(*slide),
@@ -687,6 +696,7 @@ pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields
         .collect();
     Ok(object(json!({
         "redrawn": whole,
+        "comments": changed.comments.iter().map(|s| s.0).collect::<Vec<_>>(),
         "width": width,
         "height": height,
         "sections": sections,

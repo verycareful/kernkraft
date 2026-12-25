@@ -640,3 +640,35 @@ fn a_shape_with_no_words_does_not_become_a_diagram() {
     );
     assert!(!edit.is_modified());
 }
+
+#[test]
+fn an_edit_of_a_pasted_or_duplicated_diagram_leaves_the_first_alone() {
+    let mut edit = EditSession::new(Builder::new(vec![Slide::with("")]).open());
+    let shape = insert(&mut edit, "tiles");
+    let copied = edit.copy(FIRST, &[shape]).unwrap();
+    let pasted = edit
+        .apply(Op::Object {
+            slide: FIRST,
+            op: ObjectOp::Paste {
+                data: copied.into(),
+                by: None,
+            },
+        })
+        .unwrap()
+        .shapes[0];
+    edit.apply(Op::Slides(kernkraft_pptx::SlideOp::Duplicate {
+        slides: vec![FIRST],
+    }))
+    .unwrap();
+    let duplicate = edit.deck().slides().nth(1).unwrap().id;
+    let first = edit.diagram(FIRST, pasted).unwrap().items[0].id.clone();
+    of(&mut edit, pasted, set_text(&first, "Changed"));
+    assert_eq!(texts(&edit, pasted)[0], "Changed");
+    assert_eq!(texts(&edit, shape)[0], "Item 1");
+    let there = |edit: &EditSession, shape| {
+        edit.diagram(duplicate, shape).unwrap().items[0]
+            .text
+            .clone()
+    };
+    assert_eq!(there(&edit, pasted), "Item 1");
+}

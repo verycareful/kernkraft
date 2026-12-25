@@ -176,6 +176,16 @@ fn a_turned_shape_keeps_an_upright_picture_of_itself() {
         .unwrap();
     let picture = image::load_from_memory(picture.1).unwrap();
     assert_eq!((picture.width(), picture.height()), (300, 1200));
+    // The text stands at the start of its line, which a quarter turn takes to
+    // the top of the picture.
+    let picture = picture.to_rgba8();
+    let top = picture
+        .enumerate_pixels()
+        .filter(|(_, _, p)| p[3] > 0)
+        .map(|(_, y, _)| y)
+        .min()
+        .unwrap();
+    assert!(top < 150, "the first painted row is {top}");
     let slide = String::from_utf8(saved["ppt/slides/slide1.xml"].clone()).unwrap();
     let fallback = &slide[slide.find("Fallback").unwrap()..];
     assert!(fallback.contains("<a:xfrm rot=\"0\">"), "{fallback}");

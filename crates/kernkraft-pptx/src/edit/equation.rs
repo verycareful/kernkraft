@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use kernkraft_drawing::{turn_of, turned};
 use kernkraft_math::{from_linear, is_math, to_linear};
 use kernkraft_opc::{Limits, NodeId, Package, PartName, Relationship, Target, XmlDoc};
 use kernkraft_scene::{Painter, PainterOptions, Rect};
@@ -286,14 +287,20 @@ impl EditSession {
                 let Some(layer) = drawing.layers.iter().find(|l| l.scene.id.0 == layer) else {
                     continue;
                 };
-                // The shape is painted as it stands, turned, so the picture
-                // takes the box around it and is not turned again.
+                // A layer is drawn upright, for the app to turn. The picture
+                // is painted as the shape stands, so it takes the box around
+                // it and is not turned again.
+                let steps = turned(layer.scene.steps.clone(), &turn_of(&frame));
+                let shown = kernkraft_scene::Layer::new(layer.scene.id, steps).map_err(|e| {
+                    PptxError::Unsupported(format!("painting a stored picture: {e}"))
+                })?;
                 let frame = Frame {
                     rect: around(frame.rect, frame.rotation),
                     rotation: 0.0,
-                    ..frame
+                    flip_horizontal: false,
+                    flip_vertical: false,
                 };
-                let picture = painted(&mut painter, &layer.scene, frame.rect)?;
+                let picture = painted(&mut painter, &shown, frame.rect)?;
                 out.entry(part.name.clone())
                     .or_default()
                     .insert(id, (picture, frame));

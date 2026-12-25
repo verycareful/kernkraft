@@ -13,6 +13,7 @@ publish.workspace = true
 
 [dependencies]
 kernkraft-chart.workspace = true
+kernkraft-diagram.workspace = true
 kernkraft-drawing.workspace = true
 kernkraft-font.workspace = true
 kernkraft-fs.workspace = true

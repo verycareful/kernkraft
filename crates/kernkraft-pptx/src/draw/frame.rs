@@ -5,11 +5,12 @@
 //! does not draw yet.
 
 use kernkraft_chart::{Surface as ChartSurface, Workbook};
+use kernkraft_diagram::{Diagram, Measure};
 use kernkraft_drawing::{
     alternate_children, table_steps, table_style, turn_of, turned, Frame, Surroundings,
     TableSource, TextContext,
 };
-use kernkraft_opc::{NodeId, XmlDoc};
+use kernkraft_opc::{NodeId, PartName, XmlDoc};
 use kernkraft_scene::{Rect, Transform};
 
 use crate::deck::{load, Part};
@@ -49,7 +50,7 @@ impl Canvas<'_> {
             }
         }
         if uri.ends_with("/diagram") {
-            if let Some(drawn) = self.diagram(source, data)? {
+            if let Some(drawn) = self.diagram(source, data, size)? {
                 return Ok((drawn, Kind::Diagram));
             }
             return Ok((self.stand_in("SmartArt", size)?, Kind::Diagram));
@@ -206,26 +207,43 @@ impl Canvas<'_> {
         }
     }
 
-    /// The drawing PowerPoint keeps of a diagram, if the file has it
-    /// (MS-ODRAWXML, `dataModelExt`).
-    fn diagram(&self, source: Source<'_>, data: NodeId) -> Result<Option<Local>, PptxError> {
+    /// A diagram, from the drawing PowerPoint keeps of it (MS-ODRAWXML,
+    /// `dataModelExt`) or, where the file has none, laid out from its
+    /// definition. `None` where neither can be had.
+    fn diagram(
+        &self,
+        source: Source<'_>,
+        data: NodeId,
+        size: Frame,
+    ) -> Result<Option<Local>, PptxError> {
         let doc = &source.part.doc;
-        let model = doc
-            .children(data)
-            .find(|&c| xml::local(doc, c) == "relIds")
-            .and_then(|r| xml::related(doc, r, "dm"))
-            .and_then(|id| source.part.target(id));
-        let Some(model) = model else {
+        let ids = doc.children(data).find(|&c| xml::local(doc, c) == "relIds");
+        let related = |name: &str| {
+            ids.and_then(|r| xml::related(doc, r, name))
+                .and_then(|id| source.part.target(id))
+        };
+        let Some(model) = related("dm") else {
             return Ok(None);
         };
         let model = load(self.package, model, self.limits)?;
-        let drawing = find(&model.doc, model.doc.root(), "dataModelExt")
+        let stored = find(&model.doc, model.doc.root(), "dataModelExt")
             .and_then(|e| xml::attr(&model.doc, e, "relId"))
             .and_then(|id| source.part.target(id));
-        let Some(drawing) = drawing else {
-            return Ok(None);
+        let drawing = match (stored, related("lo")) {
+            (Some(stored), _) => load(self.package, stored, self.limits)?,
+            (None, Some(layout)) => {
+                let definition = DiagramParts {
+                    layout,
+                    style: related("qs"),
+                    colours: related("cs"),
+                };
+                match self.lay_out(&model, &definition, size)? {
+                    Some(drawing) => drawing,
+                    None => return Ok(None),
+                }
+            }
+            (None, None) => return Ok(None),
         };
-        let drawing = load(self.package, drawing, self.limits)?;
         let Some(tree) = xml::child(&drawing.doc, drawing.doc.root(), "spTree") else {
             return Ok(None);
         };
@@ -265,4 +283,53 @@ impl Canvas<'_> {
         }
         Ok(Some(out))
     }
+
+    /// The drawing of a diagram as Kern lays it out, with the data part's
+    /// relationships, where the text and pictures it copies point. `None`
+    /// where the definition cannot be followed, which is reported.
+    fn lay_out(
+        &self,
+        model: &Part,
+        definition: &DiagramParts<'_>,
+        size: Frame,
+    ) -> Result<Option<Part>, PptxError> {
+        let read = |name: &PartName| load(self.package, name, self.limits);
+        let layout = read(definition.layout)?;
+        let style = definition.style.map(read).transpose()?;
+        let colours = definition.colours.map(read).transpose()?;
+        let measure = Measure {
+            theme: self.theme,
+            fonts: self.fonts,
+        };
+        let drawn = Diagram::read(
+            model.doc.clone(),
+            &layout.doc,
+            style.map(|p| p.doc),
+            colours.map(|p| p.doc),
+        )
+        .and_then(|d| d.drawing(size.rect.width, size.rect.height, &measure));
+        match drawn {
+            Ok(bytes) => {
+                self.report(
+                    "SmartArt: laid out by Kern, as the file stores no drawing of it".to_owned(),
+                );
+                Ok(Some(Part {
+                    name: model.name.clone(),
+                    doc: xml::parse(&model.name, &bytes, self.limits)?,
+                    rels: model.rels.clone(),
+                }))
+            }
+            Err(error) => {
+                self.report(format!("SmartArt cannot be laid out: {error}"));
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// The parts that define a diagram's layout and looks.
+struct DiagramParts<'a> {
+    layout: &'a PartName,
+    style: Option<&'a PartName>,
+    colours: Option<&'a PartName>,
 }

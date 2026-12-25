@@ -10,6 +10,7 @@ pub(crate) mod comments;
 pub(crate) mod diagram;
 mod diagram_shapes;
 pub(crate) mod equation;
+pub(crate) mod furniture;
 mod history;
 mod ink;
 mod input;

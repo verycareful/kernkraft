@@ -117,6 +117,7 @@ Allows every kernkraft command
 - `allow-slides-object-details`
 - `allow-slides-chart-data`
 - `allow-slides-comments`
+- `allow-slides-header-footer`
 - `allow-slides-diagram`
 - `allow-slides-diagram-gallery`
 - `allow-slides-copy-style`
@@ -2275,6 +2276,32 @@ Enables the slides_guides command without any pre-configured scope.
 <td>
 
 Denies the slides_guides command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-header-footer`
+
+</td>
+<td>
+
+Enables the slides_header_footer command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-header-footer`
+
+</td>
+<td>
+
+Denies the slides_header_footer command without any pre-configured scope.
 
 </td>
 </tr>

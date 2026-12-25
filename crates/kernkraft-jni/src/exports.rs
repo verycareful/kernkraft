@@ -362,6 +362,10 @@ export!(
     |r| with_slides(|s| s.comments(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeHeaderFooter,
+    |r| with_slides(|s| s.header_footer(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeDiagram,
     |r| with_slides(|s| s.diagram(r))
 );

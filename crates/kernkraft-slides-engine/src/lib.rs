@@ -523,6 +523,19 @@ impl Engine {
         })
     }
 
+    /// The date, number and footer a slide shows, and what the notes pages
+    /// show.
+    pub fn header_footer(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let deck = session.edit.deck();
+            let slide = deck
+                .header_footer(SlideId(request.slide))
+                .map_err(|e| wire(&e))?;
+            let notes = deck.notes_header_footer().map_err(|e| wire(&e))?;
+            Ok(object(json!({ "slide": slide, "notes": notes })))
+        })
+    }
+
     /// The layouts, colour sets and styles SmartArt can take.
     pub fn diagram_gallery(&self) -> Fields {
         object(json!(kernkraft_pptx::diagram_gallery()))

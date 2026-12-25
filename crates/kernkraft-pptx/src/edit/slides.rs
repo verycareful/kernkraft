@@ -17,6 +17,7 @@ use crate::xml::{self, EMU_PER_POINT};
 use crate::PptxError;
 
 use super::body::{Body, BREAK};
+use super::furniture::HeaderFooter;
 use super::objects::paint;
 use super::{guid, Changed, Drafts, EditSession, NewFill, RELATIONSHIPS};
 
@@ -105,6 +106,17 @@ pub enum SlideOp {
     },
     /// The slides [`EditSession::copy_slides`] took, from this deck or
     /// another, put at place `at`.
+    /// The date, number and footer of these slides, or with none named of
+    /// every slide, masters and layouts with them.
+    SetHeaderFooter {
+        #[serde(default)]
+        slides: Vec<SlideId>,
+        settings: HeaderFooter,
+    },
+    /// What every notes page shows around its notes.
+    SetNotesHeaderFooter {
+        settings: HeaderFooter,
+    },
     #[serde(skip)]
     Paste {
         at: usize,
@@ -139,6 +151,8 @@ impl SlideOp {
             SlideOp::SetNotes { .. } => "notes",
             SlideOp::SetSection { .. } => "section",
             SlideOp::Paste { .. } => "pasteSlides",
+            SlideOp::SetHeaderFooter { .. } => "headerFooter",
+            SlideOp::SetNotesHeaderFooter { .. } => "notesHeaderFooter",
         }
     }
 }
@@ -324,13 +338,13 @@ fn wanted(shape: &Shape) -> bool {
         .is_some_and(|p| !FURNITURE.contains(&p.kind.as_str()))
 }
 
-fn top_shapes(doc: &XmlDoc) -> Vec<Shape> {
+pub(super) fn top_shapes(doc: &XmlDoc) -> Vec<Shape> {
     shapes::tree(doc)
         .map(|tree| shapes::children(doc, tree))
         .unwrap_or_default()
 }
 
-fn greatest_id(doc: &XmlDoc) -> u32 {
+pub(super) fn greatest_id(doc: &XmlDoc) -> u32 {
     let mut open = vec![doc.root()];
     let mut greatest = 1;
     while let Some(node) = open.pop() {
@@ -789,7 +803,9 @@ impl EditSession {
         let kind = format!("{}/slideLayout", RELATIONSHIPS[usize::from(strict)]);
         self.deck
             .package
-            .relate(Some(&name), &kind, Target::Part(layout))?;
+            .relate(Some(&name), &kind, Target::Part(layout.clone()))?;
+        let place = at.min(self.deck.presentation.slides.len());
+        self.furnish(drafts, &name, &layout, place)?;
         self.list_slide(drafts, &name, at)
     }
 
@@ -1180,7 +1196,7 @@ impl EditSession {
         package.relate(
             Some(&notes),
             &format!("{kinds}/notesMaster"),
-            Target::Part(master),
+            Target::Part(master.clone()),
         )?;
         package.relate(
             Some(&notes),
@@ -1188,8 +1204,12 @@ impl EditSession {
             Target::Part(slide_name),
         )?;
         let part = self.drafted(drafts, slide)?;
-        super::relate(part, format!("{kinds}/notesSlide"), Target::Part(notes));
-        Ok(())
+        super::relate(
+            part,
+            format!("{kinds}/notesSlide"),
+            Target::Part(notes.clone()),
+        );
+        self.furnish_notes(drafts, slide, &notes, &master)
     }
 
     fn set_section(
@@ -1450,6 +1470,14 @@ impl EditSession {
             SlideOp::SetSection { at, name } => {
                 self.set_section(drafts, *at, name.as_deref())?;
                 changed.slides.push(*at);
+            }
+            SlideOp::SetHeaderFooter { slides, settings } => {
+                changed.structure = false;
+                changed.slides = self.set_header_footer(drafts, slides, settings)?;
+            }
+            SlideOp::SetNotesHeaderFooter { settings } => {
+                changed.structure = false;
+                self.set_notes_header_footer(drafts, settings)?;
             }
             SlideOp::Paste { at, data, look } => {
                 changed.slides = self.paste_slides(drafts, *at, data, *look)?;

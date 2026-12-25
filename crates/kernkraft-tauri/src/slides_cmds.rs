@@ -242,6 +242,11 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.slides().comments(request)?)
     }
 
+    /// The date, number and footer of a slide, and of the notes pages.
+    pub fn slides_header_footer(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().header_footer(request)?)
+    }
+
     /// The items and looks of a diagram.
     pub fn slides_diagram(&self, request: ObjectRequest) -> Result<Fields, WireError> {
         Ok(self.slides().diagram(request)?)

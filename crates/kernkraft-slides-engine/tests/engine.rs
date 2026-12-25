@@ -497,3 +497,41 @@ fn a_comment_is_added_and_listed_without_drawing_anything_again() {
     assert_eq!(listed["comments"][0]["text"], "Wider?");
     assert_eq!(listed["comments"][0]["resolved"], false);
 }
+
+#[test]
+fn a_footer_applied_to_all_is_told_back() {
+    let engine = engine();
+    let held = |id: u32, kind: &str, y: i64| {
+        shape(
+            id,
+            &format!("<p:ph type=\"{kind}\" sz=\"quarter\" idx=\"{id}\"/>"),
+            &xfrm(10, y, 200, 20),
+            "",
+        )
+    };
+    let mut builder = Builder::new(vec![Slide::with("")]);
+    builder.layout = held(11, "ftr", 500) + &held(12, "sldNum", 520);
+    let fields = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+            date_format: None,
+        })
+        .unwrap();
+    let handle = fields["handle"].as_i64().unwrap();
+    let made = edit(
+        &engine,
+        handle,
+        json!({ "type": "slides", "op": {
+            "type": "setHeaderFooter",
+            "settings": { "footer": "Physics", "number": true },
+        } }),
+    );
+    assert_eq!(made["slides"], Value::Null, "the list of slides stands");
+    let told = engine
+        .header_footer(SlideRequest { handle, slide: 256 })
+        .unwrap();
+    assert_eq!(told["slide"]["footer"], "Physics");
+    assert_eq!(told["slide"]["number"], true);
+    assert_eq!(told["notes"]["number"], false);
+}

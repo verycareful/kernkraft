@@ -83,6 +83,8 @@ pub struct Builder {
     pub parts: Vec<(String, Vec<u8>)>,
     /// Layouts after the first: the name and the shapes of each.
     pub more_layouts: Vec<(String, String)>,
+    /// The `ST_SlideLayoutType` of the first layout, none where empty.
+    pub layout_kind: String,
     /// Relationships of the presentation after the usual ones.
     pub presentation_rels: Vec<(String, String, String)>,
 }
@@ -255,7 +257,12 @@ impl Builder {
         add(
             "ppt/slideLayouts/slideLayout1.xml",
             format!(
-                "<p:sldLayout {ns}><p:cSld>{}</p:cSld></p:sldLayout>",
+                "<p:sldLayout {ns}{}><p:cSld>{}</p:cSld></p:sldLayout>",
+                if self.layout_kind.is_empty() {
+                    String::new()
+                } else {
+                    format!(" type=\"{}\"", self.layout_kind)
+                },
                 tree(&self.layout)
             ),
         );

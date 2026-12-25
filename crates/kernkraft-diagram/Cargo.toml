@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-diagram"
+description = "SmartArt diagrams: the data model and the layout language, turned into the shapes of a drawing part"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kernkraft-drawing.workspace = true
+kernkraft-opc.workspace = true
+kernkraft-scene.workspace = true
+kernkraft-typeset.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+kernkraft-font.workspace = true
+
+[lints]
+workspace = true

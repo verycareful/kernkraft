@@ -154,6 +154,7 @@ impl Setter<'_> {
             kerning: true,
             optional_ligatures: self.spacing == 0.0,
             vertical_forms: false,
+            script_level: 0,
         };
         let glyphs = self
             .shaper

@@ -91,6 +91,7 @@ pub(crate) fn shape(
         kerning: false,
         optional_ligatures: false,
         vertical_forms: false,
+        script_level: 0,
     };
     let scripts = scripts_of(text);
     let mut pieces = Vec::new();

@@ -278,6 +278,7 @@ impl<'a> Text<'a> {
             kerning: run.kern,
             optional_ligatures: false,
             vertical_forms: self.upright == Upright::EastAsian,
+            script_level: 0,
         };
         let glyphs = item
             .face

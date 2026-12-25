@@ -331,6 +331,7 @@ fn kerning_and_ligatures_follow_the_font() {
                 kerning: true,
                 optional_ligatures: true,
                 vertical_forms: false,
+                script_level: 0,
             },
         )
         .unwrap();

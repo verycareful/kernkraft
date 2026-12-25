@@ -43,6 +43,9 @@ pub struct Features {
     pub optional_ligatures: bool,
     /// The forms punctuation and brackets take in vertical text (`vert`).
     pub vertical_forms: bool,
+    /// How deep in subscripts and superscripts mathematics stands, whose
+    /// glyphs a maths font draws apart for small sizes (`ssty`): 0 for text.
+    pub script_level: u8,
 }
 
 /// A font program ready to shape with.
@@ -101,6 +104,10 @@ impl Shaper {
         }
         if features.vertical_forms {
             settings.push(Feature::new(Tag::new(b"vert"), 1, ..));
+        }
+        if features.script_level > 0 {
+            let level = u32::from(features.script_level);
+            settings.push(Feature::new(Tag::new(b"ssty"), level, ..));
         }
         if !features.kerning {
             settings.push(off(b"kern"));

@@ -456,3 +456,22 @@ fn objects_and_what_one_shows_are_asked_for() {
     assert_eq!(found["textBox"]["anchor"], "top");
     assert_eq!(found["bounds"]["width"], 20.0);
 }
+
+#[test]
+fn an_equation_is_typed_in_and_read_back() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let target = json!({ "slide": 256, "shape": 3 });
+    let put = json!({ "type": "insertEquation", "target": target,
+        "at": { "paragraph": 0, "offset": 0 }, "linear": "a/b", "display": false });
+    engine
+        .edit(request(json!({ "handle": handle, "edits": [put] })))
+        .unwrap();
+    let read = engine
+        .paragraphs(request(json!({ "handle": handle, "target": target })))
+        .unwrap();
+    assert_eq!(
+        read["equations"],
+        json!([{ "paragraph": 0, "offset": 0, "linear": "a/b", "display": false }])
+    );
+}

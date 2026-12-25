@@ -8,8 +8,11 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{para, run};
-use kernkraft_math::{from_linear, normalized, to_linear, FractionKind, Node, Position};
+use kernkraft_math::{from_linear, normalized, to_linear, write, FractionKind, Node, Position};
+use kernkraft_opc::{Limits, XmlDoc};
 
 /// Formulas in the form Kern writes them.
 const FORMULAS: &[&str] = &[
@@ -255,4 +258,65 @@ fn a_stored_equation_is_written_and_read_back() {
     let typed = to_linear(nodes);
     assert_eq!(typed, "x(-1)⁄2∑_k▒(a│b)√2 sin\u{2061}x x^2");
     assert_eq!(normalized(&from_linear(&typed).unwrap()), normalized(nodes));
+}
+
+/// A slide-like document holding `omml` in an `a14:m`.
+fn held(omml: &str) -> XmlDoc {
+    let text = format!(
+        "<a:p xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+         xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" \
+         xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\
+         <a14:m><m:oMath>{omml}</m:oMath></a14:m></a:p>"
+    );
+    XmlDoc::parse(Arc::from(text.as_bytes()), &Limits::default()).unwrap()
+}
+
+/// Puts `typed` in the place of the equation of `doc`, and gives the whole
+/// document as it then reads.
+fn retyped(doc: &mut XmlDoc, typed: &str) -> String {
+    let old = doc.children(doc.root()).next().unwrap();
+    let nodes = from_linear(typed).unwrap();
+    let new = write(doc, &nodes, false, false, Some(old), None).unwrap();
+    doc.remove(old).unwrap();
+    doc.insert(doc.root(), 0, new).unwrap();
+    doc.sweep();
+    String::from_utf8(doc.to_bytes()).unwrap()
+}
+
+#[test]
+fn every_formula_written_as_omml_reads_as_it_was_typed() {
+    for formula in FORMULAS {
+        let mut doc = held("");
+        let text = retyped(&mut doc, formula);
+        let again = XmlDoc::parse(Arc::from(text.as_bytes()), &Limits::default()).unwrap();
+        let equation = again.children(again.root()).next().unwrap();
+        let read = kernkraft_math::read(&again, equation);
+        assert!(read.problems.is_empty(), "{formula}: {:?}", read.problems);
+        assert_eq!(
+            normalized(&read.equations[0].nodes),
+            normalized(&from_linear(formula).unwrap()),
+            "{formula}: {text}"
+        );
+    }
+}
+
+#[test]
+fn an_element_not_edited_is_kept() {
+    let red = "<a:rPr lang=\"en-US\" sz=\"3100\"><a:solidFill><a:srgbClr val=\"FF0000\"/>\
+               </a:solidFill></a:rPr>";
+    let fraction = format!(
+        "<m:f><m:fPr><m:ctrlPr>{red}</m:ctrlPr></m:fPr><m:num><m:r>{red}<m:t>a</m:t></m:r></m:num>\
+         <m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>"
+    );
+    let box_with_no_left = "<m:borderBox><m:borderBoxPr><m:hideLeft m:val=\"1\"/></m:borderBoxPr>\
+                            <m:e><m:r><m:t>z</m:t></m:r></m:e></m:borderBox>";
+    let mut doc = held(&format!(
+        "{fraction}<m:r><m:t>+c</m:t></m:r>{box_with_no_left}"
+    ));
+    let text = retyped(&mut doc, "a/b+d▭z");
+    // The fraction and the box keep their properties, which the typed form
+    // does not say; the run that changed is written again.
+    assert!(text.contains("val=\"FF0000\""), "{text}");
+    assert!(text.contains("hideLeft"), "{text}");
+    assert!(text.contains(">+d<") && !text.contains(">+c<"), "{text}");
 }

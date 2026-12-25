@@ -317,11 +317,15 @@ impl Deck {
     pub(crate) fn part(&self, name: &PartName) -> Result<Arc<Part>, PptxError> {
         match self.edited.get(name) {
             Some(part) => Ok(part.clone()),
-            None => Ok(Arc::new(deck::load(
-                &self.package,
-                name,
-                &self.options.limits,
-            )?)),
+            None => {
+                let mut part = deck::load(&self.package, name, &self.options.limits)?;
+                // A slide is edited with its equations in place; saving
+                // writes their alternate content again.
+                if self.presentation.slides.iter().any(|s| s.part == *name) {
+                    edit::equation::unwrap(&mut part.doc)?;
+                }
+                Ok(Arc::new(part))
+            }
         }
     }
 

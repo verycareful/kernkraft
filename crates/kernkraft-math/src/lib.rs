@@ -17,6 +17,7 @@ mod layout;
 mod linear;
 mod model;
 mod omml;
+mod write;
 
 pub use error::MathError;
 pub use layout::{layout, Chunk, MathBox, MathGlyph, Rule, TextStyle};
@@ -26,3 +27,4 @@ pub use model::{
     MathRun, NaryNode, Node, PhantomNode, Position, RunStyle, Script, Weight,
 };
 pub use omml::{is_math, read, MATH_NAMESPACES};
+pub use write::write;

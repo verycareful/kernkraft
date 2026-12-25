@@ -65,6 +65,8 @@ pub(super) enum ItemKind {
     Run,
     Break,
     Field,
+    /// An equation, which shows as one object character.
+    Math,
 }
 
 /// A run, field or line break, and where its text starts and ends.
@@ -181,6 +183,9 @@ impl Body<'_> {
                 .map(|t| self.doc.text(t))
                 .unwrap_or_default()
         };
+        if is_equation(self.doc, node) {
+            return kernkraft_typeset::paragraph::OBJECT.to_string();
+        }
         match xml::local(self.doc, node) {
             "br" => BREAK.to_string(),
             "fld" => {
@@ -201,6 +206,8 @@ impl Body<'_> {
                 ItemKind::Break
             } else if is_a(self.doc, node, "fld") {
                 ItemKind::Field
+            } else if is_equation(self.doc, node) {
+                ItemKind::Math
             } else {
                 continue;
             };
@@ -405,8 +412,10 @@ impl Body<'_> {
             return Ok((like, true));
         }
         let items = self.items(paragraph);
-        let before = items.iter().rfind(|i| i.end <= offset && i.end > i.start);
-        let after = items.iter().find(|i| i.start >= offset && i.end > i.start);
+        // An equation gives text beside it no style.
+        let styled = |i: &&Item| i.end > i.start && i.kind != ItemKind::Math;
+        let before = items.iter().rfind(|i| i.end <= offset && styled(i));
+        let after = items.iter().find(|i| i.start >= offset && styled(i));
         if let Some(before) = before {
             let inside = after.is_some_and(|a| self.link(a.node) == self.link(before.node));
             return Ok((self.properties_of(before.node), inside));
@@ -608,4 +617,11 @@ impl Body<'_> {
 /// Whether the element is DrawingML's `local`.
 pub(super) fn is_a(doc: &XmlDoc, node: NodeId, local: &str) -> bool {
     xml::local(doc, node) == local && xml::is_drawing(doc, node)
+}
+
+/// Whether a paragraph's child is an equation, as it stands or as alternate
+/// content.
+fn is_equation(doc: &XmlDoc, node: NodeId) -> bool {
+    kernkraft_math::is_math(doc, node)
+        || (xml::local(doc, node) == "AlternateContent" && super::equation::holds(doc, node))
 }

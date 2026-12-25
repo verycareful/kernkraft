@@ -15,6 +15,7 @@ use crate::deck;
 use crate::xml;
 use crate::PptxError;
 
+use super::equation;
 use super::objects::REFERENCES;
 use super::{EditSession, RELATIONSHIPS};
 
@@ -209,7 +210,13 @@ impl EditSession {
         if !asks.is_empty() {
             return Ok(Saved::Asks(asks));
         }
-        let package = self.assemble(kind, signed && changed, has_macros && !kind.macros())?;
+        let pictures = self.stand_ins()?;
+        let package = self.assemble(
+            kind,
+            signed && changed,
+            has_macros && !kind.macros(),
+            &pictures,
+        )?;
         let limits = self.deck.options.limits;
         let count = self.deck.presentation.slides.len();
         let verify = |written: &Package| {
@@ -240,6 +247,7 @@ impl EditSession {
         kind: DeckKind,
         unsign: bool,
         drop_macros: bool,
+        pictures: &equation::Pictures,
     ) -> Result<Package, PptxError> {
         let read = &self.deck.package;
         let mut out = read.clone();
@@ -258,7 +266,11 @@ impl EditSession {
                 drop_unnamed(part, &mut rels);
                 self.drop_drawings(&part.rels, &mut rels)?;
             }
-            changed.insert(part.name.clone(), (part.doc.to_bytes(), rels));
+            let mut doc = part.doc.clone();
+            if slides.contains(&part.name) {
+                equation::wrap(&mut doc, &part.name, pictures, &mut out, &mut rels)?;
+            }
+            changed.insert(part.name.clone(), (doc.to_bytes(), rels));
         }
         if drop_macros {
             let (bytes, mut rels) = match changed.remove(&main) {

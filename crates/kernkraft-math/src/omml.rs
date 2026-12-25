@@ -19,7 +19,7 @@ pub const MATH_NAMESPACES: [&str; 2] = [
 ];
 
 /// The namespace of the `a14:m` element ([MS-ODRAWXML] 2.2.5).
-const DRAWING_2010: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
+pub(crate) const DRAWING_2010: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
 
 /// The namespaces of `a:rPr`.
 const DRAWING: [&str; 2] = [
@@ -54,12 +54,46 @@ pub fn read(doc: &XmlDoc, node: NodeId) -> MathPara {
     reader.para
 }
 
+/// What the one element `node` of an equation says, where it is a structure
+/// or a run.
+pub(crate) fn read_one(doc: &XmlDoc, node: NodeId) -> Option<Node> {
+    let mut reader = Reader {
+        doc,
+        para: MathPara::default(),
+    };
+    // Arguments and properties are not elements of their own.
+    let name = doc.name(node).local;
+    let element = matches!(
+        name,
+        "r" | "f"
+            | "sSub"
+            | "sSup"
+            | "sSubSup"
+            | "sPre"
+            | "rad"
+            | "nary"
+            | "d"
+            | "func"
+            | "acc"
+            | "bar"
+            | "limLow"
+            | "limUpp"
+            | "groupChr"
+            | "borderBox"
+            | "box"
+            | "phant"
+            | "m"
+            | "eqArr"
+    );
+    element.then(|| reader.element(node, 0)).flatten()
+}
+
 struct Reader<'a> {
     doc: &'a XmlDoc,
     para: MathPara,
 }
 
-fn is_math_element(doc: &XmlDoc, node: NodeId) -> bool {
+pub(crate) fn is_math_element(doc: &XmlDoc, node: NodeId) -> bool {
     doc.name(node)
         .namespace
         .is_some_and(|n| MATH_NAMESPACES.contains(&n))

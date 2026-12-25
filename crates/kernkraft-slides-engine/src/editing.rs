@@ -169,6 +169,22 @@ pub enum Edit {
         at: Position,
         field: String,
     },
+    /// An equation typed in UnicodeMath, put at `at`.
+    InsertEquation {
+        target: Target,
+        at: Position,
+        linear: String,
+        #[serde(default)]
+        display: bool,
+    },
+    /// The equation that starts at `at`, typed again.
+    SetEquation {
+        target: Target,
+        at: Position,
+        linear: String,
+        #[serde(default)]
+        display: bool,
+    },
     #[serde(rename_all = "camelCase")]
     ReplaceAll {
         query: String,
@@ -534,6 +550,28 @@ fn op(
                 Link::LastSlide => LinkTarget::LastSlide,
             }),
         },
+        Edit::InsertEquation {
+            target: to,
+            at,
+            linear,
+            display,
+        } => Op::InsertEquation {
+            target: target(*to),
+            at: texts.at(deck, target(*to), *at)?,
+            linear: linear.clone(),
+            display: *display,
+        },
+        Edit::SetEquation {
+            target: to,
+            at,
+            linear,
+            display,
+        } => Op::SetEquation {
+            target: target(*to),
+            at: texts.at(deck, target(*to), *at)?,
+            linear: linear.clone(),
+            display: *display,
+        },
         Edit::InsertField {
             target: to,
             at,
@@ -874,11 +912,28 @@ impl Engine {
     /// The paragraphs of a body, as places count them.
     pub fn paragraphs(&self, request: TargetRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
-            let paragraphs = session
-                .edit
-                .paragraphs(target(request.target))
-                .map_err(|e| wire(&e))?;
-            Ok(object(json!({ "paragraphs": paragraphs })))
+            let to = target(request.target);
+            let paragraphs = session.edit.paragraphs(to).map_err(|e| wire(&e))?;
+            let mut equations = Vec::new();
+            for (paragraph, text) in paragraphs.iter().enumerate() {
+                for (offset, _) in text.match_indices('\u{fffc}') {
+                    let at = TextPosition { paragraph, offset };
+                    let found = session.edit.equation(to, at).map_err(|e| wire(&e))?;
+                    if let Some((linear, display)) = found {
+                        let offset = text.get(..offset).map_or(0, |t| t.encode_utf16().count());
+                        equations.push(json!({
+                            "paragraph": paragraph,
+                            "offset": offset,
+                            "linear": linear,
+                            "display": display,
+                        }));
+                    }
+                }
+            }
+            Ok(object(json!({
+                "paragraphs": paragraphs,
+                "equations": equations,
+            })))
         })
     }
 

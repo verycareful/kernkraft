@@ -8,6 +8,7 @@ mod body;
 pub(crate) mod chart;
 pub(crate) mod diagram;
 mod diagram_shapes;
+pub(crate) mod equation;
 mod history;
 mod input;
 mod objects;
@@ -169,6 +170,21 @@ pub enum Op {
         at: TextPosition,
         field: String,
     },
+    /// Puts the equation typed as `linear` (UnicodeMath) at `at`.
+    InsertEquation {
+        target: TextTarget,
+        at: TextPosition,
+        linear: String,
+        display: bool,
+    },
+    /// Changes the equation that starts at `at` to what `linear` says. What
+    /// of it was not edited keeps its look.
+    SetEquation {
+        target: TextTarget,
+        at: TextPosition,
+        linear: String,
+        display: bool,
+    },
     /// Replaces every match on every slide.
     ReplaceAll {
         query: String,
@@ -214,6 +230,7 @@ impl Op {
             Op::SetList { .. } => "list",
             Op::SetLink { .. } => "link",
             Op::InsertField { .. } => "field",
+            Op::InsertEquation { .. } | Op::SetEquation { .. } => "equation",
             Op::ReplaceAll { .. } => "replaceAll",
             Op::ApplyStyle { .. } => "formatPainter",
             Op::Object { op, .. } => op.name(),
@@ -643,6 +660,29 @@ impl EditSession {
                 let end = self.on_body(drafts, *target, |b| insert_field(b, *at, field, &value))?;
                 changed.caret = Some((*target, end));
             }
+            Op::InsertEquation {
+                target,
+                at,
+                linear,
+                display,
+            }
+            | Op::SetEquation {
+                target,
+                at,
+                linear,
+                display,
+            } => {
+                let replace = matches!(op, Op::SetEquation { .. });
+                let end = self.on_body(drafts, *target, |b| {
+                    let paragraph = b.check(*at)?;
+                    b.set_equation(paragraph, at.offset, linear, *display, replace)
+                })?;
+                let after = TextPosition {
+                    paragraph: at.paragraph,
+                    offset: end,
+                };
+                changed.caret = Some((*target, after));
+            }
             Op::ReplaceAll {
                 query,
                 options,
@@ -768,6 +808,8 @@ fn relate(part: &mut Part, kind: String, target: Target) -> String {
 /// slide cannot hold.
 fn typed(text: &str) -> Result<String, PptxError> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    // The character an equation shows as cannot be typed for one.
+    let text = text.replace(kernkraft_typeset::paragraph::OBJECT, "");
     let held = |c: char| !c.is_control() || matches!(c, '\t' | '\n') || c == BREAK;
     if text.chars().all(held) {
         Ok(text)
@@ -990,7 +1032,8 @@ fn each_stretch(
             }
         }
         for item in body.items(paragraph) {
-            if item.start < to && item.end > from {
+            // An equation's look is its own.
+            if item.kind != ItemKind::Math && item.start < to && item.end > from {
                 each(body, item.node, false)?;
             }
         }

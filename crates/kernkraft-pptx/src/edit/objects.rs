@@ -15,7 +15,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader};
 use kernkraft_drawing::{
-    carry, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, PathFill, Size,
+    carry, drag_handle, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, PathFill,
+    Size,
 };
 use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
 use kernkraft_scene::{combine, extent, pieces, Path, PathOp, Point, Rect, Segment};
@@ -358,6 +359,14 @@ pub enum ObjectOp {
         shape: u32,
         geometry: NewGeometry,
     },
+    /// Drags the handle numbered `handle`, as the object's details list them,
+    /// to `to`, in the same points: from the box's top left corner, before it
+    /// is turned or mirrored.
+    DragHandle {
+        shape: u32,
+        handle: usize,
+        to: (f64, f64),
+    },
     /// Moves one point of a custom outline: `command` counts within the path
     /// numbered `path`, `point` within the command, and `to` is in points from
     /// the box's top left corner.
@@ -399,7 +408,7 @@ impl ObjectOp {
             ObjectOp::Delete { .. } => "deleteObjects",
             ObjectOp::Rename { .. } => "rename",
             ObjectOp::SetAlt { .. } => "altText",
-            ObjectOp::SetAdjust { .. } => "adjust",
+            ObjectOp::SetAdjust { .. } | ObjectOp::DragHandle { .. } => "adjust",
             ObjectOp::SetGeometry { .. } => "shapeOutline",
             ObjectOp::MovePoint { .. } => "editPoints",
             ObjectOp::SetTextBox { .. } => "textBox",
@@ -1294,13 +1303,15 @@ impl Tree<'_> {
             return Err(PptxError::BadValue(format!("adjustment {guide}")));
         }
         let properties = self.geometry_holder(found)?;
-        let preset = xml::a_child(self.doc, properties, "prstGeom")
-            .ok_or_else(|| PptxError::BadValue("not a preset shape".to_owned()))?;
-        let list = match xml::a_child(self.doc, preset, "avLst") {
+        let geometry = xml::a_child(self.doc, properties, "prstGeom")
+            .or_else(|| xml::a_child(self.doc, properties, "custGeom"))
+            .ok_or_else(|| PptxError::BadValue("a shape with no outline of its own".to_owned()))?;
+        let list = match xml::a_child(self.doc, geometry, "avLst") {
             Some(list) => list,
             None => {
                 let list = self.build_one("<a:avLst/>")?;
-                self.append(preset, list)?;
+                // The first child of either geometry (20.1.9.8, 20.1.9.18).
+                self.doc.insert(geometry, 0, list)?;
                 list
             }
         };
@@ -1317,6 +1328,29 @@ impl Tree<'_> {
             }
         };
         self.set(element, "fmla", format!("val {value}"))
+    }
+
+    fn drag_handle(
+        &mut self,
+        found: &Found,
+        handle: usize,
+        to: (f64, f64),
+    ) -> Result<(), PptxError> {
+        if !(to.0.is_finite() && to.1.is_finite()) {
+            return Err(PptxError::BadValue("a place that is no number".to_owned()));
+        }
+        let rect = self.placed(found)?.rect;
+        let properties = self.geometry_holder(found)?;
+        let (geometry, set) = Geometry::read(self.doc, properties)?
+            .ok_or_else(|| PptxError::BadValue("a shape with no outline of its own".to_owned()))?;
+        let size = Size {
+            width: rect.width,
+            height: rect.height,
+        };
+        for (guide, value) in drag_handle(&geometry, size, &set, handle, to)? {
+            self.adjust(found, &guide, value)?;
+        }
+        Ok(())
     }
 
     fn move_point(
@@ -2031,6 +2065,11 @@ fn object(
         } => {
             let found = tree.find(*shape)?;
             tree.adjust(&found, guide, *value)?;
+            moved.push(found);
+        }
+        ObjectOp::DragHandle { shape, handle, to } => {
+            let found = tree.find(*shape)?;
+            tree.drag_handle(&found, *handle, *to)?;
             moved.push(found);
         }
         ObjectOp::SetGeometry { shape, geometry } => {

@@ -1522,3 +1522,63 @@ fn a_table_says_its_size_and_merged_cells() {
         .collect();
     assert_eq!(merged, [(0, 1, 2, 2)]);
 }
+
+#[test]
+fn a_dragged_handle_is_written_as_an_adjustment_and_undone() {
+    let mut edit = session(&boxed(2, 10, 10, 40, 20, ""));
+    apply(
+        &mut edit,
+        ObjectOp::SetGeometry {
+            shape: 2,
+            geometry: NewGeometry::Preset("roundRect".to_owned()),
+        },
+    );
+    // The handle of a 40 by 20 box stands at x = 20 * adj / 100000.
+    apply(
+        &mut edit,
+        ObjectOp::DragHandle {
+            shape: 2,
+            handle: 0,
+            to: (4.0, 0.0),
+        },
+    );
+    assert!(xml(&edit).contains("name=\"adj\" fmla=\"val 20000\""));
+    edit.undo().unwrap();
+    assert!(!xml(&edit).contains("val 20000"));
+    let missing = ObjectOp::DragHandle {
+        shape: 2,
+        handle: 5,
+        to: (4.0, 0.0),
+    };
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: missing
+        })
+        .is_err());
+}
+
+#[test]
+fn a_custom_shape_keeps_its_own_values_when_dragged() {
+    let shape = format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Own\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}\
+         <a:custGeom><a:gdLst><a:gd name=\"x\" fmla=\"*/ w a 100000\"/></a:gdLst>\
+         <a:ahLst><a:ahXY gdRefX=\"a\" minX=\"0\" maxX=\"100000\"><a:pos x=\"x\" y=\"0\"/></a:ahXY></a:ahLst>\
+         <a:pathLst/></a:custGeom></p:spPr></p:sp>",
+        xfrm(10, 10, 40, 20)
+    )
+    .replace(
+        "<a:custGeom>",
+        "<a:custGeom><a:avLst><a:gd name=\"a\" fmla=\"val 10000\"/></a:avLst>",
+    );
+    let mut edit = session(&shape);
+    apply(
+        &mut edit,
+        ObjectOp::DragHandle {
+            shape: 2,
+            handle: 0,
+            to: (10.0, 0.0),
+        },
+    );
+    assert!(xml(&edit).contains("name=\"a\" fmla=\"val 25000\""));
+}

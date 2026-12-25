@@ -10,8 +10,9 @@ mod common;
 
 use common::{element, parse, theme};
 use kernkraft_drawing::{
-    outline, preset_names, shape_steps, Adjustments, ColourMap, DrawingError, Fill, Frame,
-    Geometry, GuideFault, Line, Outline, Palette, PathFill, Picture, Size, Surroundings, Theme,
+    drag_handle, outline, preset_names, shape_steps, Adjustments, ColourMap, DrawingError, Fill,
+    Frame, Geometry, GuideFault, Line, Outline, Palette, PathFill, Picture, Size, Surroundings,
+    Theme,
 };
 use kernkraft_scene::{Paint, Path, Rect, Rgba, Segment, Step};
 
@@ -312,4 +313,72 @@ fn each_path_takes_the_fill_as_its_kind_says() {
         steps[..],
         [Step::Fill { .. }, Step::Stroke { .. }]
     ));
+}
+
+const SQUARE: Size = Size {
+    width: 100.0,
+    height: 100.0,
+};
+
+fn dragged(name: &str, size: Size, handle: usize, to: (f64, f64)) -> Vec<(String, i64)> {
+    let geometry = Geometry::Preset(name.to_owned());
+    drag_handle(&geometry, size, &Adjustments::default(), handle, to).unwrap()
+}
+
+fn values(pairs: &[(&str, i64)]) -> Vec<(String, i64)> {
+    pairs.iter().map(|&(n, v)| (n.to_owned(), v)).collect()
+}
+
+#[test]
+fn a_dragged_handle_sets_the_value_that_puts_it_there() {
+    // roundRect: the handle stands at x = ss * adj / 100000, adj in 0..50000,
+    // and ss is 60 in a box of 100 by 60.
+    let size = Size {
+        width: 100.0,
+        height: 60.0,
+    };
+    let drag = |to| dragged("roundRect", size, 0, to);
+    assert_eq!(drag((15.0, 0.0)), values(&[("adj", 25_000)]));
+    // Past either end the value is the limit.
+    assert_eq!(drag((1_000.0, 0.0)), values(&[("adj", 50_000)]));
+    assert_eq!(drag((-20.0, 40.0)), values(&[("adj", 0)]));
+    // Where the handle already stands nothing changes: 16667 is the default.
+    assert_eq!(drag((10.000_2, 0.0)), values(&[]));
+}
+
+#[test]
+fn a_handle_of_two_values_sets_both() {
+    // wedgeRectCallout: the tip stands at (w/2 + w * adj1 / 100000,
+    // h/2 + h * adj2 / 100000).
+    assert_eq!(
+        dragged("wedgeRectCallout", SQUARE, 0, (0.0, 0.0)),
+        values(&[("adj1", -50_000), ("adj2", -50_000)])
+    );
+}
+
+#[test]
+fn a_polar_handle_turns_with_the_pointer() {
+    // pie: the first handle stands on the ellipse at the angle adj1, in
+    // 60000ths of a degree. Straight below the centre is 90 degrees.
+    let found = dragged("pie", SQUARE, 0, (50.0, 100.0));
+    assert_eq!(found, values(&[("adj1", 5_400_000)]));
+}
+
+#[test]
+fn a_custom_shape_s_handle_is_dragged_too() {
+    let geometry = custom(
+        "<a:avLst><a:gd name=\"a\" fmla=\"val 10000\"/></a:avLst>\
+         <a:gdLst><a:gd name=\"x\" fmla=\"*/ w a 100000\"/></a:gdLst>\
+         <a:ahLst><a:ahXY gdRefX=\"a\" minX=\"0\" maxX=\"100000\"><a:pos x=\"x\" y=\"0\"/></a:ahXY></a:ahLst>\
+         <a:pathLst/>",
+    );
+    let found = drag_handle(&geometry, SIZE, &Adjustments::default(), 0, (50.0, 0.0)).unwrap();
+    assert_eq!(found, values(&[("a", 25_000)]));
+}
+
+#[test]
+fn a_handle_that_is_not_there_is_an_error() {
+    let geometry = Geometry::Preset("rect".to_owned());
+    let found = drag_handle(&geometry, SIZE, &Adjustments::default(), 0, (0.0, 0.0));
+    assert!(matches!(found, Err(DrawingError::NoHandle(0))), "{found:?}");
 }

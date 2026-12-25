@@ -12,11 +12,13 @@ use kernkraft_scene::{FillRule, Paint, Path, Rect, Rgba, Step};
 
 mod custom;
 mod definition;
+mod drag;
 mod formula;
 mod preset;
 mod preset_data;
 mod warp_data;
 
+pub use drag::drag_handle;
 pub use formula::GuideFault;
 pub use preset::preset_names;
 

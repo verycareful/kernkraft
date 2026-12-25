@@ -24,6 +24,8 @@ pub enum DrawingError {
     MissingPicture(String),
     #[error("a picture padded for tiling needs more than the pixel limit")]
     PictureTooLarge,
+    #[error("the shape has no handle numbered {0}")]
+    NoHandle(usize),
     #[error("there is no preset shape {0:?}")]
     UnknownShape(String),
     #[error("the guide {name:?}: {why}")]

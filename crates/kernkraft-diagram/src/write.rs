@@ -113,7 +113,9 @@ fn drawn(tree: &Tree, placed: Vec<Frame>) -> Vec<Drawn> {
         if empty || overlays.contains_key(&at) {
             continue;
         }
-        if !line && (frame.width <= 0.0 || frame.height <= 0.0) {
+        // A straight line may lie flat.
+        let flat = preset == "line" && (frame.width > 0.0 || frame.height > 0.0);
+        if !line && !flat && (frame.width <= 0.0 || frame.height <= 0.0) {
             continue;
         }
         let words = overlay(tree, at).map(|over| Words {

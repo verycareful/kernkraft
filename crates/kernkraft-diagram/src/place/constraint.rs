@@ -130,18 +130,25 @@ impl Placer<'_> {
         .or(Some(0.0))
     }
 
-    /// The size the constraints give `node`, where `room` is what a size
-    /// nothing sets takes. What the node says of its own width and height
-    /// (`h refType="w"`) holds over what its parent gave it.
-    pub(super) fn wanted(&self, node: usize, room: (f64, f64)) -> (f64, f64) {
+    /// The size what holds `node` gives it, where `room` is what a size
+    /// nothing sets takes.
+    pub(super) fn given(&self, node: usize, room: (f64, f64)) -> (f64, f64) {
         let values = &self.values[node];
-        let mut size = (
+        (
             values.get("w").unwrap_or(room.0),
             values.get("h").unwrap_or(room.1),
-        );
+        )
+    }
+
+    /// What the node says of its own width and height (`h refType="w"`),
+    /// applied to a size it was given.
+    pub(super) fn own(&self, node: usize, mut size: (f64, f64)) -> (f64, f64) {
         for constraint in &self.nodes[node].constraints {
-            let own = constraint.relation == Relation::Itself
-                && constraint.from_relation == Relation::Itself;
+            if constraint.relation != Relation::Itself
+                || constraint.from_relation != Relation::Itself
+            {
+                continue;
+            }
             let value = match (constraint.from_kind.as_deref(), constraint.value) {
                 (Some("w"), _) => size.0 * constraint.factor,
                 (Some("h"), _) => size.1 * constraint.factor,
@@ -149,13 +156,19 @@ impl Placer<'_> {
                 _ => continue,
             };
             let target = match constraint.kind.as_str() {
-                "w" if own => &mut size.0,
-                "h" if own => &mut size.1,
+                "w" => &mut size.0,
+                "h" => &mut size.1,
                 _ => continue,
             };
             *target = apply(constraint.operator, Some(*target), value);
         }
         size
+    }
+
+    /// The size of `node` in a room: what it was given, with its own word on
+    /// it.
+    pub(super) fn wanted(&self, node: usize, room: (f64, f64)) -> (f64, f64) {
+        self.own(node, self.given(node, room))
     }
 
     pub(super) fn constrain(&mut self, node: usize) {
@@ -217,7 +230,10 @@ impl Placer<'_> {
             let Some(value) = value.filter(|v| v.is_finite()) else {
                 continue;
             };
-            let follows = constraint.from_relation == constraint.relation
+            let limit =
+                constraint.relation == Relation::Itself && constraint.operator != Operator::Equal;
+            let follows = !limit
+                && constraint.from_relation == constraint.relation
                 && constraint.from_name == constraint.name
                 && matches!(
                     (kind, constraint.from_kind.as_deref()),

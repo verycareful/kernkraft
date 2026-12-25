@@ -36,10 +36,11 @@ impl Placer<'_> {
         }
     }
 
-    /// The size a child of a row or column takes: what its constraints give
-    /// and, for a row or column itself, what its own children take where they
-    /// give nothing. A gap or a connector with no size of its own takes none.
-    fn extent(&mut self, child: usize, room: (f64, f64), depth: usize) -> (f64, f64) {
+    /// The size a child of a row or column starts from: what it was given,
+    /// and, for a row or column itself, what its own children take where
+    /// nothing was given. A gap or a connector with no size of its own takes
+    /// none.
+    fn start(&mut self, child: usize, room: (f64, f64), depth: usize) -> (f64, f64) {
         let nodes = self.nodes;
         let kind = nodes[child].algorithm.kind.as_str();
         let room = if matches!(kind, "sp" | "conn") {
@@ -47,7 +48,7 @@ impl Placer<'_> {
         } else {
             room
         };
-        let mut size = self.wanted(child, room);
+        let mut size = self.given(child, room);
         let unset = (
             self.values[child].get("w").is_none(),
             self.values[child].get("h").is_none(),
@@ -82,7 +83,8 @@ impl Placer<'_> {
         let mut along = gap * nodes[node].children.len().saturating_sub(1) as f64;
         let mut across = 0.0f64;
         for &child in &nodes[node].children {
-            let (wide, tall) = self.extent(child, room, depth);
+            let start = self.start(child, room, depth);
+            let (wide, tall) = self.own(child, start);
             let (size, broad) = if down { (tall, wide) } else { (wide, tall) };
             along += size;
             across = across.max(broad);
@@ -112,19 +114,17 @@ impl Placer<'_> {
             "nodeVertAlign"
         });
         // Sizes along the row and across it.
+        let turned = |(wide, tall): (f64, f64)| if down { (tall, wide) } else { (wide, tall) };
+        let mut starts = Vec::with_capacity(children.len());
         let mut sizes = Vec::with_capacity(children.len());
         let mut linked = false;
         for &child in children {
-            let (wide, tall) = self.extent(child, (width, height), depth);
-            self.child(child, wide.abs(), tall.abs(), depth);
+            let start = self.start(child, (width, height), depth);
+            starts.push(turned(start));
+            sizes.push(turned(self.own(child, start)));
             linked |= self.values[child].linked && !self.is_transition(child);
-            sizes.push(if down { (tall, wide) } else { (wide, tall) });
         }
-        let (length, breadth) = if down {
-            (height, width)
-        } else {
-            (width, height)
-        };
+        let (length, breadth) = turned((width, height));
         let gap = self.values[node].get("sp").unwrap_or(0.0);
         let gaps = gap * children.len().saturating_sub(1) as f64;
         let total: f64 = sizes.iter().map(|s| s.0).sum::<f64>() + gaps;
@@ -135,27 +135,39 @@ impl Placer<'_> {
             along = along.min(over);
             over = along;
         }
+        // Each child's own word on its shape holds for the shrunk size.
+        let shrunk: Vec<(f64, f64)> = children
+            .iter()
+            .zip(&sizes)
+            .zip(&starts)
+            .map(|((&child, &(size, _)), &(_, broad))| {
+                // `turned` is its own reverse.
+                turned(self.own(child, turned((size * along, broad * over))))
+            })
+            .collect();
+        // The nodes line up with each other, and together stand in the middle.
+        let group = children
+            .iter()
+            .zip(&shrunk)
+            .filter(|(&child, _)| !self.is_transition(child))
+            .map(|(_, s)| s.1.abs())
+            .fold(0.0, f64::max);
+        let edge = (breadth - group) / 2.0;
         let mut at = (length - total * along) * self.lead(node, down);
         let mut before = (0.0, 0.0);
-        for (&child, &(size, broad)) in children.iter().zip(&sizes) {
-            let (sx, sy) = if down { (over, along) } else { (along, over) };
-            self.scale(child, sx, sy);
-            let (size, broad) = (size * along, broad * over);
+        for (&child, &(size, broad)) in children.iter().zip(&shrunk) {
             let side = match across {
-                Some("t" | "l") => 0.0,
-                Some("b" | "r") => breadth - broad,
-                _ => (breadth - broad) / 2.0,
+                Some("t" | "l") => edge,
+                Some("b" | "r") => edge + group - broad.abs(),
+                _ => (breadth - broad.abs()) / 2.0,
             };
             let start = if backwards { length - at - size } else { at };
-            let frame = &mut self.frames[child];
-            let (x, y, wide, tall) = if down {
-                (side, start, broad, size)
-            } else {
-                (start, side, size, broad)
-            };
+            let (x, y) = turned((start, side));
+            let (wide, tall) = turned((size, broad));
             // A negative size is a gap that draws neighbours together.
+            self.child(child, wide.abs(), tall.abs(), depth);
+            let frame = &mut self.frames[child];
             (frame.x, frame.y) = (x, y);
-            (frame.width, frame.height) = (wide.abs(), tall.abs());
             self.customise(child, before);
             before = (wide, tall);
             at += size + gap * along;

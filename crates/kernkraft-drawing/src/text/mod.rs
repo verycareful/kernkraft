@@ -6,11 +6,15 @@
 //! and the set text turned into drawing steps.
 
 mod body;
+mod equation;
 mod read;
 mod render;
 mod warp;
 
+use std::sync::Arc;
+
 use kernkraft_opc::{NodeId, XmlDoc};
+use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::paragraph::Paragraph;
 
 use crate::colour::Colour;
@@ -21,6 +25,7 @@ use crate::theme::Theme;
 
 pub use body::BodyProperties;
 pub(crate) use body::{anchor, direction};
+pub use equation::SetEquation;
 pub use read::read_text;
 pub use render::{set_text, text_steps, TextPlace};
 
@@ -61,6 +66,8 @@ pub struct TextSource<'a> {
 #[derive(Clone, Copy)]
 pub struct TextContext<'a> {
     pub theme: &'a Theme,
+    /// The fonts equations are laid out with.
+    pub fonts: &'a FontSet,
     /// The value of a field of this type (`slidenum`, `datetime1`), or `None`
     /// to keep the text stored with it.
     pub fields: &'a dyn Fn(&str) -> Option<String>,
@@ -108,6 +115,8 @@ pub struct Look {
     pub link: Option<Link>,
     /// The type of the field the run shows.
     pub field: Option<String>,
+    /// The equation the run stands for.
+    pub equation: Option<Arc<SetEquation>>,
 }
 
 /// The colour and picture of a paragraph's bullet or number.
@@ -127,4 +136,6 @@ pub struct Text {
     /// For each paragraph, the look of each of its runs.
     pub looks: Vec<Vec<Look>>,
     pub bullets: Vec<BulletLook>,
+    /// What of the text is not drawn, for the user.
+    pub problems: Vec<String>,
 }

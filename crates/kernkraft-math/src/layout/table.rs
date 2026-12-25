@@ -59,7 +59,7 @@ impl Layouter<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let boxed = self.grid(rows, em, |_| COLUMN_GAP * em);
-        Ok(Atom::built(boxed, Class::Inner, em))
+        Ok(Atom::built(boxed, Class::Ordinary, em))
     }
 
     pub(super) fn equation_array(
@@ -102,7 +102,7 @@ impl Layouter<'_> {
                 }
             },
         );
-        Ok(Atom::built(boxed, Class::Inner, em))
+        Ok(Atom::built(boxed, Class::Ordinary, em))
     }
 
     /// The rows set one under another with their columns aligned, centered

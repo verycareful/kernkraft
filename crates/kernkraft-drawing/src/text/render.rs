@@ -8,12 +8,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use kernkraft_font::{Program, Segment as GlyphSegment};
+use kernkraft_math::MathGlyph;
 use kernkraft_scene::{
     Adjust, BlendMode, Crop, Face, FillRule, Glyph, Paint, Path, Rect, Step, Transform,
 };
 use kernkraft_typeset::fonts::{FaceId, FontSet};
 use kernkraft_typeset::frame::{Anchor, Autofit, Columns, Direction};
-use kernkraft_typeset::line::{Line as SetLine, TextLayout};
+use kernkraft_typeset::line::{Line as SetLine, PlacedObject, TextLayout};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 
@@ -22,8 +23,9 @@ use crate::fill::{fill_step, paint, Fill};
 use crate::frame::{Frame, Surroundings};
 use crate::group::composed;
 use crate::line::line_step;
+use crate::line::Line;
 use crate::text::warp::warped;
-use crate::text::{Look, Strike, Text, Underline};
+use crate::text::{Look, SetEquation, Strike, Text, Underline};
 use crate::DrawingError;
 
 /// How far a highlight reaches above and below the baseline, in ems: the
@@ -325,6 +327,16 @@ pub fn text_steps(
     for batch in letters {
         letters_of(text, &batch, fonts, &map, &whole, &around, &mut steps)?;
     }
+    for object in &layout.objects {
+        let equation = text
+            .looks
+            .get(object.paragraph)
+            .and_then(|l| l.get(object.run))
+            .and_then(|l| l.equation.as_deref());
+        if let (true, Some(equation)) = (object.line < layout.shown, equation) {
+            equation_of(equation, object, fonts, &map, &whole, &around, &mut steps)?;
+        }
+    }
     for picture in &layout.pictures {
         let Some(bitmap) = text
             .bullets
@@ -444,25 +456,124 @@ fn letters_of(
         }
         _ => &look.fill,
     };
-    let face = fonts.face(batch.face)?;
     let line = look
         .line
         .as_ref()
         .filter(|l| l.fill.is_some() && !batch.bullet);
-    if let Some(line) = line {
-        let path = outlines(&face, &batch.glyphs, map)?;
-        steps.extend(fill_step(fill, path.clone(), FillRule::NonZero, around)?);
-        steps.extend(line_step(line, path, around)?);
-    } else if let Fill::Picture(_) = fill {
-        let path = outlines(&face, &batch.glyphs, map)?;
-        steps.extend(fill_step(fill, path, FillRule::NonZero, around)?);
-    } else if let Some(paint) = paint(fill, whole, around)? {
-        steps.push(Step::Glyphs {
-            face,
-            glyphs: batch.glyphs.clone(),
-            paint,
-            transform: *map,
-        });
+    let drawn = Drawn {
+        face: fonts.face(batch.face)?,
+        glyphs: batch.glyphs.clone(),
+        fill,
+        line,
+    };
+    drawn.steps(map, whole, around, steps)
+}
+
+/// Glyphs of one face with what they are painted and outlined with.
+struct Drawn<'a> {
+    face: Arc<Face>,
+    glyphs: Vec<Glyph>,
+    fill: &'a Fill,
+    line: Option<&'a Line>,
+}
+
+impl Drawn<'_> {
+    fn steps(
+        self,
+        map: &Transform,
+        whole: &Path,
+        around: &Surroundings<'_>,
+        steps: &mut Vec<Step>,
+    ) -> Result<(), DrawingError> {
+        if let Some(line) = self.line {
+            let path = outlines(&self.face, &self.glyphs, map)?;
+            steps.extend(fill_step(
+                self.fill,
+                path.clone(),
+                FillRule::NonZero,
+                around,
+            )?);
+            steps.extend(line_step(line, path, around)?);
+        } else if let Fill::Picture(_) = self.fill {
+            let path = outlines(&self.face, &self.glyphs, map)?;
+            steps.extend(fill_step(self.fill, path, FillRule::NonZero, around)?);
+        } else if let Some(paint) = paint(self.fill, whole, around)? {
+            steps.push(Step::Glyphs {
+                face: self.face,
+                glyphs: self.glyphs,
+                paint,
+                transform: *map,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// One part of an equation where the line holds it: its glyphs, then its
+/// bars and strokes.
+fn equation_of(
+    equation: &SetEquation,
+    object: &PlacedObject,
+    fonts: &FontSet,
+    map: &Transform,
+    whole: &Path,
+    around: &Surroundings<'_>,
+    steps: &mut Vec<Step>,
+) -> Result<(), DrawingError> {
+    let Some(part) = equation.parts.get(object.part) else {
+        return Ok(());
+    };
+    let scale = object.scale;
+    let at = |x: f64, y: f64| (object.x + x * scale, object.y + y * scale);
+    let alike = |a: &MathGlyph, b: &MathGlyph| a.face == b.face && a.properties == b.properties;
+    for batch in part.glyphs.chunk_by(alike) {
+        let Some(first) = batch.first() else {
+            continue;
+        };
+        let Some(look) = equation.looks.get(first.properties) else {
+            continue;
+        };
+        let glyphs = batch
+            .iter()
+            .map(|g| {
+                let (x, y) = at(g.x, g.y);
+                Glyph {
+                    id: g.id,
+                    x,
+                    y,
+                    size: g.size * scale,
+                    turn_about: None,
+                }
+            })
+            .collect();
+        let drawn = Drawn {
+            face: fonts.face(first.face)?,
+            glyphs,
+            fill: &look.fill,
+            line: look.line.as_ref().filter(|l| l.fill.is_some()),
+        };
+        drawn.steps(map, whole, around, steps)?;
+    }
+    for rule in &part.rules {
+        let Some(look) = equation.looks.get(rule.properties) else {
+            continue;
+        };
+        let (from, to) = (at(rule.from.0, rule.from.1), at(rule.to.0, rule.to.1));
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length = dx.hypot(dy);
+        if length <= 0.0 {
+            continue;
+        }
+        // Half the thickness to each side of the line.
+        let half = rule.thickness * scale / 2.0;
+        let (nx, ny) = (-dy / length * half, dx / length * half);
+        let mut path = Path::new();
+        path.move_to(map.apply((from.0 + nx, from.1 + ny)));
+        path.line_to(map.apply((to.0 + nx, to.1 + ny)));
+        path.line_to(map.apply((to.0 - nx, to.1 - ny)));
+        path.line_to(map.apply((from.0 - nx, from.1 - ny)));
+        path.close();
+        steps.extend(fill_step(&look.fill, path, FillRule::NonZero, around)?);
     }
     Ok(())
 }

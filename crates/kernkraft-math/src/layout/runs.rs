@@ -140,6 +140,7 @@ impl Layouter<'_> {
             glyph: mathematical.filter(|_| count == 1),
             italic,
             break_before: false,
+            pieces: Vec::new(),
         })
     }
 }

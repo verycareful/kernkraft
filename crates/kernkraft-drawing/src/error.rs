@@ -39,4 +39,6 @@ pub enum DrawingError {
     Outline(#[from] kernkraft_font::FontError),
     #[error("a shape's size is not a finite number")]
     BadSize,
+    #[error("an equation cannot be set: {0}")]
+    Equation(#[from] kernkraft_math::MathError),
 }

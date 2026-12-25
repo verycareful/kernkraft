@@ -108,6 +108,7 @@ impl Layouter<'_> {
                     whole.right = Class::Binary;
                 }
                 whole.glyph = None;
+                whole.pieces.clear();
                 whole
             }
             Node::Phantom(phantom) => self.phantom(phantom, style, depth)?,
@@ -326,7 +327,7 @@ impl Layouter<'_> {
 
     fn nary(&self, nary: &NaryNode, style: Style, depth: usize) -> Result<Atom, MathError> {
         let em = self.size(nary.properties, style);
-        let body = self.line(&nary.body, style, depth)?;
+        let (body, pieces) = self.pieces(&nary.body, style, depth)?;
         let axis = self.distance(MathConstant::AxisHeight, em);
         let mut target = 0.0;
         if style.display {
@@ -382,11 +383,13 @@ impl Layouter<'_> {
             self.scripts(base, pair, against, style, (false, false))
         };
         let mut atom = Atom::built(operator, Class::Operator, em);
+        let operator = atom.clone();
         if !body.boxed.glyphs.is_empty() || !body.boxed.rules.is_empty() {
             let (units, _) = crate::chars::space(Class::Operator, body.left);
             let x = atom.boxed.width + units / super::MATH_UNITS * em;
             atom.right = body.right;
             atom.boxed.put(body.boxed, x, 0.0);
+            atom.pieces = std::iter::once(operator).chain(pieces).collect();
         }
         Ok(atom)
     }
@@ -398,11 +401,13 @@ impl Layouter<'_> {
         depth: usize,
     ) -> Result<Atom, MathError> {
         let em = self.size(node.properties, style);
-        let parts = node
-            .parts
-            .iter()
-            .map(|p| Ok(self.line(p, style, depth)?.boxed))
-            .collect::<Result<Vec<_>, MathError>>()?;
+        let mut parts = Vec::with_capacity(node.parts.len());
+        let mut inside = Vec::with_capacity(node.parts.len());
+        for part in &node.parts {
+            let (whole, pieces) = self.pieces(part, style, depth)?;
+            parts.push(whole.boxed);
+            inside.push(pieces);
+        }
         let ascent = parts.iter().map(|p| p.ascent).fold(0.0, f64::max);
         let descent = parts.iter().map(|p| p.descent).fold(0.0, f64::max);
         let axis = self.distance(MathConstant::AxisHeight, em);
@@ -424,26 +429,40 @@ impl Layouter<'_> {
                 _ => plain.boxed,
             }))
         };
-        let mut whole = MathBox::default();
-        let mut add = |boxed: MathBox| {
-            let x = whole.width;
-            whole.put(boxed, x, 0.0);
-        };
-        if let Some(open) = bracket(node.open)? {
-            add(open);
-        }
-        for (index, part) in parts.into_iter().enumerate() {
-            if index > 0 {
-                if let Some(separator) = bracket(node.separator)? {
-                    add(separator);
-                }
+        // The brackets, separators and what they hold, side by side.
+        let mut pieces = Vec::new();
+        let marks = |boxed: Option<MathBox>, class: Class, pieces: &mut Vec<Atom>| {
+            if let Some(boxed) = boxed {
+                pieces.push(Atom::built(boxed, class, em));
             }
-            add(part);
+        };
+        marks(bracket(node.open)?, Class::Open, &mut pieces);
+        for (index, (part, held)) in parts.into_iter().zip(inside).enumerate() {
+            if index > 0 {
+                marks(bracket(node.separator)?, Class::Ordinary, &mut pieces);
+            }
+            if held.is_empty() {
+                pieces.push(Atom::built(part, Class::Ordinary, em));
+            } else {
+                pieces.extend(held);
+            }
         }
-        if let Some(close) = bracket(node.close)? {
-            add(close);
+        marks(bracket(node.close)?, Class::Close, &mut pieces);
+        let mut whole = MathBox::default();
+        let mut previous = None;
+        for piece in &pieces {
+            let x = whole.width + super::gap(previous, piece, style);
+            previous = Some(piece.right);
+            whole.put(piece.boxed.clone(), x, 0.0);
         }
-        Ok(Atom::built(whole, Class::Inner, em))
+        // A bracketed group is spaced as its brackets are: PowerPoint sets
+        // no space between one and the letter or group beside it.
+        Ok(Atom {
+            left: Class::Open,
+            right: Class::Close,
+            pieces,
+            ..Atom::built(whole, Class::Inner, em)
+        })
     }
 
     fn accent(&self, node: &AccentNode, style: Style, depth: usize) -> Result<Atom, MathError> {
@@ -654,6 +673,7 @@ impl Layouter<'_> {
             whole.boxed.descent = 0.0;
         }
         whole.glyph = None;
+        whole.pieces.clear();
         Ok(whole)
     }
 }

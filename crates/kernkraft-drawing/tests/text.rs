@@ -62,6 +62,7 @@ fn read(doc: &XmlDoc, outer: &[XmlDoc], style: &StyleText) -> Text {
         },
         &TextContext {
             theme: &theme,
+            fonts: &FontSet::new(Vec::new(), Arc::new(FontList::default())),
             fields: &fields,
             pictures: &|_| None,
         },
@@ -377,6 +378,7 @@ fn body_properties_come_from_the_nearest_that_says() {
         },
         &TextContext {
             theme: &theme,
+            fonts: &FontSet::new(Vec::new(), Arc::new(FontList::default())),
             fields: &|_| None,
             pictures: &|_| None,
         },
@@ -458,4 +460,81 @@ fn a_namespace_is_needed_for_the_elements() {
     let text = format!("<a:txBody xmlns:a=\"{NAMESPACE}\"><p><r><t>x</t></r></p></a:txBody>");
     let doc = parse(&text);
     assert!(read(&doc, &[], &StyleText::default()).paragraphs.is_empty());
+}
+
+const BOX_OF_ONE: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 300.0,
+    height: 100.0,
+};
+
+/// A paragraph's equation as PowerPoint stores it.
+fn equation(omml: &str) -> String {
+    format!(
+        "<a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\">\
+         <m:oMathPara xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\
+         <m:oMathParaPr><m:jc m:val=\"right\"/></m:oMathParaPr><m:oMath>{omml}</m:oMath></m:oMathPara></a14:m>"
+    )
+}
+
+#[test]
+fn an_equation_is_one_character_of_its_paragraph() {
+    let run = "<m:r><a:rPr sz=\"3200\"/><m:t>x</m:t></m:r>";
+    let fraction = format!("<m:f><m:num>{run}</m:num><m:den>{run}</m:den></m:f>");
+    let doc = body("", "", &format!("<a:p>{}</a:p>", equation(&fraction)));
+    let text = read(&doc, &[], &StyleText::default());
+    let [paragraph] = &text.paragraphs[..] else {
+        panic!("{:?}", text.paragraphs);
+    };
+    assert_eq!(paragraph.runs.len(), 1);
+    assert_eq!(paragraph.runs[0].text, "\u{fffc}");
+    assert_eq!(paragraph.runs[0].size, 32.0);
+    // Alone on its paragraph, it stands where its own justification says.
+    assert_eq!(paragraph.style.align, Align::Right);
+    let set = text.looks[0][0].equation.as_ref().expect("an equation");
+    assert_eq!(set.parts.len(), 1);
+    assert_eq!(set.parts[0].rules.len(), 1);
+
+    let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+    let layout = set_text(&text, BOX_OF_ONE, &fonts).unwrap();
+    assert_eq!(layout.lines.len(), 1);
+    let steps = steps(&text);
+    let glyphs: usize = steps
+        .iter()
+        .map(|s| match s {
+            Step::Glyphs { glyphs, .. } => glyphs.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(glyphs, 2);
+    assert!(
+        steps.iter().any(|s| matches!(s, Step::Fill { .. })),
+        "the bar"
+    );
+}
+
+#[test]
+fn newer_content_is_taken_for_an_equation_and_not_otherwise() {
+    let wrapped = |inside: &str| {
+        body(
+            "",
+            "",
+            &format!(
+                "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+                 <mc:Choice xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" Requires=\"a14\">{inside}</mc:Choice>\
+                 <mc:Fallback><a:p><a:r><a:t>old</a:t></a:r></a:p></mc:Fallback></mc:AlternateContent>"
+            ),
+        )
+    };
+    let shown = |doc: &XmlDoc| {
+        kernkraft_drawing::alternate_children(doc, doc.root(), &[])
+            .into_iter()
+            .map(|n| doc.name(n).local.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let with = wrapped(&format!("<a:p>{}</a:p><a:br/>", equation("")));
+    assert_eq!(shown(&with), ["bodyPr", "lstStyle", "p", "br"]);
+    let without = wrapped("<a:br/>");
+    assert_eq!(shown(&without), ["bodyPr", "lstStyle", "p"]);
 }

@@ -285,6 +285,7 @@ impl<'a> Canvas<'a> {
                     caps: Caps::None,
                     language: None,
                     kern: true,
+                    inline: None,
                 });
                 let colour = match &look.colour {
                     Some(c) => Fill::Solid(c.clone()),
@@ -299,6 +300,7 @@ impl<'a> Canvas<'a> {
                     highlight: None,
                     link: None,
                     field: None,
+                    equation: None,
                 });
             }
             set.push(Paragraph {
@@ -332,6 +334,7 @@ impl<'a> Canvas<'a> {
             paragraphs: set,
             looks,
             bullets,
+            problems: Vec::new(),
         })
     }
 

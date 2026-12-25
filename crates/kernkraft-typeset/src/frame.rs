@@ -301,6 +301,10 @@ fn shift(set: &mut TextLayout, index: usize, dx: f64, dy: f64) {
         picture.rect.x += dx;
         picture.rect.y += dy;
     }
+    for object in set.objects.iter_mut().filter(|o| o.line == index) {
+        object.x += dx;
+        object.y += dy;
+    }
 }
 
 /// Arranges lines set one below another, in one column's width, in the

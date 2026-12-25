@@ -100,6 +100,7 @@ fn drawn(table: &XmlDoc, style: Option<&XmlDoc>) -> DrawnTable {
         },
         &TextContext {
             theme: &theme,
+            fonts: &fonts,
             fields: &|_| None,
             pictures: &|_| None,
         },

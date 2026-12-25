@@ -16,6 +16,8 @@ use kernkraft_typeset::tabs::{Tab, TabAlign};
 use crate::colour::Colour;
 use crate::fill::Fill;
 use crate::line::Line;
+use crate::mc::alternate_children;
+use crate::text::equation;
 use crate::text::{
     BodyProperties, BulletLook, Link, Look, Strike, StyleText, Text, TextContext, TextSource,
     Underline,
@@ -48,7 +50,7 @@ enum Level<'a> {
 
 /// The paragraph properties of a paragraph, nearest first, and the run
 /// properties that go with them.
-struct Chain<'a> {
+pub(super) struct Chain<'a> {
     levels: Vec<Level<'a>>,
 }
 
@@ -109,14 +111,14 @@ impl<'a> Chain<'a> {
 }
 
 /// The run properties of one run, nearest first.
-struct RunChain<'a> {
+pub(super) struct RunChain<'a> {
     levels: Vec<Level<'a>>,
 }
 
 impl<'a> RunChain<'a> {
     /// The run's own properties, then the default run properties of each
     /// paragraph level.
-    fn of(own: Option<(&'a XmlDoc, NodeId)>, paragraph: &Chain<'a>) -> RunChain<'a> {
+    pub(super) fn of(own: Option<(&'a XmlDoc, NodeId)>, paragraph: &Chain<'a>) -> RunChain<'a> {
         let mut levels: Vec<Level<'a>> =
             own.map(|(d, n)| Level::Element(d, n)).into_iter().collect();
         for level in &paragraph.levels {
@@ -313,9 +315,9 @@ fn align(text: &str) -> Option<Align> {
     })
 }
 
-struct Reader<'a, 'c> {
-    source: TextSource<'a>,
-    context: &'c TextContext<'c>,
+pub(super) struct Reader<'a, 'c> {
+    pub(super) source: TextSource<'a>,
+    pub(super) context: &'c TextContext<'c>,
 }
 
 /// The text of a body, with every property worked out.
@@ -329,11 +331,18 @@ pub fn read_text(source: &TextSource<'_>, context: &TextContext<'_>) -> Result<T
         paragraphs: Vec::new(),
         looks: Vec::new(),
         bullets: Vec::new(),
+        problems: Vec::new(),
     };
     for node in xml::elements(source.doc, source.body) {
         if xml::local(source.doc, node) == "p" {
             reader.paragraph(node, &mut text)?;
         }
+    }
+    // Warped text is drawn from its letters alone.
+    let equations = text.looks.iter().flatten().any(|l| l.equation.is_some());
+    if text.body.warp.is_some() && equations {
+        text.problems
+            .push("equations in WordArt: not drawn".to_owned());
     }
     Ok(text)
 }
@@ -352,7 +361,14 @@ impl<'a> Reader<'a, '_> {
         let chain = Chain::of(&self.source, own, level);
         let mut runs = Vec::new();
         let mut looks = Vec::new();
-        for child in xml::elements(doc, node) {
+        for child in alternate_children(doc, node, &[]) {
+            if kernkraft_math::is_math(doc, child) {
+                self.equation(child, &chain, &mut runs, &mut looks, &mut text.problems)?;
+                continue;
+            }
+            if !xml::in_drawing(doc, child) {
+                continue;
+            }
             let properties = xml::child(doc, child, "rPr").map(|n| (doc, n));
             let run = RunChain::of(properties, &chain);
             match xml::local(doc, child) {
@@ -378,7 +394,10 @@ impl<'a> Reader<'a, '_> {
                 look.node = None;
             }
         }
-        let (style, bullet) = self.style(&chain, level)?;
+        let (mut style, bullet) = self.style(&chain, level)?;
+        if let Some(align) = equation::alone(&runs, &looks) {
+            style.align = align;
+        }
         text.paragraphs.push(Paragraph { runs, style });
         text.looks.push(looks);
         text.bullets.push(bullet);
@@ -401,19 +420,13 @@ impl<'a> Reader<'a, '_> {
         looks: &mut Vec<Look>,
     ) -> Result<(), DrawingError> {
         let none = |_: &StyleText| None;
-        let size = chain
-            .attribute("sz", hundredths, none)?
-            .unwrap_or(DEFAULT_SIZE);
-        let language = chain.attribute("lang", |t| Some(t.to_owned()), |_| None)?;
+        let size = self.size(chain)?;
+        let language = self.language(chain)?;
         let kern = chain
             .attribute("kern", hundredths, none)?
             .unwrap_or(DEFAULT_KERN);
-        let bold = chain
-            .attribute("b", xml::boolean, |s| s.bold)?
-            .unwrap_or_default();
-        let italic = chain
-            .attribute("i", xml::boolean, |s| s.italic)?
-            .unwrap_or_default();
+        let bold = self.boolean(chain, "b")?;
+        let italic = self.boolean(chain, "i")?;
         let spacing = chain
             .attribute("spc", hundredths, none)?
             .unwrap_or_default();
@@ -454,10 +467,52 @@ impl<'a> Reader<'a, '_> {
                 caps: chain.attribute("cap", caps, |_| None)?.unwrap_or_default(),
                 language: language.clone(),
                 kern: size >= kern,
+                inline: None,
             });
             looks.push(look.clone());
         }
         Ok(())
+    }
+
+    pub(super) fn size(&self, chain: &RunChain<'a>) -> Result<f64, DrawingError> {
+        Ok(chain
+            .attribute("sz", hundredths, |_| None)?
+            .unwrap_or(DEFAULT_SIZE))
+    }
+
+    pub(super) fn language(&self, chain: &RunChain<'a>) -> Result<Option<String>, DrawingError> {
+        chain.attribute("lang", |t| Some(t.to_owned()), |_| None)
+    }
+
+    /// The attribute `b` or `i`.
+    pub(super) fn boolean(
+        &self,
+        chain: &RunChain<'a>,
+        name: &'static str,
+    ) -> Result<bool, DrawingError> {
+        let styled = |s: &StyleText| if name == "b" { s.bold } else { s.italic };
+        Ok(chain
+            .attribute(name, xml::boolean, styled)?
+            .unwrap_or_default())
+    }
+
+    /// The family the run's Latin letters are set in.
+    pub(super) fn latin(
+        &self,
+        chain: &RunChain<'a>,
+        language: Option<&str>,
+    ) -> Result<String, DrawingError> {
+        let written = chain
+            .typeface("latin", true)?
+            .unwrap_or_else(|| "+mn-lt".to_owned());
+        let tag = language.and_then(script);
+        Ok(self
+            .context
+            .theme
+            .fonts
+            .resolve(&written, tag)
+            .map(str::to_owned)
+            .unwrap_or_default())
     }
 
     /// A run's own link: it is not inherited.
@@ -476,7 +531,7 @@ impl<'a> Reader<'a, '_> {
         }))
     }
 
-    fn look(
+    pub(super) fn look(
         &self,
         chain: &RunChain<'a>,
         node: NodeId,
@@ -510,6 +565,7 @@ impl<'a> Reader<'a, '_> {
             },
             link,
             field: field.map(str::to_owned),
+            equation: None,
         })
     }
 

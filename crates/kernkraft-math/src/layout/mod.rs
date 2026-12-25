@@ -117,6 +117,10 @@ pub(crate) struct Atom {
     pub italic: f64,
     /// A line may be broken before it.
     pub break_before: bool,
+    /// The atoms the box is made of, side by side, where a line may be
+    /// broken among them: what an operator with limits operates on, and what
+    /// stands in brackets. Empty for a box kept whole.
+    pub pieces: Vec<Atom>,
 }
 
 impl Atom {
@@ -129,6 +133,7 @@ impl Atom {
             glyph: None,
             italic: 0.0,
             break_before: false,
+            pieces: Vec::new(),
         }
     }
 }
@@ -209,6 +214,18 @@ impl Layouter<'_> {
         Ok(atoms)
     }
 
+    /// `nodes` set in one box, and the atoms it is made of.
+    pub(crate) fn pieces(
+        &self,
+        nodes: &[Node],
+        style: Style,
+        depth: usize,
+    ) -> Result<(Atom, Vec<Atom>), MathError> {
+        let mut atoms = self.atoms(nodes, style, depth)?;
+        classes(&mut atoms);
+        Ok((joined(atoms.clone(), style), atoms))
+    }
+
     /// `nodes` set in one box.
     pub(crate) fn line(
         &self,
@@ -277,6 +294,24 @@ pub(crate) fn joined(mut atoms: Vec<Atom>, style: Style) -> Atom {
     whole
 }
 
+/// The atoms with each that a line may be broken within replaced by its
+/// pieces.
+fn opened(atoms: Vec<Atom>) -> Vec<Atom> {
+    let mut out = Vec::with_capacity(atoms.len());
+    for mut atom in atoms {
+        if atom.pieces.is_empty() {
+            out.push(atom);
+            continue;
+        }
+        let mut pieces = opened(std::mem::take(&mut atom.pieces));
+        if let Some(first) = pieces.first_mut() {
+            first.break_before |= atom.break_before;
+        }
+        out.append(&mut pieces);
+    }
+    out
+}
+
 /// A stretch of an equation that is kept on one line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
@@ -286,7 +321,8 @@ pub struct Chunk {
 }
 
 /// The equation laid out, cut where a line may be broken: before each binary
-/// operator and relation at its outer level.
+/// operator and relation that stands at its outer level, in brackets there or
+/// in what an operator there operates on.
 pub fn layout(
     equation: &Equation,
     display: bool,
@@ -307,7 +343,7 @@ pub fn layout(
     classes(&mut atoms);
     let mut chunks: Vec<Chunk> = Vec::new();
     let mut previous = None;
-    for atom in atoms {
+    for atom in opened(atoms) {
         let breaks = atom.break_before || matches!(atom.left, Class::Binary | Class::Relation);
         let space = gap(previous, &atom, style);
         previous = Some(atom.right);

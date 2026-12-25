@@ -50,6 +50,7 @@ fn run(text: &str) -> Run {
         caps: Caps::None,
         language: None,
         kern: true,
+        inline: None,
     }
 }
 

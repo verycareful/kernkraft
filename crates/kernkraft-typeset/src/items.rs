@@ -15,7 +15,7 @@ use crate::cjk::has_cjk;
 use crate::fonts::{Face, FaceId, FontRequest, FontSet};
 use crate::frame::Upright;
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
-use crate::paragraph::{Caps, Run, SINGLE_LINE};
+use crate::paragraph::{Caps, Inline, Run, OBJECT, SINGLE_LINE};
 use crate::script::{self, is_cursive};
 use crate::shape::Features;
 use crate::TypesetError;
@@ -30,6 +30,10 @@ const SMALL_CAPITAL: f64 = 0.8;
 const GLYPH_UNITS: f64 = 1000.0;
 /// The hyphen shown where a line breaks at a soft hyphen.
 const HYPHEN: &str = "-";
+/// The line break a box's parts are set apart with.
+const BROKEN: char = '\u{b}';
+/// The character whose face a box's run is measured by.
+const STRUT: &str = "x";
 /// Languages that write a dotted capital I (Unicode 16.0, 3.13, `SpecialCasing`).
 const DOTTED_I: [&str; 2] = ["tr", "az"];
 
@@ -43,6 +47,11 @@ pub(crate) struct Shown {
     origin: Vec<usize>,
     /// The bytes of `text` that are small capitals, in order.
     small: Vec<Range<usize>>,
+    /// The byte of `text` each part of a box stands at, and the part.
+    pub objects: Vec<(usize, usize)>,
+    /// A part asked for a line break after it, which is made when something
+    /// follows: at the end of a paragraph it would leave an empty line.
+    break_owed: bool,
 }
 
 impl Shown {
@@ -52,11 +61,20 @@ impl Shown {
             spans: Vec::with_capacity(runs.len()),
             origin: Vec::new(),
             small: Vec::new(),
+            objects: Vec::new(),
+            break_owed: false,
         };
         let mut offset = 0;
         for run in runs {
             let from = shown.text.len();
+            if let Some(inline) = &run.inline {
+                shown.push_object(inline, offset);
+                offset += run.text.len();
+                shown.spans.push(from..shown.text.len());
+                continue;
+            }
             for c in run.text.chars() {
+                shown.pay_break(offset);
                 match run.caps {
                     Caps::None => shown.push(c, offset),
                     Caps::All => shown.push_capital(c, run, offset),
@@ -77,6 +95,36 @@ impl Shown {
         }
         shown.origin.push(offset);
         shown
+    }
+
+    /// One object character for each part of a box, all standing for the
+    /// one the run holds, with line breaks where the box asks for them.
+    fn push_object(&mut self, inline: &Inline, origin: usize) {
+        for (part, held) in inline.parts.iter().enumerate() {
+            self.pay_break(origin);
+            let broken = self.text.ends_with(BROKEN) || self.text.is_empty();
+            if held.new_line && !broken {
+                self.push(BROKEN, origin);
+            }
+            self.objects.push((self.text.len(), part));
+            self.push(OBJECT, origin);
+            self.break_owed = held.ends_line;
+        }
+    }
+
+    /// Makes the line break a box part asked for, before what follows it.
+    fn pay_break(&mut self, origin: usize) {
+        if std::mem::take(&mut self.break_owed) {
+            self.push(BROKEN, origin);
+        }
+    }
+
+    /// The part of a box that stands at byte `at`.
+    pub(crate) fn part_at(&self, at: usize) -> Option<usize> {
+        self.objects
+            .binary_search_by_key(&at, |&(byte, _)| byte)
+            .ok()
+            .map(|index| self.objects[index].1)
     }
 
     fn push_capital(&mut self, c: char, run: &Run, origin: usize) {
@@ -157,6 +205,9 @@ pub(crate) struct Shaped {
     pub rise: f64,
     /// Whether the glyph stands upright in a turned line.
     pub upright: bool,
+    /// The part of the run's box the place is for; it has no glyph of its
+    /// own.
+    pub object: Option<usize>,
 }
 
 /// Whether a character is never drawn: a control, a line or paragraph
@@ -196,6 +247,17 @@ impl<'a> Text<'a> {
                 language: run.language.as_deref(),
             };
             primary.push(fonts.primary(&request)?);
+            if run.inline.is_some() {
+                // A box draws none of its run's characters.
+                let strut = FontRequest {
+                    text: STRUT,
+                    ..request
+                };
+                if let Some(&(_, id, _)) = fonts.choose(&strut)?.first() {
+                    faces.push((span.clone(), index, id));
+                }
+                continue;
+            }
             for (range, id, _) in fonts.choose(&request)? {
                 faces.push((span.start + range.start..span.start + range.end, index, id));
             }
@@ -266,6 +328,9 @@ impl<'a> Text<'a> {
         right_to_left: bool,
     ) -> Result<Vec<Shaped>, TypesetError> {
         let run = &self.runs[item.run];
+        if let Some(inline) = &run.inline {
+            return Ok(boxes(self.shown, item, inline, run.size, text, offset));
+        }
         let mut size = if run.baseline == 0.0 {
             run.size
         } else {
@@ -336,8 +401,40 @@ impl<'a> Text<'a> {
                 x_offset: glyph.x_offset * points + if last { middle } else { 0.0 },
                 upright,
                 rise: glyph.y_offset * points + raise,
+                object: None,
             });
         }
         Ok(shaped)
     }
+}
+
+/// The places of the parts of a box in `text`, which starts at byte `offset`
+/// of the shown text.
+fn boxes(
+    shown: &Shown,
+    item: &Item,
+    inline: &Inline,
+    size: f64,
+    text: &str,
+    offset: usize,
+) -> Vec<Shaped> {
+    let scale = size / inline.size;
+    text.char_indices()
+        .filter_map(|(at, _)| {
+            let part = shown.part_at(offset + at)?;
+            let held = inline.parts.get(part)?;
+            Some(Shaped {
+                face: item.id,
+                glyph: GlyphId(0),
+                cluster: offset + at,
+                run: item.run,
+                size,
+                advance: held.width * scale,
+                x_offset: 0.0,
+                rise: 0.0,
+                upright: false,
+                object: Some(part),
+            })
+        })
+        .collect()
 }

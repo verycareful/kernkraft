@@ -257,3 +257,25 @@ fn elements_are_read_with_their_defaults() {
     assert_eq!((nary.operator, nary.under_over), ('∫', false));
     assert_eq!((d.open, d.close, d.grow), (Some('('), Some(')'), true));
 }
+
+#[test]
+fn bracketed_groups_stand_against_their_neighbours() {
+    let group = format!("<m:d><m:e>{}</m:e></m:d>", run("x"));
+    let one = set(&group, false);
+    let two = set(&format!("{}{group}{group}", run("a")), false);
+    let letter = set(&run("a"), false);
+    assert!((two.width - letter.width - 2.0 * one.width).abs() < NEAR);
+}
+
+#[test]
+fn a_line_may_break_inside_brackets_and_what_a_sum_takes() {
+    let group = format!("<m:d><m:e>{}</m:e></m:d>", run("a−b"));
+    let sum =
+        format!("<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:e>{group}</m:e></m:nary>");
+    let parts = chunks(&sum, true);
+    // The sum and the opening bracket with `a`, then the minus sign on.
+    assert_eq!(parts.len(), 2);
+    let glyphs: usize = parts.iter().map(|c| c.boxed.glyphs.len()).sum();
+    assert_eq!(glyphs, 6);
+    assert_eq!(parts[1].boxed.glyphs.len(), 3);
+}

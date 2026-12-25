@@ -388,10 +388,14 @@ impl<'c> Canvas<'c> {
                 },
                 &TextContext {
                     theme: self.theme,
+                    fonts: self.fonts,
                     fields: &fields,
                     pictures,
                 },
             )?;
+            for problem in &text.problems {
+                self.report(problem.clone());
+            }
             let layout = set_text(&text, place.rect, self.fonts)?;
             // A body with no text draws nothing, and is kept for the caret.
             if !shapes::plain_text(doc, body).trim().is_empty() {
@@ -599,6 +603,7 @@ impl<'c> Canvas<'c> {
             },
             &TextContext {
                 theme: self.theme,
+                fonts: self.fonts,
                 fields: &|_| None,
                 pictures: &pictures,
             },

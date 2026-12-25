@@ -15,6 +15,7 @@ publish.workspace = true
 kernkraft-chart.workspace = true
 kernkraft-diagram.workspace = true
 kernkraft-drawing.workspace = true
+kernkraft-math.workspace = true
 kernkraft-font.workspace = true
 kernkraft-fs.workspace = true
 kernkraft-metafile.workspace = true

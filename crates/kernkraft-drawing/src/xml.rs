@@ -27,7 +27,7 @@ pub(crate) fn local(doc: &XmlDoc, node: NodeId) -> &str {
     doc.name(node).local
 }
 
-fn in_drawing(doc: &XmlDoc, node: NodeId) -> bool {
+pub(crate) fn in_drawing(doc: &XmlDoc, node: NodeId) -> bool {
     doc.name(node)
         .namespace
         .is_some_and(|n| NAMESPACES.contains(&n))

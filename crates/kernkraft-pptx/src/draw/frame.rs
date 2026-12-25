@@ -122,12 +122,16 @@ impl Canvas<'_> {
             },
             &TextContext {
                 theme: self.theme,
+                fonts: self.fonts,
                 fields: &fields,
                 pictures: &pictures,
             },
             self.fonts,
             &around,
         )?;
+        for problem in drawn.texts.iter().flat_map(|cell| &cell.text.problems) {
+            self.report(problem.clone());
+        }
         let texts = drawn
             .texts
             .into_iter()

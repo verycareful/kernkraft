@@ -54,6 +54,7 @@ fn steps(warp: &str, lines: &[&str]) -> Result<Vec<Step>, DrawingError> {
         },
         &TextContext {
             theme: &theme,
+            fonts: &FontSet::new(Vec::new(), Arc::new(FontList::default())),
             fields: &|_| None,
             pictures: &|_| None,
         },

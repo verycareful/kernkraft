@@ -71,6 +71,7 @@ pub(crate) fn class(c: char) -> Class {
         '(' | '[' | '{' | '⟨' | '⌈' | '⌊' | '⟦' => Class::Open,
         ')' | ']' | '}' | '⟩' | '⌉' | '⌋' | '⟧' | '!' => Class::Close,
         ',' | ';' => Class::Punctuation,
+        '⋯' | '…' => Class::Inner,
         '∑' | '∏' | '∐' | '⋃' | '⋂' | '⋁' | '⋀' | '⨁' | '⨂' | '⨀' => {
             Class::Operator
         }

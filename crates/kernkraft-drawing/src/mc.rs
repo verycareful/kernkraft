@@ -7,15 +7,24 @@
 use kernkraft_opc::{NodeId, XmlDoc};
 
 const COMPATIBILITY: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+/// The namespace of the 2010 drawing extensions, which equations in text are
+/// stored as ([MS-ODRAWXML] 2.2.5).
+const DRAWING_2010: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
 
 fn compatibility(doc: &XmlDoc, node: NodeId, local: &str) -> bool {
     let name = doc.name(node);
     name.namespace == Some(COMPATIBILITY) && name.local == local
 }
 
+/// Whether an equation stands anywhere inside `node`.
+fn holds_equation(doc: &XmlDoc, node: NodeId) -> bool {
+    kernkraft_math::is_math(doc, node) || doc.children(node).any(|c| holds_equation(doc, c))
+}
+
 /// The elements inside `node`, each `AlternateContent` replaced by the
 /// elements of its first choice whose namespaces are all `understood`, or
-/// else of its fallback.
+/// else of its fallback. A choice that asks for the 2010 drawing extensions
+/// for an equation is understood.
 pub fn alternate_children(doc: &XmlDoc, node: NodeId, understood: &[&str]) -> Vec<NodeId> {
     let mut out = Vec::new();
     for child in doc.children(node) {
@@ -29,8 +38,10 @@ pub fn alternate_children(doc: &XmlDoc, node: NodeId, understood: &[&str]) -> Ve
                 compatibility(doc, choice, "Choice")
                     && doc.attr(choice, None, "Requires").is_some_and(|needed| {
                         needed.split_whitespace().all(|prefix| {
-                            doc.namespace_of(choice, prefix)
-                                .is_some_and(|ns| understood.contains(&ns))
+                            doc.namespace_of(choice, prefix).is_some_and(|ns| {
+                                understood.contains(&ns)
+                                    || ns == DRAWING_2010 && holds_equation(doc, choice)
+                            })
                         })
                     })
             })

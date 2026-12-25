@@ -81,12 +81,29 @@ pub struct PictureBullet {
     pub rect: Rect,
 }
 
+/// Where one part of a run's box stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedObject {
+    pub paragraph: usize,
+    pub run: usize,
+    pub part: usize,
+    /// The line it stands on.
+    pub line: usize,
+    /// The part's left edge and baseline.
+    pub x: f64,
+    pub y: f64,
+    /// The size the run is set at over the size the part was measured at.
+    pub scale: f64,
+}
+
 /// Paragraphs set in a frame. Lines, glyphs and pictures are in line space.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TextLayout {
     pub lines: Vec<Line>,
     pub glyphs: Vec<Glyph>,
     pub pictures: Vec<PictureBullet>,
+    /// The parts of the runs' boxes.
+    pub objects: Vec<PlacedObject>,
     /// From the top of the first line to the bottom of the last; in columns,
     /// that of the tallest.
     pub height: f64,

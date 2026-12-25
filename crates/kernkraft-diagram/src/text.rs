@@ -240,6 +240,7 @@ fn fits(
         },
         &TextContext {
             theme: measure.theme,
+            fonts: measure.fonts,
             fields: &|_| None,
             pictures: &|_| None,
         },

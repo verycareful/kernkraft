@@ -17,7 +17,7 @@ use crate::cjk::has_cjk;
 use crate::fonts::FontSet;
 use crate::frame::Upright;
 use crate::items::{Shaped, Shown, Text};
-use crate::line::{Cell, Glyph, Line, PictureBullet, Rect, TextLayout};
+use crate::line::{Cell, Glyph, Line, PictureBullet, PlacedObject, Rect, TextLayout};
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
 use crate::paragraph::{
     Align, Caps, FontSpec, Paragraph, ParagraphStyle, Run, Spacing, SINGLE, SINGLE_LINE,
@@ -82,6 +82,7 @@ pub(crate) fn shape_label(
         caps: Caps::None,
         language: from.language.clone(),
         kern: from.kern,
+        inline: None,
     }];
     let shown = Shown::new(&run);
     let directions = BidiInfo::new(&shown.text, Some(base));
@@ -197,15 +198,19 @@ impl Setting<'_> {
             let line = start..end;
             let hard = self.text.as_str()[line.clone()].ends_with(HARD_BREAKS);
             let (size, ascent) = self.measure(&line);
+            let (over, under) = self.boxed(&line);
             if start == 0 && !first {
                 set.height += style.before.points(size);
             }
             let height = style.line.points(size);
-            let baseline = set.height
-                + match style.line {
-                    Spacing::Percent(percent) if (percent - SINGLE).abs() < f64::EPSILON => ascent,
-                    _ => SPACED_BASELINE * height,
-                };
+            let below = match style.line {
+                Spacing::Percent(percent) if (percent - SINGLE).abs() < f64::EPSILON => ascent,
+                _ => SPACED_BASELINE * height,
+            };
+            // A box taller than the line of its text makes room for itself.
+            let raised = (over - below).max(0.0);
+            let baseline = set.height + below + raised;
+            let height = height + raised + (under - (height - below)).max(0.0);
             let spread = match style.align {
                 Align::Distributed => true,
                 Align::Justify => end < length && !hard,
@@ -345,6 +350,35 @@ impl Setting<'_> {
         })
     }
 
+    /// How far the boxes on the line reach above and below its baseline.
+    fn boxed(&self, line: &Range<usize>) -> (f64, f64) {
+        let shown = self.text.shown;
+        shown
+            .objects
+            .iter()
+            .filter(|(at, _)| line.contains(at))
+            .fold((0.0, 0.0), |(over, under), &(at, part)| {
+                let Some(run) = shown
+                    .spans
+                    .iter()
+                    .position(|span| span.contains(&at))
+                    .map(|index| &self.text.runs[index])
+                else {
+                    return (over, under);
+                };
+                let Some(inline) = &run.inline else {
+                    return (over, under);
+                };
+                let scale = run.size / inline.size;
+                inline.parts.get(part).map_or((over, under), |p| {
+                    (
+                        f64::max(over, p.ascent * scale),
+                        f64::max(under, p.descent * scale),
+                    )
+                })
+            })
+    }
+
     /// Adds the line to `set`, aligned in its room.
     #[allow(clippy::too_many_arguments)]
     fn place(
@@ -397,6 +431,20 @@ impl Setting<'_> {
         let cells = self.cells(line, spans);
         for glyph in shaped {
             if self.text.as_str()[glyph.cluster..].starts_with('\t') {
+                pen += glyph.advance;
+                continue;
+            }
+            if let Some(part) = glyph.object {
+                let inline = self.text.runs[glyph.run].inline.as_ref();
+                set.objects.push(PlacedObject {
+                    paragraph: self.paragraph,
+                    run: glyph.run,
+                    part,
+                    line: set.lines.len(),
+                    x: pen,
+                    y: baseline,
+                    scale: inline.map_or(1.0, |i| glyph.size / i.size),
+                });
                 pen += glyph.advance;
                 continue;
             }

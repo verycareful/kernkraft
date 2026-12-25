@@ -7,6 +7,7 @@
 use kernkraft_drawing::{alternate_children, Frame};
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::Rect;
+use kernkraft_typeset::paragraph::OBJECT;
 
 use crate::xml;
 
@@ -170,10 +171,15 @@ pub fn plain_text(doc: &XmlDoc, body: NodeId) -> String {
     paragraphs.join("\n")
 }
 
-/// The words of one paragraph, `\n` for a line break.
+/// The words of one paragraph, `\n` for a line break and the object
+/// character for an equation.
 pub fn paragraph_text(doc: &XmlDoc, paragraph: NodeId) -> String {
     let mut text = String::new();
-    for run in doc.children(paragraph) {
+    for run in alternate_children(doc, paragraph, &[]) {
+        if kernkraft_math::is_math(doc, run) {
+            text.push(OBJECT);
+            continue;
+        }
         match xml::local(doc, run) {
             "r" | "fld" => {
                 if let Some(t) = xml::a_child(doc, run, "t") {

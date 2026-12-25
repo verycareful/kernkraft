@@ -51,6 +51,38 @@ pub struct Run {
     pub language: Option<String>,
     /// Whether the font's kerning is applied.
     pub kern: bool,
+    /// A box the run stands for, such as an equation. Its text is then one
+    /// [`OBJECT`] and its family only says how tall a plain line beside it
+    /// is.
+    pub inline: Option<Inline>,
+}
+
+/// The character a run that stands for a box holds (Unicode's object
+/// replacement character, whose line breaking class is `CB`).
+pub const OBJECT: char = '\u{fffc}';
+
+/// A box set in a line as if it were a character.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inline {
+    /// The size of the run its parts were measured at. A run set at another
+    /// size, as shrunk text is, scales them.
+    pub size: f64,
+    /// Its parts, in order. A line may be broken between any two.
+    pub parts: Vec<InlinePart>,
+}
+
+/// One unbroken stretch of an [`Inline`] box.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct InlinePart {
+    pub width: f64,
+    /// How far it reaches above the baseline.
+    pub ascent: f64,
+    /// How far it reaches below the baseline.
+    pub descent: f64,
+    /// It starts a line of its own.
+    pub new_line: bool,
+    /// What follows it starts a line of its own.
+    pub ends_line: bool,
 }
 
 /// A distance between lines or paragraphs.

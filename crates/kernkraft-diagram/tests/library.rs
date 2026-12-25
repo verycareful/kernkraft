@@ -160,6 +160,7 @@ fn draw(layout: &KernLayout, count: usize, theme: &Theme, fonts: &FontSet) -> Ve
                     },
                     &TextContext {
                         theme,
+                        fonts,
                         fields: &|_| None,
                         pictures: &|_| None,
                     },

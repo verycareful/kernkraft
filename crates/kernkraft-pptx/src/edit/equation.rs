@@ -292,6 +292,13 @@ impl EditSession {
                 let Some(layer) = drawing.layers.iter().find(|l| l.scene.id.0 == layer) else {
                     continue;
                 };
+                // The shape is painted as it stands, turned, so the picture
+                // takes the box around it and is not turned again.
+                let frame = Frame {
+                    rect: around(frame.rect, frame.rotation),
+                    rotation: 0.0,
+                    ..frame
+                };
                 let picture = painted(&mut painter, &layer.scene, frame.rect)?;
                 out.entry(part.name.clone())
                     .or_default()
@@ -299,6 +306,19 @@ impl EditSession {
             }
         }
         Ok(out)
+    }
+}
+
+/// The upright box around `rect` turned by `degrees` about its middle.
+fn around(rect: Rect, degrees: f64) -> Rect {
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+    let width = rect.width * cosine.abs() + rect.height * sine.abs();
+    let height = rect.width * sine.abs() + rect.height * cosine.abs();
+    Rect {
+        x: rect.x + (rect.width - width) / 2.0,
+        y: rect.y + (rect.height - height) / 2.0,
+        width,
+        height,
     }
 }
 

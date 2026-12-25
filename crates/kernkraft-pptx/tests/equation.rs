@@ -150,3 +150,33 @@ fn a_saved_equation_has_a_picture_for_those_who_cannot_read_it() {
     assert_eq!(slide.matches("AlternateContent").count(), 2, "{slide}");
     assert_eq!(typed(&open(&path)), Some(("a/c".to_owned(), false)));
 }
+
+#[test]
+fn a_turned_shape_keeps_an_upright_picture_of_itself() {
+    let shape = format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Box\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>\
+         <p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>\
+         <p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p/></p:txBody></p:sp>",
+        xfrm(100, 100, 400, 100).replace("<a:xfrm>", "<a:xfrm rot=\"5400000\">")
+    );
+    let path = Builder::new(vec![Slide::with(&shape)]).file();
+    let mut edit = open(&path);
+    edit.apply(Op::InsertEquation {
+        target: target(),
+        at: at(0),
+        linear: "a/b".to_owned(),
+        display: false,
+    })
+    .unwrap();
+    assert_eq!(edit.save(&[]).unwrap(), Saved::Written);
+    let saved = parts(&path);
+    let picture = saved
+        .iter()
+        .find(|(name, _)| name.starts_with("ppt/media/"))
+        .unwrap();
+    let picture = image::load_from_memory(picture.1).unwrap();
+    assert_eq!((picture.width(), picture.height()), (300, 1200));
+    let slide = String::from_utf8(saved["ppt/slides/slide1.xml"].clone()).unwrap();
+    let fallback = &slide[slide.find("Fallback").unwrap()..];
+    assert!(fallback.contains("<a:xfrm rot=\"0\">"), "{fallback}");
+}

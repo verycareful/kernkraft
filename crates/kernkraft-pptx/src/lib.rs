@@ -642,7 +642,8 @@ impl Deck {
         self.store = Store::new(bytes);
     }
 
-    /// The text of the slide's notes, empty where it has none.
+    /// The text of the slide's notes, empty where it has none: a paragraph a
+    /// line, `U+000B` where a line breaks within one.
     pub fn notes(&self, id: SlideId) -> Result<String, PptxError> {
         let slide = self.part(&self.slide(id)?.part)?;
         let Some(name) = slide.of_kind("/notesSlide") else {
@@ -657,7 +658,7 @@ impl Deck {
             .into_iter()
             .filter(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "body"))
             .filter_map(|s| xml::child(doc, s.node, "txBody"))
-            .map(|body| shapes::plain_text(doc, body))
+            .map(|body| shapes::notes_text(doc, body))
             .collect::<Vec<_>>()
             .join("\n"))
     }

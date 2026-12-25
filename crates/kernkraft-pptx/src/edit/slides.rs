@@ -15,8 +15,9 @@ use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::PptxError;
 
+use super::body::{Body, BREAK};
 use super::objects::paint;
-use super::{guid, typed, Changed, Drafts, EditSession, NewFill, RELATIONSHIPS};
+use super::{guid, Changed, Drafts, EditSession, NewFill, RELATIONSHIPS};
 
 /// The id of the first slide, and the least id of a master or layout
 /// (ECMA-376 Part 1, `ST_SlideId`, `ST_SlideMasterId`).
@@ -489,18 +490,162 @@ fn times(
     Ok(doc.set_attr(node, plain(name), &new.to_string())?)
 }
 
+/// The paragraphs of new notes: `text`'s lines, `U+000B` breaking a line
+/// within one.
 fn notes_shapes(text: &str) -> String {
-    let paragraphs: String = text
-        .split('\n')
+    text.split('\n')
         .map(|line| {
-            if line.is_empty() {
-                "<a:p/>".to_owned()
-            } else {
-                format!("<a:p><a:r><a:t>{}</a:t></a:r></a:p>", escape(line))
-            }
+            let pieces: Vec<String> = line
+                .split(BREAK)
+                .map(|piece| match piece {
+                    "" => String::new(),
+                    piece => format!("<a:r><a:t>{}</a:t></a:r>", escape(piece)),
+                })
+                .collect();
+            format!("<a:p>{}</a:p>", pieces.join("<a:br/>"))
         })
+        .collect()
+}
+
+/// Makes the text of the notes `body` read as `text`, as typing would: what
+/// is not changed keeps its paragraphs, runs, fields and links.
+fn retype(doc: &mut XmlDoc, body: NodeId, text: &str) -> Result<(), PptxError> {
+    // A field shows what is stored with it.
+    let stored = |_: &str| None;
+    let mut body = super::body_at(doc, body, &stored);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let old: Vec<String> = body
+        .paragraphs()
+        .into_iter()
+        .map(|p| body.text(p))
         .collect();
-    paragraphs
+    if old.is_empty() {
+        let end = body.doc.children(body.node).count();
+        graft(body.doc, body.node, end, &notes_shapes(text))?;
+        return Ok(());
+    }
+    // From the end, so that the paragraphs before keep their numbers.
+    for step in steps(&old, &lines).into_iter().rev() {
+        match step {
+            Step::Change(at, line) => change_line(&mut body, at, line)?,
+            Step::Remove(at) => {
+                let paragraph = body.paragraph(at)?;
+                body.doc.remove(paragraph)?;
+            }
+            Step::Add(before, line) => {
+                // The new paragraph takes after the one it follows.
+                let at = if before == 0 {
+                    body.split_paragraph(0, 0)?;
+                    0
+                } else {
+                    let paragraph = body.paragraph(before - 1)?;
+                    let end = body.text(paragraph).len();
+                    body.split_paragraph(before - 1, end)?;
+                    before
+                };
+                let paragraph = body.paragraph(at)?;
+                insert_text(&mut body, paragraph, 0, line)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One change to a list of paragraphs, by their numbers as they were.
+enum Step<'a> {
+    Change(usize, &'a str),
+    Remove(usize),
+    /// A line added before the paragraph of this number.
+    Add(usize, &'a str),
+}
+
+/// The most pairs of paragraphs compared one with another.
+const COMPARED: usize = 4_000_000;
+
+/// What turns the paragraphs `old` into `new`, the unchanged ones left be.
+fn steps<'a>(old: &[String], new: &[&'a str]) -> Vec<Step<'a>> {
+    let (n, m) = (old.len(), new.len());
+    // The longest run of paragraphs both have, in order: `long[i][j]` is its
+    // length from `old[i]` and `new[j]` on.
+    let width = m + 1;
+    let compared = (n + 1).saturating_mul(width) <= COMPARED;
+    let mut long = vec![0u32; if compared { (n + 1) * width } else { 0 }];
+    if compared {
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                long[i * width + j] = if old[i] == new[j] {
+                    long[(i + 1) * width + j + 1] + 1
+                } else {
+                    long[(i + 1) * width + j].max(long[i * width + j + 1])
+                };
+            }
+        }
+    }
+    let mut kept = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while compared && i < n && j < m {
+        if old[i] == new[j] {
+            kept.push((i, j));
+            i += 1;
+            j += 1;
+        } else if long[(i + 1) * width + j] >= long[i * width + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    kept.push((n, m));
+    // Between two kept ones, the changed are taken pair by pair.
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    for (to_i, to_j) in kept {
+        let pairs = (to_i - i).min(to_j - j);
+        out.extend((0..pairs).map(|k| Step::Change(i + k, new[j + k])));
+        out.extend((i + pairs..to_i).map(Step::Remove));
+        out.extend(new[j + pairs..to_j].iter().map(|l| Step::Add(i + pairs, l)));
+        (i, j) = (to_i + 1, to_j + 1);
+    }
+    out
+}
+
+/// Types the part of `line` that differs over that part of the paragraph.
+fn change_line(body: &mut Body<'_>, at: usize, line: &str) -> Result<(), PptxError> {
+    let paragraph = body.paragraph(at)?;
+    let old = body.text(paragraph);
+    let head: usize = old
+        .chars()
+        .zip(line.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let tail: usize = old[head..]
+        .chars()
+        .rev()
+        .zip(line[head..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let style = body.delete_in(paragraph, head, old.len() - tail)?;
+    // Text typed over other text takes the look of the first of it.
+    let middle = line[head..line.len() - tail].replace(kernkraft_typeset::paragraph::OBJECT, "");
+    if !middle.is_empty() {
+        body.insert_in(paragraph, head, &middle, style)?;
+    }
+    Ok(())
+}
+
+fn insert_text(
+    body: &mut Body<'_>,
+    paragraph: NodeId,
+    offset: usize,
+    text: &str,
+) -> Result<(), PptxError> {
+    // The character an equation shows as is not typed for one.
+    let text = text.replace(kernkraft_typeset::paragraph::OBJECT, "");
+    if !text.is_empty() {
+        body.insert_in(paragraph, offset, &text, None)?;
+    }
+    Ok(())
 }
 
 /// A shape tree holding a slide's picture and a body for text.
@@ -985,11 +1130,11 @@ impl EditSession {
         slide: SlideId,
         text: &str,
     ) -> Result<(), PptxError> {
-        let text = text
-            .split('\n')
-            .map(typed)
-            .collect::<Result<Vec<_>, _>>()?
-            .join("\n");
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let allowed = |c: char| !c.is_control() || matches!(c, '\t' | '\n') || c == BREAK;
+        if !text.chars().all(allowed) {
+            return Err(PptxError::BadValue("a control character".to_owned()));
+        }
         let slide_name = self.deck.slide_part(slide)?.clone();
         let held = self.deck.part(&slide_name)?.of_kind("/notesSlide").cloned();
         if let Some(notes) = held {
@@ -999,17 +1144,7 @@ impl EditSession {
                 .find(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "body"))
                 .and_then(|s| xml::child(&part.doc, s.node, "txBody"))
                 .ok_or_else(|| PptxError::Unsupported("notes with no place for text".to_owned()))?;
-            let doc = &mut part.doc;
-            let old: Vec<NodeId> = doc
-                .children(body)
-                .filter(|&c| xml::local(doc, c) == "p")
-                .collect();
-            for paragraph in old {
-                doc.remove(paragraph)?;
-            }
-            let at = doc.children(body).count();
-            graft(doc, body, at, &notes_shapes(&text))?;
-            return Ok(());
+            return retype(&mut part.doc, body, &text);
         }
         if text.is_empty() {
             return Ok(());

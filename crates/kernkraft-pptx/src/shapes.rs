@@ -171,6 +171,17 @@ pub fn plain_text(doc: &XmlDoc, body: NodeId) -> String {
     paragraphs.join("\n")
 }
 
+/// The text of a notes `txBody` as it is typed again: paragraphs on lines of
+/// their own, a break within one as `U+000B`.
+pub fn notes_text(doc: &XmlDoc, body: NodeId) -> String {
+    let paragraphs: Vec<String> = doc
+        .children(body)
+        .filter(|&c| xml::local(doc, c) == "p")
+        .map(|p| paragraph_text(doc, p).replace('\n', "\u{b}"))
+        .collect();
+    paragraphs.join("\n")
+}
+
 /// The words of one paragraph, `\n` for a line break and the object
 /// character for an equation.
 pub fn paragraph_text(doc: &XmlDoc, paragraph: NodeId) -> String {

@@ -9,8 +9,8 @@ mod common;
 
 use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    EditSession, LinkTarget, Look, NewFill, Op, RunStyle, SlideId, SlideOp, TextPosition,
-    TextRange, TextTarget,
+    Deck, EditSession, LinkTarget, Look, NewFill, Op, OpenOptions, RunStyle, SlideId, SlideOp,
+    TextPosition, TextRange, TextTarget,
 };
 
 const FIRST: SlideId = SlideId(256);
@@ -478,4 +478,72 @@ fn a_slide_naming_a_part_that_is_not_there_still_copies() {
         },
     );
     assert_eq!(names(&edit), ["one", "one", "one"]);
+}
+
+#[test]
+fn typing_in_the_notes_keeps_what_was_not_changed() {
+    let mut edit = EditSession::new(builder(&["a"]).open());
+    let notes = |edit: &mut EditSession, text: &str| {
+        edit.apply(Op::Slides(SlideOp::SetNotes {
+            slide: FIRST,
+            text: text.to_owned(),
+        }))
+        .unwrap();
+    };
+    notes(&mut edit, "one two\u{b}three\nfour");
+    assert_eq!(edit.deck().notes(FIRST).unwrap(), "one two\u{b}three\nfour");
+    // A look given in another program: the first word bold.
+    let bold = "<a:r><a:rPr b=\"1\"/><a:t>one</a:t></a:r><a:r><a:t> two</a:t></a:r>";
+    let held = |edit: &EditSession| -> String {
+        edit.changed_parts()
+            .filter(|(name, _)| name.as_str().contains("notesSlide"))
+            .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+            .collect()
+    };
+    let path = builder(&["a"]).file();
+    edit.save_copy(&path, true, &[]).unwrap();
+    rewrite(&path, "<a:r><a:t>one two</a:t></a:r>", bold);
+    let mut saved = EditSession::new(
+        Deck::open(&path, &OpenOptions::default(), &kernkraft_fs::NoProgress).unwrap(),
+    );
+    notes(&mut saved, "one 2\u{b}three\nnew\nfour");
+    assert_eq!(
+        saved.deck().notes(FIRST).unwrap(),
+        "one 2\u{b}three\nnew\nfour"
+    );
+    let xml = held(&saved);
+    assert!(xml.contains("<a:rPr b=\"1\"/><a:t>one</a:t>"), "{xml}");
+    assert_eq!(xml.matches("<a:br").count(), 1, "{xml}");
+    notes(&mut saved, "one 2\u{b}three\nfour");
+    assert!(held(&saved).contains("<a:rPr b=\"1\"/><a:t>one</a:t>"));
+    notes(&mut saved, "");
+    assert_eq!(saved.deck().notes(FIRST).unwrap(), "");
+}
+
+/// Puts `to` for `from` in the notes of the file at `path`.
+fn rewrite(path: &std::path::Path, from: &str, to: &str) {
+    use std::io::{Read, Write};
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let entries: Vec<(String, Vec<u8>)> = (0..zip.len())
+        .map(|at| {
+            let mut entry = zip.by_index(at).unwrap();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            (entry.name().unwrap().into_owned(), data)
+        })
+        .collect();
+    let mut out = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let mut rewritten = false;
+    for (name, mut data) in entries {
+        if name.starts_with("ppt/notesSlides/notesSlide") {
+            let text = String::from_utf8(data).unwrap();
+            rewritten |= text.contains(from);
+            data = text.replace(from, to).into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    out.finish().unwrap();
+    assert!(rewritten, "no notes held {from}");
 }

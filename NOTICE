@@ -628,8 +628,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 crates/kernkraft-typeset/fonts/ holds, unchanged, the fonts whose letter
 widths match common Microsoft fonts, so that a document that names one of
-those keeps its line breaks where the font itself is missing. They are
-compiled into kernkraft-typeset. Each family's licence text is beside its
+those keeps its line breaks where the font itself is missing, and a font for
+mathematics. They are compiled into kernkraft-typeset. Each family's licence text is beside its
 files.
 
   Carlito 1.104 (for Calibri)
@@ -651,6 +651,14 @@ files.
              Reserved Font Arimo, Tinos and Cousine; Copyright (c) 2012
              Red Hat, Inc. with Reserved Font Name Liberation
     Licence: SIL Open Font License 1.1 (OFL-1.1); fonts/Liberation-OFL.txt
+
+  STIX Two Math 2.12 (b168a), for equations; it stands in for Cambria Math
+  without its widths.
+    Source:  https://github.com/stipub/stixfonts
+    Holder:  Copyright 2001-2021 The STIX Fonts Project Authors, with
+             Reserved Font Name "TM Math"
+    Licence: SIL Open Font License 1.1 (OFL-1.1);
+             fonts/STIXTwoMath-OFL.txt
 
 14. Preset shape and text warp definitions
 

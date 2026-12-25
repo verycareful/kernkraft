@@ -331,3 +331,19 @@ fn a_light_family_in_bold_keeps_the_widths_of_the_regular() {
     };
     assert_eq!(chosen(&bold), chosen(&request("Calibri Light", "a")));
 }
+
+#[test]
+fn cambria_math_falls_to_the_bundled_maths_font() {
+    let set = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+    let choices = set.choose(&request("Cambria Math", "𝑥∑")).unwrap();
+    assert_eq!(
+        choices[0].2,
+        FontSource::Closest {
+            instead_of: "Cambria Math".to_owned()
+        }
+    );
+    assert_eq!(families(&set, &choices), ["STIX Two Math"]);
+    let face = set.face(choices[0].1).unwrap();
+    let font = skrifa::FontRef::new(face.program().0).unwrap();
+    assert!(skrifa::raw::TableProvider::math(&font).is_ok());
+}

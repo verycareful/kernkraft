@@ -24,12 +24,27 @@ macro_rules! family {
     };
 }
 
-static FAMILIES: [Family; 5] = [
+/// The bundled font with an OpenType `MATH` table. It has one style, which
+/// serves them all: mathematics takes its bold and italic letters from the
+/// Mathematical Alphanumeric Symbols.
+const MATHS: &[u8] = include_bytes!("../../fonts/STIXTwoMath-Regular.ttf");
+
+/// The name of the maths font.
+const MATHS_FAMILY: &str = "STIX Two Math";
+
+/// The Microsoft family the maths font stands in for.
+const CAMBRIA_MATH: &str = "Cambria Math";
+
+static FAMILIES: [Family; 6] = [
     family!("Liberation Sans", "LiberationSans"),
     family!("Liberation Serif", "LiberationSerif"),
     family!("Liberation Mono", "LiberationMono"),
     family!("Carlito", "Carlito"),
     family!("Caladea", "Caladea"),
+    Family {
+        name: MATHS_FAMILY,
+        faces: [MATHS; 4],
+    },
 ];
 
 /// The Microsoft families a bundled one has the letter widths of.
@@ -61,11 +76,14 @@ pub(super) fn same_widths(family: &str, bold: bool, italic: bool) -> Option<&'st
         .and_then(|(_, by)| face(by, bold, italic))
 }
 
-/// The bundled face closest to a variant of one of those families, such as
-/// `Calibri Light`: its widths are near, not the same. A light family has no
+/// The bundled face closest to `Cambria Math` or to a variant of one of
+/// those families, such as `Calibri Light`: its widths are near, not the same. A light family has no
 /// bold face; PowerPoint thickens its letters and keeps their widths, so its
 /// bold takes the regular face.
 pub(super) fn related(family: &str, bold: bool, italic: bool) -> Option<&'static [u8]> {
+    if family.eq_ignore_ascii_case(CAMBRIA_MATH) {
+        return face(MATHS_FAMILY, bold, italic);
+    }
     let lower = family.to_lowercase();
     SAME_WIDTHS
         .iter()

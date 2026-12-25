@@ -104,6 +104,7 @@ impl Slides {
     operation!(objects, SlideRequest);
     operation!(object_details, ObjectRequest);
     operation!(chart_data, ObjectRequest);
+    operation!(diagram, ObjectRequest);
     operation!(copy_style, RangeRequest);
     operation!(find, FindRequest);
     operation!(layouts, HandleRequest);
@@ -115,6 +116,10 @@ impl Slides {
 
     pub fn themes(&self, request: &str) -> String {
         run(request, |_: Empty| Ok(self.engine.themes()))
+    }
+
+    pub fn diagram_gallery(&self, request: &str) -> String {
+        run(request, |_: Empty| Ok(self.engine.diagram_gallery()))
     }
 
     /// The words of a slide no dictionary knows.

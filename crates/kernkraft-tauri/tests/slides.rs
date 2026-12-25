@@ -97,3 +97,34 @@ fn the_systems_date_format_reaches_the_deck() {
     let said = opened["problems"][0]["what"].as_str().unwrap();
     assert!(said.contains("soon"), "{said}");
 }
+
+#[test]
+fn smartart_is_inserted_read_and_changed_over_the_commands() {
+    let e = env();
+    let window = e.webview("main");
+    let gallery = invoke(&window, "slides_diagram_gallery", json!({})).unwrap();
+    assert_eq!(gallery["layouts"].as_array().unwrap().len(), 24);
+    let args = json!({ "path": square_deck() });
+    let opened = invoke(&window, "slides_open", args).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let op = json!({ "type": "insertDiagram", "layout": gallery["layouts"][0]["id"], "at": [10.0, 10.0, 400.0, 300.0] });
+    let edit = json!({ "type": "object", "slide": 256, "op": op });
+    let request = json!({ "request": { "handle": handle, "edits": [edit] } });
+    let made = invoke(&window, "slides_edit", request).unwrap();
+    let shape = made["shapes"][0].as_u64().unwrap();
+    let request = json!({ "request": { "handle": handle, "slide": 256, "shape": shape } });
+    let data = invoke(&window, "slides_diagram", request.clone()).unwrap();
+    assert_eq!(data["items"][0]["text"], "Item 1");
+    let point = data["items"][0]["id"].clone();
+    let edits = [
+        json!({ "type": "diagram", "slide": 256, "shape": shape, "op": { "type": "setText", "point": point, "text": "First" } }),
+        json!({ "type": "diagram", "slide": 256, "shape": shape, "op": { "type": "addPoint", "near": point, "place": "below", "text": "Under it" } }),
+        json!({ "type": "diagram", "slide": 256, "shape": shape, "op": { "type": "setColours", "colours": gallery["colours"][6]["id"] } }),
+    ];
+    let change = json!({ "request": { "handle": handle, "edits": edits } });
+    invoke(&window, "slides_edit", change).unwrap();
+    let data = invoke(&window, "slides_diagram", request).unwrap();
+    assert_eq!(data["items"][0]["text"], "First");
+    assert_eq!(data["items"][0]["children"][0]["text"], "Under it");
+    assert_eq!(data["colours"], gallery["colours"][6]["id"]);
+}

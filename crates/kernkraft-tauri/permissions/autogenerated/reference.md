@@ -115,6 +115,8 @@ Allows every kernkraft command
 - `allow-slides-objects`
 - `allow-slides-object-details`
 - `allow-slides-chart-data`
+- `allow-slides-diagram`
+- `allow-slides-diagram-gallery`
 - `allow-slides-copy-style`
 - `allow-slides-find`
 - `allow-slides-cancel`
@@ -2089,6 +2091,58 @@ Enables the slides_copy_style command without any pre-configured scope.
 <td>
 
 Denies the slides_copy_style command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-diagram`
+
+</td>
+<td>
+
+Enables the slides_diagram command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-diagram`
+
+</td>
+<td>
+
+Denies the slides_diagram command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-diagram-gallery`
+
+</td>
+<td>
+
+Enables the slides_diagram_gallery command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-diagram-gallery`
+
+</td>
+<td>
+
+Denies the slides_diagram_gallery command without any pre-configured scope.
 
 </td>
 </tr>

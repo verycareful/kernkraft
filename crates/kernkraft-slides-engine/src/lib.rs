@@ -496,6 +496,22 @@ impl Engine {
         })
     }
 
+    /// The items and looks of a diagram, as its text pane shows them.
+    pub fn diagram(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let data = session
+                .edit
+                .diagram(SlideId(request.slide), request.shape)
+                .map_err(|e| wire(&e))?;
+            Ok(object(json!(data)))
+        })
+    }
+
+    /// The layouts, colour sets and styles SmartArt can take.
+    pub fn diagram_gallery(&self) -> Fields {
+        object(json!(kernkraft_pptx::diagram_gallery()))
+    }
+
     pub fn text(&self, request: SlideRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
             let drawing = drawn(session, request.slide)?;

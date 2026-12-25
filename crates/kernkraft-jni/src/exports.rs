@@ -358,6 +358,14 @@ export!(
     |r| with_slides(|s| s.chart_data(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeDiagram,
+    |r| with_slides(|s| s.diagram(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeDiagramGallery,
+    |r| with_slides(|s| s.diagram_gallery(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopyStyle,
     |r| with_slides(|s| s.copy_style(r))
 );

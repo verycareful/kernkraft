@@ -236,6 +236,16 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.slides().chart_data(request)?)
     }
 
+    /// The items and looks of a diagram.
+    pub fn slides_diagram(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().diagram(request)?)
+    }
+
+    /// What SmartArt can be drawn with.
+    pub fn slides_diagram_gallery(&self) -> Result<Fields, WireError> {
+        Ok(self.slides().diagram_gallery())
+    }
+
     /// Copies a style for the format painter.
     pub fn slides_copy_style(&self, request: RangeRequest) -> Result<Fields, WireError> {
         Ok(self.slides().copy_style(request)?)

@@ -9,9 +9,10 @@ use std::collections::HashMap;
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
-    Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CopiedStyle, EditSession,
-    FindOptions, LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op, ParagraphChange,
-    PptxError, RunStyle, SlideId, SlideOp, State, TextPosition, TextRange, TextTarget,
+    Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CopiedStyle, DiagramOp,
+    EditSession, FindOptions, LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op,
+    ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State, TextPosition, TextRange,
+    TextTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -192,6 +193,13 @@ pub enum Edit {
         slide: u32,
         shape: u32,
         op: ChartOp,
+    },
+    /// Changes the SmartArt the frame `shape` shows, or turns the shape into
+    /// SmartArt.
+    Diagram {
+        slide: u32,
+        shape: u32,
+        op: DiagramOp,
     },
     /// Changes the list of slides, or slides as a whole.
     Slides {
@@ -559,6 +567,11 @@ fn op(
             op: op.clone(),
         },
         Edit::Chart { slide, shape, op } => Op::Chart {
+            slide: SlideId(*slide),
+            shape: *shape,
+            op: op.clone(),
+        },
+        Edit::Diagram { slide, shape, op } => Op::Diagram {
             slide: SlideId(*slide),
             shape: *shape,
             op: op.clone(),

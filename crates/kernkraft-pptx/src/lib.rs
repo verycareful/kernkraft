@@ -42,7 +42,9 @@ pub use draw::{
     ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
 };
 pub use edit::chart::ChartData;
-pub use edit::diagram::{DiagramData, DiagramOp};
+pub use edit::diagram::{
+    diagram_gallery, DiagramData, DiagramGallery, DiagramOp, GalleryLayout, GalleryLook,
+};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,

@@ -292,3 +292,22 @@ fn each_colour_set_fills_the_shapes() {
     let shapes = draw(&LAYOUTS[0], 3, &theme, &fonts);
     assert!(shapes.iter().all(|s| s.filled));
 }
+
+#[test]
+fn a_branch_with_nothing_below_takes_no_room() {
+    let theme = theme();
+    let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+    let indented = LAYOUTS.iter().find(|l| l.key == "indented").unwrap();
+    // One item with two below it, neither with any of its own.
+    let shapes = draw(indented, 3, &theme, &fonts);
+    let card = |words: &str| {
+        shapes
+            .iter()
+            .find(|s| s.text.iter().any(|t| t == words))
+            .unwrap()
+            .place
+    };
+    let (first, second) = (card("Item 2"), card("Item 3"));
+    let gap = second[1] - (first[1] + first[3]);
+    assert!(gap > 0.0 && gap < first[3], "{first:?} {second:?}");
+}

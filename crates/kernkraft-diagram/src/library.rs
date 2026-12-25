@@ -611,6 +611,7 @@ fn columns() -> String {
             &[
                 ("parTxLTRAlign", "l"),
                 ("shpTxLTRAlignCh", "l"),
+                ("txAnchorVert", "t"),
                 ("txAnchorVertCh", "t"),
                 ("stBulletLvl", "1")
             ]
@@ -917,7 +918,7 @@ fn picture_rows() -> String {
     .concat();
     let rules = [
         from_own("w", "ch", "tile", "w", 1.0),
-        from_own("h", "ch", "tile", "w", 0.125),
+        from_other("h", "ch", "tile", "w", "tile", 0.125),
         gap_of("sp", "", "ch", "h", "tile", 0.2),
         one_size("caption"),
     ]

@@ -6,10 +6,12 @@
 //! laid out again from the definition and stored as a new part, so that undo
 //! finds the old one where it was.
 
-use kernkraft_diagram::edit::{self, Item, Place};
+use kernkraft_diagram::edit::{self, Definitions, Draft, Item, Place};
+use kernkraft_diagram::library::{self, Category, KernLayout};
+use kernkraft_diagram::looks::{self, ColourSet, QuickStyle};
 use kernkraft_diagram::LayoutDefinition;
 use kernkraft_drawing::Frame;
-use kernkraft_opc::{NodeId, PartName, Target};
+use kernkraft_opc::{Name, NodeId, PartName, Target, XmlDoc};
 use serde::Serialize;
 
 use super::{Changed, Drafts, EditSession};
@@ -23,6 +25,142 @@ use crate::{Deck, PptxError};
 const DRAWING_KIND: &str = "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
 const DRAWING_CONTENT: &str = "application/vnd.ms-office.drawingml.diagramDrawing+xml";
 const DRAWING_NAME: &str = "/ppt/diagrams/drawing1.xml";
+/// The namespaces of a diagram's frame, transitional and strict.
+const DIAGRAM: [&str; 2] = [
+    "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+    "http://purl.oclc.org/ooxml/drawingml/diagram",
+];
+/// What the colour sets and styles Kern writes are named by.
+const OWN: &str = "urn:kern:";
+
+/// One of a diagram's four parts.
+struct Kind {
+    /// The attribute of `relIds` that names it.
+    attribute: &'static str,
+    relationship: &'static str,
+    content: &'static str,
+    name: &'static str,
+}
+
+const DATA: Kind = Kind {
+    attribute: "dm",
+    relationship: "diagramData",
+    content: "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml",
+    name: "/ppt/diagrams/data1.xml",
+};
+const LAYOUT: Kind = Kind {
+    attribute: "lo",
+    relationship: "diagramLayout",
+    content: "application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml",
+    name: "/ppt/diagrams/layout1.xml",
+};
+const STYLE: Kind = Kind {
+    attribute: "qs",
+    relationship: "diagramQuickStyle",
+    content: "application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml",
+    name: "/ppt/diagrams/quickStyle1.xml",
+};
+const COLOURS: Kind = Kind {
+    attribute: "cs",
+    relationship: "diagramColors",
+    content: "application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml",
+    name: "/ppt/diagrams/colors1.xml",
+};
+/// The category a data model names for Kern's styles.
+const STYLE_CATEGORY: &str = "simple";
+
+/// A layout a new diagram can take, or one can be changed to.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryLayout {
+    pub id: String,
+    pub name: &'static str,
+    pub category: Category,
+}
+
+/// A colour set or quick style.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryLook {
+    pub id: String,
+    pub name: &'static str,
+}
+
+/// Kern's layouts, colour sets and quick styles, as an app offers them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagramGallery {
+    pub layouts: Vec<GalleryLayout>,
+    pub colours: Vec<GalleryLook>,
+    pub styles: Vec<GalleryLook>,
+}
+
+pub fn diagram_gallery() -> DiagramGallery {
+    let look = |id: String, name| GalleryLook { id, name };
+    DiagramGallery {
+        layouts: library::LAYOUTS
+            .iter()
+            .map(|l| GalleryLayout {
+                id: l.id(),
+                name: l.name,
+                category: l.category,
+            })
+            .collect(),
+        colours: looks::COLOUR_SETS
+            .iter()
+            .map(|c| look(c.id(), c.name))
+            .collect(),
+        styles: looks::STYLES.iter().map(|s| look(s.id(), s.name)).collect(),
+    }
+}
+
+fn own_layout(id: &str) -> Result<&'static KernLayout, PptxError> {
+    library::find(id).ok_or_else(|| PptxError::BadValue(format!("diagram layout {id}")))
+}
+
+fn own_colours(id: &str) -> Result<&'static ColourSet, PptxError> {
+    looks::colour_set(id).ok_or_else(|| PptxError::BadValue(format!("diagram colours {id}")))
+}
+
+fn own_style(id: &str) -> Result<&'static QuickStyle, PptxError> {
+    looks::quick_style(id).ok_or_else(|| PptxError::BadValue(format!("diagram style {id}")))
+}
+
+/// The items a new diagram of a kind starts with.
+fn sample(category: Category) -> Vec<Draft> {
+    let item = |number: usize| Draft {
+        text: format!("Item {number}"),
+        children: Vec::new(),
+    };
+    match category {
+        Category::Hierarchy => vec![Draft {
+            children: vec![item(2), item(3)],
+            ..item(1)
+        }],
+        Category::Matrix => (1..=4).map(item).collect(),
+        _ => (1..=3).map(item).collect(),
+    }
+}
+
+/// A new diagram's parts, ready for its frame on a slide.
+pub(super) struct MadeDiagram {
+    /// The relationship ids of its data, layout, style and colours.
+    ids: [String; 4],
+}
+
+impl MadeDiagram {
+    /// The frame's XML, with no place yet.
+    pub(super) fn frame(&self, id: u32, name: &str, strict: bool) -> String {
+        let diagram = DIAGRAM[usize::from(strict)];
+        let [data, layout, style, colours] = &self.ids;
+        format!(
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"{name}\"/>\
+             <p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/><a:graphic>\
+             <a:graphicData uri=\"{diagram}\"><dgm:relIds xmlns:dgm=\"{diagram}\" r:dm=\"{data}\" \
+             r:lo=\"{layout}\" r:qs=\"{style}\" r:cs=\"{colours}\"/></a:graphicData></a:graphic></p:graphicFrame>"
+        )
+    }
+}
 
 /// An edit of one diagram. Items are named by the ids [`EditSession::diagram`]
 /// gives.
@@ -58,6 +196,18 @@ pub enum DiagramOp {
     },
     /// Turns the diagram from left to right to right to left, or back.
     Reverse,
+    /// Draws it with another of Kern's layouts.
+    SetLayout {
+        layout: String,
+    },
+    /// Colours it with another of Kern's colour sets.
+    SetColours {
+        colours: String,
+    },
+    /// Gives it another of Kern's quick styles.
+    SetStyle {
+        style: String,
+    },
 }
 
 impl DiagramOp {
@@ -70,6 +220,9 @@ impl DiagramOp {
             DiagramOp::MovePoint { .. } => "moveDiagramItem",
             DiagramOp::SetText { .. } => "diagramText",
             DiagramOp::Reverse => "reverseDiagram",
+            DiagramOp::SetLayout { .. } => "diagramLayout",
+            DiagramOp::SetColours { .. } => "diagramColours",
+            DiagramOp::SetStyle { .. } => "diagramStyle",
         }
     }
 }
@@ -97,16 +250,23 @@ struct OnSlide {
     colours: Option<PartName>,
 }
 
+/// The `relIds` element of the diagram frame `shape`.
+fn rel_ids(doc: &XmlDoc, shape: u32) -> Result<NodeId, PptxError> {
+    let tree = shapes::tree(doc).ok_or(PptxError::NoShape(shape))?;
+    let (node, _) = shapes::find_shown(doc, tree, shape).ok_or(PptxError::NoShape(shape))?;
+    xml::a_child(doc, node, "graphic")
+        .and_then(|g| xml::a_child(doc, g, "graphicData"))
+        .and_then(|d| doc.children(d).find(|&c| xml::local(doc, c) == "relIds"))
+        .ok_or_else(|| PptxError::Unsupported("a shape that is not a diagram".to_owned()))
+}
+
 /// The diagram the frame `shape` of `slide` shows.
 fn diagram_of(slide: &Part, shape: u32) -> Result<OnSlide, PptxError> {
     let doc = &slide.doc;
     let tree = shapes::tree(doc).ok_or(PptxError::NoShape(shape))?;
     let (node, top) = shapes::find_shown(doc, tree, shape).ok_or(PptxError::NoShape(shape))?;
     let not = || PptxError::Unsupported("a shape that is not a diagram".to_owned());
-    let ids: NodeId = xml::a_child(doc, node, "graphic")
-        .and_then(|g| xml::a_child(doc, g, "graphicData"))
-        .and_then(|d| doc.children(d).find(|&c| xml::local(doc, c) == "relIds"))
-        .ok_or_else(not)?;
+    let ids = rel_ids(doc, shape)?;
     let target = |name: &str| {
         xml::related(doc, ids, name)
             .and_then(|id| slide.target(id))
@@ -203,6 +363,40 @@ impl EditSession {
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
         let on = diagram_of(self.drafted(drafts, slide)?, shape)?;
+        match op {
+            DiagramOp::SetLayout { layout } => {
+                self.set_layout(drafts, slide, shape, own_layout(layout)?)?;
+            }
+            DiagramOp::SetColours { colours } => {
+                self.set_colours(drafts, slide, shape, own_colours(colours)?)?;
+            }
+            DiagramOp::SetStyle { style } => {
+                self.set_style(drafts, slide, shape, own_style(style)?)?;
+            }
+            _ => {
+                self.change_data(drafts, &on, op)?;
+                // An edit that changes nothing leaves the stored drawing alone.
+                let (before, draft) = drafts
+                    .parts
+                    .get(&on.data)
+                    .ok_or_else(|| PptxError::Unsupported(on.data.as_str().to_owned()))?;
+                if before.doc.to_bytes() == draft.doc.to_bytes() {
+                    return Ok(());
+                }
+            }
+        }
+        self.redraw_diagram(drafts, slide, shape)?;
+        changed.layer(slide, Deck::layer_of(on.top));
+        Ok(())
+    }
+
+    /// Does an edit of the data part's items.
+    fn change_data(
+        &mut self,
+        drafts: &mut Drafts,
+        on: &OnSlide,
+        op: &DiagramOp,
+    ) -> Result<(), PptxError> {
         let layout = self.definition(&on.layout)?;
         let data = &mut self.draft_part(drafts, &on.data)?.doc;
         let mut new_id = super::guid;
@@ -220,19 +414,196 @@ impl EditSession {
                     edit::set_reversed(data, !reversed, layout.root_name(), &layout.id, &mut new_id)
                 })
             }
+            DiagramOp::SetLayout { .. }
+            | DiagramOp::SetColours { .. }
+            | DiagramOp::SetStyle { .. } => Ok(()),
         };
-        made.map_err(refused)?;
-        // An edit that changes nothing leaves the stored drawing alone.
-        let (before, draft) = drafts
-            .parts
-            .get(&on.data)
-            .ok_or_else(|| PptxError::Unsupported(on.data.as_str().to_owned()))?;
-        if before.doc.to_bytes() == draft.doc.to_bytes() {
-            return Ok(());
-        }
-        self.redraw_diagram(drafts, slide, shape)?;
-        changed.layer(slide, Deck::layer_of(on.top));
+        made.map_err(refused)
+    }
+
+    /// Writes `bytes` as a new part of a diagram and relates the slide's
+    /// draft to it, giving the relationship's id.
+    fn new_part(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        kind: &Kind,
+        bytes: Vec<u8>,
+    ) -> Result<(PartName, String), PptxError> {
+        let name = self.deck.free_name(kind.name)?;
+        self.deck
+            .package
+            .set_part(name.clone(), kind.content, bytes)?;
+        let draft = self.drafted(drafts, slide)?;
+        let base = super::RELATIONSHIPS[usize::from(xml::is_strict(&draft.doc))];
+        let relationship = format!("{base}/{}", kind.relationship);
+        let id = super::relate(draft, relationship, Target::Part(name.clone()));
+        Ok((name, id))
+    }
+
+    /// Makes the frame `shape` name a new part holding `bytes`.
+    fn replace_part(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        shape: u32,
+        kind: &Kind,
+        bytes: Vec<u8>,
+    ) -> Result<(), PptxError> {
+        let (_, id) = self.new_part(drafts, slide, kind, bytes)?;
+        let draft = self.drafted(drafts, slide)?;
+        let strict = xml::is_strict(&draft.doc);
+        let namespace = super::RELATIONSHIPS[usize::from(strict)];
+        let ids = rel_ids(&draft.doc, shape)?;
+        draft.doc.set_attr(
+            ids,
+            Name {
+                namespace: Some(namespace),
+                prefix: "r",
+                local: kind.attribute,
+            },
+            &id,
+        )?;
         Ok(())
+    }
+
+    fn name_definitions(
+        &mut self,
+        drafts: &mut Drafts,
+        data: &PartName,
+        named: &Definitions,
+    ) -> Result<(), PptxError> {
+        let data = &mut self.draft_part(drafts, data)?.doc;
+        edit::set_definitions(data, named).map_err(refused)
+    }
+
+    fn set_colours(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        shape: u32,
+        set: &ColourSet,
+    ) -> Result<(), PptxError> {
+        let on = diagram_of(self.drafted(drafts, slide)?, shape)?;
+        let layout = self.deck.part(&on.layout)?;
+        let strict = xml::is_strict(&self.drafted(drafts, slide)?.doc);
+        let bytes = looks::colours_for(set, &layout.doc, strict);
+        self.replace_part(drafts, slide, shape, &COLOURS, bytes)?;
+        let named = Definitions {
+            colours: Some((set.id(), set.key.to_owned())),
+            ..Definitions::default()
+        };
+        self.name_definitions(drafts, &on.data, &named)
+    }
+
+    fn set_style(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        shape: u32,
+        style: &QuickStyle,
+    ) -> Result<(), PptxError> {
+        let on = diagram_of(self.drafted(drafts, slide)?, shape)?;
+        let layout = self.deck.part(&on.layout)?;
+        let strict = xml::is_strict(&self.drafted(drafts, slide)?.doc);
+        let bytes = looks::style_for(style, &layout.doc, strict);
+        self.replace_part(drafts, slide, shape, &STYLE, bytes)?;
+        let named = Definitions {
+            style: Some((style.id(), STYLE_CATEGORY.to_owned())),
+            ..Definitions::default()
+        };
+        self.name_definitions(drafts, &on.data, &named)
+    }
+
+    fn set_layout(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        shape: u32,
+        chosen: &KernLayout,
+    ) -> Result<(), PptxError> {
+        let on = diagram_of(self.drafted(drafts, slide)?, shape)?;
+        let old = self.definition(&on.layout)?;
+        let strict = xml::is_strict(&self.drafted(drafts, slide)?.doc);
+        self.replace_part(drafts, slide, shape, &LAYOUT, chosen.definition(strict))?;
+        let layout = self.definition(&diagram_of(self.drafted(drafts, slide)?, shape)?.layout)?;
+        // What the user changed of the old layout's shapes belongs to them;
+        // the direction stays.
+        let data = &mut self.draft_part(drafts, &on.data)?.doc;
+        let reversed = edit::is_reversed(data, old.root_name()).map_err(refused)?;
+        edit::drop_presentation(data).map_err(refused)?;
+        let mut new_id = super::guid;
+        edit::set_reversed(data, reversed, layout.root_name(), &layout.id, &mut new_id)
+            .map_err(refused)?;
+        let named = edit::definitions(data).map_err(refused)?;
+        edit::set_definitions(
+            data,
+            &Definitions {
+                layout: Some((chosen.id(), chosen.category.name().to_owned())),
+                ..Definitions::default()
+            },
+        )
+        .map_err(refused)?;
+        // Kern's colours and styles are written for one layout's labels.
+        let own = |named: &Option<(String, String)>| {
+            named
+                .as_ref()
+                .filter(|n| n.0.starts_with(OWN))
+                .map(|n| n.0.clone())
+        };
+        if let Some(colours) = own(&named.colours) {
+            self.set_colours(drafts, slide, shape, own_colours(&colours)?)?;
+        }
+        if let Some(style) = own(&named.style) {
+            self.set_style(drafts, slide, shape, own_style(&style)?)?;
+        }
+        Ok(())
+    }
+
+    /// Adds the parts of a new diagram of `chosen` holding `items`, related
+    /// to the slide's draft, without its frame or its drawing.
+    pub(super) fn new_diagram(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        chosen: &KernLayout,
+        items: &[Draft],
+    ) -> Result<MadeDiagram, PptxError> {
+        let strict = xml::is_strict(&self.drafted(drafts, slide)?.doc);
+        let (colours, style) = (&looks::COLOUR_SETS[0], &looks::STYLES[0]);
+        let named = Definitions {
+            layout: Some((chosen.id(), chosen.category.name().to_owned())),
+            style: Some((style.id(), STYLE_CATEGORY.to_owned())),
+            colours: Some((colours.id(), colours.key.to_owned())),
+        };
+        let mut new_id = super::guid;
+        let data = edit::new_data(items, &named, strict, &mut new_id).map_err(refused)?;
+        let definition = chosen.definition(strict);
+        let read = XmlDoc::parse(definition.clone().into(), &self.deck.options.limits)?;
+        let style = looks::style_for(style, &read, strict);
+        let colours = looks::colours_for(colours, &read, strict);
+        let parts = [
+            (&DATA, data),
+            (&LAYOUT, definition),
+            (&STYLE, style),
+            (&COLOURS, colours),
+        ];
+        let mut ids: [String; 4] = Default::default();
+        for (slot, (kind, bytes)) in ids.iter_mut().zip(parts) {
+            *slot = self.new_part(drafts, slide, kind, bytes)?.1;
+        }
+        Ok(MadeDiagram { ids })
+    }
+
+    /// The parts of a new diagram as an app inserts one, with sample items.
+    pub(super) fn sample_diagram(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        layout: &str,
+    ) -> Result<MadeDiagram, PptxError> {
+        let chosen = own_layout(layout)?;
+        self.new_diagram(drafts, slide, chosen, &sample(chosen.category))
     }
 
     /// Lays the diagram `shape` of `slide` out as its drafts stand and makes

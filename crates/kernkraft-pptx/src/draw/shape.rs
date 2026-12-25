@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use kernkraft_drawing::{
-    line_step, outline, picture_steps, read_effects, read_text, set_text, shape_effects,
-    shape_steps, text_steps, with_effects, Adjustments, EffectSpec, Fill, Frame, Geometry,
+    composed, line_step, outline, picture_steps, read_effects, read_text, set_text, shape_effects,
+    shape_steps, text_steps, turn_of, with_effects, Adjustments, EffectSpec, Fill, Frame, Geometry,
     Inherited, Line, Outline, Palette, Picture, PictureFill, ShapeStyle, Size, StyleText,
     Surroundings, TextContext, TextPlace, TextSource, ThemeFont,
 };
@@ -350,20 +350,30 @@ impl<'c> Canvas<'c> {
             if has_text_effects(doc, body) {
                 self.report("effects on text are not drawn".to_owned());
             }
-            // A diagram's drawing says where its text stands in the diagram.
-            let rect = xml::child(doc, shape.node, "txXfrm")
-                .and_then(|x| shapes::frame(doc, x))
-                .zip(self.frame_of(source, shape)?)
-                .map_or(outline.text_box, |(text, own)| Rect {
-                    x: text.rect.x - own.rect.x,
-                    y: text.rect.y - own.rect.y,
-                    ..text.rect
-                });
-            let place = if size.flip_horizontal != size.flip_vertical {
+            // A diagram's drawing says where its text stands in the diagram,
+            // and how it is turned from the shape.
+            let said = xml::child(doc, shape.node, "txXfrm").and_then(|x| shapes::frame(doc, x));
+            let rect =
+                said.zip(self.frame_of(source, shape)?)
+                    .map_or(outline.text_box, |(text, own)| Rect {
+                        x: text.rect.x - own.rect.x,
+                        y: text.rect.y - own.rect.y,
+                        ..text.rect
+                    });
+            let mut place = if size.flip_horizontal != size.flip_vertical {
                 TextPlace::mirrored(rect)
             } else {
                 TextPlace::upright(rect)
             };
+            if let Some(turn) = said.map(|t| t.rotation).filter(|&r| r != 0.0) {
+                let about = Frame {
+                    rect,
+                    rotation: turn,
+                    flip_horizontal: false,
+                    flip_vertical: false,
+                };
+                place.transform = composed(&place.transform, &turn_of(&about));
+            }
             let style_text = style.map(style_text).unwrap_or_default();
             let inherited = self.inherited(levels);
             let number = self.slide_number;

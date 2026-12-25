@@ -112,7 +112,12 @@ impl<'a> Placer<'a> {
         self.values[node].lengths.insert("h".to_owned(), height);
         self.constrain(node);
         if nodes[node].children.is_empty() {
-            return (width, height);
+            // A tree with no branches takes no room.
+            return if self.is_tree(node) {
+                (0.0, 0.0)
+            } else {
+                (width, height)
+            };
         }
         let taken = match algorithm.kind.as_str() {
             "lin" => self.linear(node, width, height, depth),

@@ -535,3 +535,28 @@ fn a_loop_that_calls_itself_twice_down_a_long_chain_is_refused() {
         Err(DiagramError::TooLarge(_))
     ));
 }
+
+#[test]
+fn text_on_a_shape_turned_over_is_turned_back_upright() {
+    let layout = parse(&format!(
+        "<dgm:layoutDef xmlns:dgm=\"{DGM}\" uniqueId=\"test\"><dgm:layoutNode name=\"root\">\
+         <dgm:alg type=\"pyra\"><dgm:param type=\"linDir\" val=\"fromT\"/></dgm:alg>\
+         <dgm:forEach name=\"f\" axis=\"ch\" ptType=\"node\"><dgm:layoutNode name=\"level\">\
+         <dgm:alg type=\"tx\"/><dgm:shape type=\"trapezoid\"/><dgm:presOf axis=\"self\"/>\
+         </dgm:layoutNode></dgm:forEach></dgm:layoutNode></dgm:layoutDef>"
+    ));
+    let theme = theme();
+    let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+    let measure = Measure {
+        theme: &theme,
+        fonts: &fonts,
+    };
+    let bytes = Diagram::read(three(), &layout, None, None)
+        .unwrap()
+        .drawing(300.0, 300.0, &measure)
+        .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    // The shape is turned half round, and its text half round from it.
+    assert!(text.contains("<a:xfrm rot=\"10800000\">"), "{text}");
+    assert!(text.contains("<dsp:txXfrm rot=\"10800000\">"), "{text}");
+}

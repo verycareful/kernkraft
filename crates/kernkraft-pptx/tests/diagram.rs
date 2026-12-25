@@ -15,7 +15,8 @@ use std::path::Path;
 use common::{Builder, Slide};
 use kernkraft_fs::NoProgress;
 use kernkraft_pptx::{
-    Deck, DiagramOp, EditSession, Kind, ObjectOp, Op, OpenOptions, Place, PptxError, Saved, SlideId,
+    diagram_gallery, Deck, DiagramOp, EditSession, Kind, ObjectOp, Op, OpenOptions, Place,
+    PptxError, Saved, SlideId,
 };
 
 const FIRST: SlideId = SlideId(256);
@@ -304,4 +305,174 @@ fn a_deleted_diagram_leaves_no_part_of_itself_in_the_file() {
         .filter(|n| n.contains("diagrams/"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// Inserts one of Kern's layouts and gives the new frame's id.
+fn insert(edit: &mut EditSession, layout: &str) -> u32 {
+    let at = kernkraft_scene::Rect {
+        x: 20.0,
+        y: 20.0,
+        width: 600.0,
+        height: 400.0,
+    };
+    let made = edit
+        .apply(Op::Object {
+            slide: FIRST,
+            op: ObjectOp::InsertDiagram {
+                layout: layout.to_owned(),
+                at,
+            },
+        })
+        .unwrap();
+    made.shapes[0]
+}
+
+fn of(edit: &mut EditSession, shape: u32, op: DiagramOp) {
+    edit.apply(Op::Diagram {
+        slide: FIRST,
+        shape,
+        op,
+    })
+    .unwrap();
+}
+
+fn texts(edit: &EditSession, shape: u32) -> Vec<String> {
+    let data = edit.diagram(FIRST, shape).unwrap();
+    data.items.into_iter().map(|i| i.text).collect()
+}
+
+fn part_names(path: &Path) -> Vec<String> {
+    parts(path)
+        .into_keys()
+        .filter(|n| n.starts_with("ppt/diagrams/"))
+        .collect()
+}
+
+#[test]
+fn an_inserted_diagram_is_written_whole_and_undo_takes_all_of_it_back() {
+    let path = Builder::new(vec![Slide::with("")]).file();
+    let before = parts(&path);
+    let mut edit = open(&path);
+    let shape = insert(&mut edit, "urn:kern:diagram/layout/tiles");
+    // Two tiles to a row, the third below.
+    let mut drawn = shown(edit.deck_mut());
+    drawn.sort();
+    assert_eq!(drawn, ["Item 1", "Item 2", "Item 3"]);
+    save(&mut edit);
+    assert_eq!(
+        part_names(&path),
+        [
+            "ppt/diagrams/colors1.xml",
+            "ppt/diagrams/data1.xml",
+            "ppt/diagrams/drawing1.xml",
+            "ppt/diagrams/layout1.xml",
+            "ppt/diagrams/quickStyle1.xml",
+        ]
+    );
+    let mut again = open(&path);
+    assert_eq!(texts(&again, shape), ["Item 1", "Item 2", "Item 3"]);
+    let data = again.diagram(FIRST, shape).unwrap();
+    assert_eq!(data.layout, "urn:kern:diagram/layout/tiles");
+    assert_eq!(
+        data.colours.as_deref(),
+        Some("urn:kern:diagram/colours/accent1")
+    );
+    assert_eq!(data.style.as_deref(), Some("urn:kern:diagram/style/flat"));
+    assert!(again.deck_mut().layers(FIRST).is_ok());
+    assert!(
+        again.deck().problems().is_empty(),
+        "{:?}",
+        again.deck().problems()
+    );
+    edit.undo().unwrap();
+    save(&mut edit);
+    let now = parts(&path);
+    assert_eq!(
+        now.keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>()
+    );
+    for (name, bytes) in &before {
+        assert_eq!(&now[name], bytes, "{name}");
+    }
+}
+
+#[test]
+fn a_changed_layout_keeps_the_items_and_the_direction() {
+    let path = Builder::new(vec![Slide::with("")]).file();
+    let mut edit = open(&path);
+    let shape = insert(&mut edit, "tiles");
+    of(&mut edit, shape, DiagramOp::Reverse);
+    of(
+        &mut edit,
+        shape,
+        DiagramOp::SetLayout {
+            layout: "bars".to_owned(),
+        },
+    );
+    let data = edit.diagram(FIRST, shape).unwrap();
+    assert_eq!(data.layout, "urn:kern:diagram/layout/bars");
+    assert!(data.reversed);
+    assert_eq!(texts(&edit, shape), ["Item 1", "Item 2", "Item 3"]);
+    of(
+        &mut edit,
+        shape,
+        DiagramOp::SetColours {
+            colours: "dark".to_owned(),
+        },
+    );
+    of(
+        &mut edit,
+        shape,
+        DiagramOp::SetStyle {
+            style: "soft".to_owned(),
+        },
+    );
+    let data = edit.diagram(FIRST, shape).unwrap();
+    assert_eq!(
+        data.colours.as_deref(),
+        Some("urn:kern:diagram/colours/dark")
+    );
+    assert_eq!(data.style.as_deref(), Some("urn:kern:diagram/style/soft"));
+    save(&mut edit);
+    // One part of each kind: those replaced are gone.
+    assert_eq!(part_names(&path).len(), 5, "{:?}", part_names(&path));
+}
+
+#[test]
+fn every_layout_of_the_gallery_inserts_and_draws() {
+    let gallery = diagram_gallery();
+    assert_eq!(gallery.layouts.len(), 24);
+    let mut edit = EditSession::new(Builder::new(vec![Slide::with("")]).open());
+    let shape = insert(&mut edit, "tiles");
+    for layout in &gallery.layouts {
+        of(
+            &mut edit,
+            shape,
+            DiagramOp::SetLayout {
+                layout: layout.id.clone(),
+            },
+        );
+        assert!(edit.deck_mut().layers(FIRST).is_ok(), "{}", layout.id);
+    }
+    assert!(
+        edit.deck().problems().is_empty(),
+        "{:?}",
+        edit.deck().problems()
+    );
+}
+
+#[test]
+fn a_layout_kern_does_not_have_is_refused() {
+    let mut edit = EditSession::new(deck().open());
+    let refused = change(
+        &mut edit,
+        DiagramOp::SetLayout {
+            layout: "urn:microsoft.com/office/officeart/2005/8/layout/default".to_owned(),
+        },
+    );
+    assert!(
+        matches!(refused, Err(PptxError::BadValue(_))),
+        "{refused:?}"
+    );
+    assert!(!edit.is_modified());
 }

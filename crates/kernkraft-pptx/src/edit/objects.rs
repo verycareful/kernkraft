@@ -232,6 +232,12 @@ pub enum ObjectOp {
         #[serde(deserialize_with = "rect")]
         at: Rect,
     },
+    /// SmartArt of one of Kern's layouts, with sample items.
+    InsertDiagram {
+        layout: String,
+        #[serde(deserialize_with = "rect")]
+        at: Rect,
+    },
     InsertTable {
         rows: usize,
         columns: usize,
@@ -388,6 +394,7 @@ impl ObjectOp {
             ObjectOp::InsertTextBox { .. } => "insertTextBox",
             ObjectOp::InsertPicture { .. } => "insertPicture",
             ObjectOp::InsertChart { .. } => "insertChart",
+            ObjectOp::InsertDiagram { .. } => "insertDiagram",
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
             ObjectOp::Merge { .. } => "mergeShapes",
@@ -1686,6 +1693,12 @@ impl EditSession {
             }
             _ => None,
         };
+        let diagram = match op {
+            ObjectOp::InsertDiagram { layout, .. } => {
+                Some(self.sample_diagram(drafts, slide, layout)?)
+            }
+            _ => None,
+        };
         let picture = match op {
             ObjectOp::InsertPicture { data, .. } => Some(self.picture(drafts, slide, data)?),
             _ => None,
@@ -1701,7 +1714,10 @@ impl EditSession {
                 &mut resized,
                 &mut made,
                 picture.as_deref(),
-                chart.as_ref(),
+                Frames {
+                    chart: chart.as_ref(),
+                    diagram: diagram.as_ref(),
+                },
             )
         })?;
         // A box that grows or shrinks with its text is fitted anew.
@@ -1713,9 +1729,21 @@ impl EditSession {
             };
             drafts.touched.push((target, top));
         }
+        if diagram.is_some() {
+            for &shape in &made {
+                self.redraw_diagram(drafts, slide, shape)?;
+            }
+        }
         changed.shapes.extend(made);
         self.redraw_resized(drafts, slide, &diagrams)
     }
+}
+
+/// The parts made for a new chart or diagram, before its frame.
+#[derive(Clone, Copy)]
+struct Frames<'a> {
+    chart: Option<&'a chart::MadeChart>,
+    diagram: Option<&'a diagram::MadeDiagram>,
 }
 
 /// Does `op` and gives the top level objects to draw again.
@@ -1726,7 +1754,7 @@ fn object(
     resized: &mut Vec<(u32, u32)>,
     made: &mut Vec<u32>,
     picture: Option<&str>,
-    made_chart: Option<&chart::MadeChart>,
+    frames: Frames<'_>,
 ) -> Result<Vec<u32>, PptxError> {
     let mut tops = Vec::new();
     let mut moved: Vec<Found> = Vec::new();
@@ -1775,8 +1803,17 @@ fn object(
             made.push(id);
             tops.push(id);
         }
+        ObjectOp::InsertDiagram { at, .. } => {
+            let made_diagram = frames.diagram.ok_or(PptxError::BadPosition)?;
+            let (id, name) = tree.next("Diagram");
+            let xml = made_diagram.frame(id, &name, xml::is_strict(tree.doc));
+            let node = tree.build_one(&xml)?;
+            tree.add(node, ShapeKind::Frame, plain_frame(*at))?;
+            made.push(id);
+            tops.push(id);
+        }
         ObjectOp::InsertChart { at, .. } => {
-            let made_chart = made_chart.ok_or(PptxError::BadPosition)?;
+            let made_chart = frames.chart.ok_or(PptxError::BadPosition)?;
             let (id, name) = tree.next("Chart");
             let xml = made_chart.frame(id, &name, xml::is_strict(tree.doc));
             let node = tree.build_one(&xml)?;

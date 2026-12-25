@@ -205,15 +205,7 @@ fn geometry_xml(tree: &Tree, one: &Drawn) -> String {
         );
     }
     let preset = one.preset.as_deref().unwrap_or("rect");
-    let size = Size {
-        width: one.frame.width,
-        height: one.frame.height,
-    };
-    let mut guides = adjustments(preset, &tree.nodes[one.node].shape.adjustments, size);
-    if let Some(value) = one.frame.adjustment {
-        guides = vec![("adj".to_owned(), value.round() as i64)];
-    }
-    let guides: String = guides
+    let guides: String = guides(tree, one)
         .iter()
         .map(|(name, value)| format!("<a:gd name=\"{name}\" fmla=\"val {value}\"/>"))
         .collect();
@@ -221,6 +213,20 @@ fn geometry_xml(tree: &Tree, one: &Drawn) -> String {
         "<a:prstGeom prst=\"{}\"><a:avLst>{guides}</a:avLst></a:prstGeom>",
         escaped(preset)
     )
+}
+
+/// The adjustments the shape's preset takes: the algorithm's, or else the
+/// layout's.
+fn guides(tree: &Tree, one: &Drawn) -> Vec<(String, i64)> {
+    if let Some(value) = one.frame.adjustment {
+        return vec![("adj".to_owned(), value.round() as i64)];
+    }
+    let size = Size {
+        width: one.frame.width,
+        height: one.frame.height,
+    };
+    let preset = one.preset.as_deref().unwrap_or("rect");
+    adjustments(preset, &tree.nodes[one.node].shape.adjustments, size)
 }
 
 /// The node whose text the shape shows.
@@ -276,7 +282,14 @@ fn text_frame(tree: &Tree, one: &Drawn) -> (Frame, f64) {
     };
     let preset = node.shape.preset.as_deref().unwrap_or("rect");
     let geometry = Geometry::Preset(preset.to_owned());
-    let found = match outline(&geometry, size, &Adjustments::default()) {
+    // The preset's text box moves with its adjustments.
+    let adjusted = if one.words.is_none() {
+        guides(tree, one)
+    } else {
+        Vec::new()
+    };
+    let adjusted: Vec<(&str, i64)> = adjusted.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+    let found = match outline(&geometry, size, &Adjustments::values(&adjusted)) {
         Ok(found) if found.text_box.width > 0.0 && found.text_box.height > 0.0 => Frame {
             x: frame.x + found.text_box.x,
             y: frame.y + found.text_box.y,
@@ -322,11 +335,14 @@ fn shape_xml(diagram: &Diagram, tree: &Tree, one: &Drawn) -> String {
             "<dsp:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"><a:noAutofit/></a:bodyPr>\
              <a:lstStyle/></dsp:txBody>{}",
             {
+                // The text's turn is written from the shape's, which it
+                // turns with.
                 let (frame, turn) = text_frame(tree, one);
-                let turned = if turn == 0.0 {
+                let from_shape = (turn - one.rotation).rem_euclid(360.0);
+                let turned = if from_shape == 0.0 {
                     String::new()
                 } else {
-                    format!(" rot=\"{}\"", (turn * ANGLE_UNITS).round() as i64)
+                    format!(" rot=\"{}\"", (from_shape * ANGLE_UNITS).round() as i64)
                 };
                 transform("dsp:txXfrm", &frame, &turned)
             }

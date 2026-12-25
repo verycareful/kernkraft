@@ -7,7 +7,7 @@
 use kernkraft_chart::{Surface as ChartSurface, Workbook};
 use kernkraft_diagram::{Diagram, DiagramError, Measure};
 use kernkraft_drawing::{
-    alternate_children, table_steps, table_style, turn_of, turned, Frame, Surroundings,
+    alternate_children, composed, table_steps, table_style, turn_of, turned, Frame, Surroundings,
     TableSource, TextContext,
 };
 use kernkraft_opc::{NodeId, PartName, XmlDoc};
@@ -282,11 +282,14 @@ impl Canvas<'_> {
             let moved = turned(local.steps, &shift);
             out.steps.extend(turned(moved, &turn));
             out.texts.extend(local.texts.into_iter().map(|t| LocalText {
-                at: Transform {
-                    x0: t.at.x0 + own.rect.x,
-                    y0: t.at.y0 + own.rect.y,
-                    ..t.at
-                },
+                at: composed(
+                    &Transform {
+                        x0: t.at.x0 + own.rect.x,
+                        y0: t.at.y0 + own.rect.y,
+                        ..t.at
+                    },
+                    &turn,
+                ),
                 ..t
             }));
         }

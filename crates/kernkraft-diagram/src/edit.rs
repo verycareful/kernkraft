@@ -18,11 +18,11 @@ use kernkraft_opc::{Limits, Name, NodeId, XmlDoc};
 use crate::xml;
 use crate::DiagramError;
 
-const DIAGRAM_NS: [&str; 2] = [
+pub(crate) const DIAGRAM_NS: [&str; 2] = [
     "http://schemas.openxmlformats.org/drawingml/2006/diagram",
     "http://purl.oclc.org/ooxml/drawingml/diagram",
 ];
-const DRAWING_NS: [&str; 2] = [
+pub(crate) const DRAWING_NS: [&str; 2] = [
     "http://schemas.openxmlformats.org/drawingml/2006/main",
     "http://purl.oclc.org/ooxml/drawingml/main",
 ];

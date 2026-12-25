@@ -10,6 +10,8 @@ pub mod edit;
 mod error;
 mod expand;
 mod layout;
+pub mod library;
+pub mod looks;
 mod place;
 mod style;
 mod text;
@@ -23,6 +25,12 @@ use kernkraft_typeset::fonts::FontSet;
 pub use data::{Custom, DataModel, Point, PointKind};
 pub use error::DiagramError;
 pub use layout::LayoutDefinition;
+
+/// The diagram and drawing namespaces, transitional or strict.
+fn namespaces(strict: bool) -> (&'static str, &'static str) {
+    let form = usize::from(strict);
+    (edit::DIAGRAM_NS[form], edit::DRAWING_NS[form])
+}
 
 /// What text is measured with.
 #[derive(Clone, Copy)]

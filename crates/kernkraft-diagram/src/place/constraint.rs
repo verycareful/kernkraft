@@ -5,7 +5,7 @@
 //! children's. A length written as a plain value is in millimetres and a text
 //! size in points.
 
-use super::Placer;
+use super::{composite, Placer};
 use crate::expand::PresNode;
 use crate::layout::{Constraint, Kind, Operator, Relation};
 
@@ -140,8 +140,8 @@ impl Placer<'_> {
         )
     }
 
-    /// What the node says of its own width and height (`h refType="w"`),
-    /// applied to a size it was given.
+    /// What the node says of its own width and height (`h refType="w"`), and
+    /// a composite's aspect ratio, applied to a size it was given.
     pub(super) fn own(&self, node: usize, mut size: (f64, f64)) -> (f64, f64) {
         for constraint in &self.nodes[node].constraints {
             if constraint.relation != Relation::Itself
@@ -162,7 +162,7 @@ impl Placer<'_> {
             };
             *target = apply(constraint.operator, Some(*target), value);
         }
-        size
+        composite::aspect(&self.nodes[node].algorithm, size.0, size.1)
     }
 
     /// The size of `node` in a room: what it was given, with its own word on

@@ -106,14 +106,15 @@ impl<'a> Placer<'a> {
         }
         let nodes = self.nodes;
         let algorithm = &nodes[node].algorithm;
-        let (width, height) = composite::aspect(algorithm, width, height);
+        let (room, (width, height)) =
+            ((width, height), composite::aspect(algorithm, width, height));
         self.values[node].lengths.insert("w".to_owned(), width);
         self.values[node].lengths.insert("h".to_owned(), height);
         self.constrain(node);
         if nodes[node].children.is_empty() {
             return (width, height);
         }
-        match algorithm.kind.as_str() {
+        let taken = match algorithm.kind.as_str() {
             "lin" => self.linear(node, width, height, depth),
             "snake" => self.snake(node, width, height, depth),
             "cycle" => self.cycle(node, width, height, depth),
@@ -127,7 +128,16 @@ impl<'a> Placer<'a> {
                 (width, height)
             }
             _ => self.composite(node, width, height, depth),
+        };
+        // What keeps to its aspect ratio stands in the middle of its room.
+        let spare = ((room.0 - width) / 2.0, (room.1 - height) / 2.0);
+        if spare.0 > 0.0 || spare.1 > 0.0 {
+            for &child in &nodes[node].children {
+                self.frames[child].x += spare.0;
+                self.frames[child].y += spare.1;
+            }
         }
+        taken
     }
 
     /// Whether the node's children stand in their natural sizes, to be shrunk

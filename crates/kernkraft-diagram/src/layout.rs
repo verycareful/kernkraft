@@ -111,7 +111,10 @@ pub(crate) enum Relation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Operator {
+    /// The value is set, and says nothing of other nodes.
     #[default]
+    Set,
+    /// The nodes named take one value between them.
     Equal,
     AtMost,
     AtLeast,
@@ -266,7 +269,8 @@ fn constraint(doc: &XmlDoc, node: NodeId) -> Constraint {
         operator: match xml::attr(doc, node, "op") {
             Some("lte") => Operator::AtMost,
             Some("gte") => Operator::AtLeast,
-            _ => Operator::Equal,
+            Some("equ") => Operator::Equal,
+            _ => Operator::Set,
         },
         value: xml::number(doc, node, "val"),
         factor: xml::number(doc, node, "fact").unwrap_or(1.0),

@@ -230,8 +230,8 @@ impl Placer<'_> {
             let Some(value) = value.filter(|v| v.is_finite()) else {
                 continue;
             };
-            let limit =
-                constraint.relation == Relation::Itself && constraint.operator != Operator::Equal;
+            let limit = constraint.relation == Relation::Itself
+                && matches!(constraint.operator, Operator::AtMost | Operator::AtLeast);
             let follows = !limit
                 && constraint.from_relation == constraint.relation
                 && constraint.from_name == constraint.name

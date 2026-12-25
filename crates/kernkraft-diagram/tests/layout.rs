@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Small layout definitions, one or more for each algorithm (ECMA-376
+//! Part 1, 21.4.7.1), with every place worked out by hand. Lengths are in
+//! points.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+
+use kernkraft_diagram::{Diagram, Measure};
+use kernkraft_drawing::Theme;
+use kernkraft_font::FontList;
+use kernkraft_opc::{Limits, NodeId, XmlDoc};
+use kernkraft_typeset::fonts::FontSet;
+
+const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const EMU_PER_POINT: f64 = 12_700.0;
+/// Places are written in whole EMU.
+const CLOSE: f64 = 0.001;
+
+fn parse(text: &str) -> XmlDoc {
+    XmlDoc::parse(Arc::from(text.as_bytes()), &Limits::default()).unwrap()
+}
+
+fn theme() -> Theme {
+    let colours: String = [
+        "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
+        "accent6", "hlink", "folHlink",
+    ]
+    .iter()
+    .map(|name| format!("<a:{name}><a:srgbClr val=\"000000\"/></a:{name}>"))
+    .collect();
+    let font = "<a:latin typeface=\"Carlito\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/>";
+    Theme::read(&parse(&format!(
+        "<a:theme xmlns:a=\"{DML}\"><a:themeElements><a:clrScheme name=\"t\">{colours}</a:clrScheme>\
+         <a:fontScheme name=\"t\"><a:majorFont>{font}</a:majorFont><a:minorFont>{font}</a:minorFont>\
+         </a:fontScheme><a:fmtScheme name=\"t\">\
+         <a:fillStyleLst><a:noFill/><a:noFill/><a:noFill/></a:fillStyleLst>\
+         <a:lnStyleLst><a:ln/><a:ln/><a:ln/></a:lnStyleLst><a:effectStyleLst/>\
+         <a:bgFillStyleLst><a:noFill/></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"
+    )))
+    .unwrap()
+}
+
+/// A data model of the nodes named, each under the node at the given place in
+/// the list, or under the document where that is `None`.
+fn data(nodes: &[(&str, Option<usize>)]) -> XmlDoc {
+    let mut points = String::from("<dgm:pt modelId=\"doc\" type=\"doc\"/>");
+    let mut connections = String::new();
+    let mut orders = vec![0; nodes.len() + 1];
+    for (at, (words, parent)) in nodes.iter().enumerate() {
+        points += &format!(
+            "<dgm:pt modelId=\"n{at}\"><dgm:t><a:bodyPr/><a:p><a:r><a:t>{words}</a:t></a:r></a:p></dgm:t></dgm:pt>\
+             <dgm:pt modelId=\"p{at}\" type=\"parTrans\"/><dgm:pt modelId=\"s{at}\" type=\"sibTrans\"/>"
+        );
+        let source = parent.map_or_else(|| "doc".to_owned(), |p| format!("n{p}"));
+        let slot = parent.map_or(0, |p| p + 1);
+        connections += &format!(
+            "<dgm:cxn modelId=\"c{at}\" srcId=\"{source}\" destId=\"n{at}\" srcOrd=\"{}\" destOrd=\"0\" \
+             parTransId=\"p{at}\" sibTransId=\"s{at}\"/>",
+            orders[slot]
+        );
+        orders[slot] += 1;
+    }
+    parse(&format!(
+        "<dgm:dataModel xmlns:dgm=\"{DGM}\" xmlns:a=\"{DML}\"><dgm:ptLst>{points}</dgm:ptLst>\
+         <dgm:cxnLst>{connections}</dgm:cxnLst></dgm:dataModel>"
+    ))
+}
+
+/// Three nodes under the document.
+fn three() -> XmlDoc {
+    data(&[("One", None), ("Two", None), ("Three", None)])
+}
+
+struct Shape {
+    name: String,
+    /// `[x, y, width, height]`.
+    place: [f64; 4],
+    geometry: String,
+    /// The size of each run of text, in points.
+    sizes: Vec<f64>,
+    /// The level of each paragraph, from 0.
+    levels: Vec<String>,
+}
+
+fn all(doc: &XmlDoc, node: NodeId, local: &str, out: &mut Vec<NodeId>) {
+    for child in doc.children(node) {
+        if doc.name(child).local == local {
+            out.push(child);
+        }
+        all(doc, child, local, out);
+    }
+}
+
+fn every(doc: &XmlDoc, node: NodeId, local: &str) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    all(doc, node, local, &mut out);
+    out
+}
+
+fn attribute(doc: &XmlDoc, node: NodeId, name: &str) -> Option<String> {
+    doc.attr(node, None, name).map(str::to_owned)
+}
+
+/// The shapes drawn for `root`, the items of the definition's one layout node,
+/// in a frame of `width` by `height`.
+fn draw(data: XmlDoc, root: &str, width: f64, height: f64) -> Vec<Shape> {
+    let layout = parse(&format!(
+        "<dgm:layoutDef xmlns:dgm=\"{DGM}\" uniqueId=\"test\">\
+         <dgm:layoutNode name=\"root\">{root}</dgm:layoutNode></dgm:layoutDef>"
+    ));
+    let theme = theme();
+    let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+    let measure = Measure {
+        theme: &theme,
+        fonts: &fonts,
+    };
+    let bytes = Diagram::read(data, &layout, None, None)
+        .unwrap()
+        .drawing(width, height, &measure)
+        .unwrap();
+    let doc = XmlDoc::parse(Arc::from(bytes), &Limits::default()).unwrap();
+    every(&doc, doc.root(), "sp")
+        .into_iter()
+        .map(|shape| {
+            let first = |local: &str| every(&doc, shape, local).first().copied();
+            let transform = first("xfrm").unwrap();
+            let off = every(&doc, transform, "off")[0];
+            let ext = every(&doc, transform, "ext")[0];
+            let number = |node: NodeId, name: &str| {
+                attribute(&doc, node, name).unwrap().parse::<f64>().unwrap() / EMU_PER_POINT
+            };
+            let geometry = first("prstGeom")
+                .and_then(|g| attribute(&doc, g, "prst"))
+                .unwrap_or_else(|| "custom".to_owned());
+            Shape {
+                name: attribute(&doc, first("cNvPr").unwrap(), "name").unwrap(),
+                place: [
+                    number(off, "x"),
+                    number(off, "y"),
+                    number(ext, "cx"),
+                    number(ext, "cy"),
+                ],
+                geometry,
+                sizes: every(&doc, shape, "rPr")
+                    .into_iter()
+                    .filter_map(|r| attribute(&doc, r, "sz")?.parse::<f64>().ok())
+                    .map(|hundredths| hundredths / 100.0)
+                    .collect(),
+                levels: every(&doc, shape, "pPr")
+                    .into_iter()
+                    .map(|p| attribute(&doc, p, "lvl").unwrap_or_else(|| "0".to_owned()))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_places(shapes: &[Shape], wanted: &[(&str, [f64; 4])]) {
+    let found: Vec<(&str, [f64; 4])> = shapes.iter().map(|s| (s.name.as_str(), s.place)).collect();
+    assert_eq!(found.len(), wanted.len(), "{found:?}");
+    for ((name, got), (wanted_name, want)) in found.iter().zip(wanted) {
+        assert_eq!(name, wanted_name, "{found:?}");
+        for side in 0..4 {
+            assert!(
+                (got[side] - want[side]).abs() < CLOSE,
+                "{name}: {got:?}, not {want:?}"
+            );
+        }
+    }
+}
+
+/// A node for each data node, a rectangle that shows the node's text.
+fn boxes(name: &str) -> String {
+    format!(
+        "<dgm:forEach name=\"{name}s\" axis=\"ch\" ptType=\"node\">\
+         <dgm:layoutNode name=\"{name}\"><dgm:alg type=\"tx\"/><dgm:shape type=\"rect\"/>\
+         <dgm:presOf axis=\"desOrSelf\" ptType=\"node\"/></dgm:layoutNode></dgm:forEach>"
+    )
+}
+
+/// As [`boxes`], with `between` after each but the last.
+fn boxes_and(name: &str, between: &str) -> String {
+    format!(
+        "<dgm:forEach name=\"{name}s\" axis=\"ch\" ptType=\"node\">\
+         <dgm:layoutNode name=\"{name}\"><dgm:alg type=\"tx\"/><dgm:shape type=\"rect\"/>\
+         <dgm:presOf axis=\"desOrSelf\" ptType=\"node\"/></dgm:layoutNode>\
+         <dgm:forEach name=\"{name}gaps\" axis=\"followSib\" ptType=\"sibTrans\" cnt=\"1\">{between}\
+         </dgm:forEach></dgm:forEach>"
+    )
+}
+
+/// `w` and `h` of each node as shares of the width, and `w` of each sibling
+/// transition as a share of a node's.
+fn sized(width: f64, height: f64, gap: f64) -> String {
+    format!(
+        "<dgm:constr type=\"w\" for=\"ch\" ptType=\"node\" refType=\"w\" fact=\"{width}\"/>\
+         <dgm:constr type=\"h\" for=\"ch\" ptType=\"node\" refType=\"w\" refFor=\"ch\" refPtType=\"node\" fact=\"{height}\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" ptType=\"sibTrans\" refType=\"w\" refFor=\"ch\" refPtType=\"node\" fact=\"{gap}\"/>"
+    )
+}
+
+#[test]
+fn a_row_shrinks_to_fit_and_a_gap_draws_nothing() {
+    // Three of 400 by 200 and two gaps of 100 are 1400 long in 400: all
+    // shrinks by 2/7, in both directions since height follows width.
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>{}</dgm:constrLst>{}",
+        sized(1.0, 0.5, 0.25),
+        boxes_and(
+            "box",
+            "<dgm:layoutNode name=\"gap\"><dgm:alg type=\"sp\"/></dgm:layoutNode>"
+        )
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    let (wide, tall, step) = (800.0 / 7.0, 400.0 / 7.0, 1000.0 / 7.0);
+    let top = (200.0 - tall) / 2.0;
+    assert_places(
+        &shapes,
+        &[
+            ("box", [0.0, top, wide, tall]),
+            ("box", [step, top, wide, tall]),
+            ("box", [2.0 * step, top, wide, tall]),
+        ],
+    );
+}
+
+#[test]
+fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
+    // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
+    // shrinks by 200/520, which no other count betters.
+    let root = format!(
+        "<dgm:alg type=\"snake\"/><dgm:constrLst>{}\
+         <dgm:constr type=\"sp\" refType=\"w\" refFor=\"ch\" refPtType=\"node\" fact=\"0.1\"/>\
+         </dgm:constrLst>{}",
+        sized(1.0, 0.6, 0.1),
+        boxes_and(
+            "box",
+            "<dgm:layoutNode name=\"gap\"><dgm:alg type=\"sp\"/></dgm:layoutNode>"
+        )
+    );
+    let four = data(&[("1", None), ("2", None), ("3", None), ("4", None)]);
+    let shapes = draw(four, &root, 400.0, 200.0);
+    let scale = 200.0 / 520.0;
+    let (wide, tall) = (400.0 * scale, 240.0 * scale);
+    let left = (400.0 - 2.0 * wide - 40.0 * scale) / 2.0;
+    let (right, below) = (left + wide + 40.0 * scale, tall + 40.0 * scale);
+    assert_places(
+        &shapes,
+        &[
+            ("box", [left, 0.0, wide, tall]),
+            ("box", [right, 0.0, wide, tall]),
+            ("box", [left, below, wide, tall]),
+            ("box", [right, below, wide, tall]),
+        ],
+    );
+}
+
+#[test]
+fn a_cycle_stands_its_nodes_round_a_circle() {
+    // Four squares of side d touching along the chords: the radius is d/√2,
+    // and the whole spans d·(1+√2), which is the height of 200.
+    let root = format!(
+        "<dgm:alg type=\"cycle\"><dgm:param type=\"stAng\" val=\"0\"/>\
+         <dgm:param type=\"spanAng\" val=\"360\"/></dgm:alg>\
+         <dgm:constrLst>{}</dgm:constrLst>{}",
+        sized(1.0, 1.0, 0.0),
+        boxes("box")
+    );
+    let four = data(&[("1", None), ("2", None), ("3", None), ("4", None)]);
+    let shapes = draw(four, &root, 400.0, 200.0);
+    let side = 200.0 * (2.0_f64.sqrt() - 1.0);
+    let radius = side / 2.0_f64.sqrt();
+    let at = |x: f64, y: f64| [200.0 + x - side / 2.0, 100.0 + y - side / 2.0, side, side];
+    assert_places(
+        &shapes,
+        &[
+            ("box", at(0.0, -radius)),
+            ("box", at(radius, 0.0)),
+            ("box", at(0.0, radius)),
+            ("box", at(-radius, 0.0)),
+        ],
+    );
+}
+
+#[test]
+fn a_composite_places_by_edges_and_middles_and_centres_the_whole() {
+    let part = |name: &str| {
+        format!("<dgm:layoutNode name=\"{name}\"><dgm:shape type=\"rect\"/></dgm:layoutNode>")
+    };
+    let set = |name: &str, kind: &str, from: &str, fact: f64| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"ch\" forName=\"{name}\" refType=\"{from}\" fact=\"{fact}\"/>"
+        )
+    };
+    // a: by its left and top. b: by its right and bottom. c: by its middle.
+    let constraints = [
+        set("a", "l", "w", 0.1),
+        set("a", "w", "w", 0.5),
+        set("a", "h", "h", 0.5),
+        set("b", "r", "w", 1.0),
+        set("b", "b", "h", 1.0),
+        set("b", "w", "w", 0.25),
+        set("b", "h", "h", 0.25),
+        set("c", "ctrX", "w", 0.5),
+        set("c", "ctrY", "h", 0.5),
+        set("c", "w", "w", 0.2),
+        set("c", "h", "h", 0.2),
+    ]
+    .concat();
+    let root = format!(
+        "<dgm:alg type=\"composite\"/><dgm:constrLst>{constraints}</dgm:constrLst>{}{}{}",
+        part("a"),
+        part("b"),
+        part("c")
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    // Together they run from 40 to 400: 360 wide, so moved 20 to the left.
+    assert_places(
+        &shapes,
+        &[
+            ("a", [20.0, 0.0, 200.0, 100.0]),
+            ("b", [280.0, 150.0, 100.0, 50.0]),
+            ("c", [140.0, 80.0, 80.0, 40.0]),
+        ],
+    );
+}
+
+#[test]
+fn a_hierarchy_centres_a_parent_over_its_children_and_fills_the_frame() {
+    let shape = "<dgm:layoutNode name=\"box\"><dgm:alg type=\"tx\"/><dgm:shape type=\"rect\"/>\
+                 <dgm:presOf/></dgm:layoutNode>";
+    let tree = |name: &str, below: &str| {
+        format!(
+            "<dgm:forEach name=\"{name}s\" axis=\"ch\" ptType=\"node\">\
+             <dgm:layoutNode name=\"{name}\"><dgm:alg type=\"hierRoot\"/>{shape}{below}\
+             </dgm:layoutNode></dgm:forEach>"
+        )
+    };
+    let kids = format!(
+        "<dgm:layoutNode name=\"kids\"><dgm:alg type=\"hierChild\"/>{}</dgm:layoutNode>",
+        tree("leaf", "")
+    );
+    let of_width = |kind: &str, name: &str, fact: f64| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"des\" forName=\"{name}\" refType=\"w\" fact=\"{fact}\"/>"
+        )
+    };
+    let constraints = [
+        of_width("w", "box", 0.25),
+        of_width("h", "box", 0.125),
+        of_width("sp", "tree", 0.05),
+        of_width("sibSp", "kids", 0.1),
+    ]
+    .concat();
+    let root = format!(
+        "<dgm:alg type=\"hierChild\"/><dgm:constrLst>{constraints}</dgm:constrLst>{}",
+        tree("tree", &kids)
+    );
+    let family = data(&[("A", None), ("B", Some(0)), ("C", Some(0))]);
+    // In 480 wide: boxes of 120 by 60, 24 below the parent and 48 between
+    // the children, 288 by 144 in all, which is enlarged by 5/3 to 480 by 240.
+    let shapes = draw(family, &root, 480.0, 240.0);
+    assert_places(
+        &shapes,
+        &[
+            ("box", [140.0, 0.0, 200.0, 100.0]),
+            ("box", [0.0, 140.0, 200.0, 100.0]),
+            ("box", [280.0, 140.0, 200.0, 100.0]),
+        ],
+    );
+}
+
+#[test]
+fn a_pyramid_widens_level_by_level() {
+    let root = "<dgm:alg type=\"pyra\"><dgm:param type=\"linDir\" val=\"fromB\"/></dgm:alg>\
+         <dgm:forEach name=\"levels\" axis=\"ch\" ptType=\"node\">\
+         <dgm:layoutNode name=\"level\"><dgm:alg type=\"tx\"/><dgm:shape type=\"trapezoid\"/>\
+         <dgm:presOf axis=\"desOrSelf\" ptType=\"node\"/></dgm:layoutNode></dgm:forEach>";
+    let four = data(&[("1", None), ("2", None), ("3", None), ("4", None)]);
+    let shapes = draw(four, root, 400.0, 200.0);
+    assert_places(
+        &shapes,
+        &[
+            ("level", [150.0, 0.0, 100.0, 50.0]),
+            ("level", [100.0, 50.0, 200.0, 50.0]),
+            ("level", [50.0, 100.0, 300.0, 50.0]),
+            ("level", [0.0, 150.0, 400.0, 50.0]),
+        ],
+    );
+    assert!(shapes.iter().all(|s| s.geometry == "trapezoid"));
+}
+
+/// Two nodes a quarter of the width, a connector of the same width between.
+fn joined(parameters: &str) -> Vec<Shape> {
+    let connector = format!(
+        "<dgm:layoutNode name=\"arrow\"><dgm:alg type=\"conn\">{parameters}</dgm:alg>\
+         <dgm:shape type=\"conn\"/><dgm:presOf axis=\"self\"/></dgm:layoutNode>"
+    );
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>{}\
+         <dgm:constr type=\"h\" for=\"ch\" ptType=\"sibTrans\" refType=\"w\" refFor=\"ch\" refPtType=\"sibTrans\" fact=\"0.5\"/>\
+         </dgm:constrLst>{}",
+        sized(0.25, 1.0, 1.0),
+        boxes_and("box", &connector)
+    );
+    draw(data(&[("1", None), ("2", None)]), &root, 400.0, 200.0)
+}
+
+#[test]
+fn a_block_arrow_spans_the_middle_of_the_way_between_two_shapes() {
+    // The shapes' near edges are 100 apart; 23.5 stays clear at each end.
+    let shapes = joined("");
+    assert_places(
+        &shapes,
+        &[
+            ("box", [50.0, 50.0, 100.0, 100.0]),
+            ("arrow", [173.5, 75.0, 53.0, 50.0]),
+            ("box", [250.0, 50.0, 100.0, 100.0]),
+        ],
+    );
+    assert_eq!(shapes[1].geometry, "rightArrow");
+}
+
+#[test]
+fn a_line_connector_runs_from_edge_to_edge() {
+    let shapes = joined("<dgm:param type=\"dim\" val=\"1D\"/>");
+    assert_places(
+        &shapes,
+        &[
+            ("box", [50.0, 50.0, 100.0, 100.0]),
+            ("arrow", [150.0, 100.0, 100.0, 0.0]),
+            ("box", [250.0, 50.0, 100.0, 100.0]),
+        ],
+    );
+    assert_eq!(shapes[1].geometry, "custom");
+}
+
+#[test]
+fn a_text_shape_takes_the_nodes_below_as_indented_lines() {
+    let root = format!(
+        "<dgm:alg type=\"lin\"/>\
+         <dgm:constrLst><dgm:constr type=\"primFontSz\" for=\"ch\" ptType=\"node\" val=\"65\"/></dgm:constrLst>{}",
+        boxes("box")
+    );
+    let shapes = draw(
+        data(&[("Head", None), ("Under", Some(0))]),
+        &root,
+        400.0,
+        200.0,
+    );
+    assert_eq!(shapes.len(), 1);
+    assert_eq!(shapes[0].levels, ["0", "1"]);
+    let sizes = &shapes[0].sizes;
+    assert!(sizes.len() == 2 && sizes.iter().all(|&s| s > 5.0 && s <= 65.0));
+
+    // One letter in 400 by 200 takes the largest size allowed.
+    let shapes = draw(data(&[("A", None)]), &root, 400.0, 200.0);
+    assert_eq!(shapes[0].sizes, [65.0]);
+}
+
+#[test]
+fn constraint_order_and_font_equalising() {
+    let part = |name: &str| {
+        format!("<dgm:layoutNode name=\"{name}\"><dgm:shape type=\"rect\"/></dgm:layoutNode>")
+    };
+    // `b` takes half of `a`, set above it. `c` is set from `d` before `d`
+    // has a width of its own, so it takes half the width that holds `d`.
+    // The last limit holds `a` to a quarter.
+    let root = format!(
+        "<dgm:alg type=\"composite\"/><dgm:constrLst>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"a\" refType=\"w\" fact=\"0.5\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"b\" refType=\"w\" refFor=\"ch\" refForName=\"a\" fact=\"0.5\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"c\" refType=\"w\" refFor=\"ch\" refForName=\"d\" fact=\"0.5\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"d\" refType=\"w\" fact=\"0.1\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"a\" refType=\"w\" op=\"lte\" fact=\"0.25\"/>\
+         </dgm:constrLst>{}{}{}{}",
+        part("a"),
+        part("b"),
+        part("c"),
+        part("d")
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    let widths: Vec<f64> = shapes.iter().map(|s| s.place[2]).collect();
+    for (got, want) in widths.iter().zip([100.0, 100.0, 200.0, 40.0]) {
+        assert!((got - want).abs() < CLOSE, "{widths:?}");
+    }
+
+    let row = |equal: &str| {
+        format!(
+            "<dgm:alg type=\"lin\"/><dgm:constrLst>\
+             <dgm:constr type=\"primFontSz\" for=\"des\" forName=\"box\" val=\"65\" {equal}/>\
+             </dgm:constrLst>{}",
+            boxes("box")
+        )
+    };
+    let words = || {
+        data(&[
+            ("A", None),
+            ("Considerably longer words than the first box holds", None),
+        ])
+    };
+    let apart = draw(words(), &row(""), 400.0, 200.0);
+    assert!(apart[0].sizes[0] > apart[1].sizes[0]);
+    let together = draw(words(), &row("op=\"equ\""), 400.0, 200.0);
+    assert_eq!(together[0].sizes, together[1].sizes);
+    assert_eq!(together[0].sizes[0], apart[1].sizes[0]);
+}

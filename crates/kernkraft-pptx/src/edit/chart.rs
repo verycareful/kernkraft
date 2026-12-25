@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::{Changed, Drafts, EditSession};
 use crate::deck::{Part, SlideId};
-use crate::shapes::{self, ShapeKind};
+use crate::shapes;
 use crate::xml;
 use crate::{Deck, PptxError};
 
@@ -25,28 +25,12 @@ pub struct ChartData {
     pub cells: Vec<Vec<Option<Cell>>>,
 }
 
-/// The shape `id` under `tree` with the top level shape that holds it.
-fn find(doc: &XmlDoc, tree: NodeId, id: u32, top: Option<u32>) -> Option<(NodeId, u32)> {
-    for shape in shapes::children(doc, tree) {
-        let top = top.unwrap_or(shape.id);
-        if shape.id == id {
-            return Some((shape.node, top));
-        }
-        if shape.kind == ShapeKind::Group {
-            if let Some(found) = find(doc, shape.node, id, Some(top)) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
 /// The chart part the frame `shape` of `slide` shows, and the top level
 /// shape it is in.
 fn chart_of(slide: &Part, shape: u32) -> Result<(PartName, u32), PptxError> {
     let doc = &slide.doc;
     let tree = shapes::tree(doc).ok_or(PptxError::NoShape(shape))?;
-    let (node, top) = find(doc, tree, shape, None).ok_or(PptxError::NoShape(shape))?;
+    let (node, top) = shapes::find_shown(doc, tree, shape).ok_or(PptxError::NoShape(shape))?;
     let name = xml::a_child(doc, node, "graphic")
         .and_then(|g| xml::a_child(doc, g, "graphicData"))
         .and_then(|d| doc.children(d).find(|&c| xml::local(doc, c) == "chart"))

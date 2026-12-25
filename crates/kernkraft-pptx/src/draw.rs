@@ -8,6 +8,8 @@ mod details;
 mod frame;
 mod shape;
 
+pub(crate) use frame::DiagramParts;
+
 pub use details::{
     objects, Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails,
     GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint,

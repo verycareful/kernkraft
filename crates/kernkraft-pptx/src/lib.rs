@@ -42,6 +42,7 @@ pub use draw::{
     ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
 };
 pub use edit::chart::ChartData;
+pub use edit::diagram::{DiagramData, DiagramOp};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
@@ -54,6 +55,7 @@ pub use error::PptxError;
 pub use kernkraft_chart::{
     AxisOf, Cell, CellEdit, ChartKind, ChartOp, ChartPart, LegendAt, NewKind, Stacking, ALL_KINDS,
 };
+pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use new::{new_deck, themes, DeckTheme};
 pub use shapes::ShapeKind;
 
@@ -250,13 +252,7 @@ impl Deck {
         let problems = RefCell::new(Vec::new());
         let drawing = Arc::new(self.with_canvas(id, &problems, draw::slide)?);
         for what in problems.into_inner() {
-            let problem = Problem {
-                slide: Some(id),
-                what,
-            };
-            if !self.problems.contains(&problem) {
-                self.problems.push(problem);
-            }
+            self.report(id, what);
         }
         self.store.put(id, drawing.clone());
         Ok(drawing)
@@ -365,6 +361,32 @@ impl Deck {
 
     pub(crate) fn history_budget(&self) -> usize {
         self.options.history
+    }
+
+    /// Adds `what` to the problems told of the slide `id`.
+    pub(crate) fn report(&mut self, id: SlideId, what: String) {
+        let problem = Problem {
+            slide: Some(id),
+            what,
+        };
+        if !self.problems.contains(&problem) {
+            self.problems.push(problem);
+        }
+    }
+
+    /// A diagram's drawing part as Kern lays it out on the slide `id`.
+    pub(crate) fn lay_out_diagram(
+        &mut self,
+        id: SlideId,
+        model: &deck::Part,
+        parts: &draw::DiagramParts<'_>,
+        size: kernkraft_drawing::Frame,
+    ) -> Result<Result<deck::Part, kernkraft_diagram::DiagramError>, PptxError> {
+        // What cannot be drawn is told when the slide is drawn.
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(id, &problems, |canvas, _| {
+            canvas.lay_out(model, parts, size)
+        })
     }
 
     pub(crate) fn fonts(&self) -> &FontSet {

@@ -5,7 +5,7 @@
 //! does not draw yet.
 
 use kernkraft_chart::{Surface as ChartSurface, Workbook};
-use kernkraft_diagram::{Diagram, Measure};
+use kernkraft_diagram::{Diagram, DiagramError, Measure};
 use kernkraft_drawing::{
     alternate_children, table_steps, table_style, turn_of, turned, Frame, Surroundings,
     TableSource, TextContext,
@@ -225,12 +225,12 @@ impl Canvas<'_> {
         let Some(model) = related("dm") else {
             return Ok(None);
         };
-        let model = load(self.package, model, self.limits)?;
+        let model = current(self.package, self.edited, model, self.limits)?;
         let stored = find(&model.doc, model.doc.root(), "dataModelExt")
             .and_then(|e| xml::attr(&model.doc, e, "relId"))
             .and_then(|id| source.part.target(id));
         let drawing = match (stored, related("lo")) {
-            (Some(stored), _) => load(self.package, stored, self.limits)?,
+            (Some(stored), _) => current(self.package, self.edited, stored, self.limits)?,
             (None, Some(layout)) => {
                 let definition = DiagramParts {
                     layout,
@@ -238,8 +238,17 @@ impl Canvas<'_> {
                     colours: related("cs"),
                 };
                 match self.lay_out(&model, &definition, size)? {
-                    Some(drawing) => drawing,
-                    None => return Ok(None),
+                    Ok(drawing) => {
+                        self.report(
+                            "SmartArt: laid out by Kern, as the file stores no drawing of it"
+                                .to_owned(),
+                        );
+                        drawing
+                    }
+                    Err(error) => {
+                        self.report(format!("SmartArt cannot be laid out: {error}"));
+                        return Ok(None);
+                    }
                 }
             }
             (None, None) => return Ok(None),
@@ -285,14 +294,14 @@ impl Canvas<'_> {
     }
 
     /// The drawing of a diagram as Kern lays it out, with the data part's
-    /// relationships, where the text and pictures it copies point. `None`
-    /// where the definition cannot be followed, which is reported.
-    fn lay_out(
+    /// relationships, where the text and pictures it copies point. The inner
+    /// error says why the definition cannot be followed.
+    pub(crate) fn lay_out(
         &self,
         model: &Part,
         definition: &DiagramParts<'_>,
         size: Frame,
-    ) -> Result<Option<Part>, PptxError> {
+    ) -> Result<Result<Part, DiagramError>, PptxError> {
         let read = |name: &PartName| load(self.package, name, self.limits);
         let layout = read(definition.layout)?;
         let style = definition.style.map(read).transpose()?;
@@ -308,28 +317,20 @@ impl Canvas<'_> {
             colours.map(|p| p.doc),
         )
         .and_then(|d| d.drawing(size.rect.width, size.rect.height, &measure));
-        match drawn {
-            Ok(bytes) => {
-                self.report(
-                    "SmartArt: laid out by Kern, as the file stores no drawing of it".to_owned(),
-                );
-                Ok(Some(Part {
-                    name: model.name.clone(),
-                    doc: xml::parse(&model.name, &bytes, self.limits)?,
-                    rels: model.rels.clone(),
-                }))
-            }
-            Err(error) => {
-                self.report(format!("SmartArt cannot be laid out: {error}"));
-                Ok(None)
-            }
-        }
+        Ok(match drawn {
+            Ok(bytes) => Ok(Part {
+                name: model.name.clone(),
+                doc: xml::parse(&model.name, &bytes, self.limits)?,
+                rels: model.rels.clone(),
+            }),
+            Err(error) => Err(error),
+        })
     }
 }
 
 /// The parts that define a diagram's layout and looks.
-struct DiagramParts<'a> {
-    layout: &'a PartName,
-    style: Option<&'a PartName>,
-    colours: Option<&'a PartName>,
+pub(crate) struct DiagramParts<'a> {
+    pub layout: &'a PartName,
+    pub style: Option<&'a PartName>,
+    pub colours: Option<&'a PartName>,
 }

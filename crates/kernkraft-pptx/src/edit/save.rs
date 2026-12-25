@@ -20,7 +20,7 @@ use super::{EditSession, RELATIONSHIPS};
 
 /// The relationship types that stand only for something the markup names, so
 /// that one no element names any more can go.
-const NAMED_BY_MARKUP: [&str; 7] = [
+const NAMED_BY_MARKUP: [&str; 11] = [
     "/hyperlink",
     "/image",
     "/chart",
@@ -28,6 +28,10 @@ const NAMED_BY_MARKUP: [&str; 7] = [
     "/audio",
     "/video",
     "/media",
+    "/diagramData",
+    "/diagramLayout",
+    "/diagramQuickStyle",
+    "/diagramColors",
 ];
 const SIGNATURE: &str = "/digital-signature/origin";
 const MACROS: &str = "/vbaProject";
@@ -247,18 +251,15 @@ impl EditSession {
             .iter()
             .map(|s| &s.part)
             .collect();
-        let mut changed: BTreeMap<PartName, (Vec<u8>, Vec<Relationship>)> = self
-            .deck
-            .edited
-            .values()
-            .map(|part| {
-                let mut rels = part.rels.clone();
-                if slides.contains(&part.name) {
-                    drop_unnamed(part, &mut rels);
-                }
-                (part.name.clone(), (part.doc.to_bytes(), rels))
-            })
-            .collect();
+        let mut changed: BTreeMap<PartName, (Vec<u8>, Vec<Relationship>)> = BTreeMap::new();
+        for part in self.deck.edited.values() {
+            let mut rels = part.rels.clone();
+            if slides.contains(&part.name) {
+                drop_unnamed(part, &mut rels);
+                self.drop_drawings(&part.rels, &mut rels)?;
+            }
+            changed.insert(part.name.clone(), (part.doc.to_bytes(), rels));
+        }
         if drop_macros {
             let (bytes, mut rels) = match changed.remove(&main) {
                 Some(held) => held,
@@ -297,6 +298,35 @@ impl EditSession {
             }
         }
         Ok(out)
+    }
+}
+
+impl EditSession {
+    /// Takes from `rels`, of what were `all`, the stored drawings of the
+    /// diagrams that are gone: a drawing is named by its diagram's data part,
+    /// not by the slide.
+    fn drop_drawings(
+        &self,
+        all: &[Relationship],
+        rels: &mut Vec<Relationship>,
+    ) -> Result<(), PptxError> {
+        let (mut gone, mut kept) = (HashSet::new(), HashSet::new());
+        for relationship in all.iter().filter(|r| r.kind.ends_with("/diagramData")) {
+            let Target::Part(data) = &relationship.target else {
+                continue;
+            };
+            let data = self.deck.part(data)?;
+            let Some(drawing) = kernkraft_diagram::edit::drawing(&data.doc) else {
+                continue;
+            };
+            if rels.iter().any(|r| r.id == relationship.id) {
+                kept.insert(drawing.to_owned());
+            } else {
+                gone.insert(drawing.to_owned());
+            }
+        }
+        rels.retain(|r| !gone.contains(&r.id) || kept.contains(&r.id));
+        Ok(())
     }
 }
 

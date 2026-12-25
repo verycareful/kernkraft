@@ -113,6 +113,22 @@ pub fn find(doc: &XmlDoc, tree: NodeId, id: u32) -> Option<(Shape, u32)> {
     None
 }
 
+/// The element of the shape `id` the tree shows, fallbacks and newer content
+/// in their places, with the id of the top level shape that holds it.
+pub fn find_shown(doc: &XmlDoc, tree: NodeId, id: u32) -> Option<(NodeId, u32)> {
+    for shape in children(doc, tree) {
+        if shape.id == id {
+            return Some((shape.node, shape.id));
+        }
+        if shape.kind == ShapeKind::Group {
+            if let Some((found, _)) = find_shown(doc, shape.node, id) {
+                return Some((found, shape.id));
+            }
+        }
+    }
+    None
+}
+
 /// Whether the tree shows a shape `id` that [`find`] does not give.
 pub fn wrapped(doc: &XmlDoc, tree: NodeId, id: u32) -> bool {
     children(doc, tree)

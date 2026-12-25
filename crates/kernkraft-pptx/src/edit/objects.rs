@@ -6,6 +6,7 @@
 //! points and written back in the units of the group that holds the object.
 
 use super::chart;
+use super::diagram;
 use kernkraft_chart::{NewKind, Stacking};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -1691,6 +1692,7 @@ impl EditSession {
         };
         let mut resized = Vec::new();
         let mut made = Vec::new();
+        let diagrams = diagram::sizes(self.drafted(drafts, slide)?);
         self.on_tree(drafts, changed, slide, |tree| {
             object(
                 tree,
@@ -1712,7 +1714,7 @@ impl EditSession {
             drafts.touched.push((target, top));
         }
         changed.shapes.extend(made);
-        Ok(())
+        self.redraw_resized(drafts, slide, &diagrams)
     }
 }
 

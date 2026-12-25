@@ -6,6 +6,7 @@
 
 mod body;
 pub(crate) mod chart;
+pub(crate) mod diagram;
 mod history;
 mod input;
 mod objects;
@@ -31,6 +32,7 @@ use crate::PptxError;
 use body::{Body, ItemKind, BREAK};
 use history::{Change, History, Typing};
 
+pub use diagram::DiagramOp;
 pub use input::{FindOptions, LanguageText, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
 pub use objects::{
@@ -187,6 +189,12 @@ pub enum Op {
         shape: u32,
         op: kernkraft_chart::ChartOp,
     },
+    /// Changes the SmartArt the frame `shape` shows.
+    Diagram {
+        slide: SlideId,
+        shape: u32,
+        op: DiagramOp,
+    },
     /// Changes the list of slides, or a slide as a whole.
     Slides(SlideOp),
 }
@@ -195,6 +203,7 @@ impl Op {
     fn name(&self) -> &'static str {
         match self {
             Op::Chart { .. } => "chart",
+            Op::Diagram { op, .. } => op.name(),
             Op::InsertText { .. } => "typing",
             Op::DeleteText { .. } => "delete",
             Op::SplitParagraph { .. } => "newParagraph",
@@ -653,6 +662,9 @@ impl EditSession {
             Op::Object { slide, op } => self.draft_object(*slide, op, drafts, changed)?,
             Op::Chart { slide, shape, op } => {
                 self.draft_chart(*slide, *shape, op, drafts, changed)?;
+            }
+            Op::Diagram { slide, shape, op } => {
+                self.draft_diagram(*slide, *shape, op, drafts, changed)?;
             }
         }
         Ok(())

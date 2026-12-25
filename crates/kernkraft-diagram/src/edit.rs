@@ -859,6 +859,43 @@ pub fn set_reversed(
     set(data, direction, "val", value)
 }
 
+const EXTENSION: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
+
+fn drawing_ext(data: &XmlDoc) -> Option<NodeId> {
+    let list = xml::child(data, data.root(), "extLst")?;
+    let found = xml::children(data, list, "ext").find_map(|e| xml::child(data, e, "dataModelExt"));
+    found
+}
+
+/// The relationship, from whatever holds the diagram, by which the data
+/// model names the drawing stored of it (MS-ODRAWXML, `dataModelExt`).
+pub fn drawing(data: &XmlDoc) -> Option<&str> {
+    xml::attr(data, drawing_ext(data)?, "relId")
+}
+
+/// Names the stored drawing by the relationship `relationship`.
+pub fn set_drawing(data: &mut XmlDoc, relationship: &str) -> Result<(), DiagramError> {
+    if let Some(found) = drawing_ext(data) {
+        return set(data, found, "relId", relationship);
+    }
+    let top = data.root();
+    let list = match xml::child(data, top, "extLst") {
+        Some(found) => found,
+        None => append(data, top, "<dgm:extLst/>")?[0],
+    };
+    append(
+        data,
+        list,
+        &format!(
+            "<a:ext uri=\"{EXTENSION}\"><dsp:dataModelExt xmlns:dsp=\"{EXTENSION}\" relId=\"{}\" \
+             minVer=\"{}\"/></a:ext>",
+            escaped(relationship),
+            DIAGRAM_NS[0]
+        ),
+    )?;
+    Ok(())
+}
+
 /// Drops every presentation point, as when the layout changes: each belongs
 /// to a node of the layout the diagram had.
 pub fn drop_presentation(data: &mut XmlDoc) -> Result<(), DiagramError> {

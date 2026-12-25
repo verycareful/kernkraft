@@ -427,6 +427,12 @@ pub(crate) fn default_of(variable: &str) -> &'static str {
 }
 
 impl LayoutDefinition {
+    /// The name of the outermost layout node, which the whole diagram's
+    /// presentation point presents.
+    pub fn root_name(&self) -> &str {
+        &self.root.name
+    }
+
     /// Reads a `layoutDef` part.
     pub fn read(doc: &XmlDoc) -> Result<LayoutDefinition, DiagramError> {
         let top = doc.root();

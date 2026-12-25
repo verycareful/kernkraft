@@ -6,6 +6,7 @@
 //! and with their text fitted.
 
 mod data;
+pub mod edit;
 mod error;
 mod expand;
 mod layout;

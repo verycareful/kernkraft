@@ -10,7 +10,7 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
-    new_deck, themes, DeckKind, ObjectOp, Op, OpenOptions, Question, Saved, SlideId,
+    new_deck, themes, DeckKind, DiagramOp, ObjectOp, Op, OpenOptions, Question, Saved, SlideId,
 };
 use kernkraft_scene::Rect;
 use serde::Deserialize;
@@ -73,6 +73,17 @@ pub struct GuidesRequest {
     pub slide: u32,
     /// The objects being dragged, whose own lines are left out.
     pub moving: Vec<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagramPictureRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
+    /// The item's id, as `diagram` gives it.
+    pub point: String,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +217,25 @@ impl Engine {
     }
 
     /// A picture file put on a slide, answered as an edit is.
+    /// Gives an item of a diagram the picture in a file.
+    pub fn diagram_picture(&self, request: DiagramPictureRequest) -> Result<Fields, WireError> {
+        let data = picture(&request.path)?;
+        self.sessions.with(request.handle, |session| {
+            let made = session
+                .edit
+                .apply(Op::Diagram {
+                    slide: SlideId(request.slide),
+                    shape: request.shape,
+                    op: DiagramOp::SetPicture {
+                        point: request.point.clone(),
+                        data,
+                    },
+                })
+                .map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
     pub fn insert_picture(&self, request: PictureRequest) -> Result<Fields, WireError> {
         let data = picture(&request.path)?;
         let [x, y, width, height] = request.at;

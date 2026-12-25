@@ -28,7 +28,9 @@ use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-pub use deck::{CopyRequest, GuidesRequest, NewRequest, PictureRequest, SaveRequest};
+pub use deck::{
+    CopyRequest, DiagramPictureRequest, GuidesRequest, NewRequest, PictureRequest, SaveRequest,
+};
 pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
     MoveRequest, RangeRequest, TargetRequest,

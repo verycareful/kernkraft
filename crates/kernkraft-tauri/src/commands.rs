@@ -1169,6 +1169,19 @@ pub(crate) async fn slides_save<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_diagram_picture<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    shape: u32,
+    point: String,
+    path: WirePath,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_diagram_picture(handle, slide, shape, point, path)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_insert_picture<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,

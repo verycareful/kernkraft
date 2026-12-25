@@ -30,6 +30,10 @@ pub(crate) const DRAWING_NS: [&str; 2] = [
 const MOST_DEPTH: usize = 96;
 /// A line break inside an item, as slide text writes it (`a:br`).
 const BREAK: char = '\u{000B}';
+const RELATIONSHIP_NS: [&str; 2] = [
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships",
+];
 
 /// One item of a diagram, as its text pane shows it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -857,6 +861,99 @@ pub fn set_reversed(
         }
     };
     set(data, direction, "val", value)
+}
+
+/// The names of the layout nodes of a definition that hold an item's
+/// picture: those whose shape is a picture placeholder (`blipPhldr`).
+pub fn picture_nodes(layout: &XmlDoc) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut open = vec![layout.root()];
+    while let Some(node) = open.pop() {
+        for child in layout.children(node) {
+            if xml::local(layout, child) == "shape"
+                && matches!(xml::attr(layout, child, "blipPhldr"), Some("1" | "true"))
+                && xml::local(layout, node) == "layoutNode"
+            {
+                if let Some(name) = xml::attr(layout, node, "name") {
+                    names.push(name.to_owned());
+                }
+            }
+            open.push(child);
+        }
+    }
+    names
+}
+
+/// Gives the item `item` the picture the data part relates as `relationship`,
+/// on the presentation point of its layout node `name`, made where there is
+/// none.
+pub fn set_picture(
+    data: &mut XmlDoc,
+    item: &str,
+    name: &str,
+    relationship: &str,
+    new_id: &mut dyn FnMut() -> String,
+) -> Result<(), DiagramError> {
+    let (list, _) = lists(data)?;
+    let points: Vec<NodeId> = data.children(list).collect();
+    let is_item = |&p: &NodeId| {
+        xml::attr(data, p, "modelId") == Some(item)
+            && matches!(xml::attr(data, p, "type"), None | Some("node" | "asst"))
+    };
+    if !points.iter().any(is_item) {
+        return Err(DiagramError::NotA("item"));
+    }
+    let presents = points.iter().copied().find(|&p| {
+        xml::attr(data, p, "type") == Some("pres")
+            && xml::child(data, p, "prSet").is_some_and(|s| {
+                xml::attr(data, s, "presAssocID") == Some(item)
+                    && xml::attr(data, s, "presName") == Some(name)
+            })
+    });
+    let point = match presents {
+        Some(point) => point,
+        None => append(
+            data,
+            list,
+            &format!(
+                "<dgm:pt modelId=\"{}\" type=\"pres\"><dgm:prSet presAssocID=\"{}\" presName=\"{}\"/>\
+                 <dgm:spPr/></dgm:pt>",
+                escaped(&new_id()),
+                escaped(item),
+                escaped(name)
+            ),
+        )?[0],
+    };
+    let properties = match xml::child(data, point, "spPr") {
+        Some(found) => found,
+        None => append(data, point, "<dgm:spPr/>")?[0],
+    };
+    let fills = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill"];
+    let old: Vec<NodeId> = data
+        .children(properties)
+        .filter(|&c| fills.contains(&xml::local(data, c)))
+        .collect();
+    for fill in old {
+        data.remove(fill)?;
+    }
+    let relationships = RELATIONSHIP_NS[strict(data)];
+    let fill = append(
+        data,
+        properties,
+        &format!(
+            "<a:blipFill><a:blip xmlns:r=\"{relationships}\" r:embed=\"{}\"/>\
+             <a:stretch><a:fillRect/></a:stretch></a:blipFill>",
+            escaped(relationship)
+        ),
+    )?[0];
+    // The fill stands after the outline's geometry and before its line.
+    let place = data
+        .children(properties)
+        .filter(|&c| c != fill)
+        .take_while(|&c| matches!(xml::local(data, c), "xfrm" | "custGeom" | "prstGeom"))
+        .count();
+    data.move_to(fill, properties, place)?;
+    Ok(())
 }
 
 const EXTENSION: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";

@@ -672,3 +672,64 @@ fn an_edit_of_a_pasted_or_duplicated_diagram_leaves_the_first_alone() {
     };
     assert_eq!(there(&edit, pasted), "Item 1");
 }
+
+#[test]
+fn an_item_of_a_picture_layout_is_given_its_picture() {
+    let path = deck().file();
+    let mut edit = open(&path);
+    let shape = insert(&mut edit, "picture-tiles");
+    let point = edit.diagram(FIRST, shape).unwrap().items[0].id.clone();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let data: std::sync::Arc<[u8]> = png.into_inner().into();
+    of(
+        &mut edit,
+        shape,
+        DiagramOp::SetPicture {
+            point: point.clone(),
+            data: data.clone(),
+        },
+    );
+    // Given again, it takes the place of the first.
+    of(&mut edit, shape, DiagramOp::SetPicture { point, data });
+    save(&mut edit);
+    let saved = parts(&path);
+    let drawing = String::from_utf8(saved[&drawings(&path)[0]].clone()).unwrap();
+    assert_eq!(drawing.matches("<a:blipFill>").count(), 1, "{drawing}");
+    // The drawing relates the picture it names.
+    let rels = drawings(&path)[0].replace("diagrams/", "diagrams/_rels/") + ".rels";
+    let rels = String::from_utf8(saved[&rels].clone()).unwrap();
+    assert!(rels.contains("relationships/image"), "{rels}");
+    assert!(parts_of(&path).iter().any(|n| n.starts_with("ppt/media/")));
+
+    let mut edit = open(&path);
+    let plain = insert(&mut edit, "tiles");
+    let point = edit.diagram(FIRST, plain).unwrap().items[0].id.clone();
+    let refused = change_of(
+        &mut edit,
+        plain,
+        DiagramOp::SetPicture {
+            point,
+            data: vec![0].into(),
+        },
+    );
+    assert!(
+        matches!(refused, Err(PptxError::Unsupported(_))),
+        "{refused:?}"
+    );
+}
+
+fn change_of(edit: &mut EditSession, shape: u32, op: DiagramOp) -> Result<(), PptxError> {
+    edit.apply(Op::Diagram {
+        slide: FIRST,
+        shape,
+        op,
+    })
+    .map(|_| ())
+}
+
+fn parts_of(path: &Path) -> Vec<String> {
+    parts(path).into_keys().collect()
+}

@@ -94,6 +94,7 @@ Allows every kernkraft command
 - `allow-code-check`
 - `allow-code-close`
 - `allow-slides-open`
+- `allow-slides-diagram-picture`
 - `allow-slides-close`
 - `allow-slides-slide`
 - `allow-slides-render`
@@ -2143,6 +2144,32 @@ Enables the slides_diagram_gallery command without any pre-configured scope.
 <td>
 
 Denies the slides_diagram_gallery command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-diagram-picture`
+
+</td>
+<td>
+
+Enables the slides_diagram_picture command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-diagram-picture`
+
+</td>
+<td>
+
+Denies the slides_diagram_picture command without any pre-configured scope.
 
 </td>
 </tr>

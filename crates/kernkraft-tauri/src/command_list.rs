@@ -135,6 +135,7 @@ pub const COMMANDS: &[&str] = &[
     "slides_copy",
     "slides_guides",
     "slides_insert_picture",
+    "slides_diagram_picture",
     "slides_spelling",
     "spell_languages",
     "spell_check",

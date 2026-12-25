@@ -17,10 +17,11 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use kernkraft_pdf_engine::{Fields, JobRequest, WireError};
 use kernkraft_slides_engine::{
-    CaretRequest, ComposeRequest, CopyRequest, EditRequest, Engine, FindRequest, FontsRequest,
-    GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory, MoveRequest, NewRequest,
-    ObjectRequest, OpenRequest, PictureRequest, RangeRequest, RenderRequest, SaveRequest,
-    SearchRequest, SlideRequest, SpellingRequest, TargetRequest, ThumbnailRequest,
+    CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest, Engine,
+    FindRequest, FontsRequest, GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory,
+    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PictureRequest, RangeRequest,
+    RenderRequest, SaveRequest, SearchRequest, SlideRequest, SpellingRequest, TargetRequest,
+    ThumbnailRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -113,6 +114,7 @@ impl Slides {
     operation!(copy, CopyRequest);
     operation!(guides, GuidesRequest);
     operation!(insert_picture, PictureRequest);
+    operation!(diagram_picture, DiagramPictureRequest);
 
     pub fn themes(&self, request: &str) -> String {
         run(request, |_: Empty| Ok(self.engine.themes()))

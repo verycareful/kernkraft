@@ -395,6 +395,10 @@ export!(
     |r| with_slides(|s| s.guides(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeDiagramPicture,
+    |r| with_slides(|s| s.diagram_picture(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeInsertPicture,
     |r| with_slides(|s| s.insert_picture(r))
 );

@@ -199,6 +199,13 @@ pub enum DiagramOp {
         point: String,
         text: String,
     },
+    /// Gives an item of a picture layout its picture: a PNG, JPEG, GIF, BMP
+    /// or TIFF, kept as it is.
+    #[serde(skip)]
+    SetPicture {
+        point: String,
+        data: std::sync::Arc<[u8]>,
+    },
     /// Turns the diagram from left to right to right to left, or back.
     Reverse,
     /// Draws it with another of Kern's layouts.
@@ -232,6 +239,7 @@ impl DiagramOp {
             DiagramOp::MovePoint { .. } => "moveDiagramItem",
             DiagramOp::SetText { .. } => "diagramText",
             DiagramOp::Reverse => "reverseDiagram",
+            DiagramOp::SetPicture { .. } => "diagramPicture",
             DiagramOp::SetLayout { .. } => "diagramLayout",
             DiagramOp::SetColours { .. } => "diagramColours",
             DiagramOp::SetStyle { .. } => "diagramStyle",
@@ -394,6 +402,9 @@ impl EditSession {
             DiagramOp::SetStyle { style } => {
                 self.set_style(drafts, slide, shape, own_style(style)?)?;
             }
+            DiagramOp::SetPicture { point, data } => {
+                self.set_item_picture(drafts, &on, point, data)?;
+            }
             _ => {
                 self.change_data(drafts, &on, op)?;
                 // An edit that changes nothing leaves the stored drawing alone.
@@ -409,6 +420,29 @@ impl EditSession {
         self.redraw_diagram(drafts, slide, shape)?;
         changed.layer(slide, Deck::layer_of(on.top));
         Ok(())
+    }
+
+    /// Keeps the picture, relates the data part to it and puts it on the
+    /// item.
+    fn set_item_picture(
+        &mut self,
+        drafts: &mut Drafts,
+        on: &OnSlide,
+        point: &str,
+        picture: &[u8],
+    ) -> Result<(), PptxError> {
+        let layout = self.deck.part(&on.layout)?;
+        let Some(node) = edit::picture_nodes(&layout.doc).into_iter().next() else {
+            return Err(PptxError::Unsupported(
+                "a layout with no place for pictures".to_owned(),
+            ));
+        };
+        let media = self.keep_picture(picture)?;
+        let data = self.draft_part(drafts, &on.data)?;
+        let base = super::RELATIONSHIPS[usize::from(xml::is_strict(&data.doc))];
+        let id = super::relate(data, format!("{base}/image"), Target::Part(media));
+        let mut new_id = super::guid;
+        edit::set_picture(&mut data.doc, point, &node, &id, &mut new_id).map_err(refused)
     }
 
     /// Does an edit of the data part's items.
@@ -436,6 +470,7 @@ impl EditSession {
                 })
             }
             DiagramOp::SetLayout { .. }
+            | DiagramOp::SetPicture { .. }
             | DiagramOp::SetColours { .. }
             | DiagramOp::SetStyle { .. }
             | DiagramOp::ToShapes

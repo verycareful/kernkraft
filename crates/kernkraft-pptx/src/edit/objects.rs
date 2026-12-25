@@ -1637,13 +1637,8 @@ impl EditSession {
         Ok(())
     }
 
-    /// Keeps the picture and relates the slide's draft to it.
-    fn picture(
-        &mut self,
-        drafts: &mut Drafts,
-        slide: SlideId,
-        data: &[u8],
-    ) -> Result<String, PptxError> {
+    /// Keeps a picture as a media part of the deck.
+    pub(super) fn keep_picture(&mut self, data: &[u8]) -> Result<PartName, PptxError> {
         let (extension, content_type) = match image::guess_format(data) {
             Ok(image::ImageFormat::Png) => ("png", "image/png"),
             Ok(image::ImageFormat::Jpeg) => ("jpeg", "image/jpeg"),
@@ -1652,7 +1647,17 @@ impl EditSession {
             Ok(image::ImageFormat::Tiff) => ("tiff", "image/tiff"),
             _ => return Err(PptxError::Unsupported("a picture of this kind".to_owned())),
         };
-        let name = self.deck.add_media(data, extension, content_type)?;
+        self.deck.add_media(data, extension, content_type)
+    }
+
+    /// Keeps the picture and relates the slide's draft to it.
+    fn picture(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        data: &[u8],
+    ) -> Result<String, PptxError> {
+        let name = self.keep_picture(data)?;
         let part = self.drafted(drafts, slide)?;
         let base = super::RELATIONSHIPS[usize::from(xml::is_strict(&part.doc))];
         Ok(super::relate(

@@ -18,10 +18,11 @@ use std::sync::Mutex;
 use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
-    CaretRequest, ComposeRequest, CopyRequest, EditRequest, Engine, FindRequest, FontsRequest,
-    GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory, MoveRequest, NewRequest,
-    ObjectRequest, OpenRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest,
-    SearchOptions, SearchRequest, SlideRequest, SpellingRequest, TargetRequest, ThumbnailRequest,
+    CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest, Engine,
+    FindRequest, FontsRequest, GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory,
+    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PictureRequest, Question, RangeRequest,
+    RenderRequest, SaveRequest, SearchOptions, SearchRequest, SlideRequest, SpellingRequest,
+    TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -311,6 +312,25 @@ impl<R: Runtime> Kernkraft<R> {
     /// The lines a dragged object snaps to.
     pub fn slides_guides(&self, request: GuidesRequest) -> Result<Fields, WireError> {
         Ok(self.slides().guides(request)?)
+    }
+
+    /// Gives an item of a diagram the picture in a file.
+    pub fn slides_diagram_picture(
+        &self,
+        handle: i64,
+        slide: u32,
+        shape: u32,
+        point: String,
+        path: WirePath,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().diagram_picture(DiagramPictureRequest {
+            handle,
+            slide,
+            shape,
+            point,
+            path,
+        })?)
     }
 
     /// Puts a picture file on a slide.

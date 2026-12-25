@@ -238,6 +238,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_copy,
             commands::slides_guides,
             commands::slides_insert_picture,
+            commands::slides_diagram_picture,
             commands::slides_spelling,
             commands::spell_languages,
             commands::spell_check,

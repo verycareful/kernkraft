@@ -63,6 +63,26 @@ pub(crate) fn normalized(word: &str) -> Cow<'_, str> {
     }
 }
 
+/// `word` in lowercase, where its first letter is its only capital.
+pub(crate) fn decapitalised(word: &str) -> Option<String> {
+    let mut letters = word.chars();
+    let first = letters.next().filter(|c| c.is_uppercase())?;
+    let rest = letters.as_str();
+    if rest.chars().any(char::is_uppercase) {
+        return None;
+    }
+    Some(first.to_lowercase().chain(rest.chars()).collect())
+}
+
+/// `word` with its first letter in uppercase.
+pub(crate) fn capitalised(word: &str) -> String {
+    let mut letters = word.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
 /// Whether a word is one a dictionary could know: it has a letter, no digit
 /// and no underscore, and its script divides words.
 pub(crate) fn is_checked(word: &str) -> bool {

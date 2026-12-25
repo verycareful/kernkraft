@@ -17,6 +17,7 @@ mod sources;
 mod user;
 mod words;
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -158,7 +159,8 @@ impl Speller {
     }
 
     /// At most `most` words that `word` could be meant as, the likeliest
-    /// first.
+    /// first. For a capitalised word the matches of its lowercase form come
+    /// first, capitalised.
     pub fn suggest(
         &self,
         word: &str,
@@ -166,8 +168,19 @@ impl Speller {
         most: usize,
     ) -> Result<Vec<String>, SpellError> {
         let dictionary = self.dictionary(language)?;
+        let asked = words::normalized(word);
         let mut found = Vec::new();
-        dictionary.suggest(&words::normalized(word), &mut found);
+        if let Some(lower) = words::decapitalised(&asked) {
+            dictionary.suggest(&lower, &mut found);
+            for suggestion in &mut found {
+                *suggestion = words::capitalised(suggestion);
+            }
+        }
+        let mut own = Vec::new();
+        dictionary.suggest(&asked, &mut own);
+        found.extend(own);
+        let mut seen = HashSet::new();
+        found.retain(|suggestion| seen.insert(suggestion.clone()));
         found.truncate(most);
         // Suggestions keep the apostrophe the text is written with.
         if word.contains(words::CURLY_APOSTROPHE) {

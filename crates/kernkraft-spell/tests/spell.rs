@@ -270,3 +270,23 @@ fn places_are_counted_in_utf16_code_units() {
         [(3, 6, "teh".to_owned()), (12, 15, "teh".to_owned())]
     );
 }
+
+#[test]
+fn a_capitalised_slip_offers_the_lowercase_words_first() {
+    let speller = bundled();
+    let lower = speller.suggest("teh", "en-US", 10).unwrap();
+    assert_eq!(lower[0], "the", "{lower:?}");
+    let found = speller.suggest("Teh", "en-US", 10).unwrap();
+    assert_eq!(found[0], "The", "{found:?}");
+    assert!(found.len() <= 10);
+    let mut once = found.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), found.len(), "{found:?}");
+    // A name keeps its own matches.
+    let found = speller.suggest("Lundon", "en-GB", 10).unwrap();
+    assert!(found.contains(&"London".to_owned()), "{found:?}");
+    // All capitals is no capitalised slip.
+    let capitals = speller.suggest("TEH", "en-US", 10).unwrap();
+    assert!(!capitals.contains(&"The".to_owned()), "{capitals:?}");
+}

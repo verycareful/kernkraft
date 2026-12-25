@@ -14,11 +14,13 @@ mod chars;
 mod error;
 mod font;
 mod layout;
+mod linear;
 mod model;
 mod omml;
 
 pub use error::MathError;
 pub use layout::{layout, Chunk, MathBox, MathGlyph, Rule, TextStyle};
+pub use linear::{from_linear, normalized, to_linear, LinearError};
 pub use model::{
     AccentNode, BorderBoxNode, DelimiterNode, Equation, FractionKind, Justification, MathPara,
     MathRun, NaryNode, Node, PhantomNode, Position, RunStyle, Script, Weight,

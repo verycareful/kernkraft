@@ -33,6 +33,14 @@ struct Drawn {
     preset: Option<String>,
     rotation: f64,
     geometry_hidden: bool,
+    /// The node whose text the shape shows, where it is another's.
+    words: Option<Words>,
+}
+
+/// Text a shape takes from a hidden shape laid over it.
+struct Words {
+    node: usize,
+    frame: Frame,
 }
 
 fn emu(points: f64) -> i64 {
@@ -52,32 +60,73 @@ fn arrow(tree: &Tree, node: usize) -> &'static str {
     }
 }
 
+/// The hidden text shape laid over `under`, a shape that only fills its
+/// place: the two present the same points and are drawn as one.
+fn overlay(tree: &Tree, under: usize) -> Option<usize> {
+    let node = &tree.nodes[under];
+    if node.algorithm.kind != "sp" || node.shape.hide_geometry || node.text.is_empty() {
+        return None;
+    }
+    let siblings = &tree.nodes[node.parent?].children;
+    siblings.iter().copied().find(|&over| {
+        let other = &tree.nodes[over];
+        other.algorithm.kind == "tx" && other.shape.hide_geometry && other.text == node.text
+    })
+}
+
+fn is_quarter_turn(degrees: f64) -> bool {
+    (45.0..135.0).contains(&degrees.rem_euclid(180.0))
+}
+
+/// The box with its sides changed over about the same middle where `degrees`
+/// is a quarter turn: a shape the layout turns so (`rot`) still covers the
+/// box its constraints give, so its own box lies across it.
+fn lying(frame: &Frame, degrees: f64) -> Frame {
+    let mut out = frame.clone();
+    if is_quarter_turn(degrees) {
+        let (x, y) = frame.middle();
+        (out.width, out.height) = (frame.height, frame.width);
+        (out.x, out.y) = (x - out.width / 2.0, y - out.height / 2.0);
+    }
+    out
+}
+
 fn drawn(tree: &Tree, placed: Vec<Frame>) -> Vec<Drawn> {
+    let overlays: HashMap<usize, usize> = (0..tree.nodes.len())
+        .filter_map(|under| Some((overlay(tree, under)?, under)))
+        .collect();
     let mut out = Vec::new();
-    for (at, frame) in placed.into_iter().enumerate() {
+    for (at, frame) in placed.iter().enumerate() {
         let node = &tree.nodes[at];
         let shape = &node.shape;
-        let has_text = !node.text.is_empty();
+        // A node with no shape only holds others, and a connector's text is
+        // drawn by the connector's own shape.
         let preset = match shape.preset.as_deref() {
-            Some("conn") if node.algorithm.kind == "conn" => Some(arrow(tree, at).to_owned()),
-            Some("conn") => None,
-            other => other.map(str::to_owned),
+            Some("conn") if node.algorithm.kind == "conn" => arrow(tree, at).to_owned(),
+            Some("conn") | None => continue,
+            Some(other) => other.to_owned(),
         };
-        let hidden = shape.hide_geometry || preset.is_none();
+        // A hidden shape is there for its text alone, and one that only
+        // fills its place has none to show.
+        let empty = shape.hide_geometry && (node.text.is_empty() || node.algorithm.kind == "sp");
         let line = frame.line.is_some();
-        // A shape of no size, or one with nothing to show, is left out.
-        if (hidden && !has_text) || (!line && (frame.width <= 0.0 || frame.height <= 0.0)) {
+        if empty || overlays.contains_key(&at) {
             continue;
         }
-        if node.algorithm.kind == "sp" && shape.preset.is_none() {
+        if !line && (frame.width <= 0.0 || frame.height <= 0.0) {
             continue;
         }
+        let words = overlay(tree, at).map(|over| Words {
+            node: over,
+            frame: lying(&placed[over], tree.nodes[over].shape.rotation),
+        });
         out.push(Drawn {
             node: at,
             rotation: (shape.rotation + frame.rotation).rem_euclid(360.0),
-            preset,
+            preset: Some(preset),
             geometry_hidden: shape.hide_geometry,
-            frame,
+            words,
+            frame: lying(frame, shape.rotation),
         });
     }
     // Drawn in the layout's order, moved by `zOrderOff`.
@@ -172,33 +221,60 @@ fn geometry_xml(tree: &Tree, one: &Drawn) -> String {
     )
 }
 
-/// The box text stands in: the preset's own, or, for a turned shape, one that
-/// stays upright about the same middle.
-fn text_frame(one: &Drawn) -> Frame {
-    let frame = &one.frame;
+/// The node whose text the shape shows.
+fn text_node(one: &Drawn) -> usize {
+    one.words.as_ref().map_or(one.node, |words| words.node)
+}
+
+/// The box text stands in, and how far the text is turned in it: the
+/// preset's own box, or, for a turned shape, one about the same middle whose
+/// sides follow the reading direction (`autoTxRot`).
+fn text_frame(tree: &Tree, one: &Drawn) -> (Frame, f64) {
+    let node = &tree.nodes[text_node(one)];
+    let (frame, rotation) = match &one.words {
+        Some(words) => (
+            &words.frame,
+            (node.shape.rotation + words.frame.rotation).rem_euclid(360.0),
+        ),
+        None => (&one.frame, one.rotation),
+    };
     let (middle_x, middle_y) = frame.middle();
-    if one.rotation != 0.0 {
-        let quarter = (45.0..135.0).contains(&one.rotation.rem_euclid(180.0));
-        let (width, height) = if quarter {
+    if rotation != 0.0 {
+        let (width, height) = if is_quarter_turn(rotation) {
             (frame.height, frame.width)
         } else {
             (frame.width, frame.height)
         };
-        return Frame {
+        let turn = match node.algorithm.parameter("autoTxRot") {
+            Some("none") => rotation,
+            // Text that would be upside down is turned half round.
+            Some("grav") if rotation > 90.0 && rotation < 270.0 => rotation - 180.0,
+            Some("grav") => rotation,
+            // Upright: a quarter turn still swaps the box's sides.
+            _ => 0.0,
+        };
+        let upright = turn == 0.0;
+        let (width, height) = if upright {
+            (width, height)
+        } else {
+            (frame.width, frame.height)
+        };
+        let turned = Frame {
             x: middle_x - width / 2.0,
             y: middle_y - height / 2.0,
             width,
             height,
             ..Frame::default()
         };
+        return (turned, turn);
     }
     let size = Size {
         width: frame.width,
         height: frame.height,
     };
-    let preset = one.preset.as_deref().unwrap_or("rect");
+    let preset = node.shape.preset.as_deref().unwrap_or("rect");
     let geometry = Geometry::Preset(preset.to_owned());
-    match outline(&geometry, size, &Adjustments::default()) {
+    let found = match outline(&geometry, size, &Adjustments::default()) {
         Ok(found) if found.text_box.width > 0.0 && found.text_box.height > 0.0 => Frame {
             x: frame.x + found.text_box.x,
             y: frame.y + found.text_box.y,
@@ -207,7 +283,8 @@ fn text_frame(one: &Drawn) -> Frame {
             ..Frame::default()
         },
         _ => frame.clone(),
-    }
+    };
+    (found, 0.0)
 }
 
 fn transform(tag: &str, frame: &Frame, turned: &str) -> String {
@@ -236,13 +313,21 @@ fn shape_xml(diagram: &Diagram, tree: &Tree, one: &Drawn) -> String {
     if node.custom.flip_vertical {
         turned += " flipV=\"1\"";
     }
-    let body = if node.text.is_empty() {
+    let body = if tree.nodes[text_node(one)].text.is_empty() {
         String::new()
     } else {
         format!(
             "<dsp:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"><a:noAutofit/></a:bodyPr>\
              <a:lstStyle/></dsp:txBody>{}",
-            transform("dsp:txXfrm", &text_frame(one), "")
+            {
+                let (frame, turn) = text_frame(tree, one);
+                let turned = if turn == 0.0 {
+                    String::new()
+                } else {
+                    format!(" rot=\"{}\"", (turn * ANGLE_UNITS).round() as i64)
+                };
+                transform("dsp:txXfrm", &frame, &turned)
+            }
         )
     };
     format!(
@@ -434,14 +519,15 @@ pub(crate) fn write(
     for ((one, &shape), &at) in shapes.iter().zip(&elements).zip(&places) {
         let count = counts.get(&label(one)).copied().unwrap_or(1);
         paint(&mut out, shape, diagram, tree, one, (at, count))?;
-        let node = &tree.nodes[one.node];
+        let words = text_node(one);
+        let node = &tree.nodes[words];
         if let Some(body) = xml::child(&out, shape, "txBody") {
             text::fill(&mut out, body, &diagram.data, node)?;
-            let values = &placer.values[one.node];
-            let frame = text_frame(one);
+            let values = &placer.values[words];
+            let (frame, _) = text_frame(tree, one);
             texts.push(TextBox {
                 shape,
-                node: one.node,
+                node: words,
                 width: frame.width,
                 height: frame.height,
                 largest: values.font,

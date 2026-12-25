@@ -130,6 +130,34 @@ impl Placer<'_> {
         .or(Some(0.0))
     }
 
+    /// The size the constraints give `node`, where `room` is what a size
+    /// nothing sets takes. What the node says of its own width and height
+    /// (`h refType="w"`) holds over what its parent gave it.
+    pub(super) fn wanted(&self, node: usize, room: (f64, f64)) -> (f64, f64) {
+        let values = &self.values[node];
+        let mut size = (
+            values.get("w").unwrap_or(room.0),
+            values.get("h").unwrap_or(room.1),
+        );
+        for constraint in &self.nodes[node].constraints {
+            let own = constraint.relation == Relation::Itself
+                && constraint.from_relation == Relation::Itself;
+            let value = match (constraint.from_kind.as_deref(), constraint.value) {
+                (Some("w"), _) => size.0 * constraint.factor,
+                (Some("h"), _) => size.1 * constraint.factor,
+                (None, Some(v)) => v * POINTS_PER_MILLIMETRE,
+                _ => continue,
+            };
+            let target = match constraint.kind.as_str() {
+                "w" if own => &mut size.0,
+                "h" if own => &mut size.1,
+                _ => continue,
+            };
+            *target = apply(constraint.operator, Some(*target), value);
+        }
+        size
+    }
+
     pub(super) fn constrain(&mut self, node: usize) {
         let nodes = self.nodes;
         for constraint in &nodes[node].constraints {

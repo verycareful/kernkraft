@@ -172,7 +172,10 @@ fn compare(deck: &Path, number_of_deck: usize) -> (usize, usize) {
         if let Ok(verbose) = std::env::var("KERN_DIAGRAM_VERBOSE") {
             if verbose == format!("{number_of_deck}:{slide}") {
                 misses.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]).then(a.0[0].total_cmp(&b.0[0])));
-                for (want, got) in misses.iter().take(12) {
+                for (id, place) in made.iter().filter(|(id, _)| !stored.contains_key(*id)) {
+                    println!("  extra {id} {:?}", place.map(f64::round));
+                }
+                for (want, got) in misses.iter().take(20) {
                     println!("  want {:?}", want.map(f64::round));
                     println!("   got {:?}", got.map(|g| g.map(f64::round)));
                 }

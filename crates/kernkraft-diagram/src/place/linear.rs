@@ -36,8 +36,8 @@ impl Placer<'_> {
                 (width, height)
             };
             let (wide, tall) = self.wanted(child, room);
-            linked |= self.values[child].linked && !self.is_transition(child);
             self.child(child, wide.abs(), tall.abs(), depth);
+            linked |= self.values[child].linked && !self.is_transition(child);
             sizes.push(if down { (tall, wide) } else { (wide, tall) });
         }
         let (length, breadth) = if down {

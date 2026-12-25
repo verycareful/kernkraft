@@ -178,15 +178,6 @@ impl<'a> Placer<'a> {
         }
     }
 
-    /// The size the constraints give `node`, where `room` is its parent's.
-    pub fn wanted(&self, node: usize, room: (f64, f64)) -> (f64, f64) {
-        let values = &self.values[node];
-        (
-            values.get("w").unwrap_or(room.0),
-            values.get("h").unwrap_or(room.1),
-        )
-    }
-
     /// Whether the node stands for a transition: a gap or a connector between
     /// the shapes of nodes.
     pub fn is_transition(&self, node: usize) -> bool {

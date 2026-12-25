@@ -117,6 +117,7 @@ permissions = [
     "allow-slides-object-details",
     "allow-slides-chart-data",
     "allow-slides-comments",
+    "allow-slides-design",
     "allow-slides-header-footer",
     "allow-slides-diagram",
     "allow-slides-diagram-gallery",

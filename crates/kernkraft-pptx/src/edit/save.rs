@@ -253,23 +253,18 @@ impl EditSession {
         let read = &self.deck.package;
         let mut out = read.clone();
         let main = self.deck.presentation.part.name.clone();
-        let slides: BTreeSet<&PartName> = self
-            .deck
-            .presentation
-            .slides
-            .iter()
-            .map(|s| &s.part)
-            .collect();
+        // Slides, masters and layouts hold what is written in its own way.
+        let pages: BTreeSet<&PartName> = self.deck.pages().map(|(_, part)| part).collect();
         let mut changed: BTreeMap<PartName, (Vec<u8>, Vec<Relationship>)> = BTreeMap::new();
         let mut painter = None;
         for part in self.deck.edited.values() {
             let mut rels = part.rels.clone();
-            if slides.contains(&part.name) {
+            if pages.contains(&part.name) {
                 drop_unnamed(part, read, &mut rels);
                 self.drop_drawings(&part.rels, &mut rels)?;
             }
             let mut doc = part.doc.clone();
-            if slides.contains(&part.name) {
+            if pages.contains(&part.name) {
                 equation::wrap(&mut doc, &part.name, pictures, &mut out, &mut rels)?;
                 self.ink_pictures(part, &mut doc, &mut out, &mut rels, &mut painter)?;
             }

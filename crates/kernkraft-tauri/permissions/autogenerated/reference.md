@@ -117,6 +117,7 @@ Allows every kernkraft command
 - `allow-slides-object-details`
 - `allow-slides-chart-data`
 - `allow-slides-comments`
+- `allow-slides-design`
 - `allow-slides-header-footer`
 - `allow-slides-diagram`
 - `allow-slides-diagram-gallery`
@@ -2120,6 +2121,32 @@ Enables the slides_copy_style command without any pre-configured scope.
 <td>
 
 Denies the slides_copy_style command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-design`
+
+</td>
+<td>
+
+Enables the slides_design command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-design`
+
+</td>
+<td>
+
+Denies the slides_design command without any pre-configured scope.
 
 </td>
 </tr>

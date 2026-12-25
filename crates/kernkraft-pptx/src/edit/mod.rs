@@ -7,6 +7,7 @@
 mod body;
 pub(crate) mod chart;
 pub(crate) mod comments;
+pub(crate) mod design;
 pub(crate) mod diagram;
 mod diagram_shapes;
 pub(crate) mod equation;
@@ -33,6 +34,7 @@ use crate::shapes::{self, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::Deck;
 use crate::PptxError;
+use design::DesignOp;
 
 use body::{Body, ItemKind, BREAK};
 use history::{Change, History, Typing};
@@ -132,6 +134,10 @@ pub struct CopiedStyle {
 
 #[derive(Debug, Clone)]
 pub enum Op {
+    /// Changes a master, a layout or a theme.
+    Design {
+        op: DesignOp,
+    },
     /// Types `text` over `range`; `"\n"` ends a paragraph and `U+000B` breaks
     /// a line. `style` is what was asked for before typing.
     InsertText {
@@ -229,6 +235,7 @@ impl Op {
     fn name(&self) -> &'static str {
         match self {
             Op::Chart { .. } => "chart",
+            Op::Design { op } => op.name(),
             Op::Diagram { op, .. } => op.name(),
             Op::InsertText { .. } => "typing",
             Op::DeleteText { .. } => "delete",
@@ -259,6 +266,8 @@ pub struct Changed {
     pub structure: bool,
     /// The slides whose comments read differently.
     pub comments: Vec<SlideId>,
+    /// Whether the masters, layouts or themes read differently.
+    pub design: bool,
     /// Where the caret goes.
     pub caret: Option<(TextTarget, TextPosition)>,
     /// The ids of objects the operation made or freed, to be selected.
@@ -280,6 +289,12 @@ impl Changed {
             self.layer(slide, layer);
         }
         self.structure |= later.structure;
+        self.design |= later.design;
+        for slide in later.slides {
+            if !self.slides.contains(&slide) {
+                self.slides.push(slide);
+            }
+        }
         for slide in later.comments {
             if !self.comments.contains(&slide) {
                 self.comments.push(slide);
@@ -498,6 +513,17 @@ impl EditSession {
         for (_, after) in &parts {
             changed.structure |= self.deck.put_part(after.clone());
         }
+        // What a master, a layout or a theme says shows on every page over
+        // it.
+        let names = parts
+            .iter()
+            .map(|(before, _)| before.name.clone())
+            .collect();
+        for page in self.deck.pages_over(&names) {
+            if !changed.slides.contains(&page) {
+                changed.slides.push(page);
+            }
+        }
         for &(target, top) in &drafts.touched {
             let name = self.deck.slide_part(target.slide)?.clone();
             let Some(change) = parts.iter_mut().find(|(b, _)| b.name == name) else {
@@ -603,6 +629,7 @@ impl EditSession {
         match op {
             Op::Slides(op) => self.draft_slides(op, drafts, changed)?,
             Op::Comment { slide, op } => self.draft_comment(drafts, changed, *slide, op)?,
+            Op::Design { op } => self.draft_design(op, drafts, changed)?,
             Op::InsertText { range, text, style } => {
                 let range = range.ordered();
                 let text = typed(text)?;
@@ -739,6 +766,9 @@ impl EditSession {
             return Ok(());
         }
         let to = match link {
+            Some(LinkTarget::Slide(slide)) if slide.is_design() => {
+                return Err(PptxError::NoSlide(slide.0));
+            }
             Some(LinkTarget::Slide(slide)) => Some(self.deck.slide_part(*slide)?.clone()),
             _ => None,
         };

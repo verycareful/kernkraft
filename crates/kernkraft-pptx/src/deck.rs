@@ -60,6 +60,18 @@ impl Default for OpenOptions {
 #[serde(transparent)]
 pub struct SlideId(pub u32);
 
+impl SlideId {
+    /// The least id a master or layout takes. A slide's is below it
+    /// (19.7.13).
+    pub const FIRST_DESIGN: u32 = 0x8000_0000;
+
+    /// Whether the id names a master or a layout, drawn and edited as a page
+    /// of its own.
+    pub fn is_design(self) -> bool {
+        self.0 >= SlideId::FIRST_DESIGN
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlideInfo {
     pub id: SlideId,

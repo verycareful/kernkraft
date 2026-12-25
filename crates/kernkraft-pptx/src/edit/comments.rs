@@ -950,6 +950,9 @@ impl EditSession {
         slide: SlideId,
         op: &CommentOp,
     ) -> Result<(), PptxError> {
+        if slide.is_design() {
+            return Err(PptxError::NoSlide(slide.0));
+        }
         self.deck.slide_part(slide)?;
         changed.comments.push(slide);
         match op {

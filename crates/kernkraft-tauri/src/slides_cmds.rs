@@ -242,6 +242,11 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.slides().comments(request)?)
     }
 
+    /// The masters, their themes and their layouts.
+    pub fn slides_design(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().design(request)?)
+    }
+
     /// The date, number and footer of a slide, and of the notes pages.
     pub fn slides_header_footer(&self, request: SlideRequest) -> Result<Fields, WireError> {
         Ok(self.slides().header_footer(request)?)

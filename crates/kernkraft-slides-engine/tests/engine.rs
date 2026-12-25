@@ -535,3 +535,32 @@ fn a_footer_applied_to_all_is_told_back() {
     assert_eq!(told["slide"]["number"], true);
     assert_eq!(told["notes"]["number"], false);
 }
+
+#[test]
+fn a_theme_colour_changes_and_the_pages_over_it_are_told() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let listed = engine.design(HandleRequest { handle }).unwrap();
+    let master = listed["masters"][0]["page"].as_u64().unwrap();
+    let layout = listed["masters"][0]["layouts"][0]["page"].as_u64().unwrap();
+    let made = edit(
+        &engine,
+        handle,
+        json!({ "type": "design", "op": {
+            "type": "setColours", "master": master, "colours": { "accent1": "010203" },
+        } }),
+    );
+    assert_eq!(made["design"], true);
+    let redrawn = made["redrawn"].as_array().unwrap();
+    for page in [256, layout, master] {
+        assert!(redrawn.contains(&json!(page)), "{page} in {redrawn:?}");
+    }
+    let page = engine
+        .slide(SlideRequest {
+            handle,
+            slide: u32::try_from(layout).unwrap(),
+        })
+        .unwrap();
+    assert!(page["background"].is_object());
+    assert_eq!(page["notes"], "");
+}

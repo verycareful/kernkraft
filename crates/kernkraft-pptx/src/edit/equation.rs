@@ -19,6 +19,7 @@ use kernkraft_scene::{Painter, PainterOptions, Rect};
 use crate::deck::Part;
 use crate::shapes;
 use crate::xml;
+use crate::SlideId;
 use crate::{Deck, PptxError};
 
 use super::body::{self, Body, ItemKind};
@@ -234,16 +235,15 @@ impl EditSession {
     /// Paints the stand-in pictures of the shapes that hold equations on the
     /// slides this session changed.
     pub(super) fn stand_ins(&mut self) -> Result<Pictures, PptxError> {
-        let changed: Vec<Arc<Part>> = self
+        let changed: Vec<(SlideId, Arc<Part>)> = self
             .deck
-            .presentation
-            .slides
-            .iter()
-            .filter_map(|s| {
-                let part = self.deck.edited().find(|p| p.name == s.part)?;
+            .pages()
+            .filter_map(|(id, name)| {
+                let part = self.deck.edited().find(|p| p.name == *name)?;
                 holds(&part.doc, part.doc.root())
-                    .then(|| self.deck.part(&s.part).ok())
+                    .then(|| self.deck.part(name).ok())
                     .flatten()
+                    .map(|part| (id, part))
             })
             .collect();
         let mut out = Pictures::new();
@@ -251,17 +251,7 @@ impl EditSession {
             return Ok(out);
         }
         let mut painter = painter();
-        for part in changed {
-            let Some(slide) = self
-                .deck
-                .presentation
-                .slides
-                .iter()
-                .find(|s| s.part == part.name)
-                .map(|s| s.info.id)
-            else {
-                continue;
-            };
+        for (slide, part) in changed {
             let Some(tree) = shapes::tree(&part.doc) else {
                 continue;
             };

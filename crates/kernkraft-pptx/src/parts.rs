@@ -105,6 +105,23 @@ impl Parts {
         Ok(layout)
     }
 
+    /// A master drawn as a page of its own, in the place of a layout.
+    pub(crate) fn master_page(
+        &mut self,
+        package: &Package,
+        edited: &BTreeMap<PartName, Arc<Part>>,
+        name: &PartName,
+        limits: &Limits,
+    ) -> Result<Arc<Layout>, PptxError> {
+        let master = self.master(package, edited, name, limits)?;
+        Ok(Arc::new(Layout {
+            part: master.part.clone(),
+            master,
+            map: None,
+            theme: None,
+        }))
+    }
+
     fn master(
         &mut self,
         package: &Package,
@@ -119,7 +136,7 @@ impl Parts {
         let theme_name = part
             .of_kind("/theme")
             .ok_or_else(|| missing(&part, "theme"))?;
-        let theme = Theme::read(&load(package, theme_name, limits)?.doc)?;
+        let theme = Theme::read(&current(package, edited, theme_name, limits)?.doc)?;
         let map = xml::child(&part.doc, part.doc.root(), "clrMap")
             .ok_or_else(|| missing(&part, "clrMap"))?;
         let master = Arc::new(Master {

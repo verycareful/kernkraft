@@ -22,7 +22,7 @@ use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml;
 use crate::{Kind, Origin, PptxError};
 
-use super::{Canvas, GroupLook, Local, LocalText, Source};
+use super::{Canvas, GroupLook, Local, LocalText, Page, Source};
 
 /// The transform of a content part, in the namespace of its extension.
 pub(crate) fn content_xfrm(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
@@ -53,7 +53,14 @@ impl<'c> Canvas<'c> {
         let own = (source.part, shape.node);
         match &shape.placeholder {
             Some(placeholder) if source.origin == Origin::Slide => {
-                let (after, kind) = parts::chain(self.layout, placeholder);
+                let (mut after, kind) = parts::chain(self.layout, placeholder);
+                // A layout takes after its master alone, and a master after
+                // nothing but its text styles.
+                match self.page {
+                    Page::Slide => {}
+                    Page::Layout => after.retain(|(p, _)| p.name != self.layout.part.name),
+                    Page::Master => after.clear(),
+                }
                 Levels {
                     own,
                     after,

@@ -224,6 +224,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_object_details,
             commands::slides_chart_data,
             commands::slides_comments,
+            commands::slides_design,
             commands::slides_header_footer,
             commands::slides_diagram,
             commands::slides_diagram_gallery,

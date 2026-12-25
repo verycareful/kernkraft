@@ -213,12 +213,22 @@ impl Builder {
         );
         presentation_rels.extend(self.presentation_rels.clone());
         add("ppt/_rels/presentation.xml.rels", rels(&presentation_rels));
+        let layout_ids: String = (1..=1 + self.more_layouts.len())
+            .map(|n| {
+                format!(
+                    "<p:sldLayoutId id=\"{}\" r:id=\"rId{}\"/>",
+                    2_147_483_648_u64 + n as u64,
+                    if n == 1 { 1 } else { n + 1 }
+                )
+            })
+            .collect();
         add(
             "ppt/slideMasters/slideMaster1.xml",
             format!(
                 "<p:sldMaster {ns}><p:cSld>{}</p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" \
                  accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" \
-                 accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:txStyles>{}</p:txStyles></p:sldMaster>",
+                 accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst>{layout_ids}</p:sldLayoutIdLst>\
+                 <p:txStyles>{}</p:txStyles></p:sldMaster>",
                 tree(&self.master),
                 self.master_text_styles
             ),

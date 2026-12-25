@@ -155,6 +155,26 @@ impl SlideOp {
             SlideOp::SetNotesHeaderFooter { .. } => "notesHeaderFooter",
         }
     }
+
+    /// The slides the operation names.
+    fn named(&self) -> &[SlideId] {
+        match self {
+            SlideOp::Duplicate { slides }
+            | SlideOp::Delete { slides }
+            | SlideOp::Move { slides, .. }
+            | SlideOp::Hide { slides, .. }
+            | SlideOp::ChangeLayout { slides, .. }
+            | SlideOp::Reset { slides }
+            | SlideOp::SetBackground { slides, .. }
+            | SlideOp::SetHeaderFooter { slides, .. } => slides,
+            SlideOp::SetNotes { slide, .. } => std::slice::from_ref(slide),
+            SlideOp::SetSection { at, .. } => std::slice::from_ref(at),
+            SlideOp::Add { .. }
+            | SlideOp::SetSize { .. }
+            | SlideOp::SetNotesHeaderFooter { .. }
+            | SlideOp::Paste { .. } => &[],
+        }
+    }
 }
 
 pub(super) fn escape(text: &str) -> String {
@@ -164,7 +184,7 @@ pub(super) fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn namespaces(strict: bool) -> String {
+pub(super) fn namespaces(strict: bool) -> String {
     let at = usize::from(strict);
     format!(
         "xmlns:a=\"{}\" xmlns:p=\"{}\" xmlns:r=\"{}\"",
@@ -712,6 +732,9 @@ impl EditSession {
             return Err(PptxError::BadValue("no slides".to_owned()));
         }
         for &id in slides {
+            if id.is_design() {
+                return Err(PptxError::NoSlide(id.0));
+            }
             self.deck.slide_part(id)?;
         }
         Ok(slides.iter().map(|s| s.0).collect())
@@ -1377,6 +1400,10 @@ impl EditSession {
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
         changed.structure = true;
+        // Masters and layouts are not in the list of slides.
+        if let Some(id) = op.named().iter().find(|s| s.is_design()) {
+            return Err(PptxError::NoSlide(id.0));
+        }
         match op {
             SlideOp::Add { at, layout } => {
                 let id = self.add_slide(drafts, *at, layout)?;

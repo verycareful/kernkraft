@@ -31,7 +31,7 @@ use kernkraft_scene::Rect;
 use kernkraft_typeset::fonts::{FontSet, Replaced};
 
 use deck::{Part, Presentation};
-use draw::{BodyText, Canvas, Placed};
+use draw::{BodyText, Canvas, Page, Placed};
 use media::Media;
 use parts::Parts;
 use store::Store;
@@ -44,6 +44,7 @@ pub use draw::{
 };
 pub use edit::chart::ChartData;
 pub use edit::comments::{Comment, CommentOp, Reply, ThreadKind};
+pub use edit::design::{DesignOp, LayoutPage, MasterPage};
 pub use edit::diagram::{
     diagram_gallery, DiagramData, DiagramGallery, DiagramOp, GalleryLayout, GalleryLook,
 };
@@ -156,6 +157,8 @@ pub struct Deck {
     store: Store,
     /// Parts as edited, which stand for those of the package.
     edited: BTreeMap<PartName, Arc<Part>>,
+    /// The masters and layouts by their ids, `true` for a master.
+    design: BTreeMap<u32, (PartName, bool)>,
     /// The time date fields show.
     now: jiff::civil::DateTime,
     /// How the system writes a date.
@@ -195,7 +198,7 @@ impl Deck {
             }
             read
         });
-        Ok(Deck {
+        let mut deck = Deck {
             short_date,
             fonts: Arc::new(FontSet::new(embedded, options.fonts.clone())),
             parts: Parts::default(),
@@ -205,13 +208,16 @@ impl Deck {
             file,
             options: options.clone(),
             edited: BTreeMap::new(),
+            design: BTreeMap::new(),
             now: options
                 .now
                 .unwrap_or_else(|| jiff::ZonedDateTime::now().datetime()),
             package,
             presentation,
             problems,
-        })
+        };
+        deck.design = deck.design_index();
+        Ok(deck)
     }
 
     pub fn slides(&self) -> impl ExactSizeIterator<Item = &SlideInfo> {
@@ -272,19 +278,33 @@ impl Deck {
         problems: &RefCell<Vec<String>>,
         draw: impl FnOnce(&Canvas<'_>, &Part) -> Result<R, PptxError>,
     ) -> Result<R, PptxError> {
-        let at = self.position(id)?;
-        let name = self.presentation.slides[at].part.clone();
+        let number = self.number_of(id)?;
+        let name = self.slide_part(id)?.clone();
         let part = self.part(&name)?;
         let limits = &self.options.limits;
-        let layout = part
-            .of_kind("/slideLayout")
-            .ok_or_else(|| PptxError::Malformed {
-                part: part.name.as_str().to_owned(),
-                why: "it has no layout".to_owned(),
-            })?;
-        let layout = self
-            .parts
-            .layout(&self.package, &self.edited, layout, limits)?;
+        let page = match self.design.get(&id.0) {
+            Some((_, true)) => Page::Master,
+            Some((_, false)) => Page::Layout,
+            None => Page::Slide,
+        };
+        let layout = match page {
+            Page::Master => self
+                .parts
+                .master_page(&self.package, &self.edited, &name, limits)?,
+            Page::Layout => self
+                .parts
+                .layout(&self.package, &self.edited, &name, limits)?,
+            Page::Slide => {
+                let layout = part
+                    .of_kind("/slideLayout")
+                    .ok_or_else(|| PptxError::Malformed {
+                        part: part.name.as_str().to_owned(),
+                        why: "it has no layout".to_owned(),
+                    })?;
+                self.parts
+                    .layout(&self.package, &self.edited, layout, limits)?
+            }
+        };
         let theme = layout.theme.as_ref().unwrap_or(&layout.master.theme);
         let overridden = parts::theme_override(&self.package, &part, theme, limits)?;
         let map = kernkraft_drawing::ColourMap::in_force(
@@ -304,10 +324,21 @@ impl Deck {
             media: &self.media,
             now: self.now,
             short_date: self.short_date.as_ref(),
-            slide_number: self.presentation.first_number.saturating_add(at as u32),
+            slide_number: number,
+            page,
             problems,
         };
         draw(&canvas, &part)
+    }
+
+    /// The number a slide shows, and what a field on a master or layout
+    /// does.
+    fn number_of(&self, id: SlideId) -> Result<u32, PptxError> {
+        let first = self.presentation.first_number;
+        if id.is_design() {
+            return Ok(first);
+        }
+        Ok(first.saturating_add(self.position(id)? as u32))
     }
 
     fn position(&self, id: SlideId) -> Result<usize, PptxError> {
@@ -326,7 +357,9 @@ impl Deck {
                 let mut part = deck::load(&self.package, name, &self.options.limits)?;
                 // A slide is edited with its equations in place; saving
                 // writes their alternate content again.
-                if self.presentation.slides.iter().any(|s| s.part == *name) {
+                let page = self.presentation.slides.iter().any(|s| s.part == *name)
+                    || self.design.values().any(|(part, _)| part == name);
+                if page {
                     edit::equation::unwrap(&mut part.doc)?;
                 }
                 Ok(Arc::new(part))
@@ -343,7 +376,16 @@ impl Deck {
     pub(crate) fn put_part(&mut self, part: Arc<Part>) -> bool {
         self.edited.insert(part.name.clone(), part.clone());
         if part.name == self.presentation.part.name {
-            return self.relist(Part::clone(&part));
+            let differs = self.relist(Part::clone(&part));
+            self.design = self.design_index();
+            return differs;
+        }
+        if self
+            .design
+            .values()
+            .any(|(name, m)| *m && *name == part.name)
+        {
+            self.design = self.design_index();
         }
         // A comment list or its authors change nothing that is drawn.
         let drawn = self
@@ -371,7 +413,14 @@ impl Deck {
         renamed
     }
 
+    /// The part of a slide, or of the master or layout an id names.
     pub(crate) fn slide_part(&self, id: SlideId) -> Result<&PartName, PptxError> {
+        if id.is_design() {
+            return match self.design.get(&id.0) {
+                Some((name, _)) => Ok(name),
+                None => Err(PptxError::NoSlide(id.0)),
+            };
+        }
         Ok(&self.slide(id)?.part)
     }
 
@@ -415,10 +464,7 @@ impl Deck {
 
     /// The value a field of each type shows on the slide, as it is drawn.
     pub(crate) fn fields(&self, id: SlideId) -> Result<impl Fn(&str) -> Option<String>, PptxError> {
-        let number = self
-            .presentation
-            .first_number
-            .saturating_add(self.position(id)? as u32);
+        let number = self.number_of(id)?;
         let now = self.now;
         Ok(move |kind: &str| fields::text(kind, number, now))
     }
@@ -655,7 +701,8 @@ impl Deck {
     /// The text of the slide's notes, empty where it has none: a paragraph a
     /// line, `U+000B` where a line breaks within one.
     pub fn notes(&self, id: SlideId) -> Result<String, PptxError> {
-        let slide = self.part(&self.slide(id)?.part)?;
+        // A master or layout has none.
+        let slide = self.part(self.slide_part(id)?)?;
         let Some(name) = slide.of_kind("/notesSlide") else {
             return Ok(String::new());
         };

@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CommentOp, CopiedStyle,
-    DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List, Look, Move, ObjectOp, Op,
-    ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State, TextPosition, TextRange,
-    TextTarget,
+    DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List, Look, Move,
+    ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State, TextPosition,
+    TextRange, TextTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -221,6 +221,10 @@ pub enum Edit {
     Comment {
         slide: u32,
         op: CommentOp,
+    },
+    /// Changes a master, a layout or a theme.
+    Design {
+        op: DesignOp,
     },
     /// Changes the list of slides, or slides as a whole.
     Slides {
@@ -623,6 +627,7 @@ fn op(
             slide: SlideId(*slide),
             op: op.clone(),
         },
+        Edit::Design { op } => Op::Design { op: op.clone() },
         Edit::Slides { op } => Op::Slides(op.clone()),
         Edit::Paste { slide, by } => Op::Object {
             slide: SlideId(*slide),
@@ -696,6 +701,7 @@ pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields
         .collect();
     Ok(object(json!({
         "redrawn": whole,
+        "design": changed.design,
         "comments": changed.comments.iter().map(|s| s.0).collect::<Vec<_>>(),
         "width": width,
         "height": height,

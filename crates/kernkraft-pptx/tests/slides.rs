@@ -437,7 +437,8 @@ fn a_pasted_slide_that_keeps_its_look_brings_its_master_once() {
         .filter(|(name, _)| name.as_str() == "/ppt/presentation.xml")
         .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
         .collect();
-    assert!(presentation.contains("id=\"2147483649\""), "{presentation}");
+    // Past the two layouts of the master that was there.
+    assert!(presentation.contains("id=\"2147483651\""), "{presentation}");
     assert_eq!(edit.deck().problems(), []);
 }
 

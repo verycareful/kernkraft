@@ -536,6 +536,14 @@ impl Engine {
         })
     }
 
+    /// The masters, their themes and their layouts.
+    pub fn design(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let masters = session.edit.deck().design().map_err(|e| wire(&e))?;
+            Ok(object(json!({ "masters": masters })))
+        })
+    }
+
     /// The layouts, colour sets and styles SmartArt can take.
     pub fn diagram_gallery(&self) -> Fields {
         object(json!(kernkraft_pptx::diagram_gallery()))

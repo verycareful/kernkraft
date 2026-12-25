@@ -344,12 +344,31 @@ fn level(at: i64, size: u32, font: &str, bullet: bool, align: &str) -> String {
     )
 }
 
-fn master(theme: &DeckTheme, size: (i64, i64)) -> String {
-    let map = if theme.dark {
-        "bg1=\"dk1\" tx1=\"lt1\" bg2=\"dk2\" tx2=\"lt2\""
+/// The names a colour map translates (19.3.1.6).
+pub(crate) const MAP_NAMES: [&str; 12] = [
+    "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink",
+];
+
+/// The colour map of a master under a light or a dark theme.
+pub(crate) fn colour_map(dark: bool) -> [(&'static str, &'static str); 12] {
+    let mut map = MAP_NAMES.map(|name| (name, name));
+    let first = if dark {
+        ["dk1", "lt1", "dk2", "lt2"]
     } else {
-        "bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\""
+        ["lt1", "dk1", "lt2", "dk2"]
     };
+    for (entry, slot) in map.iter_mut().zip(first) {
+        entry.1 = slot;
+    }
+    map
+}
+
+fn master(theme: &DeckTheme, size: (i64, i64)) -> String {
+    let map: String = colour_map(theme.dark)
+        .iter()
+        .map(|(name, slot)| format!(" {name}=\"{slot}\""))
+        .collect();
     let ids: String = (1..=LAYOUTS.len() as u64)
         .map(|n| {
             format!(
@@ -371,15 +390,14 @@ fn master(theme: &DeckTheme, size: (i64, i64)) -> String {
     ];
     format!(
         "{PROLOG}<p:sldMaster {NAMESPACES}><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>\
-         <p:spTree>{TREE}{}</p:spTree></p:cSld><p:clrMap {map} accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" \
-         accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>\
+         <p:spTree>{TREE}{}</p:spTree></p:cSld><p:clrMap{map}/>\
          <p:sldLayoutIdLst>{ids}</p:sldLayoutIdLst><p:txStyles><p:titleStyle>{title}</p:titleStyle>\
          <p:bodyStyle>{body}</p:bodyStyle><p:otherStyle>{other}</p:otherStyle></p:txStyles></p:sldMaster>",
         shapes(&wanted, size)
     )
 }
 
-fn theme_part(theme: &DeckTheme) -> String {
+pub(crate) fn theme_part(theme: &DeckTheme) -> String {
     const NAMES: [&str; 12] = [
         "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
         "accent6", "hlink", "folHlink",

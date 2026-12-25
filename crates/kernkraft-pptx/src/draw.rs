@@ -55,7 +55,17 @@ pub struct Canvas<'a> {
     pub now: jiff::civil::DateTime,
     pub short_date: Option<&'a ShortDate>,
     pub slide_number: u32,
+    pub page: Page,
     pub problems: &'a RefCell<Vec<String>>,
+}
+
+/// What kind of page is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Slide,
+    /// A layout, its placeholders drawn after the master's.
+    Layout,
+    Master,
 }
 
 /// Which part's shapes are being drawn.
@@ -623,7 +633,7 @@ pub fn slide(canvas: &Canvas<'_>, slide: &Part) -> Result<SlideDrawing, PptxErro
     let mut layers = vec![canvas.background(slide)?];
     let mut texts = Vec::new();
     let shows = |part: &Part| xml::flag(&part.doc, part.doc.root(), "showMasterSp") != Some(false);
-    if shows(slide) {
+    if canvas.page == Page::Slide && shows(slide) {
         if shows(&canvas.layout.part) {
             let part = &canvas.layout.master.part;
             let origin = Origin::Master;
@@ -633,6 +643,12 @@ pub fn slide(canvas: &Canvas<'_>, slide: &Part) -> Result<SlideDrawing, PptxErro
         let origin = Origin::Layout;
         canvas.tree(Source { part, origin }, &mut layers, &mut texts)?;
     }
+    if canvas.page == Page::Layout && shows(slide) {
+        let part = &canvas.layout.master.part;
+        let origin = Origin::Master;
+        canvas.tree(Source { part, origin }, &mut layers, &mut texts)?;
+    }
+    // A master or layout drawn as a page is its own slide.
     let origin = Origin::Slide;
     canvas.tree(
         Source {

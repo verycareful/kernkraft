@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use kernkraft_opc::{Limits, PartName};
 
-use super::{tree, Fired, Frame, LayerFrame, State, Timeline};
+use super::{tree, Clip, Fired, Frame, LayerFrame, State, TargetPart, Timeline};
 use crate::xml;
 
 /// The slide the tests play on, in points.
@@ -16,8 +16,13 @@ const SLIDE: (f64, f64) = (720.0, 540.0);
 const CLOSE: f64 = 1e-6;
 
 fn timeline(sequences: &str) -> Timeline {
+    timeline_of("", sequences)
+}
+
+/// A timeline of a slide holding `slide` before its timing.
+fn timeline_of(slide: &str, sequences: &str) -> Timeline {
     let text = format!(
-        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst>{sequences}</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>"#
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{slide}<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst>{sequences}</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>"#
     );
     let part = PartName::new("/ppt/slides/slide1.xml").expect("a part name");
     let doc = xml::parse(&part, text.as_bytes(), &Limits::default()).expect("the XML");
@@ -262,4 +267,77 @@ fn a_clicked_shape_starts_its_own_sequence() {
         }],
     };
     near(layer(&show.at(&state, 0.0), 2).opacity, 0.5);
+}
+
+/// The box round the areas a clip shows.
+fn showing(filter: &str, subtype: &str, progress: f64, out: bool) -> [f64; 4] {
+    let clip = Clip {
+        filter: filter.to_owned(),
+        subtype: subtype.to_owned(),
+        progress,
+        out,
+    };
+    clip.shown()
+        .iter()
+        .flatten()
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+            [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+        })
+}
+
+#[test]
+fn a_wipe_starts_from_the_side_it_names_and_leaves_towards_it() {
+    assert_eq!(showing("wipe", "down", 0.25, false), [0.0, 0.75, 1.0, 1.0]);
+    assert_eq!(showing("wipe", "left", 0.25, false), [0.0, 0.0, 0.25, 1.0]);
+    assert_eq!(showing("wipe", "down", 0.25, true), [0.0, 0.0, 1.0, 0.75]);
+    assert_eq!(showing("box", "out", 0.5, false), [0.25, 0.25, 0.75, 0.75]);
+}
+
+#[test]
+fn a_rewound_effect_returns_the_shape_when_done() {
+    let spin = format!(
+        r#"<p:animRot by="5400000">{}</p:animRot>"#,
+        behaviour(2, r#"dur="1000""#, "r").replace(r#"fill="hold""#, r#"fill="remove""#)
+    );
+    let show = main_sequence(&[click(&[(0, spin)])]);
+    near(layer(&show.at(&step(1), 500.0), 2).rotation, 45.0);
+    near(layer(&show.at(&step(1), 1000.0), 2).rotation, 0.0);
+}
+
+#[test]
+fn letters_and_words_take_their_turn() {
+    let effect = |kind: &str| {
+        format!(
+            r#"<p:par><p:cTn fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn><p:iterate type="{kind}"><p:tmPct val="50000"/></p:iterate><p:childTnLst>{}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>"#,
+            appear_by(2, "fade", 1000)
+        )
+    };
+    let text = r#"<p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>Go on</a:t></a:r></a:p><a:p><a:r><a:t>now</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>"#;
+    let show = |kind: &str| {
+        let sequence = format!(
+            r#"<p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>{}</p:childTnLst></p:cTn></p:seq>"#,
+            effect(kind)
+        );
+        timeline_of(text, &sequence)
+    };
+    // Three words, half a second apart, each fading for a second.
+    let words = show("wd");
+    near(words.duration(1), 2000.0);
+    let frame = words.at(&step(1), 750.0);
+    let parts: Vec<_> = frame
+        .layers
+        .iter()
+        .map(|l| (l.target.part, l.opacity))
+        .collect();
+    assert_eq!(
+        parts,
+        vec![
+            (TargetPart::Characters(0, 1), 0.75),
+            (TargetPart::Characters(3, 4), 0.25),
+            // Not yet begun: hidden, and as opaque as the slide draws it.
+            (TargetPart::Characters(6, 8), 1.0),
+        ]
+    );
+    assert!(!frame.layers[2].visible);
+    assert_eq!(show("lt").at(&step(1), 0.0).layers.len(), 7);
 }

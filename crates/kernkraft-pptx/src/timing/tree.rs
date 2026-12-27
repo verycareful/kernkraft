@@ -5,6 +5,7 @@
 
 use kernkraft_drawing::LinearRgba;
 use kernkraft_opc::{NodeId, XmlDoc};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Target, TargetPart};
 use crate::xml;
@@ -31,7 +32,7 @@ pub struct Triggered {
     pub steps: Vec<Node>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Node {
     pub id: Option<u32>,
     pub delay: f64,
@@ -52,7 +53,7 @@ pub struct Node {
     pub body: Body,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Body {
     Group(Vec<Node>),
     Act(Target, Action),
@@ -68,14 +69,14 @@ pub enum Value {
     Colour(LinearRgba),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Point {
     pub time: f64,
     pub value: Value,
     pub formula: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Action {
     Set {
         attribute: String,
@@ -115,6 +116,105 @@ pub enum Action {
         to: Option<LinearRgba>,
         shift: [f64; 3],
     },
+}
+
+impl Node {
+    /// A node that only holds others, starting `delay` into its parent.
+    fn group(delay: f64, children: Vec<Node>) -> Node {
+        Node {
+            id: None,
+            delay,
+            after: None,
+            duration: None,
+            repeat: 1.0,
+            repeat_duration: None,
+            auto_reverse: false,
+            accelerate: 0.0,
+            decelerate: 0.0,
+            speed: 1.0,
+            remove: false,
+            filter: Vec::new(),
+            body: Body::Group(children),
+        }
+    }
+}
+
+/// The longest behaviour in a node.
+fn longest(node: &Node) -> Option<f64> {
+    match &node.body {
+        Body::Group(children) => children.iter().filter_map(longest).reduce(f64::max),
+        _ => node.duration.map(|d| node.delay + d),
+    }
+}
+
+fn target_of(node: &Node) -> Option<Target> {
+    match &node.body {
+        Body::Group(children) => children.iter().find_map(target_of),
+        Body::Act(target, _) => Some(*target),
+        Body::Idle => None,
+    }
+}
+
+fn retarget(node: &mut Node, part: TargetPart) {
+    match &mut node.body {
+        Body::Group(children) => children.iter_mut().for_each(|c| retarget(c, part)),
+        Body::Act(target, _) => target.part = part,
+        Body::Idle => {}
+    }
+}
+
+/// The shape with the drawing id `id`, however deep in groups.
+fn shape_with(doc: &XmlDoc, node: NodeId, id: u32) -> Option<NodeId> {
+    let own = xml::path(doc, node, &["nvSpPr", "cNvPr"]);
+    if own.and_then(|c| xml::number(doc, c, "id")) == Some(id) {
+        return Some(node);
+    }
+    doc.children(node).find_map(|c| shape_with(doc, c, id))
+}
+
+/// The first and last character of each letter or word an effect takes in
+/// turn. Characters are counted through the shape's whole text, with one for
+/// each line break and each paragraph's end; spaces take no turn.
+fn text_units(doc: &XmlDoc, target: Target, letters: bool) -> Vec<(u32, u32)> {
+    let Some(body) = shape_with(doc, doc.root(), target.shape)
+        .and_then(|shape| xml::child(doc, shape, "txBody"))
+    else {
+        return Vec::new();
+    };
+    let mut units = Vec::new();
+    let mut at = 0;
+    let paragraphs = doc
+        .children(body)
+        .filter(|&c| xml::local(doc, c) == "p" && xml::is_drawing(doc, c));
+    for (number, paragraph) in (0..).zip(paragraphs) {
+        let wanted = match target.part {
+            TargetPart::Paragraphs(first, last) => (first..=last).contains(&number),
+            _ => true,
+        };
+        let mut word: Option<(u32, u32)> = None;
+        for run in doc.children(paragraph) {
+            let text = match xml::local(doc, run) {
+                "r" | "fld" => xml::a_child(doc, run, "t").map(|t| doc.text(t)),
+                "br" => Some("\n".to_owned()),
+                _ => None,
+            };
+            for letter in text.unwrap_or_default().graphemes(true) {
+                let length = letter.chars().count() as u32;
+                let span = (at, at + length - 1);
+                at += length;
+                if letter.chars().all(char::is_whitespace) {
+                    units.extend(word.take().filter(|_| wanted));
+                } else if letters {
+                    units.extend(wanted.then_some(span));
+                } else {
+                    word = Some((word.map_or(span.0, |w| w.0), span.1));
+                }
+            }
+        }
+        units.extend(word.take().filter(|_| wanted));
+        at += 1;
+    }
+    units
 }
 
 struct Reader<'a> {
@@ -238,21 +338,8 @@ impl Reader<'_> {
     }
 
     fn node(&mut self, element: NodeId) -> Node {
-        let mut node = Node {
-            id: None,
-            delay: 0.0,
-            after: None,
-            duration: None,
-            repeat: 1.0,
-            repeat_duration: None,
-            auto_reverse: false,
-            accelerate: 0.0,
-            decelerate: 0.0,
-            speed: 1.0,
-            remove: false,
-            filter: Vec::new(),
-            body: Body::Idle,
-        };
+        let mut node = Node::group(0.0, Vec::new());
+        node.body = Body::Idle;
         if let Some(common) = self.common(element) {
             self.timing(common, &mut node);
         }
@@ -263,7 +350,11 @@ impl Reader<'_> {
                     .and_then(|c| self.named(c, "childTnLst"))
                     .map(|list| self.elements(list))
                     .unwrap_or_default();
-                Body::Group(children.into_iter().map(|c| self.node(c)).collect())
+                let children = children.into_iter().map(|c| self.node(c)).collect();
+                Body::Group(match self.common(element) {
+                    Some(common) => self.iterated(common, children),
+                    None => children,
+                })
             }
             "audio" | "video" | "cmd" => Body::Idle,
             kind => match self.act(element, kind) {
@@ -275,6 +366,51 @@ impl Reader<'_> {
             },
         };
         node
+    }
+
+    /// An effect applied letter by letter or word by word (`p:iterate`) as
+    /// one copy of it for each, every copy starting a step after the last.
+    fn iterated(&mut self, common: NodeId, children: Vec<Node>) -> Vec<Node> {
+        let Some(iterate) = self.named(common, "iterate") else {
+            return children;
+        };
+        let letters = match xml::attr(self.doc, iterate, "type") {
+            Some("lt") => true,
+            Some("wd") => false,
+            _ => return children,
+        };
+        let step = self.elements(iterate).into_iter().next().map(|interval| {
+            let value = xml::number::<f64>(self.doc, interval, "val").unwrap_or(0.0);
+            // A share of the effect's length, or milliseconds.
+            match xml::local(self.doc, interval) {
+                "tmPct" => {
+                    let length = children.iter().filter_map(longest).fold(0.0, f64::max);
+                    value / PERCENT * length
+                }
+                _ => value,
+            }
+        });
+        let Some(target) = children.iter().find_map(target_of) else {
+            return children;
+        };
+        let mut units = text_units(self.doc, target, letters);
+        if xml::flag(self.doc, iterate, "backwards") == Some(true) {
+            units.reverse();
+        }
+        if units.is_empty() {
+            return children;
+        }
+        let step = step.unwrap_or(0.0).max(0.0);
+        units
+            .into_iter()
+            .enumerate()
+            .map(|(i, (first, last))| {
+                let mut copies = children.clone();
+                let part = TargetPart::Characters(first, last);
+                copies.iter_mut().for_each(|c| retarget(c, part));
+                Node::group(step * i as f64, copies)
+            })
+            .collect()
     }
 
     fn timing(&self, common: NodeId, node: &mut Node) {

@@ -4,6 +4,7 @@
 //! timeline that says what every animated shape looks like at any moment.
 //! Nodes this build does not play stay in the slide part untouched.
 
+mod filter;
 mod formula;
 mod path;
 mod play;
@@ -47,6 +48,14 @@ pub struct Clip {
     pub progress: f64,
     /// Whether the shape is leaving rather than arriving.
     pub out: bool,
+}
+
+impl Clip {
+    /// The areas of the target that show, as polygons in fractions of its box.
+    /// A filter this build does not know shows the whole of it.
+    pub fn shown(&self) -> Vec<Vec<(f64, f64)>> {
+        filter::shown(self)
+    }
 }
 
 /// A colour change under way.

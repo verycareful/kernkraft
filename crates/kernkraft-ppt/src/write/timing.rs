@@ -85,7 +85,7 @@ const NODE_TYPES: [&str; 9] = [
     "tmRoot",
 ];
 
-/// A time as a `TimeVariant` of a property (section 2.8.78).
+/// The value of a `TimeVariant` (section 2.8.78).
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
     Bool(bool),
@@ -576,7 +576,6 @@ impl Timing<'_, '_> {
                     flags = record.u32(0)?;
                     additive = record.u32(4)?;
                 }
-                kind::TIME_STRINGS => names = values(record.children())?.into_values().collect(),
                 kind::TIME_PROPERTIES => properties = values(record.children())?,
                 kind::TIME_TARGET => {
                     target = match self.target(&record)? {
@@ -590,7 +589,6 @@ impl Timing<'_, '_> {
         // The names of a string list share an instance, so they are read in
         // order.
         if let Some(list) = common.child(kind::TIME_STRINGS)? {
-            names = Vec::new();
             for record in list.children() {
                 if let Some(value) = Value::read(&record?)? {
                     names.push(value);
@@ -704,13 +702,13 @@ fn modifiers(records: &[Record]) -> Result<String, PptError> {
     let mut out = String::new();
     for record in records {
         let value = f32::from_le_bytes(record.bytes(4)?);
-        let whole = !value.is_finite() || value < 0.0;
+        let endless = !value.is_finite() || value < 0.0;
         out += &match record.u32(0)? {
-            0 if whole => " repeatCount=\"indefinite\"".to_owned(),
+            0 if endless => " repeatCount=\"indefinite\"".to_owned(),
             0 if value != 1.0 => format!(" repeatCount=\"{}\"", thousandths(value)),
-            1 if whole => " repeatDur=\"indefinite\"".to_owned(),
+            1 if endless => " repeatDur=\"indefinite\"".to_owned(),
             1 if value > 0.0 => format!(" repeatDur=\"{value}\""),
-            2 if !whole && value != 1.0 && value > 0.0 => {
+            2 if !endless && value != 1.0 && value > 0.0 => {
                 format!(" spd=\"{}\"", thousandths(value * 100.0))
             }
             3 if value > 0.0 => format!(" accel=\"{}\"", thousandths(value * 100.0)),

@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use kernkraft_opc::OpcError;
+
 use crate::record::{kind, Fields, Record};
 use crate::PptError;
 
@@ -80,8 +82,11 @@ impl Persist {
             session: None,
         };
         out.session = named.filter(|&id| out.record(stream, id, &[kind::CRYPT_SESSION]).is_ok());
+        // No password opens a file that names no session.
         if token == ENCRYPTED_TOKEN && out.session.is_none() {
-            return Err(PptError::Encrypted);
+            return Err(PptError::Container(OpcError::UnsupportedEncryption {
+                what: "a presentation that names no encryption session".to_owned(),
+            }));
         }
         Ok(out)
     }

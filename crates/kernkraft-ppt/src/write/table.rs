@@ -24,6 +24,8 @@ const EDGE_SLACK: i32 = 2;
 /// A grid of more places than this is drawn as its shapes: PowerPoint's
 /// largest table is 75 by 75.
 const MOST_PLACES: usize = 10_000;
+/// Its cells, and a border line for each of their edges.
+const MOST_SHAPES: usize = 4 * MOST_PLACES;
 
 const LOST_AS_SHAPES: &str = "a table, kept as the shapes that draw it";
 const LOST_CLICK: &str = "a click action on a table cell";
@@ -83,6 +85,10 @@ impl Grid {
         let columns = xs.len().checked_sub(1).filter(|&n| n > 0)?;
         let rows = ys.len().checked_sub(1).filter(|&n| n > 0)?;
         let size = rows.checked_mul(columns).filter(|&n| n <= MOST_PLACES)?;
+        // Tiling cells are no more than the places.
+        if cells.len() > size {
+            return None;
+        }
         let mut grid = Grid {
             places: vec![None; size],
             borders: vec![[None; SIDES.len()]; size],
@@ -196,6 +202,12 @@ impl<'a> Writer<'a, '_, '_> {
         shape: &Shape<'a>,
         place: Option<Box4>,
     ) -> Result<Option<String>, PptError> {
+        // More shapes than a table this large has cells and borders would
+        // take long to lay on the grid.
+        if shape.children.len() > MOST_SHAPES {
+            self.lost.push(LOST_AS_SHAPES.to_owned());
+            return Ok(None);
+        }
         let mut cells = Vec::new();
         let mut lines = Vec::new();
         for child in &shape.children {

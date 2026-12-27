@@ -9,6 +9,7 @@ mod common;
 
 use common::*;
 use kernkraft_ppt::PptError;
+use kernkraft_pptx::OpcError;
 use kernkraft_pptx::SlideId;
 
 #[test]
@@ -47,10 +48,13 @@ fn an_incrementally_saved_file_shows_its_last_state() {
 }
 
 #[test]
-fn an_encrypted_file_is_said_to_be_encrypted() {
+fn an_encrypted_file_that_names_no_session_cannot_be_opened() {
     let mut made = presentation(vec![slide(&[], &[])]);
     made.token = Some(0xF3D1_C4DF);
-    assert!(matches!(read(&made.bytes()), Err(PptError::Encrypted)));
+    assert!(matches!(
+        read(&made.bytes()),
+        Err(PptError::Container(OpcError::UnsupportedEncryption { .. }))
+    ));
 }
 
 #[test]

@@ -11,6 +11,7 @@ mod error;
 mod fields;
 mod ink;
 mod media;
+mod morph;
 mod new;
 mod parts;
 mod shapes;
@@ -66,13 +67,14 @@ pub use kernkraft_chart::{
 };
 pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use kernkraft_drawing::LinearRgba;
+pub use morph::{Morph, MorphFrame, MorphLayer};
 pub use new::{new_deck, themes, DeckTheme};
 pub use shapes::ShapeKind;
 pub use timing::{
     Clip, Fired, Frame, LayerFrame, State as ShowState, Target as AnimationTarget, TargetPart,
     Timeline, Tint,
 };
-pub use transition::{Piece, Side, Transition, TransitionFrame, TransitionKind, Vertex};
+pub use transition::{MorphBy, Piece, Side, Transition, TransitionFrame, TransitionKind, Vertex};
 
 /// Which part a layer's shape stands in. Shapes are numbered within their
 /// part only.

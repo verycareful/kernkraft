@@ -146,6 +146,18 @@ const NAMES: [(&str, TransitionKind); 53] = {
     ]
 };
 
+/// What a Morph carries from place to place (`p159:morph`'s `option`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MorphBy {
+    /// Each object whole, its text with it.
+    #[default]
+    Object,
+    /// Objects, and within their text each word.
+    Word,
+    /// Objects, and within their text each letter.
+    Character,
+}
+
 /// How a slide arrives.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transition {
@@ -171,6 +183,8 @@ pub struct Transition {
     pub inverted: bool,
     /// `invX` of a `p15` preset.
     pub mirrored: bool,
+    /// What a Morph matches.
+    pub morph_by: MorphBy,
 }
 
 impl Default for Transition {
@@ -188,6 +202,7 @@ impl Default for Transition {
             content_only: false,
             inverted: false,
             mirrored: false,
+            morph_by: MorphBy::Object,
         }
     }
 }
@@ -261,6 +276,11 @@ fn read(doc: &XmlDoc) -> Transition {
     transition.content_only = flag("isContent");
     transition.inverted = flag("isInverted");
     transition.mirrored = flag("invX");
+    transition.morph_by = match xml::attr(doc, effect, "option") {
+        Some("byWord") => MorphBy::Word,
+        Some("byChar") => MorphBy::Character,
+        _ => MorphBy::Object,
+    };
     transition
 }
 

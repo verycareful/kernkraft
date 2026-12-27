@@ -61,6 +61,8 @@ pub struct Slide {
     pub shapes: String,
     /// Extra relationships: id, type suffix, target.
     pub rels: Vec<(String, String, String)>,
+    /// Written after `cSld`, such as a transition or the timing.
+    pub after: String,
 }
 
 impl Slide {
@@ -69,6 +71,7 @@ impl Slide {
             attributes: String::new(),
             shapes: shapes.to_owned(),
             rels: Vec::new(),
+            after: String::new(),
         }
     }
 }
@@ -190,9 +193,10 @@ impl Builder {
             add(
                 &format!("ppt/slides/slide{n}.xml"),
                 format!(
-                    "<p:sld {ns} {}><p:cSld>{}</p:cSld></p:sld>",
+                    "<p:sld {ns} {}><p:cSld>{}</p:cSld>{}</p:sld>",
                     slide.attributes,
-                    tree(&slide.shapes)
+                    tree(&slide.shapes),
+                    slide.after
                 ),
             );
             let mut list = vec![rel(

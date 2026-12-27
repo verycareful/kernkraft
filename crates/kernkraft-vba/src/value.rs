@@ -275,6 +275,20 @@ pub(crate) struct Record {
     pub fields: Vec<Value>,
 }
 
+/// How deeply arrays and records may hold one another. Copying and dropping
+/// them recurses, so this keeps that within the stack.
+pub(crate) const MAX_DEPTH_OF_VALUES: usize = 64;
+
+/// Whether arrays and records nest in `value` more than `room` deep.
+pub(crate) fn too_deep(value: &Value, room: usize) -> bool {
+    let inner = match value {
+        Value::Array(array) => &array.data,
+        Value::Record(record) => &record.fields,
+        _ => return false,
+    };
+    room == 0 || inner.iter().any(|v| too_deep(v, room - 1))
+}
+
 /// A variable.
 #[derive(Debug)]
 pub(crate) struct Var {
@@ -322,11 +336,45 @@ impl Instance {
 
 impl Drop for Instance {
     fn drop(&mut self) {
-        if let Some(released) = &self.released {
-            let fields = std::mem::take(self.fields.get_mut());
-            released.borrow_mut().push((self.module, fields));
+        let fields = std::mem::take(self.fields.get_mut());
+        match &self.released {
+            Some(released) => released.borrow_mut().push((self.module, fields)),
+            None => bury(
+                fields
+                    .into_iter()
+                    .filter_map(|(_, slot)| Rc::into_inner(slot))
+                    .map(|var| var.into_inner().value),
+            ),
         }
     }
+}
+
+thread_local! {
+    /// Values of released objects waiting to be dropped, and whether that is
+    /// going on.
+    static GRAVE: (RefCell<Vec<Value>>, Cell<bool>) = const {
+        (RefCell::new(Vec::new()), Cell::new(false))
+    };
+}
+
+/// Drops values one after another, so that a long chain of objects does not
+/// recurse as deep as it is long.
+fn bury(values: impl Iterator<Item = Value>) {
+    GRAVE.with(|(waiting, busy)| {
+        waiting.borrow_mut().extend(values);
+        if busy.replace(true) {
+            return;
+        }
+        loop {
+            // The borrow ends before the value is dropped.
+            let next = waiting.borrow_mut().pop();
+            match next {
+                Some(value) => drop(value),
+                None => break,
+            }
+        }
+        busy.set(false);
+    });
 }
 
 /// The built-in `Collection` class (MS-VBAL section 6.1.3.1).
@@ -335,6 +383,12 @@ pub(crate) struct Collection {
     /// The key, lowercased, and the item.
     pub items: Vec<(Option<String>, Value)>,
     pub charge: Charge,
+}
+
+impl Drop for Collection {
+    fn drop(&mut self) {
+        bury(self.items.drain(..).map(|(_, value)| value));
+    }
 }
 
 #[derive(Debug, Clone)]

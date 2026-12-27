@@ -104,15 +104,41 @@ fn upper(c: char) -> char {
     c.to_uppercase().next().unwrap_or(c)
 }
 
+/// For each prefix of `needle`, the longest shorter prefix that also ends
+/// it: where a search goes on after a mismatch.
+fn borders(needle: &[u16]) -> Vec<usize> {
+    let mut borders = vec![0; needle.len()];
+    let mut length = 0;
+    for at in 1..needle.len() {
+        while length > 0 && needle[at] != needle[length] {
+            length = borders[length - 1];
+        }
+        length += usize::from(needle[at] == needle[length]);
+        borders[at] = length;
+    }
+    borders
+}
+
+/// Each place `needle` starts in `hay`, overlapping ones too, in time that
+/// grows with their lengths and not their product.
+fn matches<'a>(hay: &'a [u16], needle: &'a [u16]) -> impl Iterator<Item = usize> + 'a {
+    let borders = borders(needle);
+    let mut matched = 0;
+    hay.iter().enumerate().filter_map(move |(at, &unit)| {
+        while matched > 0 && (matched == needle.len() || needle[matched] != unit) {
+            matched = borders[matched - 1];
+        }
+        matched += usize::from(needle.get(matched) == Some(&unit));
+        (matched == needle.len() && matched > 0).then(|| at + 1 - matched)
+    })
+}
+
 /// Where `needle` starts in `hay` at or after `from`.
 fn find(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
     if needle.is_empty() {
         return (from < hay.len()).then_some(from);
     }
-    hay.get(from..)?
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|p| p + from)
+    matches(hay.get(from..)?, needle).next().map(|p| p + from)
 }
 
 fn code_character(code: i64) -> Result<u16> {
@@ -138,7 +164,7 @@ impl Interpreter<'_, '_> {
         for units in values {
             out.push(self.text_value(units)?);
         }
-        Ok(self.array_of(out, Type::String))
+        self.array_of(out, Type::String)
     }
 
     fn pieces(&mut self, args: &Args, at: usize) -> Result<Vec<Vec<u16>>> {
@@ -365,10 +391,7 @@ impl Interpreter<'_, '_> {
                 } else if needle.is_empty() {
                     Some(end)
                 } else {
-                    hay[..end]
-                        .windows(needle.len())
-                        .rposition(|w| w == needle)
-                        .map(|p| p + 1)
+                    matches(&hay[..end], &needle).last().map(|p| p + 1)
                 };
                 length(found.unwrap_or(0))?
             }
@@ -392,10 +415,14 @@ impl Interpreter<'_, '_> {
                 let mut out = Vec::new();
                 let mut at = 0;
                 let mut done = 0;
-                while !needle.is_empty() && done < most {
-                    let Some(found) = find(&hay, &needle, at) else {
+                for found in matches(&hay, &needle) {
+                    if done == most {
                         break;
-                    };
+                    }
+                    // One that overlaps the last replaced is passed over.
+                    if found < at {
+                        continue;
+                    }
                     out.extend_from_slice(&rest[at..found]);
                     out.extend_from_slice(&with);
                     self.reserve(out.len() * 2)?;
@@ -425,10 +452,13 @@ impl Interpreter<'_, '_> {
                 let mut pieces = Vec::new();
                 if !source.is_empty() && most > 0 {
                     let mut at = 0;
-                    while !needle.is_empty() && pieces.len() + 1 < most {
-                        let Some(found) = find(&hay, &needle, at) else {
+                    for found in matches(&hay, &needle) {
+                        if pieces.len() + 1 >= most {
                             break;
-                        };
+                        }
+                        if found < at {
+                            continue;
+                        }
                         pieces.push(source[at..found].to_vec());
                         self.reserve(pieces.len() * std::mem::size_of::<Value>())?;
                         at = found + needle.len();

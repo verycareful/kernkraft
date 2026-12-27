@@ -431,7 +431,7 @@ impl Interpreter<'_, '_> {
                 }
                 answer
             }
-            "array" => self.array_of(args.0.clone(), Type::Variant),
+            "array" => self.array_of(args.0.clone(), Type::Variant)?,
             _ => return Err(Fault::new(fault::NOT_DEFINED)),
         })
     }

@@ -12,6 +12,8 @@ const SINGLE_DIGITS: usize = 7;
 /// Below this power of ten a number is written with an exponent.
 const SMALLEST_PLAIN: i32 = -4;
 const CURRENCY_SIGN: char = '$';
+/// No number holds more decimals or exponent digits than this.
+const MOST_PLACES: usize = 99;
 
 fn general(value: f64, digits: usize) -> String {
     if value == 0.0 {
@@ -344,7 +346,11 @@ fn number_section(value: f64, section: &str) -> String {
     }
     let whole_slots = before.iter().filter(|p| is_digit(p)).count();
     let whole_zeros = before.iter().filter(|p| **p == NumberPiece::Zero).count();
-    let places = after.iter().filter(|p| is_digit(p)).count();
+    let places = after
+        .iter()
+        .filter(|p| is_digit(p))
+        .count()
+        .min(MOST_PLACES);
     let least_places = after
         .iter()
         .filter(|p| is_digit(p))
@@ -424,7 +430,11 @@ fn number_section(value: f64, section: &str) -> String {
         } else if plus {
             out.push('+');
         }
-        let width = pieces[at + 1..].iter().filter(|p| is_digit(p)).count();
+        let width = pieces[at + 1..]
+            .iter()
+            .filter(|p| is_digit(p))
+            .count()
+            .min(MOST_PLACES);
         out.push_str(&format!("{:0width$}", exponent.abs()));
         for piece in &pieces[at + 1..] {
             match piece {
@@ -496,6 +506,9 @@ fn named_number(value: f64, name: &str) -> Option<String> {
 }
 
 fn named_date(serial: f64, name: &str, short_date: &str) -> Option<String> {
+    if !date::in_range(serial) {
+        return None;
+    }
     let format = match name.to_ascii_lowercase().as_str() {
         "general date" => return Some(general_date(serial, short_date)),
         "long date" => "dddd, mmmm d, yyyy",

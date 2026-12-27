@@ -65,6 +65,10 @@ impl HostError {
 /// as written in the macro, and are matched without regard to case. The empty
 /// member name is the object's default member. A run calls its host from the
 /// thread it runs on.
+///
+/// Arguments written after a member come with it, so `Slides(2)` reaches the
+/// host as `Slides` with one argument: a member that takes none answers that
+/// item of what it would give.
 pub trait Host: Send {
     /// The local date and time as a VBA date serial: days since 1899-12-30.
     fn now(&mut self) -> f64;

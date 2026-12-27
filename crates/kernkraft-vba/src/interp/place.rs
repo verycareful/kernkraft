@@ -10,7 +10,9 @@ use crate::ast::{Argument, AssignKind, Dimension, Expr, Literal, Name};
 use crate::coerce;
 use crate::fault::{self, Fault, Result};
 use crate::program::{Declared, Wanted};
-use crate::value::{Array, Bound, Object, Record, Slot, Type, Value, Var};
+use crate::value::{
+    too_deep, Array, Bound, Object, Record, Slot, Type, Value, Var, MAX_DEPTH_OF_VALUES,
+};
 
 /// How deeply `Type`s may hold one another, against a declaration that holds
 /// itself.
@@ -131,6 +133,11 @@ impl Interpreter<'_, '_> {
 
     /// Writes a value already of the place's type.
     pub fn write(&mut self, place: &Place, value: Value) -> Result<()> {
+        // Putting one inside another is the only way they grow deeper.
+        let room = MAX_DEPTH_OF_VALUES.saturating_sub(place.path.len());
+        if !place.path.is_empty() && too_deep(&value, room) {
+            return Err(Fault::new(fault::OUT_OF_STACK));
+        }
         let old = {
             let mut var = place.slot.borrow_mut();
             let there = walk_mut(&mut var.value, &place.path)?;

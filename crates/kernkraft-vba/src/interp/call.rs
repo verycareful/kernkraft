@@ -14,7 +14,10 @@ use crate::ast::{Argument, Expr, ProcedureKind};
 use crate::coerce;
 use crate::fault::{self, Fault, Result};
 use crate::program::{CompiledParameter, Wanted};
-use crate::value::{slot, Array, Bound, Charge, Collection, Instance, Object, Type, Value};
+use crate::value::{
+    slot, too_deep, Array, Bound, Charge, Collection, Instance, Object, Type, Value,
+    MAX_DEPTH_OF_VALUES,
+};
 
 /// What a collection item is charged beside its own value.
 const ITEM_BYTES: usize = std::mem::size_of::<(Option<String>, Value)>();
@@ -45,7 +48,6 @@ impl Interpreter<'_, '_> {
     }
 
     /// Calls a procedure with the arguments written at a call in `caller`.
-    /// `value` is what a `Property Let` or `Set` is given.
     pub fn call(
         &mut self,
         caller: &mut Frame,
@@ -53,7 +55,6 @@ impl Interpreter<'_, '_> {
         procedure: usize,
         me: Option<Rc<Instance>>,
         arguments: &[Argument],
-        value: Option<Value>,
     ) -> Result<Value> {
         let program = self.program;
         let parameters = &program.modules[module].procedures[procedure].parameters;
@@ -67,9 +68,8 @@ impl Interpreter<'_, '_> {
                 Argument::Named(name, e) => named.push((name.key.as_str(), e)),
             }
         }
-        let taken = parameters.len() - usize::from(value.is_some());
-        let spread = parameters[..taken].last().is_some_and(|p| p.param_array);
-        let fixed = taken - usize::from(spread);
+        let spread = parameters.last().is_some_and(|p| p.param_array);
+        let fixed = parameters.len() - usize::from(spread);
         if positional.len() > fixed && !spread {
             return Err(Fault::new(fault::WRONG_ARGUMENTS));
         }
@@ -105,15 +105,11 @@ impl Interpreter<'_, '_> {
                     Given::Value(v) => v,
                 });
             }
-            let array = self.array_of(values, Type::Variant);
+            let array = self.array_of(values, Type::Variant)?;
             bound.insert(
                 parameter.key.clone(),
                 Place::whole(slot(array, parameter.ty.clone())),
             );
-        }
-        if let (Some(value), Some(parameter)) = (value, parameters.last()) {
-            let place = self.bind(caller, module, parameter, Given::Value(value))?;
-            bound.insert(parameter.key.clone(), place);
         }
         self.invoke(module, procedure, me, bound)
     }
@@ -140,7 +136,10 @@ impl Interpreter<'_, '_> {
         self.invoke(module, procedure, me, bound)
     }
 
-    pub fn array_of(&mut self, values: Vec<Value>, elem: Type) -> Value {
+    pub fn array_of(&mut self, values: Vec<Value>, elem: Type) -> Result<Value> {
+        if values.iter().any(|v| too_deep(v, MAX_DEPTH_OF_VALUES - 1)) {
+            return Err(Fault::new(fault::OUT_OF_STACK));
+        }
         let mut array = Array::unallocated(elem, &self.env.meter);
         array.bounds = vec![Bound {
             lower: 0,
@@ -150,7 +149,7 @@ impl Interpreter<'_, '_> {
             .charge
             .resize(values.len() * std::mem::size_of::<Value>());
         array.data = values;
-        Value::Array(Box::new(array))
+        Ok(Value::Array(Box::new(array)))
     }
 
     /// The variable a parameter names: the caller's own for `ByRef`, else a
@@ -330,6 +329,18 @@ impl Interpreter<'_, '_> {
 
     /// Runs `Class_Terminate` for each instance that was let go.
     pub fn terminate(&mut self) -> Result<()> {
+        // One released by a `Class_Terminate` waits for it to end, so a chain
+        // of objects does not nest as deep as it is long.
+        if self.terminating {
+            return Ok(());
+        }
+        self.terminating = true;
+        let result = self.terminate_waiting();
+        self.terminating = false;
+        result
+    }
+
+    fn terminate_waiting(&mut self) -> Result<()> {
         loop {
             let Some((module, fields)) = self.released.borrow_mut().pop() else {
                 return Ok(());
@@ -406,6 +417,9 @@ impl Interpreter<'_, '_> {
                     .first()
                     .cloned()
                     .ok_or_else(|| Fault::new(fault::NOT_OPTIONAL))?;
+                if too_deep(&item, MAX_DEPTH_OF_VALUES) {
+                    return Err(Fault::new(fault::OUT_OF_STACK));
+                }
                 let key = match given(1) {
                     Some(key) => {
                         let key = self.let_value(key.clone())?;

@@ -126,6 +126,8 @@ pub(crate) struct Interpreter<'p, 'h> {
     /// The state of `Rnd`.
     pub random: u32,
     released: Released,
+    /// `Class_Terminate` is being run.
+    pub terminating: bool,
     /// Every instance made, so that cycles are broken at the end.
     instances: Vec<Weak<Instance>>,
 }
@@ -163,6 +165,7 @@ impl<'p, 'h> Interpreter<'p, 'h> {
             // VBA's generator starts here.
             random: 0x50000,
             released: Released::default(),
+            terminating: false,
             instances: Vec::new(),
         }
     }
@@ -239,7 +242,7 @@ impl<'p, 'h> Interpreter<'p, 'h> {
             .prepare()
             .and_then(|()| {
                 let mut frame = Frame::new(module, None, None);
-                self.call(&mut frame, module, procedure, None, &[], None)
+                self.call(&mut frame, module, procedure, None, &[])
             })
             .and_then(|_| self.terminate());
         self.clear();
@@ -269,12 +272,17 @@ impl<'p, 'h> Interpreter<'p, 'h> {
 
     /// Lets go of every value, breaking the cycles instances may form.
     fn clear(&mut self) {
-        for instance in self.instances.drain(..) {
-            if let Some(instance) = instance.upgrade() {
-                let fields = std::mem::take(&mut *instance.fields.borrow_mut());
-                for (_, slot) in fields {
-                    slot.borrow_mut().value = Value::Empty;
-                }
+        // All are held until every field is empty, so none is let go while
+        // another still refers to it.
+        let held: Vec<Rc<Instance>> = self
+            .instances
+            .drain(..)
+            .filter_map(|w| w.upgrade())
+            .collect();
+        for instance in &held {
+            for (_, slot) in instance.fields.borrow().iter() {
+                let old = std::mem::replace(&mut slot.borrow_mut().value, Value::Empty);
+                drop(old);
             }
         }
         self.globals.iter_mut().for_each(HashMap::clear);
@@ -602,7 +610,6 @@ impl<'p, 'h> Interpreter<'p, 'h> {
             }
             OpKind::WithEnd(number) => frame.blocks[*number] = Block::Idle,
             OpKind::GoSub(to) => {
-                self.reserve(frame.gosubs.len() * std::mem::size_of::<usize>())?;
                 if frame.gosubs.len() >= self.control.max_depth {
                     return Err(Fault::new(fault::OUT_OF_STACK));
                 }

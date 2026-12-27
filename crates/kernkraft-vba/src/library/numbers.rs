@@ -34,7 +34,8 @@ pub(super) fn parameters(key: &str) -> Option<Option<&'static [&'static str]>> {
     }))
 }
 
-/// The number that starts `text`, spaces ignored, as `Val` reads it.
+/// The number that starts `text`, spaces ignored, as `Val` reads it. One too
+/// large for a `Double` is infinite.
 fn leading_number(text: &str) -> f64 {
     let bare: String = text
         .chars()
@@ -53,24 +54,30 @@ fn leading_number(text: &str) -> f64 {
             Err(_) => f64::from(bits as i32),
         };
     }
-    // The longest start that reads as a number.
-    let mut best = 0.0;
-    for end in 1..=bare.len() {
-        let Some(head) = bare.get(..end) else {
-            continue;
-        };
-        let head = head.replace(['d', 'D'], "e");
-        match head.parse::<f64>() {
-            Ok(n) if n.is_finite() => best = n,
-            _ => {
-                // A sign, a point or an exponent may still grow into one.
-                if !head.ends_with(['+', '-', '.', 'e', 'E']) {
-                    break;
-                }
-            }
+    // The longest start that reads as a number, found in one pass.
+    let bytes = bare.as_bytes();
+    let digits = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        at
+    };
+    let signed = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let mut end = digits(signed);
+    if bytes.get(end) == Some(&b'.') {
+        end = digits(end + 1);
+    }
+    let mantissa_end = end;
+    if matches!(bytes.get(end), Some(b'e' | b'E' | b'd' | b'D')) {
+        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let from = end + 1 + sign;
+        let to = digits(from);
+        if to > from {
+            end = to;
         }
     }
-    best
+    let read = |end: usize| bare[..end].replace(['d', 'D'], "e").parse::<f64>().ok();
+    read(end).or_else(|| read(mantissa_end)).unwrap_or(0.0)
 }
 
 fn number_value(n: f64) -> Result<Value> {
@@ -274,7 +281,7 @@ impl Interpreter<'_, '_> {
                 }
                 Value::Error(n as i32)
             }
-            "val" => Value::Double(leading_number(&self.string_arg(args, 0)?)),
+            "val" => number_value(leading_number(&self.string_arg(args, 0)?))?,
             "str" => {
                 let v = self.arg(args, 0)?;
                 if matches!(v, Value::Null) {

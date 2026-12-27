@@ -264,7 +264,7 @@ impl Interpreter<'_, '_> {
         let procedure = self.program.modules[module]
             .procedure(key, Wanted::Call)
             .ok_or_else(|| Fault::new(fault::NO_MEMBER))?;
-        self.call(frame, module, procedure, me, arguments, None)
+        self.call(frame, module, procedure, me, arguments)
     }
 
     pub fn base(&mut self, frame: &mut Frame, expr: &Expr) -> Result<Base> {
@@ -498,9 +498,9 @@ impl Interpreter<'_, '_> {
             return Ok(Base::Value(self.constant(module, None, &name.key)?));
         }
         match held.procedure(&name.key, Wanted::Call) {
-            Some(p) if visible(held.procedures[p].public) => Ok(Base::Value(
-                self.call(frame, module, p, None, arguments, None)?,
-            )),
+            Some(p) if visible(held.procedures[p].public) => {
+                Ok(Base::Value(self.call(frame, module, p, None, arguments)?))
+            }
             _ => Err(Fault::new(fault::NOT_DEFINED)),
         }
     }
@@ -530,7 +530,7 @@ impl Interpreter<'_, '_> {
                     });
                 let procedure = found.ok_or_else(|| Fault::new(fault::NO_MEMBER))?;
                 let at = instance.module;
-                self.call(frame, at, procedure, Some(instance), arguments, None)
+                self.call(frame, at, procedure, Some(instance), arguments)
             }
             Object::Collection(collection) => {
                 let values = self.named_values(

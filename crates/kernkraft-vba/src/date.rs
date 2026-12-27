@@ -171,6 +171,10 @@ fn time_of(words: &[&str]) -> Option<i64> {
 }
 
 fn valid_day(year: i64, month: i64, day: i64) -> Option<i64> {
+    // Ranges first: far outside them the calendar's arithmetic overflows.
+    if !(1..=9999).contains(&year) || !(1..=31).contains(&day) {
+        return None;
+    }
     let serial = serial_day(year, month, day);
     let real = (1..=12).contains(&month) && day >= 1 && calendar(serial) == (year, month, day);
     (real && (FIRST_DAY..=LAST_DAY).contains(&serial)).then_some(serial)

@@ -127,6 +127,11 @@ Allows every kernkraft command
 - `allow-slides-set-system-fonts`
 - `allow-slides-set-limits`
 - `allow-slides-try-gpu-again`
+- `allow-slides-show`
+- `allow-slides-frame`
+- `allow-slides-transition`
+- `allow-slides-still`
+- `allow-slides-morph-picture`
 - `allow-slides-layouts`
 - `allow-slides-themes`
 - `allow-slides-new`
@@ -2284,6 +2289,32 @@ Denies the slides_find command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-frame`
+
+</td>
+<td>
+
+Enables the slides_frame command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-frame`
+
+</td>
+<td>
+
+Denies the slides_frame command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-guides`
 
 </td>
@@ -2433,6 +2464,32 @@ Enables the slides_layouts command without any pre-configured scope.
 <td>
 
 Denies the slides_layouts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-morph-picture`
+
+</td>
+<td>
+
+Enables the slides_morph_picture command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-morph-picture`
+
+</td>
+<td>
+
+Denies the slides_morph_picture command without any pre-configured scope.
 
 </td>
 </tr>
@@ -2804,6 +2861,32 @@ Denies the slides_set_system_fonts command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-show`
+
+</td>
+<td>
+
+Enables the slides_show command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-show`
+
+</td>
+<td>
+
+Denies the slides_show command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-slide`
 
 </td>
@@ -2849,6 +2932,32 @@ Enables the slides_spelling command without any pre-configured scope.
 <td>
 
 Denies the slides_spelling command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-still`
+
+</td>
+<td>
+
+Enables the slides_still command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-still`
+
+</td>
+<td>
+
+Denies the slides_still command without any pre-configured scope.
 
 </td>
 </tr>
@@ -2927,6 +3036,32 @@ Enables the slides_thumbnail command without any pre-configured scope.
 <td>
 
 Denies the slides_thumbnail command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-transition`
+
+</td>
+<td>
+
+Enables the slides_transition command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-transition`
+
+</td>
+<td>
+
+Denies the slides_transition command without any pre-configured scope.
 
 </td>
 </tr>

@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! The show as the applications drive it: moves, the frames of the
+//! animations and transitions, and the pictures of a moment.
+
+#![allow(clippy::unwrap_used)]
+
+#[path = "../../kernkraft-pptx/tests/common/mod.rs"]
+mod common;
+
+use std::path::PathBuf;
+
+use common::{shape, xfrm, Builder, Slide, RED};
+use kernkraft_slides_engine::{
+    Engine, FrameRequest, Memory, MorphPictureRequest, OpenRequest, ShowRequest, StillRequest,
+    TransitionRequest,
+};
+use serde_json::{json, Value};
+
+fn engine() -> Engine {
+    Engine::new(PathBuf::from("/dev/null/painter"), Memory::default())
+}
+
+/// Shape 2 appears at the first click.
+const APPEAR: &str = "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" nodeType=\"tmRoot\"><p:childTnLst>\
+    <p:seq><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\"><p:childTnLst>\
+    <p:par><p:cTn id=\"3\" fill=\"hold\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst><p:childTnLst>\
+    <p:par><p:cTn id=\"4\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>\
+    <p:set><p:cBhvr><p:cTn id=\"5\" dur=\"1\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"2\"/></p:tgtEl>\
+    <p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>\
+    <p:to><p:strVal val=\"visible\"/></p:to></p:set>\
+    </p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>\
+    </p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>";
+
+fn red(x: i64) -> String {
+    shape(2, "", &format!("{}{RED}", xfrm(x, 10, 100, 50)), "")
+}
+
+/// A first slide whose square appears on a click, and a second that arrives
+/// by `transition`.
+fn opened(engine: &Engine, transition: &str) -> i64 {
+    let mut first = Slide::with(&red(10));
+    first.after = APPEAR.to_owned();
+    let mut second = Slide::with(&red(300));
+    second.after = transition.to_owned();
+    let builder = Builder::new(vec![first, second]);
+    let fields = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+            date_format: None,
+        })
+        .unwrap();
+    fields["handle"].as_i64().unwrap()
+}
+
+const FADE: &str = "<p:transition spd=\"slow\"><p:fade/></p:transition>";
+
+fn show(engine: &Engine, handle: i64, op: Value) -> Value {
+    let request: ShowRequest =
+        serde_json::from_value(json!({ "handle": handle, "op": op })).unwrap();
+    Value::Object(engine.show(request).unwrap())
+}
+
+fn frame(engine: &Engine, handle: i64, step: usize) -> Value {
+    let request: FrameRequest =
+        serde_json::from_value(json!({ "handle": handle, "slide": 256, "step": step })).unwrap();
+    Value::Object(engine.frame(request).unwrap())
+}
+
+fn still(engine: &Engine, handle: i64, request: Value) -> (Value, Vec<u8>) {
+    let mut fields = request;
+    fields["handle"] = json!(handle);
+    let request: StillRequest = serde_json::from_value(fields).unwrap();
+    let (answer, pixels) = engine.still(request).unwrap();
+    (Value::Object(answer), pixels)
+}
+
+fn reds(pixels: &[u8]) -> usize {
+    pixels.chunks(4).filter(|p| *p == [255, 0, 0, 255]).count()
+}
+
+#[test]
+fn the_show_answers_where_it_stands_after_each_move() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let begun = show(&engine, handle, json!({ "type": "start" }));
+    assert_eq!(
+        begun["move"],
+        json!({ "type": "slide", "from": null, "to": 256, "forward": true })
+    );
+    assert_eq!((&begun["step"], &begun["clicks"]), (&json!(0), &json!(1)));
+    assert_eq!(begun["following"], 257);
+    let step = show(&engine, handle, json!({ "type": "next" }));
+    assert_eq!(step["move"], json!({ "type": "step" }));
+    assert_eq!(step["step"], 1);
+    let on = show(&engine, handle, json!({ "type": "next" }));
+    assert_eq!(
+        on["move"],
+        json!({ "type": "slide", "from": 256, "to": 257, "forward": true })
+    );
+    assert_eq!(on["transition"]["kind"], "fade");
+    assert_eq!(on["transition"]["duration"], 1000.0);
+    let end = show(&engine, handle, json!({ "type": "next" }));
+    assert_eq!(end["move"], json!({ "type": "end" }));
+    assert_eq!(end["slide"], Value::Null);
+    let out = show(&engine, handle, json!({ "type": "stop" }));
+    assert_eq!(out["move"], json!({ "type": "exit" }));
+}
+
+#[test]
+fn a_move_before_the_show_starts_is_refused() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let request: ShowRequest =
+        serde_json::from_value(json!({ "handle": handle, "op": { "type": "next" } })).unwrap();
+    assert_eq!(engine.show(request).unwrap_err().kind, "BadRequest");
+}
+
+#[test]
+fn the_frame_says_what_each_step_shows() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let before = frame(&engine, handle, 0);
+    let piece = &before["layers"][0]["pieces"][0];
+    assert_eq!(before["layers"][0]["shape"], 2);
+    assert_eq!(piece["visible"], false);
+    assert_eq!(piece["part"], Value::Null);
+    let after = frame(&engine, handle, 1);
+    assert_eq!(after["layers"][0]["pieces"][0]["visible"], true);
+}
+
+#[test]
+fn a_transition_is_given_as_pieces_of_the_two_slides() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let request: TransitionRequest =
+        serde_json::from_value(json!({ "handle": handle, "slide": 257, "ms": 500.0 })).unwrap();
+    let found = Value::Object(engine.transition(request).unwrap());
+    let sides: Vec<&str> = found["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["side"].as_str().unwrap())
+        .collect();
+    assert_eq!(sides, ["from", "to"]);
+    assert_eq!(found["pieces"][1]["vertices"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn a_still_shows_the_slide_as_the_step_leaves_it() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let width = 720;
+    let (answer, before) = still(
+        &engine,
+        handle,
+        json!({ "slide": 256, "step": 0, "width": width }),
+    );
+    assert_eq!(answer["width"], 720);
+    assert_eq!(reds(&before), 0);
+    let (_, after) = still(&engine, handle, json!({ "slide": 256, "width": width }));
+    assert_eq!(reds(&after), 100 * 50);
+}
+
+#[test]
+fn a_morph_ends_on_the_arriving_slide() {
+    let engine = engine();
+    let morph = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+        <mc:Choice xmlns:p159=\"http://schemas.microsoft.com/office/powerpoint/2015/09/main\" Requires=\"p159\">\
+        <p:transition xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" p14:dur=\"2000\">\
+        <p159:morph option=\"byObject\"/></p:transition></mc:Choice></mc:AlternateContent>";
+    let handle = opened(&engine, morph);
+    let request: MorphPictureRequest = serde_json::from_value(
+        json!({ "handle": handle, "from": 256, "to": 257, "ms": 2000.0, "width": 720 }),
+    )
+    .unwrap();
+    let (_, morphed) = engine.morph_picture(request).unwrap();
+    let (_, arrived) = still(&engine, handle, json!({ "slide": 257, "width": 720 }));
+    assert_eq!(reds(&morphed), reds(&arrived));
+    assert_eq!(morphed, arrived);
+}

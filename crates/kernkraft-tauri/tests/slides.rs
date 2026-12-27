@@ -128,3 +128,25 @@ fn smartart_is_inserted_read_and_changed_over_the_commands() {
     assert_eq!(data["items"][0]["children"][0]["text"], "Under it");
     assert_eq!(data["colours"], gallery["colours"][6]["id"]);
 }
+
+#[test]
+fn a_show_is_run_over_the_commands() {
+    let e = env();
+    let window = e.webview("main");
+    let args = json!({ "path": square_deck() });
+    let opened = invoke(&window, "slides_open", args).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let request = json!({ "request": { "handle": handle, "op": { "type": "start" } } });
+    let begun = invoke(&window, "slides_show", request).unwrap();
+    assert_eq!(begun["slide"], 256);
+    let request = json!({ "request": { "handle": handle, "slide": 256 } });
+    let frame = invoke(&window, "slides_frame", request.clone()).unwrap();
+    assert_eq!(frame["layers"], json!([]));
+    let transition = invoke(&window, "slides_transition", request).unwrap();
+    assert_eq!(transition["kind"], "none");
+    let request = json!({ "request": { "handle": handle, "slide": 256, "width": 72 } });
+    invoke(&window, "slides_still", request).unwrap();
+    let request =
+        json!({ "request": { "handle": handle, "from": 256, "to": 256, "ms": 0.0, "width": 72 } });
+    invoke(&window, "slides_morph_picture", request).unwrap();
+}

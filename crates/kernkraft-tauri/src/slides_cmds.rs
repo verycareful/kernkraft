@@ -19,10 +19,11 @@ use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest, Engine,
-    FindRequest, FontsRequest, GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory,
-    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PartRequest, PictureRequest, Question,
-    RangeRequest, RenderRequest, SaveRequest, SearchOptions, SearchRequest, SlideRequest,
-    SpellingRequest, TargetRequest, ThumbnailRequest,
+    FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
+    HitRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
+    PartRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest, SearchOptions,
+    SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest,
+    ThumbnailRequest, TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -272,6 +273,33 @@ impl<R: Runtime> Kernkraft<R> {
     /// Every place a query stands in the slides' own text.
     pub fn slides_find(&self, request: FindRequest) -> Result<Fields, WireError> {
         Ok(self.slides().find(request)?)
+    }
+
+    /// Moves through the slide show of a deck.
+    pub fn slides_show(&self, request: ShowRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().show(request)?)
+    }
+
+    /// What a slide's animations change at a moment.
+    pub fn slides_frame(&self, request: FrameRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().frame(request)?)
+    }
+
+    /// The transition by which a slide arrives.
+    pub fn slides_transition(&self, request: TransitionRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().transition(request)?)
+    }
+
+    /// The whole slide at a moment, as `slides_render` answers a layer.
+    pub fn slides_still(&self, request: StillRequest) -> Result<Vec<u8>, WireError> {
+        let (answer, picture) = self.slides().still(request)?;
+        render_frame(&answer, &picture)
+    }
+
+    /// A moment of a Morph, as `slides_render` answers a layer.
+    pub fn slides_morph_picture(&self, request: MorphPictureRequest) -> Result<Vec<u8>, WireError> {
+        let (answer, picture) = self.slides().morph_picture(request)?;
+        render_frame(&answer, &picture)
     }
 
     /// The layouts a slide of the deck can be given.

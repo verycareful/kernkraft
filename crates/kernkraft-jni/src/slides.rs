@@ -18,10 +18,11 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use kernkraft_pdf_engine::{Fields, JobRequest, WireError};
 use kernkraft_slides_engine::{
     CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest, Engine,
-    FindRequest, FontsRequest, GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory,
-    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PictureRequest, RangeRequest,
-    RenderRequest, SaveRequest, SearchRequest, SlideRequest, SpellingRequest, TargetRequest,
-    ThumbnailRequest,
+    FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
+    HitRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
+    PictureRequest, RangeRequest, RenderRequest, SaveRequest, SearchRequest, ShowRequest,
+    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
+    TransitionRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -112,6 +113,9 @@ impl Slides {
     operation!(copy_style, RangeRequest);
     operation!(find, FindRequest);
     operation!(layouts, HandleRequest);
+    operation!(show, ShowRequest);
+    operation!(frame, FrameRequest);
+    operation!(transition, TransitionRequest);
     operation!(new_deck, NewRequest);
     operation!(save, SaveRequest);
     operation!(copy, CopyRequest);
@@ -159,6 +163,20 @@ impl Slides {
         respond(|| {
             picture(
                 self.engine.render(parsed::<RenderRequest>(request)?)?,
+                buffer,
+            )
+        })
+    }
+
+    pub fn still(&self, request: &str, buffer: &mut [u8]) -> String {
+        respond(|| picture(self.engine.still(parsed::<StillRequest>(request)?)?, buffer))
+    }
+
+    pub fn morph_picture(&self, request: &str, buffer: &mut [u8]) -> String {
+        respond(|| {
+            picture(
+                self.engine
+                    .morph_picture(parsed::<MorphPictureRequest>(request)?)?,
                 buffer,
             )
         })

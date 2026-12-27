@@ -208,6 +208,14 @@ export_into!(
     |r, b| with_slides(|s| s.thumbnail(r, b))
 );
 export_into!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeStill,
+    |r, b| with_slides(|s| s.still(r, b))
+);
+export_into!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeMorphPicture,
+    |r, b| with_slides(|s| s.morph_picture(r, b))
+);
+export_into!(
     Java_dev_kern_epubbridge_KernkraftEpub_nativeImage,
     |r, b| books().image(r, b)
 );
@@ -402,6 +410,17 @@ export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeSave, |r| {
 export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopy, |r| {
     with_slides(|s| s.copy(r))
 });
+export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeShow, |r| {
+    with_slides(|s| s.show(r))
+});
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeFrame,
+    |r| { with_slides(|s| s.frame(r)) }
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeTransition,
+    |r| with_slides(|s| s.transition(r))
+);
 export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeGuides,
     |r| with_slides(|s| s.guides(r))

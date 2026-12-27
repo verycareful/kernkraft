@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-morph-picture"
+description = "Enables the slides_morph_picture command without any pre-configured scope."
+commands.allow = ["slides_morph_picture"]
+
+[[permission]]
+identifier = "deny-slides-morph-picture"
+description = "Denies the slides_morph_picture command without any pre-configured scope."
+commands.deny = ["slides_morph_picture"]

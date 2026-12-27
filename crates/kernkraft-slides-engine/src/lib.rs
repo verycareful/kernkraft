@@ -38,7 +38,10 @@ pub use editing::{
 };
 pub use kernkraft_pptx::Question;
 use painting::PaintThread;
-pub use showing::PartRequest;
+pub use showing::{
+    BlankColour, ClickOrigin, FiredRequest, FrameRequest, MorphPictureRequest, PartRequest, ShowOp,
+    ShowRequest, StillRequest, TransitionRequest,
+};
 pub use spelling::SpellingRequest;
 
 /// What an engine may hold, set by the application for its device.
@@ -73,6 +76,7 @@ struct Session {
     redrawn: HashMap<u32, u64>,
     /// The style last copied.
     copied: Option<CopiedStyle>,
+    showing: showing::Showing,
 }
 
 impl Session {
@@ -375,6 +379,7 @@ impl Engine {
             changed: HashMap::new(),
             redrawn: HashMap::new(),
             copied: None,
+            showing: showing::Showing::default(),
         });
         let mut fields = object(fields);
         fields.insert("handle".to_owned(), json!(handle));

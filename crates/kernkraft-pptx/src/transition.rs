@@ -146,6 +146,18 @@ const NAMES: [(&str, TransitionKind); 53] = {
     ]
 };
 
+impl TransitionKind {
+    /// The kind's name as the file's element or preset spells it, `none` for
+    /// no transition and `unknown` for one this build does not know.
+    pub fn name(self) -> &'static str {
+        match NAMES.iter().find(|&&(_, kind)| kind == self) {
+            Some(&(name, _)) => name,
+            None if self == TransitionKind::None => "none",
+            None => "unknown",
+        }
+    }
+}
+
 /// What a Morph carries from place to place (`p159:morph`'s `option`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MorphBy {

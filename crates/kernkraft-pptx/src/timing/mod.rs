@@ -193,6 +193,16 @@ impl Timeline {
         self.group(step).map_or(0.0, tree::span)
     }
 
+    /// Milliseconds the effects of click `clicks` of the triggered sequence
+    /// `sequence` run for.
+    pub fn fired_duration(&self, sequence: usize, clicks: usize) -> f64 {
+        self.tree
+            .triggered
+            .get(sequence)
+            .and_then(|s| s.steps.get(clicks.checked_sub(1)?))
+            .map_or(0.0, tree::span)
+    }
+
     /// The slide `ms` milliseconds into the step `state` is at.
     pub fn at(&self, state: &State, ms: f64) -> Frame {
         play::frame(self, state, ms)

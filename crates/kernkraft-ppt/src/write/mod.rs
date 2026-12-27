@@ -22,7 +22,7 @@ use crate::document::{Document, Listed};
 use crate::drawing::{Properties, Shape};
 use crate::headers::HeadersFooters;
 use crate::sheet::{scheme_slot, Scheme, Sheet};
-use crate::style::{LevelStyle, ParagraphStyle, TextStyle, LEVELS};
+use crate::style::{ParagraphStyle, TextStyle, LEVELS};
 use crate::text::text_type;
 use crate::{NotCarried, PptError};
 
@@ -124,11 +124,13 @@ pub(crate) fn package(
         source,
         gallery: Gallery::new(&source.document.pictures, source.pictures),
         masters: Vec::new(),
+        loose: TextStyle::default(),
         layouts: Vec::new(),
         parts: Vec::new(),
         lost: Vec::new(),
         next_id: FIRST_MASTER_ID,
     };
+    builder.loose = builder.whole(&source.document.text.other);
     builder.masters()?;
     let slides = builder.slides(progress)?;
     builder.presentation(slides)?;
@@ -139,6 +141,9 @@ struct Builder<'a, 'b> {
     source: &'b Source<'a>,
     gallery: Gallery<'a>,
     masters: Vec<Master>,
+    /// The style of "other" text outside any placeholder, which is the
+    /// document's own (section 2.9.35); masters style their placeholders.
+    loose: TextStyle,
     layouts: Vec<(LayoutKey, String)>,
     parts: Vec<Made>,
     lost: Vec<NotCarried>,
@@ -161,27 +166,41 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         }
     }
 
+    /// A style with every level whole: its own over the document's defaults
+    /// and ruler.
+    fn whole(&self, style: &TextStyle) -> TextStyle {
+        let text = &self.source.document.text;
+        let ruler = &text.ruler;
+        let mut out = TextStyle::default();
+        for (level, slot) in out.iter_mut().enumerate() {
+            let mut whole = text.level(style, level);
+            let ruled = ParagraphStyle {
+                left_margin: ruler.left_margin[level],
+                indent: ruler.indent[level],
+                tab_size: ruler.tab_size,
+                ..ParagraphStyle::default()
+            };
+            whole.paragraph = whole.paragraph.over(&ruled);
+            *slot = whole;
+        }
+        out
+    }
+
     /// A master's styles by text type, each level whole: its own over the
     /// type it is a variant of, over the document's defaults.
     fn styles(&self, sheet: &Sheet) -> Box<[TextStyle; text_type::COUNT]> {
         let text = &self.source.document.text;
-        let ruler = &text.ruler;
-        let base = |style: &TextStyle| {
-            let mut out = TextStyle::default();
-            for (level, slot) in out.iter_mut().enumerate() {
-                let mut whole = text.level(style, level);
-                let ruled = ParagraphStyle {
-                    left_margin: ruler.left_margin[level],
-                    indent: ruler.indent[level],
-                    tab_size: ruler.tab_size,
-                    ..ParagraphStyle::default()
-                };
-                whole.paragraph = whole.paragraph.over(&ruled);
-                *slot = whole;
+        let base = |style: &TextStyle| self.whole(style);
+        let own = |kind: u32| sheet.styles[kind as usize].clone().unwrap_or_default();
+        // A level of a title, body or "other" style takes what it leaves
+        // unsaid from the level above it, as PowerPoint does.
+        let stepped = |kind: u32| {
+            let mut out = own(kind);
+            for n in 1..LEVELS {
+                out[n] = out[n].over(&out[n - 1]);
             }
             out
         };
-        let own = |kind: u32| sheet.styles[kind as usize].clone().unwrap_or_default();
         let over = |top: TextStyle, under: &TextStyle| {
             let mut out = TextStyle::default();
             for (n, slot) in out.iter_mut().enumerate() {
@@ -192,13 +211,13 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         let other = {
             let mut merged = TextStyle::default();
             for (n, slot) in merged.iter_mut().enumerate() {
-                *slot = own(text_type::OTHER)[n].over(&text.other[n]);
+                *slot = stepped(text_type::OTHER)[n].over(&text.other[n]);
             }
             merged
         };
         let mut out: Box<[TextStyle; text_type::COUNT]> = Box::default();
-        let title = own(text_type::TITLE);
-        let body = own(text_type::BODY);
+        let title = stepped(text_type::TITLE);
+        let body = stepped(text_type::BODY);
         for (kind, slot) in out.iter_mut().enumerate() {
             let kind = kind as u32;
             *slot = base(&match kind {
@@ -347,6 +366,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             document: &self.source.document,
             role,
             styles: &self.masters[master].styles,
+            loose: &self.loose,
             masters: &self.masters[master].shapes,
             outline: &listed.outline,
             outline_numbering: &listed.numbering,
@@ -680,14 +700,6 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             })
             .collect();
         relations.add("theme", "/ppt/theme/theme1.xml");
-        let mut defaults = TextStyle::default();
-        for (n, slot) in defaults.iter_mut().enumerate().take(LEVELS) {
-            let styles = &self.masters[0].styles[text_type::OTHER as usize];
-            *slot = LevelStyle {
-                paragraph: styles[n].paragraph.clone(),
-                character: styles[n].character.clone(),
-            };
-        }
         let slide_ids = if listed.is_empty() {
             String::new()
         } else {
@@ -701,7 +713,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             emu(document.height),
             emu(document.notes_width),
             emu(document.notes_height),
-            text::list_levels(&defaults, &document.fonts),
+            text::list_levels(&self.loose, &document.fonts),
         );
         let kind = if self.source.macros.is_some() {
             relations.add(VBA_RELATION, VBA_PART);

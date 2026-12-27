@@ -168,3 +168,56 @@ fn a_master_styles_its_text_and_a_slide_may_keep_its_own_colours() {
     let theme = saved(deck, "/ppt/theme/themeOverride1.xml");
     assert!(theme.contains("ABCDEF"), "{theme}");
 }
+
+#[test]
+fn text_outside_placeholders_takes_the_documents_style() {
+    // "Other" text: the document gives it 24 point, the main master 18.
+    let sized = |points: u16| {
+        let mut style = shorts(&[1]);
+        style.extend(words(&[0, 0x0002_0000]));
+        style.extend(points.to_le_bytes());
+        atom(0, 4, 0x0FA3, &style)
+    };
+    let mut parts = Parts {
+        environment: vec![sized(24)],
+        ..Parts::default()
+    };
+    parts.slides.push((3, 256, Vec::new()));
+    let mut made = Made::default();
+    made.add(DOCUMENT, document(&parts));
+    made.add(MASTER, main_master(&[], &[sized(18)]));
+    made.add(3, slide(&[textbox(2049, PLACE, "Loose")], &[]));
+    let (deck, _) = read(&made.bytes()).unwrap();
+    let xml = saved(deck, "/ppt/presentation.xml");
+    let defaults = xml.split("<p:defaultTextStyle>").nth(1).unwrap();
+    assert!(defaults.contains("sz=\"2400\""), "{xml}");
+    assert!(!defaults.contains("sz=\"1800\""), "{xml}");
+}
+
+#[test]
+fn a_master_level_takes_what_it_leaves_unsaid_from_the_level_above() {
+    // Body text: level 1 has a dash bullet and 20 % before it, level 2 says
+    // only its margin.
+    let mut style = shorts(&[2]);
+    style.extend(words(&[(1 << 0) | (1 << 7) | (1 << 13)]));
+    for v in [1_u16, u16::from(b'-'), 20] {
+        style.extend(v.to_le_bytes());
+    }
+    style.extend(words(&[0, 1 << 8]));
+    style.extend(576_u16.to_le_bytes());
+    style.extend(words(&[0]));
+    let style = atom(0, 1, 0x0FA3, &style);
+    let mut parts = Parts::default();
+    parts.slides.push((3, 256, Vec::new()));
+    let mut made = Made::default();
+    made.add(DOCUMENT, document(&parts));
+    made.add(MASTER, main_master(&[], &[style]));
+    made.add(3, slide(&[], &[]));
+    let (deck, _) = read(&made.bytes()).unwrap();
+    let xml = saved(deck, "/ppt/slideMasters/slideMaster1.xml");
+    let body = xml.split("<p:bodyStyle>").nth(1).unwrap();
+    let second = body.split("<a:lvl2pPr").nth(1).unwrap();
+    let second = second.split("</a:lvl2pPr>").next().unwrap();
+    assert!(second.contains("<a:buChar char=\"-\"/>"), "{second}");
+    assert!(second.contains("<a:spcPct val=\"20000\"/>"), "{second}");
+}

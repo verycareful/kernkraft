@@ -187,3 +187,20 @@ fn a_slide_shows_the_footer_its_master_has_a_place_for() {
     // The master has no place for a number, so none is shown.
     assert!(!xml.contains("type=\"sldNum\""), "{xml}");
 }
+
+#[test]
+fn a_mirrored_shape_turns_the_other_way() {
+    // A line mirrored left to right and turned 30 degrees turns by 330 in
+    // the deck; mirrored both ways it keeps its 30.
+    for (flags, angle) in [(0xA40, "19800000"), (0xAC0, "1800000")] {
+        let (xml, _) = one(&ShapeSpec {
+            kind: 20,
+            id: 2049,
+            flags,
+            anchor: Some(PLACE),
+            properties: vec![(0x0004, 30 << 16)],
+            ..ShapeSpec::default()
+        });
+        assert!(xml.contains(&format!("<a:xfrm rot=\"{angle}\"")), "{xml}");
+    }
+}

@@ -126,6 +126,9 @@ pub(crate) struct Writer<'a, 'g, 'p> {
     pub role: Role,
     /// The master's styles by text type, each level complete.
     pub styles: &'a [TextStyle; text_type::COUNT],
+    /// The presentation's default text, which "other" text outside
+    /// placeholders takes.
+    pub loose: &'a TextStyle,
     /// The master's shapes by id, which a shape may take its look from.
     pub masters: &'a BTreeMap<u32, Properties>,
     /// The text of the slide's placeholders in the slide list.
@@ -199,10 +202,17 @@ fn transform(shape: &Shape, at: Box4) -> Transform {
         y -= shift;
         std::mem::swap(&mut width, &mut height);
     }
+    // A shape mirrored one way is turned the other way round in the deck.
+    let mirrored = shape.is(flag::FLIP_H) != shape.is(flag::FLIP_V);
+    let drawn = if mirrored {
+        (360.0 - turn).rem_euclid(360.0)
+    } else {
+        turn
+    };
     Transform {
         off: (x, y),
         ext: (width, height),
-        rotation: (turn * 60_000.0).round() as i64,
+        rotation: (drawn * 60_000.0).round() as i64,
         flip: (
             shape.is(flag::FLIP_H),
             shape.is(flag::FLIP_V) != geometry::upside_down(shape.kind),
@@ -551,7 +561,11 @@ impl<'a> Writer<'a, '_, '_> {
         };
         let writing = Writing {
             fonts: &self.document.fonts,
-            inherited: &self.styles[kind],
+            inherited: if held.is_none() && body.kind == text_type::OTHER {
+                self.loose
+            } else {
+                &self.styles[kind]
+            },
             flatten,
             fields: &self.fields,
         };

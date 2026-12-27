@@ -147,6 +147,11 @@ const NAMES: [(&str, TransitionKind); 53] = {
 };
 
 impl TransitionKind {
+    /// Every kind a file can name.
+    pub(crate) fn all() -> impl Iterator<Item = TransitionKind> {
+        NAMES.iter().map(|&(_, kind)| kind)
+    }
+
     /// The kind's name as the file's element or preset spells it, `none` for
     /// no transition and `unknown` for one this build does not know.
     pub fn name(self) -> &'static str {

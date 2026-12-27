@@ -242,6 +242,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_media,
             commands::slides_media_bytes,
             commands::slides_caption,
+            commands::slides_animations,
             commands::slides_layouts,
             commands::slides_themes,
             commands::slides_new,

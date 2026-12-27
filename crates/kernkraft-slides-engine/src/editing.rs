@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CommentOp, CopiedStyle,
-    DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List, Look, Move,
-    ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State, TextPosition,
-    TextRange, TextTarget,
+    CustomShowOp, DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List,
+    Look, Move, ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State,
+    TextPosition, TextRange, TextTarget, TimingOp,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -221,6 +221,19 @@ pub enum Edit {
     Comment {
         slide: u32,
         op: CommentOp,
+    },
+    /// Changes a slide's animations or transition.
+    Timing {
+        slide: u32,
+        op: TimingOp,
+    },
+    /// Adds, removes or changes a custom show.
+    CustomShow {
+        op: CustomShowOp,
+    },
+    /// Keeps the times of a rehearsal, `[slide, milliseconds]`.
+    Rehearsed {
+        timings: Vec<(u32, f64)>,
     },
     /// Changes a master, a layout or a theme.
     Design {
@@ -626,6 +639,14 @@ fn op(
         Edit::Comment { slide, op } => Op::Comment {
             slide: SlideId(*slide),
             op: op.clone(),
+        },
+        Edit::Timing { slide, op } => Op::Timing {
+            slide: SlideId(*slide),
+            op: op.clone(),
+        },
+        Edit::CustomShow { op } => Op::CustomShow(op.clone()),
+        Edit::Rehearsed { timings } => Op::Rehearsed {
+            timings: timings.iter().map(|&(s, ms)| (SlideId(s), ms)).collect(),
         },
         Edit::Design { op } => Op::Design { op: op.clone() },
         Edit::Slides { op } => Op::Slides(op.clone()),

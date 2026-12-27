@@ -57,6 +57,8 @@ pub use edit::diagram::{
     diagram_gallery, DiagramData, DiagramGallery, DiagramOp, GalleryLayout, GalleryLook,
 };
 pub use edit::furniture::{DateText, HeaderFooter};
+pub use edit::timing::{CustomShow, EffectInfo};
+pub use edit::timing_types::{CustomShowOp, EffectClass, EffectStart, TimingOp, TransitionChange};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,

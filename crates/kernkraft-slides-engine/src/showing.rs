@@ -12,9 +12,9 @@ use std::sync::Arc;
 use kernkraft_drawing::{composed, turn_of, turned, Frame as Box2d, LinearRgba};
 use kernkraft_pdf_engine::{Fields, JobId, WireError};
 use kernkraft_pptx::{
-    Blank, ClipKind, ClipSource, ClipStart, Deck, Fired, Frame, MediaClip, Morph, Origin,
-    PieceFrame, Refusal, ShapeFrame, Show, ShowMove, ShowStart, ShowState, Side, SlideId,
-    TargetPart, Timeline, Transition, TransitionKind,
+    Blank, ClipKind, ClipSource, ClipStart, Deck, EffectClass, EffectInfo, EffectStart, Fired,
+    Frame, MediaClip, Morph, Origin, PieceFrame, Refusal, ShapeFrame, Show, ShowMove, ShowStart,
+    ShowState, Side, SlideId, TargetPart, Timeline, Transition, TransitionKind,
 };
 use kernkraft_scene::{BlendMode, FillRule, LayerId, Paint, Path, Rect, Rgba, Step, Transform};
 use serde::Deserialize;
@@ -184,6 +184,32 @@ pub struct CaptionRequest {
     pub shape: u32,
     /// Which of the clip's captions, from 0.
     pub index: usize,
+}
+
+fn effect_fields(effect: &EffectInfo) -> Value {
+    json!({
+        "shape": effect.shape,
+        "paragraphs": effect.paragraphs.map(|(a, b)| [a, b]),
+        "trigger": effect.trigger,
+        "start": match effect.start {
+            EffectStart::OnClick => "onClick",
+            EffectStart::WithPrevious => "withPrevious",
+            EffectStart::AfterPrevious => "afterPrevious",
+        },
+        "class": match effect.class {
+            EffectClass::Entrance => "entrance",
+            EffectClass::Emphasis => "emphasis",
+            EffectClass::Exit => "exit",
+            EffectClass::Path => "path",
+            EffectClass::Media => "media",
+        },
+        "preset": effect.preset,
+        "effect": effect.effect,
+        "option": effect.option,
+        "duration": effect.duration,
+        "delay": effect.delay,
+        "path": effect.path,
+    })
 }
 
 fn clip_fields(clip: &MediaClip) -> Value {
@@ -668,6 +694,26 @@ impl Engine {
         cancelled(&running)?;
         let layer = over_white(morph_steps(&morph, request.ms)?, width, height)?;
         self.whole(layer, width, height, request.width, &running)
+    }
+
+    /// A slide's `effects` in their order, and the deck's `customShows`.
+    pub fn animations(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let deck = session.edit.deck();
+            let effects = deck.effects(SlideId(request.slide)).map_err(|e| wire(&e))?;
+            let shows: Vec<Value> = deck
+                .custom_shows()
+                .into_iter()
+                .map(|s| {
+                    let slides: Vec<u32> = s.slides.iter().map(|id| id.0).collect();
+                    json!({ "id": s.id, "name": s.name, "slides": slides })
+                })
+                .collect();
+            Ok(object(json!({
+                "effects": effects.iter().map(effect_fields).collect::<Vec<_>>(),
+                "customShows": shows,
+            })))
+        })
     }
 
     /// The audio and video of a slide, each with how it plays.

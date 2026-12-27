@@ -19,11 +19,14 @@ mod objects;
 mod save;
 pub(crate) mod slides;
 mod style;
+pub(crate) mod timing;
+pub(crate) mod timing_types;
 
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use timing_types::{CustomShowOp, TimingOp};
 
 use kernkraft_opc::{Name, NodeId, PartName, Relationship, Target, XmlDoc};
 use kernkraft_typeset::fit::fit;
@@ -134,6 +137,16 @@ pub struct CopiedStyle {
 
 #[derive(Debug, Clone)]
 pub enum Op {
+    /// Changes a slide's animations or transition.
+    Timing {
+        slide: SlideId,
+        op: TimingOp,
+    },
+    CustomShow(CustomShowOp),
+    /// Keeps the times of a rehearsal: each slide moves on after its own.
+    Rehearsed {
+        timings: Vec<(SlideId, f64)>,
+    },
     /// Changes a master, a layout or a theme.
     Design {
         op: DesignOp,
@@ -235,6 +248,9 @@ impl Op {
     fn name(&self) -> &'static str {
         match self {
             Op::Chart { .. } => "chart",
+            Op::Timing { op, .. } => op.name(),
+            Op::CustomShow(op) => op.name(),
+            Op::Rehearsed { .. } => "rehearse",
             Op::Design { op } => op.name(),
             Op::Diagram { op, .. } => op.name(),
             Op::InsertText { .. } => "typing",
@@ -627,6 +643,9 @@ impl EditSession {
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
         match op {
+            Op::Timing { slide, op } => self.draft_timing(*slide, op, drafts, changed)?,
+            Op::CustomShow(op) => self.draft_custom_show(op, drafts, changed)?,
+            Op::Rehearsed { timings } => self.draft_rehearsed(timings, drafts, changed)?,
             Op::Slides(op) => self.draft_slides(op, drafts, changed)?,
             Op::Comment { slide, op } => self.draft_comment(drafts, changed, *slide, op)?,
             Op::Design { op } => self.draft_design(op, drafts, changed)?,

@@ -222,3 +222,22 @@ fn media_is_listed_and_read_by_range() {
     assert_eq!(answer["from"], 40);
     assert_eq!(bytes, (40..50).collect::<Vec<u8>>());
 }
+
+#[test]
+fn an_effect_and_a_custom_show_are_added_over_edits() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let add = json!({ "type": "timing", "slide": 257, "op": {
+        "type": "addEffect", "shape": 2, "class": "entrance", "effect": "wipe",
+        "option": "left", "start": "onClick" } });
+    let custom =
+        json!({ "type": "customShow", "op": { "type": "add", "name": "s", "slides": [257] } });
+    let request =
+        serde_json::from_value(json!({ "handle": handle, "edits": [add, custom] })).unwrap();
+    engine.edit(request).unwrap();
+    let request = serde_json::from_value(json!({ "handle": handle, "slide": 257 })).unwrap();
+    let found = Value::Object(engine.animations(request).unwrap());
+    assert_eq!(found["effects"][0]["effect"], "wipe");
+    assert_eq!(found["effects"][0]["option"], "left");
+    assert_eq!(found["customShows"][0]["slides"], json!([257]));
+}

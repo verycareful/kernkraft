@@ -1216,6 +1216,16 @@ pub(crate) async fn slides_caption<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_animations<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_animations(handle, slide)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_layouts<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::HandleRequest,

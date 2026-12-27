@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-animations"
+description = "Enables the slides_animations command without any pre-configured scope."
+commands.allow = ["slides_animations"]
+
+[[permission]]
+identifier = "deny-slides-animations"
+description = "Denies the slides_animations command without any pre-configured scope."
+commands.deny = ["slides_animations"]

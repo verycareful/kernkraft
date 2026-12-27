@@ -302,6 +302,11 @@ impl<R: Runtime> Kernkraft<R> {
         render_frame(&answer, &picture)
     }
 
+    /// A slide's effects and the deck's custom shows.
+    pub fn slides_animations(&self, handle: i64, slide: u32) -> Result<Fields, WireError> {
+        Ok(self.slides().animations(SlideRequest { handle, slide })?)
+    }
+
     /// The audio and video of a slide.
     pub fn slides_media(&self, handle: i64, slide: u32) -> Result<Fields, WireError> {
         Ok(self.slides().media(SlideRequest { handle, slide })?)

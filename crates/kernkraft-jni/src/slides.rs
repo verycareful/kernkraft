@@ -114,6 +114,7 @@ impl Slides {
     operation!(find, FindRequest);
     operation!(layouts, HandleRequest);
     operation!(media, SlideRequest);
+    operation!(animations, SlideRequest);
     operation!(show, ShowRequest);
     operation!(frame, FrameRequest);
     operation!(transition, TransitionRequest);

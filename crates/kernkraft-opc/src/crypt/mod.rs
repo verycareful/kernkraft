@@ -89,7 +89,7 @@ pub(crate) fn examine(file: &CompoundFile) -> Result<Kind, OpcError> {
     if file.is_storage(&["\u{6}DataSpaces", "TransformInfo", "DRMEncryptedTransform"]) {
         return Err(unsupported("rights management, which needs its server"));
     }
-    if file.stream(&[PACKAGE])?.is_none() {
+    if !file.is_stream(&[PACKAGE]) {
         return Ok(Kind::NotEncrypted);
     }
     let Some(info) = file.stream(&[INFO])? else {

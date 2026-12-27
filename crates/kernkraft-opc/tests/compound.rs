@@ -93,6 +93,8 @@ fn what_is_written_reads_back() {
     assert_eq!(file.stream(&["Absent"]).unwrap(), None);
     assert!(file.is_storage(&["\u{6}DataSpaces", "DataSpaceInfo"]));
     assert!(!file.is_storage(&["EncryptionInfo"]));
+    assert!(file.is_stream(&["EncryptionInfo"]) && file.is_stream(&["empty"]));
+    assert!(!file.is_stream(&["\u{6}DataSpaces"]) && !file.is_stream(&["Absent"]));
     assert_eq!(file.stream(&["\u{6}DataSpaces"]).unwrap(), None);
 }
 

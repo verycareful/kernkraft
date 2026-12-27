@@ -30,6 +30,11 @@ struct Entry {
     kind: u8,
     start: u32,
     size: u64,
+    /// Its siblings and, for a storage, the top of its children's tree, as
+    /// the directory names them.
+    left: u32,
+    right: u32,
+    child: u32,
     /// A storage's entries, in the order of [`sibling_order`].
     children: Vec<usize>,
 }
@@ -213,6 +218,9 @@ impl CompoundFile {
                     kind,
                     start: u32_at(raw, START)?,
                     size,
+                    left: u32_at(raw, LEFT)?,
+                    right: u32_at(raw, RIGHT)?,
+                    child: u32_at(raw, CHILD)?,
                     children: Vec::new(),
                 });
             }
@@ -226,13 +234,12 @@ impl CompoundFile {
     /// Fills each storage's children by walking its sibling tree (section
     /// 2.6.4). An entry reached twice is a loop or a fork.
     fn read_tree(&mut self) -> Result<(), OpcError> {
-        let ids = self.tree_ids()?;
         let mut reached = vec![false; self.entries.len()];
         reached[0] = true;
         let mut storages = vec![0usize];
         while let Some(storage) = storages.pop() {
             let mut children = Vec::new();
-            let mut open = vec![ids[storage].2];
+            let mut open = vec![self.entries[storage].child];
             while let Some(id) = open.pop() {
                 if id == NO_STREAM {
                     continue;
@@ -250,8 +257,8 @@ impl CompoundFile {
                     _ => return Err(malformed("the directory names an unused entry")),
                 }
                 children.push(id);
-                open.push(ids[id].0);
-                open.push(ids[id].1);
+                open.push(self.entries[id].left);
+                open.push(self.entries[id].right);
             }
             children.sort_by(|&a, &b| sibling_order(&self.entries[a].name, &self.entries[b].name));
             if children.windows(2).any(|w| {
@@ -262,19 +269,6 @@ impl CompoundFile {
             self.entries[storage].children = children;
         }
         Ok(())
-    }
-
-    /// Each entry's left, right and child ids, read again from the directory's
-    /// bytes so that [`Entry`] need not keep them.
-    fn tree_ids(&self) -> Result<Vec<(u32, u32, u32)>, OpcError> {
-        let first = u32_at(&self.bytes, FIRST_DIRECTORY)?;
-        let mut ids = Vec::with_capacity(self.entries.len());
-        for number in chain(&self.fat, first)? {
-            for raw in self.sector_at(number)?.as_chunks::<ENTRY_LEN>().0 {
-                ids.push((u32_at(raw, LEFT)?, u32_at(raw, RIGHT)?, u32_at(raw, CHILD)?));
-            }
-        }
-        Ok(ids)
     }
 
     /// The mini FAT and the mini stream (sections 2.4 and 2.6.2).
@@ -355,6 +349,11 @@ impl CompoundFile {
     /// Whether `path` names a storage.
     pub fn is_storage(&self, path: &[&str]) -> bool {
         self.find(path).is_some_and(|e| e.kind == STORAGE)
+    }
+
+    /// Whether `path` names a stream. Nothing of it is read.
+    pub fn is_stream(&self, path: &[&str]) -> bool {
+        self.find(path).is_some_and(|e| e.kind == STREAM)
     }
 
     /// The bytes of the stream at `path`, `None` where there is no stream of

@@ -216,6 +216,10 @@ export!(
     |r| with_slides(|s| s.set_poster(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeAddCaption,
+    |r| with_slides(|s| s.add_caption(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeAnimations,
     |r| with_slides(|s| s.animations(r))
 );

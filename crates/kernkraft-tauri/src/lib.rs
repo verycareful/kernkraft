@@ -245,6 +245,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_animations,
             commands::slides_insert_media,
             commands::slides_set_poster,
+            commands::slides_add_caption,
             commands::slides_layouts,
             commands::slides_themes,
             commands::slides_new,

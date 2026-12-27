@@ -10,8 +10,8 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
-    new_deck, themes, DeckKind, DiagramOp, MediaChange, ObjectOp, Op, OpenOptions, Question, Saved,
-    SlideId,
+    new_deck, themes, DeckKind, DiagramOp, MediaChange, NewCaption, ObjectOp, Op, OpenOptions,
+    Question, Saved, SlideId,
 };
 use kernkraft_scene::Rect;
 use serde::Deserialize;
@@ -98,6 +98,19 @@ pub struct InsertMediaRequest {
     pub poster: Option<PathBuf>,
     /// Left, top, width and height in slide points.
     pub at: [f64; 4],
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AddCaptionRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
+    /// A WebVTT file.
+    pub path: PathBuf,
+    /// The name the track is listed under; the file's own where absent.
+    pub label: Option<String>,
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -305,6 +318,36 @@ impl Engine {
                         shape: request.shape,
                         change: MediaChange {
                             poster,
+                            ..MediaChange::default()
+                        },
+                    },
+                })
+                .map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
+    /// Adds a caption track to a clip from a file.
+    pub fn add_caption(&self, request: AddCaptionRequest) -> Result<Fields, WireError> {
+        let track = picture(&request.path)?;
+        let label = request.label.unwrap_or_else(|| {
+            let stem = request.path.file_stem().unwrap_or_default();
+            stem.to_string_lossy().into_owned()
+        });
+        let caption = NewCaption {
+            track,
+            label,
+            language: request.language.unwrap_or_default(),
+        };
+        self.sessions.with(request.handle, |session| {
+            let made = session
+                .edit
+                .apply(Op::Object {
+                    slide: SlideId(request.slide),
+                    op: ObjectOp::SetMedia {
+                        shape: request.shape,
+                        change: MediaChange {
+                            caption: Some(caption),
                             ..MediaChange::default()
                         },
                     },

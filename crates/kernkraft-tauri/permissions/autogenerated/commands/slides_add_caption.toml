@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-add-caption"
+description = "Enables the slides_add_caption command without any pre-configured scope."
+commands.allow = ["slides_add_caption"]
+
+[[permission]]
+identifier = "deny-slides-add-caption"
+description = "Denies the slides_add_caption command without any pre-configured scope."
+commands.deny = ["slides_add_caption"]

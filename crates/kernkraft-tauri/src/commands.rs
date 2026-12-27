@@ -1251,6 +1251,20 @@ pub(crate) async fn slides_set_poster<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_add_caption<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    shape: u32,
+    path: WirePath,
+    label: Option<String>,
+    language: Option<String>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_add_caption(handle, slide, shape, path, label, language)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_layouts<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::HandleRequest,

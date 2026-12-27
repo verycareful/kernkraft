@@ -18,13 +18,13 @@ use std::sync::Mutex;
 use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
-    CaptionRequest, CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest,
-    Engine, FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
-    HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest,
-    NewRequest, ObjectRequest, OpenRequest, PartRequest, PictureRequest, PosterRequest, Question,
-    RangeRequest, RenderRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest,
-    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
-    TransitionRequest,
+    AddCaptionRequest, CaptionRequest, CaretRequest, ComposeRequest, CopyRequest,
+    DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
+    GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
+    MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest,
+    OpenRequest, PartRequest, PictureRequest, PosterRequest, Question, RangeRequest, RenderRequest,
+    SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest,
+    StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -359,6 +359,27 @@ impl<R: Runtime> Kernkraft<R> {
             slide,
             shape,
             path,
+        })?)
+    }
+
+    /// Adds a caption track to a clip from a WebVTT file.
+    pub fn slides_add_caption(
+        &self,
+        handle: i64,
+        slide: u32,
+        shape: u32,
+        path: WirePath,
+        label: Option<String>,
+        language: Option<String>,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().add_caption(AddCaptionRequest {
+            handle,
+            slide,
+            shape,
+            path,
+            label,
+            language,
         })?)
     }
 

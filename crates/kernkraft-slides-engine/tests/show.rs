@@ -257,4 +257,22 @@ fn a_clip_is_inserted_from_a_file() {
     let request = serde_json::from_value(json!({ "handle": handle, "slide": 257 })).unwrap();
     let found = Value::Object(engine.media(request).unwrap());
     assert_eq!(found["clips"][0]["kind"], "audio");
+    let shape = found["clips"][0]["shape"].clone();
+    let track = folder.path().join("spoken.vtt");
+    std::fs::write(&track, "WEBVTT\n").unwrap();
+    let request = serde_json::from_value(
+        json!({ "handle": handle, "slide": 257, "shape": shape, "path": track }),
+    )
+    .unwrap();
+    engine.add_caption(request).unwrap();
+    let request = serde_json::from_value(json!({ "handle": handle, "slide": 257 })).unwrap();
+    let found = Value::Object(engine.media(request).unwrap());
+    assert_eq!(found["clips"][0]["captions"][0]["label"], "spoken");
+    let remove = json!({ "type": "object", "slide": 257, "op": {
+        "type": "setMedia", "shape": shape, "change": { "removeCaptions": true } } });
+    let request = serde_json::from_value(json!({ "handle": handle, "edits": [remove] })).unwrap();
+    engine.edit(request).unwrap();
+    let request = serde_json::from_value(json!({ "handle": handle, "slide": 257 })).unwrap();
+    let found = Value::Object(engine.media(request).unwrap());
+    assert_eq!(found["clips"][0]["captions"], json!([]));
 }

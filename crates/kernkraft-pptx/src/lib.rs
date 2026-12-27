@@ -59,7 +59,7 @@ pub use edit::diagram::{
 pub use edit::furniture::{DateText, HeaderFooter};
 pub use edit::timing::{CustomShow, EffectInfo};
 pub use edit::timing_types::{
-    CustomShowOp, EffectClass, EffectStart, MediaChange, TimingOp, TransitionChange,
+    CustomShowOp, EffectClass, EffectStart, MediaChange, NewCaption, TimingOp, TransitionChange,
 };
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,

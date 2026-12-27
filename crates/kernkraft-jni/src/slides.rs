@@ -17,12 +17,13 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use kernkraft_pdf_engine::{Fields, JobRequest, WireError};
 use kernkraft_slides_engine::{
-    CaptionRequest, CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest,
-    Engine, FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
-    HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest,
-    NewRequest, ObjectRequest, OpenRequest, PictureRequest, PosterRequest, RangeRequest,
-    RenderRequest, SaveRequest, SearchRequest, ShowRequest, SlideRequest, SpellingRequest,
-    StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
+    AddCaptionRequest, CaptionRequest, CaretRequest, ComposeRequest, CopyRequest,
+    DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
+    GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
+    MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest,
+    OpenRequest, PictureRequest, PosterRequest, RangeRequest, RenderRequest, SaveRequest,
+    SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest,
+    ThumbnailRequest, TransitionRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -116,6 +117,7 @@ impl Slides {
     operation!(media, SlideRequest);
     operation!(insert_media, InsertMediaRequest);
     operation!(set_poster, PosterRequest);
+    operation!(add_caption, AddCaptionRequest);
     operation!(animations, SlideRequest);
     operation!(show, ShowRequest);
     operation!(frame, FrameRequest);

@@ -159,4 +159,19 @@ pub struct MediaChange {
     /// The picture shown while it does not play.
     #[serde(skip)]
     pub poster: Option<Arc<[u8]>>,
+    /// A caption track to add beside those the clip has.
+    #[serde(skip)]
+    pub caption: Option<NewCaption>,
+    /// Takes every caption track off the clip, before one is added.
+    pub remove_captions: bool,
+}
+
+/// A WebVTT file to show with a clip (MS-PPTX 2017/3 `p173:tracksInfo`).
+#[derive(Debug, Clone)]
+pub struct NewCaption {
+    pub track: Arc<[u8]>,
+    /// The name it is listed under.
+    pub label: String,
+    /// A language tag, empty where none is said.
+    pub language: String,
 }

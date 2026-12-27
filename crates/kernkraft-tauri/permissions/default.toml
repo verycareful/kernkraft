@@ -138,6 +138,7 @@ permissions = [
     "allow-slides-animations",
     "allow-slides-insert-media",
     "allow-slides-set-poster",
+    "allow-slides-add-caption",
     "allow-slides-layouts",
     "allow-slides-themes",
     "allow-slides-new",

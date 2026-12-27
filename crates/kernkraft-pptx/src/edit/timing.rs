@@ -245,7 +245,7 @@ fn behaviours(found: &Preset, option: &str, shape: u32, duration: f64) -> String
 }
 
 /// Elements written with the `p` and `r` prefixes, copied into `doc`.
-fn build(doc: &mut XmlDoc, text: &str) -> Result<NodeId, PptxError> {
+pub(super) fn build(doc: &mut XmlDoc, text: &str) -> Result<NodeId, PptxError> {
     let (p, a, r) = if xml::is_strict(doc) {
         (
             "http://purl.oclc.org/ooxml/presentationml/main",

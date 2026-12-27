@@ -10,7 +10,7 @@ mod common;
 
 use common::{Builder, Slide};
 use kernkraft_pptx::{
-    ClipKind, ClipSource, ClipStart, EditSession, MediaChange, ObjectOp, Op, SlideId,
+    ClipKind, ClipSource, ClipStart, EditSession, MediaChange, NewCaption, ObjectOp, Op, SlideId,
 };
 use kernkraft_scene::Rect;
 
@@ -88,6 +88,7 @@ fn every_setting_is_written_and_read_back() {
             hide_when_stopped: Some(true),
             full_screen: None,
             poster: None,
+            ..MediaChange::default()
         },
     );
     let clip = &s.deck().media(SLIDE).unwrap()[0];
@@ -113,6 +114,70 @@ fn every_setting_is_written_and_read_back() {
         ClipStart::InClickSequence
     );
     assert_eq!(s.deck_mut().timeline(SLIDE).unwrap().clicks(), 1);
+}
+
+const TRACK: &[u8] = b"WEBVTT\n\n00:00.500 --> 00:02.500\nFirst\n";
+
+fn captioned(label: &str, track: &[u8]) -> MediaChange {
+    MediaChange {
+        caption: Some(NewCaption {
+            track: track.to_vec().into(),
+            label: label.to_owned(),
+            language: "en".to_owned(),
+        }),
+        ..MediaChange::default()
+    }
+}
+
+#[test]
+fn captions_are_added_beside_each_other_and_taken_off() {
+    let mut s = session();
+    let shape = insert(&mut s, "mp4").unwrap();
+    change(&mut s, shape, captioned("one", TRACK));
+    change(&mut s, shape, captioned("two & <three>", b"WEBVTT\n"));
+    // A trim written after them leaves them in place.
+    change(
+        &mut s,
+        shape,
+        MediaChange {
+            trim: Some((5.0, 0.0)),
+            fade: Some((5.0, 0.0)),
+            ..MediaChange::default()
+        },
+    );
+    let found = s.deck().media(SLIDE).unwrap().remove(0);
+    let named: Vec<_> = found
+        .captions
+        .iter()
+        .map(|c| (c.label.as_str(), c.language.as_str()))
+        .collect();
+    assert_eq!(named, [("one", "en"), ("two & <three>", "en")]);
+    assert_eq!(found.trim_start, 5.0);
+    assert_eq!(s.deck_mut().caption_bytes(SLIDE, shape, 0).unwrap(), TRACK);
+    change(
+        &mut s,
+        shape,
+        MediaChange {
+            remove_captions: true,
+            ..MediaChange::default()
+        },
+    );
+    assert!(s.deck().media(SLIDE).unwrap()[0].captions.is_empty());
+}
+
+#[test]
+fn a_file_that_is_not_webvtt_is_no_caption() {
+    let mut s = session();
+    let shape = insert(&mut s, "mp4").unwrap();
+    let refused = s.apply(Op::Object {
+        slide: SLIDE,
+        op: ObjectOp::SetMedia {
+            shape,
+            change: captioned("subtitles", b"1\n00:00:00,500 --> 00:00:02,500\n"),
+        },
+    });
+    assert!(refused.is_err());
+    assert!(s.deck().media(SLIDE).unwrap()[0].captions.is_empty());
 }
 
 #[test]

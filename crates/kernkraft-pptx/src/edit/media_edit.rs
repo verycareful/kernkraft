@@ -8,13 +8,15 @@
 use std::io::Cursor;
 
 use image::{ImageFormat, Rgba, RgbaImage};
-use kernkraft_opc::Target;
+use kernkraft_opc::{NodeId, Target, XmlDoc};
 use kernkraft_scene::Rect;
 
-use super::timing::change_media;
-use super::timing_types::MediaChange;
+use super::slides::escape;
+use super::timing::{build, change_media, under};
+use super::timing_types::{MediaChange, NewCaption};
 use super::{Changed, Drafts, EditSession};
 use crate::clips;
+use crate::deck::Part;
 use crate::{xml, ClipStart, PptxError, SlideId};
 
 /// The formats taken, by extension: the content type and whether video.
@@ -39,6 +41,22 @@ const MEDIA_2007: &str = "http://schemas.microsoft.com/office/2007/relationships
 
 /// The side in pixels and the shade of the picture shown for a clip given
 /// none.
+/// Captions as PowerPoint writes them: a WebVTT part, listed in the
+/// `p14:media` extension of this URI (MS-PPTX 2017/3).
+const TRACK_REL: &str = "http://schemas.microsoft.com/office/2017/04/relationships/track";
+const TRACKS_URI: &str = "{3AFAAA56-56D3-431D-BCD4-E75A35582382}";
+const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
+const P173: &str = "http://schemas.microsoft.com/office/powerpoint/2017/3/main";
+const WEBVTT: &[u8] = b"WEBVTT";
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
+/// Whether the file opens as WebVTT does.
+fn is_webvtt(data: &[u8]) -> bool {
+    let text = data.strip_prefix(BOM).unwrap_or(data);
+    text.strip_prefix(WEBVTT)
+        .is_some_and(|rest| matches!(rest.first(), None | Some(b' ' | b'\t' | b'\r' | b'\n')))
+}
+
 const BLANK_SIDE: u32 = 16;
 const BLANK: Rgba<u8> = Rgba([64, 64, 64, 255]);
 
@@ -129,8 +147,28 @@ impl EditSession {
         shape: u32,
         change: &MediaChange,
     ) -> Result<(), PptxError> {
+        if change
+            .caption
+            .as_ref()
+            .is_some_and(|c| !is_webvtt(&c.track))
+        {
+            return Err(PptxError::Unsupported(
+                "a caption file that is not WebVTT".to_owned(),
+            ));
+        }
         let name = self.deck.slide_part(slide)?.clone();
         change_media(&mut self.draft_part(drafts, &name)?.doc, shape, change)?;
+        if change.remove_captions {
+            remove_captions(self.draft_part(drafts, &name)?, shape)?;
+        }
+        if let Some(caption) = &change.caption {
+            let track = self
+                .deck
+                .add_part("track", &caption.track, "vtt", "text/vtt")?;
+            let part = self.draft_part(drafts, &name)?;
+            let id = super::relate(part, TRACK_REL.to_owned(), Target::Part(track));
+            list_caption(&mut part.doc, shape, caption, &id)?;
+        }
         if let Some(poster) = &change.poster {
             let poster = self.keep_picture(poster)?;
             let part = self.draft_part(drafts, &name)?;
@@ -167,4 +205,103 @@ impl EditSession {
         changed.slides.push(slide);
         Ok(())
     }
+}
+
+/// The `p14:media` of the clip `shape` shows.
+fn media_of(doc: &XmlDoc, shape: u32) -> Result<NodeId, PptxError> {
+    let picture = clips::pictures(doc)
+        .into_iter()
+        .find(|p| p.shape == shape)
+        .ok_or(PptxError::NoShape(shape))?;
+    under(doc, picture.settings)
+        .into_iter()
+        .find(|&n| xml::local(doc, n) == "media")
+        .ok_or_else(|| {
+            PptxError::Unsupported("a clip with no p14:media takes no captions".to_owned())
+        })
+}
+
+/// The child of that local name, whatever its namespace: `p14`'s own list.
+fn named_child(doc: &XmlDoc, node: NodeId, name: &str) -> Option<NodeId> {
+    doc.children(node).find(|&c| xml::local(doc, c) == name)
+}
+
+/// The `p14:extLst` of `media`, the extension in it that lists captions, and
+/// that list's `p173:trackLst`.
+fn caption_list(doc: &XmlDoc, media: NodeId) -> Option<(NodeId, NodeId, NodeId)> {
+    let extensions = named_child(doc, media, "extLst")?;
+    let (extension, list) = doc.children(extensions).find_map(|extension| {
+        under(doc, extension)
+            .into_iter()
+            .find(|&n| xml::local(doc, n) == "trackLst")
+            .map(|list| (extension, list))
+    })?;
+    Some((extensions, extension, list))
+}
+
+/// Writes a track into the clip's list, making the list if there is none.
+fn list_caption(
+    doc: &mut XmlDoc,
+    shape: u32,
+    caption: &NewCaption,
+    relationship: &str,
+) -> Result<(), PptxError> {
+    let media = media_of(doc, shape)?;
+    if caption_list(doc, media).is_none() {
+        let extensions = match named_child(doc, media, "extLst") {
+            Some(found) => found,
+            None => {
+                let made = build(doc, &format!("<p14:extLst xmlns:p14=\"{P14}\"/>"))?;
+                let end = doc.children(media).count();
+                doc.insert(media, end, made)?;
+                made
+            }
+        };
+        let extension = build(
+            doc,
+            &format!(
+                "<p:ext uri=\"{TRACKS_URI}\"><p173:tracksInfo xmlns:p173=\"{P173}\" \
+                 displayLoc=\"media\"><p173:trackLst/></p173:tracksInfo></p:ext>"
+            ),
+        )?;
+        let end = doc.children(extensions).count();
+        doc.insert(extensions, end, extension)?;
+    }
+    let (_, _, list) = caption_list(doc, media).ok_or(PptxError::BadPosition)?;
+    let track = build(
+        doc,
+        &format!(
+            "<p173:track xmlns:p173=\"{P173}\" id=\"{}\" label=\"{}\" lang=\"{}\" r:embed=\"{relationship}\"/>",
+            super::guid(),
+            escape(&caption.label),
+            escape(&caption.language),
+        ),
+    )?;
+    let end = doc.children(list).count();
+    doc.insert(list, end, track)?;
+    Ok(())
+}
+
+/// Takes the clip's caption list away, and the relationships only it used.
+fn remove_captions(part: &mut Part, shape: u32) -> Result<(), PptxError> {
+    let media = media_of(&part.doc, shape)?;
+    let Some((extensions, extension, list)) = caption_list(&part.doc, media) else {
+        return Ok(());
+    };
+    let dropped: Vec<String> = part
+        .doc
+        .children(list)
+        .filter_map(|track| xml::related(&part.doc, track, "embed").map(str::to_owned))
+        .collect();
+    part.doc.remove(extension)?;
+    if part.doc.children(extensions).next().is_none() {
+        part.doc.remove(extensions)?;
+    }
+    let held: Vec<String> = under(&part.doc, part.doc.root())
+        .into_iter()
+        .filter_map(|n| xml::related(&part.doc, n, "embed").map(str::to_owned))
+        .collect();
+    part.rels
+        .retain(|r| r.kind != TRACK_REL || !dropped.contains(&r.id) || held.contains(&r.id));
+    Ok(())
 }

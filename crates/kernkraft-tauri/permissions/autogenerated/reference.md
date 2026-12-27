@@ -138,6 +138,7 @@ Allows every kernkraft command
 - `allow-slides-animations`
 - `allow-slides-insert-media`
 - `allow-slides-set-poster`
+- `allow-slides-add-caption`
 - `allow-slides-layouts`
 - `allow-slides-themes`
 - `allow-slides-new`
@@ -1898,6 +1899,32 @@ Enables the set_default_app command without any pre-configured scope.
 <td>
 
 Denies the set_default_app command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-add-caption`
+
+</td>
+<td>
+
+Enables the slides_add_caption command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-add-caption`
+
+</td>
+<td>
+
+Denies the slides_add_caption command without any pre-configured scope.
 
 </td>
 </tr>

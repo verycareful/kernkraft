@@ -17,6 +17,7 @@ mod material;
 mod math;
 mod mesh;
 mod offset;
+mod preset;
 mod render;
 
 pub use bevel::Bevel;
@@ -29,4 +30,5 @@ pub use material::{Material, Rgba, Surface};
 pub use math::{Rotation, Vec3};
 pub use mesh::Mesh;
 pub use offset::{bevel_width, offset, Outlines};
+pub use preset::{camera_rotation, PresetCamera, PresetView};
 pub use render::{Canvas, Light, MAX_PIXELS};

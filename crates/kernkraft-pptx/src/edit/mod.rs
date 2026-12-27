@@ -15,6 +15,7 @@ pub(crate) mod furniture;
 mod history;
 mod ink;
 mod input;
+mod media_edit;
 mod objects;
 mod save;
 pub(crate) mod slides;

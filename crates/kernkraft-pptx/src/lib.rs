@@ -58,7 +58,9 @@ pub use edit::diagram::{
 };
 pub use edit::furniture::{DateText, HeaderFooter};
 pub use edit::timing::{CustomShow, EffectInfo};
-pub use edit::timing_types::{CustomShowOp, EffectClass, EffectStart, TimingOp, TransitionChange};
+pub use edit::timing_types::{
+    CustomShowOp, EffectClass, EffectStart, MediaChange, TimingOp, TransitionChange,
+};
 pub use edit::{
     Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
@@ -562,6 +564,18 @@ impl Deck {
         extension: &str,
         content_type: &str,
     ) -> Result<PartName, PptxError> {
+        self.add_part("image", data, extension, content_type)
+    }
+
+    /// Keeps bytes as a media part of the deck, named after `base`; the same
+    /// bytes kept already are the one part.
+    pub(crate) fn add_part(
+        &mut self,
+        base: &str,
+        data: &[u8],
+        extension: &str,
+        content_type: &str,
+    ) -> Result<PartName, PptxError> {
         let held: Vec<PartName> = self
             .package
             .parts()
@@ -575,7 +589,7 @@ impl Deck {
         }
         let mut number = held.len() + 1;
         let name = loop {
-            let name = PartName::new(&format!("{MEDIA}image{number}.{extension}"))?;
+            let name = PartName::new(&format!("{MEDIA}{base}{number}.{extension}"))?;
             if self.package.part(&name).is_err() {
                 break name;
             }

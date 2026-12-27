@@ -208,6 +208,14 @@ export_into!(
     |r, b| with_slides(|s| s.thumbnail(r, b))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeInsertMedia,
+    |r| with_slides(|s| s.insert_media(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSetPoster,
+    |r| with_slides(|s| s.set_poster(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeAnimations,
     |r| with_slides(|s| s.animations(r))
 );

@@ -241,3 +241,20 @@ fn an_effect_and_a_custom_show_are_added_over_edits() {
     assert_eq!(found["effects"][0]["option"], "left");
     assert_eq!(found["customShows"][0]["slides"], json!([257]));
 }
+
+#[test]
+fn a_clip_is_inserted_from_a_file() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("tone.wav");
+    std::fs::write(&path, [1u8; 32]).unwrap();
+    let request = serde_json::from_value(
+        json!({ "handle": handle, "slide": 257, "path": path, "at": [0.0, 0.0, 50.0, 50.0] }),
+    )
+    .unwrap();
+    engine.insert_media(request).unwrap();
+    let request = serde_json::from_value(json!({ "handle": handle, "slide": 257 })).unwrap();
+    let found = Value::Object(engine.media(request).unwrap());
+    assert_eq!(found["clips"][0]["kind"], "audio");
+}

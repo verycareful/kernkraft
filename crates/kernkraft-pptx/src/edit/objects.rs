@@ -227,6 +227,21 @@ pub enum ObjectOp {
         #[serde(deserialize_with = "rect")]
         at: Rect,
     },
+    /// Audio or video embedded in the deck, `extension` naming its format,
+    /// with a picture to show while it does not play.
+    #[serde(skip)]
+    InsertMedia {
+        data: Arc<[u8]>,
+        extension: String,
+        poster: Option<Arc<[u8]>>,
+        #[serde(deserialize_with = "rect")]
+        at: Rect,
+    },
+    /// Changes how a clip plays.
+    SetMedia {
+        shape: u32,
+        change: super::timing_types::MediaChange,
+    },
     /// A chart of a kind, with sample data in its workbook.
     InsertChart {
         kind: NewKind,
@@ -412,6 +427,8 @@ impl ObjectOp {
             ObjectOp::InsertShape { .. } => "insertShape",
             ObjectOp::InsertTextBox { .. } => "insertTextBox",
             ObjectOp::InsertPicture { .. } => "insertPicture",
+            ObjectOp::InsertMedia { .. } => "insertMedia",
+            ObjectOp::SetMedia { .. } => "media",
             ObjectOp::InsertChart { .. } => "insertChart",
             ObjectOp::InsertDiagram { .. } => "insertDiagram",
             ObjectOp::InsertTable { .. } => "insertTable",
@@ -1742,6 +1759,19 @@ impl EditSession {
         drafts: &mut Drafts,
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
+        if let ObjectOp::InsertMedia {
+            data,
+            extension,
+            poster,
+            at,
+        } = op
+        {
+            let poster = poster.as_deref();
+            return self.insert_media(drafts, changed, slide, data, extension, poster, *at);
+        }
+        if let ObjectOp::SetMedia { shape, change } = op {
+            return self.set_media(drafts, changed, slide, *shape, change);
+        }
         if let ObjectOp::Paste { data, by } = op {
             return self.paste(drafts, changed, slide, data, *by);
         }
@@ -1999,6 +2029,8 @@ fn object(
         // Done by the session, which holds the pictures and parts.
         ObjectOp::CompressPictures { .. }
         | ObjectOp::Paste { .. }
+        | ObjectOp::InsertMedia { .. }
+        | ObjectOp::SetMedia { .. }
         | ObjectOp::AddStroke { .. }
         | ObjectOp::EraseStroke { .. } => {}
         ObjectOp::Table { shape, op } => {

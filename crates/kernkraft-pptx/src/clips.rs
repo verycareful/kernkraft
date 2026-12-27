@@ -31,7 +31,8 @@ pub enum ClipSource {
     Linked(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ClipStart {
     /// By a click on it, or by the user's controls.
     WhenClicked,
@@ -99,16 +100,16 @@ const FILES: [(&str, ClipKind); 4] = [
 ];
 
 /// A media picture: its shape, name and the elements that say what it plays.
-struct Picture {
-    shape: u32,
+pub(crate) struct Picture {
+    pub shape: u32,
     name: String,
-    kind: ClipKind,
+    pub kind: ClipKind,
     /// The `nvPr` element.
-    settings: NodeId,
-    file: NodeId,
+    pub settings: NodeId,
+    pub file: NodeId,
 }
 
-fn pictures(doc: &XmlDoc) -> Vec<Picture> {
+pub(crate) fn pictures(doc: &XmlDoc) -> Vec<Picture> {
     under(doc, doc.root())
         .into_iter()
         .filter(|&n| xml::local(doc, n) == "nvPicPr")
@@ -176,7 +177,7 @@ fn tracks<'a>(part: &'a Part, picture: &Picture) -> Vec<(Caption, Option<&'a Tar
 }
 
 /// The `cMediaNode` that plays `shape`, and the element around it.
-fn node(doc: &XmlDoc, shape: u32) -> Option<(NodeId, NodeId)> {
+pub(crate) fn node(doc: &XmlDoc, shape: u32) -> Option<(NodeId, NodeId)> {
     under(doc, doc.root())
         .into_iter()
         .filter(|&n| matches!(xml::local(doc, n), "video" | "audio"))

@@ -10,9 +10,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use kernkraft_opc::{Limits, Name, NodeId, PartName, XmlDoc};
 
-use super::timing_types::{CustomShowOp, EffectClass, EffectStart, TimingOp, TransitionChange};
+use super::timing_types::{
+    CustomShowOp, EffectClass, EffectStart, MediaChange, TimingOp, TransitionChange,
+};
 use super::{Changed, Drafts, EditSession};
+use crate::clips::{self, ClipKind};
 use crate::deck::Part;
+use crate::ClipStart;
 use crate::{shapes, xml, Deck, PptxError, SlideId, Transition, TransitionKind};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -283,7 +287,7 @@ fn set(doc: &mut XmlDoc, node: NodeId, name: &str, value: &str) -> Result<(), Pp
     Ok(doc.set_attr(node, plain, value)?)
 }
 
-fn under(doc: &XmlDoc, node: NodeId) -> Vec<NodeId> {
+pub(super) fn under(doc: &XmlDoc, node: NodeId) -> Vec<NodeId> {
     let mut all = vec![node];
     let mut at = 0;
     while at < all.len() {
@@ -936,6 +940,205 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
         TimingOp::SetTransition { .. } | TimingOp::ApplyToAll => {}
     }
     tidy(doc)
+}
+
+/// The effect that plays `shape` when its turn comes.
+fn play_effect(shape: u32, start: EffectStart) -> String {
+    format!(
+        "<p:par><p:cTn id=\"0\" presetID=\"1\" presetClass=\"mediacall\" presetSubtype=\"0\" fill=\"hold\" nodeType=\"{}\">\
+         <p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst><p:cmd type=\"call\" cmd=\"playFrom(0.0)\">\
+         <p:cBhvr><p:cTn id=\"0\" dur=\"1\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"{shape}\"/></p:tgtEl></p:cBhvr></p:cmd>\
+         </p:childTnLst></p:cTn></p:par>",
+        node_type(start)
+    )
+}
+
+/// The media node of `shape`, which holds its volume and the like, made where
+/// there is none.
+fn media_node(doc: &mut XmlDoc, shape: u32, video: bool) -> Result<(NodeId, NodeId), PptxError> {
+    if let Some(found) = clips::node(doc, shape) {
+        return Ok(found);
+    }
+    // The tree and its list are made with the main sequence.
+    main_sequence(doc)?;
+    let list = root_list(doc).ok_or(PptxError::BadPosition)?;
+    let tag = if video { "video" } else { "audio" };
+    let stop = if video {
+        ""
+    } else {
+        "<p:endCondLst><p:cond evt=\"onStopAudio\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst>"
+    };
+    let outer = build(
+        doc,
+        &format!(
+            "<p:{tag}><p:cMediaNode vol=\"80000\"><p:cTn id=\"0\" fill=\"hold\" display=\"0\">\
+             <p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst>{stop}</p:cTn>\
+             <p:tgtEl><p:spTgt spid=\"{shape}\"/></p:tgtEl></p:cMediaNode></p:{tag}>"
+        ),
+    )?;
+    append(doc, list, outer)?;
+    let mut next = last_id(doc);
+    number_ids(doc, outer, false, &mut next)?;
+    clips::node(doc, shape).ok_or(PptxError::BadPosition)
+}
+
+/// Makes `shape` start as `start` says, in place of how it started.
+fn start_media(doc: &mut XmlDoc, shape: u32, start: ClipStart) -> Result<(), PptxError> {
+    let old: Vec<NodeId> = effects_in(doc)
+        .into_iter()
+        .filter(|e| e.2.shape == shape && e.2.class == EffectClass::Media)
+        .filter(|e| {
+            under(doc, e.0.node).into_iter().any(|n| {
+                xml::local(doc, n) == "cmd"
+                    && xml::attr(doc, n, "cmd").is_some_and(|c| c.starts_with("playFrom"))
+            })
+        })
+        .map(|e| e.0.node)
+        .collect();
+    let seq = main_sequence(doc)?;
+    let (mut was, mut order) = main_order(doc, seq);
+    for node in &old {
+        doc.remove(*node)?;
+    }
+    was.retain(|e| !old.contains(&e.node));
+    order.retain(|e| !old.contains(&e.0));
+    let mut next = last_id(doc);
+    match start {
+        ClipStart::WhenClicked => {
+            let text = format!(
+                "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"0\" restart=\"whenNotActive\" fill=\"hold\" evtFilter=\"cancelBubble\" nodeType=\"interactiveSeq\">\
+                 <p:stCondLst><p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"{shape}\"/></p:tgtEl></p:cond></p:stCondLst>\
+                 <p:endSync evt=\"end\" delay=\"0\"><p:rtn val=\"all\"/></p:endSync><p:childTnLst>\
+                 <p:par><p:cTn id=\"0\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>\
+                 <p:par><p:cTn id=\"0\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>{}</p:childTnLst></p:cTn></p:par>\
+                 </p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn>\
+                 <p:nextCondLst><p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"{shape}\"/></p:tgtEl></p:cond></p:nextCondLst></p:seq>",
+                play_effect(shape, EffectStart::OnClick)
+            );
+            let node = build(doc, &text)?;
+            number_ids(doc, node, false, &mut next)?;
+            let list = root_list(doc).ok_or(PptxError::BadPosition)?;
+            // After the other sequences and before the media nodes.
+            let at = doc
+                .children(list)
+                .position(|c| xml::local(doc, c) != "seq")
+                .unwrap_or_else(|| doc.children(list).count());
+            doc.insert(list, at, node)?;
+            regroup(doc, seq, &was, &order)?;
+        }
+        ClipStart::InClickSequence | ClipStart::Automatically => {
+            let start = if start == ClipStart::Automatically {
+                EffectStart::AfterPrevious
+            } else {
+                EffectStart::OnClick
+            };
+            let node = build(doc, &play_effect(shape, start))?;
+            number_ids(doc, node, false, &mut next)?;
+            append(doc, list_of(doc, seq).ok_or(PptxError::BadPosition)?, node)?;
+            // Media played with the slide comes first.
+            if start == EffectStart::OnClick {
+                order.push((node, start));
+            } else {
+                order.insert(0, (node, start));
+            }
+            regroup(doc, seq, &was, &order)?;
+        }
+    }
+    tidy(doc)
+}
+
+/// Writes the trim and fade of a clip into its `p14:media`.
+fn write_cut(doc: &mut XmlDoc, shape: u32, change: &MediaChange) -> Result<(), PptxError> {
+    if change.trim.is_none() && change.fade.is_none() {
+        return Ok(());
+    }
+    let picture = clips::pictures(doc)
+        .into_iter()
+        .find(|p| p.shape == shape)
+        .ok_or(PptxError::NoShape(shape))?;
+    let media = under(doc, picture.settings)
+        .into_iter()
+        .find(|&n| xml::local(doc, n) == "media")
+        .ok_or_else(|| {
+            PptxError::Unsupported("a clip with no p14:media cannot be trimmed".to_owned())
+        })?;
+    let both = |pair: (f64, f64)| -> Result<(f64, f64), PptxError> {
+        Ok((time_value(pair.0)?, time_value(pair.1)?))
+    };
+    for (name, names, pair, at) in [
+        ("trim", ["st", "end"], change.trim, 0),
+        ("fade", ["in", "out"], change.fade, 1),
+    ] {
+        let Some(pair) = pair else {
+            continue;
+        };
+        let (first, second) = both(pair)?;
+        let found = doc.children(media).find(|&c| xml::local(doc, c) == name);
+        if let Some(old) = found {
+            doc.remove(old)?;
+        }
+        if first == 0.0 && second == 0.0 {
+            continue;
+        }
+        let new = build(
+            doc,
+            &format!(
+                "<p14:{name} xmlns:p14=\"{P14}\" {}=\"{first}\" {}=\"{second}\"/>",
+                names[0], names[1]
+            ),
+        )?;
+        let has_trim = doc.children(media).any(|c| xml::local(doc, c) == "trim");
+        doc.insert(media, if has_trim { at } else { 0 }, new)?;
+    }
+    Ok(())
+}
+
+/// Changes how the clip of `shape` plays; the poster is the caller's.
+pub(super) fn change_media(
+    doc: &mut XmlDoc,
+    shape: u32,
+    change: &MediaChange,
+) -> Result<(), PptxError> {
+    let video = clips::pictures(doc)
+        .into_iter()
+        .find(|p| p.shape == shape)
+        .map(|p| p.kind == ClipKind::Video)
+        .ok_or(PptxError::NoShape(shape))?;
+    write_cut(doc, shape, change)?;
+    if let Some(start) = change.start {
+        start_media(doc, shape, start)?;
+    }
+    let (outer, node) = media_node(doc, shape, video)?;
+    if let Some(volume) = change.volume {
+        if !(0.0..=1.0).contains(&volume) {
+            return Err(PptxError::BadValue(format!("{volume} is no volume")));
+        }
+        set(doc, node, "vol", &(volume * 100_000.0).round().to_string())?;
+    }
+    if let Some(mute) = change.mute {
+        set(doc, node, "mute", if mute { "1" } else { "0" })?;
+    }
+    if let Some(slides) = change.across_slides {
+        set(doc, node, "numSld", &slides.max(1).to_string())?;
+    }
+    if let Some(hide) = change.hide_when_stopped {
+        set(doc, node, "showWhenStopped", if hide { "0" } else { "1" })?;
+    }
+    if let Some(looping) = change.looping {
+        let time = xml::child(doc, node, "cTn").ok_or(PptxError::BadPosition)?;
+        if looping {
+            set(doc, time, "repeatCount", "indefinite")?;
+        } else {
+            doc.remove_attr(time, None, "repeatCount");
+        }
+    }
+    if let Some(full) = change.full_screen {
+        if !video {
+            return Err(PptxError::BadValue("audio has no full screen".to_owned()));
+        }
+        set(doc, outer, "fullScrn", if full { "1" } else { "0" })?;
+    }
+    Ok(())
 }
 
 const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";

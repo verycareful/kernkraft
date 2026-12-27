@@ -1226,6 +1226,31 @@ pub(crate) async fn slides_animations<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_insert_media<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    path: WirePath,
+    poster: Option<WirePath>,
+    at: [f64; 4],
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_insert_media(handle, slide, path, poster, at)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_set_poster<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    shape: u32,
+    path: WirePath,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_set_poster(handle, slide, shape, path)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_layouts<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::HandleRequest,

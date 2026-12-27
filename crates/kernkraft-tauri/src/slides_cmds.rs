@@ -20,10 +20,11 @@ use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     CaptionRequest, CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest,
     Engine, FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
-    HitRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest,
-    ObjectRequest, OpenRequest, PartRequest, PictureRequest, Question, RangeRequest, RenderRequest,
-    SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest,
-    StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
+    HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest,
+    NewRequest, ObjectRequest, OpenRequest, PartRequest, PictureRequest, PosterRequest, Question,
+    RangeRequest, RenderRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest,
+    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
+    TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -322,6 +323,43 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn slides_caption(&self, request: CaptionRequest) -> Result<Vec<u8>, WireError> {
         let (answer, bytes) = self.slides().caption(request)?;
         render_frame(&answer, &bytes)
+    }
+
+    /// Puts an audio or video file on a slide.
+    pub fn slides_insert_media(
+        &self,
+        handle: i64,
+        slide: u32,
+        path: WirePath,
+        poster: Option<WirePath>,
+        at: [f64; 4],
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        let poster = poster.map(PathBuf::try_from).transpose()?;
+        Ok(self.slides().insert_media(InsertMediaRequest {
+            handle,
+            slide,
+            path,
+            poster,
+            at,
+        })?)
+    }
+
+    /// Gives a clip the picture in a file.
+    pub fn slides_set_poster(
+        &self,
+        handle: i64,
+        slide: u32,
+        shape: u32,
+        path: WirePath,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().set_poster(PosterRequest {
+            handle,
+            slide,
+            shape,
+            path,
+        })?)
     }
 
     /// The layouts a slide of the deck can be given.

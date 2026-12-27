@@ -140,6 +140,8 @@ pub const COMMANDS: &[&str] = &[
     "slides_media_bytes",
     "slides_caption",
     "slides_animations",
+    "slides_insert_media",
+    "slides_set_poster",
     "slides_layouts",
     "slides_themes",
     "slides_new",

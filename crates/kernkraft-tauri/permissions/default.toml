@@ -136,6 +136,8 @@ permissions = [
     "allow-slides-media-bytes",
     "allow-slides-caption",
     "allow-slides-animations",
+    "allow-slides-insert-media",
+    "allow-slides-set-poster",
     "allow-slides-layouts",
     "allow-slides-themes",
     "allow-slides-new",

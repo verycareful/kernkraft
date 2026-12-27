@@ -4,9 +4,11 @@
 //! Operations on a slide's animations and transition, and on the deck's custom
 //! shows.
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 
-use crate::SlideId;
+use crate::{ClipStart, SlideId};
 
 /// When an effect starts (`nodeType`, ECMA-376 Part 1, 19.7.23).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -134,4 +136,27 @@ impl CustomShowOp {
     pub(super) fn name(&self) -> &'static str {
         "customShow"
     }
+}
+
+/// A change to how a clip plays; a field left out stays as it is.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase", default)]
+pub struct MediaChange {
+    /// Milliseconds cut from the start and from the end.
+    pub trim: Option<(f64, f64)>,
+    /// Milliseconds of fading in and out.
+    pub fade: Option<(f64, f64)>,
+    /// From 0 to 1.
+    pub volume: Option<f64>,
+    pub mute: Option<bool>,
+    pub start: Option<ClipStart>,
+    #[serde(rename = "loop")]
+    pub looping: Option<bool>,
+    /// Slides it plays through, 1 for its own alone.
+    pub across_slides: Option<u32>,
+    pub hide_when_stopped: Option<bool>,
+    pub full_screen: Option<bool>,
+    /// The picture shown while it does not play.
+    #[serde(skip)]
+    pub poster: Option<Arc<[u8]>>,
 }

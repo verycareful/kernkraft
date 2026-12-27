@@ -19,10 +19,10 @@ use kernkraft_pdf_engine::{Fields, JobRequest, WireError};
 use kernkraft_slides_engine::{
     CaptionRequest, CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest,
     Engine, FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
-    HitRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest,
-    ObjectRequest, OpenRequest, PictureRequest, RangeRequest, RenderRequest, SaveRequest,
-    SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest,
-    ThumbnailRequest, TransitionRequest,
+    HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest,
+    NewRequest, ObjectRequest, OpenRequest, PictureRequest, PosterRequest, RangeRequest,
+    RenderRequest, SaveRequest, SearchRequest, ShowRequest, SlideRequest, SpellingRequest,
+    StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -114,6 +114,8 @@ impl Slides {
     operation!(find, FindRequest);
     operation!(layouts, HandleRequest);
     operation!(media, SlideRequest);
+    operation!(insert_media, InsertMediaRequest);
+    operation!(set_poster, PosterRequest);
     operation!(animations, SlideRequest);
     operation!(show, ShowRequest);
     operation!(frame, FrameRequest);

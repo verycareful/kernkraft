@@ -10,7 +10,8 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
-    new_deck, themes, DeckKind, DiagramOp, ObjectOp, Op, OpenOptions, Question, Saved, SlideId,
+    new_deck, themes, DeckKind, DiagramOp, MediaChange, ObjectOp, Op, OpenOptions, Question, Saved,
+    SlideId,
 };
 use kernkraft_scene::Rect;
 use serde::Deserialize;
@@ -83,6 +84,28 @@ pub struct DiagramPictureRequest {
     pub shape: u32,
     /// The item's id, as `diagram` gives it.
     pub point: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InsertMediaRequest {
+    pub handle: i64,
+    pub slide: u32,
+    /// An audio or video file, its format named by its extension.
+    pub path: PathBuf,
+    /// A picture shown while it does not play.
+    pub poster: Option<PathBuf>,
+    /// Left, top, width and height in slide points.
+    pub at: [f64; 4],
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PosterRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
     pub path: PathBuf,
 }
 
@@ -229,6 +252,61 @@ impl Engine {
                     op: DiagramOp::SetPicture {
                         point: request.point.clone(),
                         data,
+                    },
+                })
+                .map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
+    /// An audio or video file put on a slide, answered as an edit is.
+    pub fn insert_media(&self, request: InsertMediaRequest) -> Result<Fields, WireError> {
+        let data = picture(&request.path)?;
+        let poster = request.poster.as_deref().map(picture).transpose()?;
+        let extension = request
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .ok_or_else(|| WireError::bad_request("the file's name says no format"))?
+            .to_owned();
+        let [x, y, width, height] = request.at;
+        let at = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        self.sessions.with(request.handle, |session| {
+            let made = session
+                .edit
+                .apply(Op::Object {
+                    slide: SlideId(request.slide),
+                    op: ObjectOp::InsertMedia {
+                        data,
+                        extension,
+                        poster,
+                        at,
+                    },
+                })
+                .map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
+    /// Gives a clip the picture in a file.
+    pub fn set_poster(&self, request: PosterRequest) -> Result<Fields, WireError> {
+        let poster = Some(picture(&request.path)?);
+        self.sessions.with(request.handle, |session| {
+            let made = session
+                .edit
+                .apply(Op::Object {
+                    slide: SlideId(request.slide),
+                    op: ObjectOp::SetMedia {
+                        shape: request.shape,
+                        change: MediaChange {
+                            poster,
+                            ..MediaChange::default()
+                        },
                     },
                 })
                 .map_err(|e| wire(&e))?;

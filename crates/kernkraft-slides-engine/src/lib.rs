@@ -30,7 +30,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub use deck::{
-    CopyRequest, DiagramPictureRequest, GuidesRequest, NewRequest, PictureRequest, SaveRequest,
+    CopyRequest, DiagramPictureRequest, GuidesRequest, InsertMediaRequest, NewRequest,
+    PictureRequest, PosterRequest, SaveRequest,
 };
 pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,

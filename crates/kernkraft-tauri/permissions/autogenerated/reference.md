@@ -136,6 +136,8 @@ Allows every kernkraft command
 - `allow-slides-media-bytes`
 - `allow-slides-caption`
 - `allow-slides-animations`
+- `allow-slides-insert-media`
+- `allow-slides-set-poster`
 - `allow-slides-layouts`
 - `allow-slides-themes`
 - `allow-slides-new`
@@ -2475,6 +2477,32 @@ Denies the slides_hit_layer command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-insert-media`
+
+</td>
+<td>
+
+Enables the slides_insert_media command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-insert-media`
+
+</td>
+<td>
+
+Denies the slides_insert_media command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-insert-picture`
 
 </td>
@@ -2936,6 +2964,32 @@ Enables the slides_set_limits command without any pre-configured scope.
 <td>
 
 Denies the slides_set_limits command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-set-poster`
+
+</td>
+<td>
+
+Enables the slides_set_poster command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-set-poster`
+
+</td>
+<td>
+
+Denies the slides_set_poster command without any pre-configured scope.
 
 </td>
 </tr>

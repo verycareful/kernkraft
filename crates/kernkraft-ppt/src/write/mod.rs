@@ -12,6 +12,7 @@ mod pictures;
 mod placeholder;
 mod shapes;
 mod text;
+mod transition;
 mod xml;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -660,20 +661,24 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 });
                 relations.add("themeOverride", &name);
             }
-            if sheet.transition {
-                self.note(slide, "a slide transition");
-            }
+            let transition = sheet.show.map_or_else(String::new, |show| {
+                let (element, lost) = transition::element(&show, &mut self.links, &mut relations);
+                if let Some(what) = lost {
+                    self.note(slide, what);
+                }
+                element
+            });
             let mut attributes = String::new();
             if !sheet.follows_objects {
                 attributes += " showMasterSp=\"0\"";
             }
-            if sheet.hidden {
+            if sheet.hidden() {
                 attributes += " show=\"0\"";
             }
             let name = slide_part(n);
             let text = format!(
                 "{PROLOG}<p:sld {NAMESPACES}{attributes}><p:cSld>{background}<p:spTree>{TREE}{tree}</p:spTree></p:cSld>\
-                 <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+                 <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}</p:sld>"
             );
             self.parts.push(Made {
                 name: name.clone(),

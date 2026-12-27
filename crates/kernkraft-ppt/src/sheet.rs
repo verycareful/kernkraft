@@ -34,12 +34,41 @@ const MASTER_OBJECTS: u16 = 1 << 0;
 const MASTER_SCHEME: u16 = 1 << 1;
 const MASTER_BACKGROUND: u16 = 1 << 2;
 
-/// `fHidden` of SlideShowSlideInfoAtom (section 2.6.6), and where its flags
-/// lie.
-const HIDDEN: u16 = 1 << 2;
-const SHOW_FLAGS_AT: usize = 10;
-/// Where `effectType` lies, 0 for a cut and for no transition.
-const EFFECT_AT: usize = 9;
+/// The flags of SlideShowSlideInfoAtom (section 2.6.6).
+pub(crate) mod show_flag {
+    pub const MANUAL_ADVANCE: u16 = 1 << 0;
+    pub const HIDDEN: u16 = 1 << 2;
+    pub const SOUND: u16 = 1 << 4;
+    pub const LOOP_SOUND: u16 = 1 << 6;
+    pub const STOP_SOUND: u16 = 1 << 8;
+    pub const AUTO_ADVANCE: u16 = 1 << 10;
+}
+
+/// How a slide comes into the show and moves on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShowInfo {
+    /// Milliseconds before moving on by itself.
+    pub time: u32,
+    pub sound: u32,
+    pub direction: u8,
+    pub effect: u8,
+    pub flags: u16,
+    pub speed: u8,
+}
+
+impl ShowInfo {
+    fn read(record: &Record) -> Result<ShowInfo, PptError> {
+        let [direction, effect] = record.bytes::<2>(8)?;
+        Ok(ShowInfo {
+            time: record.u32(0)?,
+            sound: record.u32(4)?,
+            direction,
+            effect,
+            flags: record.u16(10)?,
+            speed: record.bytes::<1>(12)?[0],
+        })
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Sheet<'a> {
@@ -51,9 +80,7 @@ pub(crate) struct Sheet<'a> {
     pub follows_background: bool,
     pub scheme: Option<Scheme>,
     pub drawing: Drawing<'a>,
-    pub hidden: bool,
-    /// A transition plays into the slide.
-    pub transition: bool,
+    pub show: Option<ShowInfo>,
     /// The notes id of the slide's notes page.
     pub notes: Option<u32>,
     pub headers: Option<HeadersFooters>,
@@ -83,10 +110,7 @@ impl<'a> Sheet<'a> {
                 kind::COLOR_SCHEME if record.instance == SLIDE_SCHEME => {
                     out.scheme = Some(scheme(&record)?);
                 }
-                kind::SLIDE_SHOW_SLIDE_INFO => {
-                    out.hidden = record.u16(SHOW_FLAGS_AT)? & HIDDEN != 0;
-                    out.transition = record.bytes::<1>(EFFECT_AT)?[0] != 0;
-                }
+                kind::SLIDE_SHOW_SLIDE_INFO => out.show = Some(ShowInfo::read(&record)?),
                 kind::HEADERS_FOOTERS => out.headers = Some(HeadersFooters::read(&record)?),
                 kind::TEXT_MASTER_STYLE => {
                     let style = style::master_style(&record)?;
@@ -107,6 +131,13 @@ impl<'a> Sheet<'a> {
             }
         }
         Ok(out)
+    }
+}
+
+impl Sheet<'_> {
+    pub fn hidden(&self) -> bool {
+        self.show
+            .is_some_and(|show| show.flags & show_flag::HIDDEN != 0)
     }
 }
 

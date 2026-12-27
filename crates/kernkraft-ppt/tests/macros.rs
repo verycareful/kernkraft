@@ -32,9 +32,10 @@ fn macros_and_what_is_lost_are_listed() {
     let project = b"a macro project, byte for byte".repeat(4);
     // A VBAInfoContainer in the document information list, naming the project.
     let info = container(0, 0x03FF, &[atom(2, 0, 0x0400, &words(&[PROJECT, 1, 2]))]);
-    // A transition effect, and a shape with animation.
+    // A transition effect PresentationML has no name for, and a shape with
+    // animation.
     let mut show = [0_u8; 16];
-    show[9] = 1;
+    show[9] = 12;
     let moving = shape(&ShapeSpec {
         kind: 1,
         id: 2049,

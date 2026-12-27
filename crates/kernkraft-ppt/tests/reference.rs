@@ -11,7 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kernkraft_fs::NoProgress;
-use kernkraft_pptx::{Deck, OpenOptions, SlideId};
+use kernkraft_opc::{Limits, Package, PartName};
+use kernkraft_pptx::{Deck, DeckKind, EditSession, OpenOptions, SlideId};
 
 /// Places are compared within a point, PowerPoint's own rounding.
 const TOLERANCE: f64 = 1.0;
@@ -178,6 +179,71 @@ fn old_decks_keep_the_notes_powerpoint_keeps() {
             }
         }
         println!("{name}: {noted} slides with notes");
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The XML of each slide of a deck file, in order.
+fn slides_of(path: &Path) -> Vec<String> {
+    let package = Package::open(path, &Limits::default(), &NoProgress).unwrap();
+    (1..)
+        .map_while(|n| {
+            let name = PartName::new(&format!("/ppt/slides/slide{n}.xml")).unwrap();
+            let part = package.part(&name).ok()?;
+            Some(String::from_utf8(part.into_owned()).unwrap())
+        })
+        .collect()
+}
+
+/// Each slide of an old deck as Kern saves it, and as PowerPoint converted
+/// it.
+fn both(path: &Path, folder: &Path) -> (Vec<String>, Vec<String>) {
+    let (deck, _) = kernkraft_ppt::read(path, &OpenOptions::default(), &NoProgress).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let kept = out.path().join("kept.pptx");
+    EditSession::new(deck)
+        .save_as(&kept, DeckKind::Pptx, false, &[])
+        .unwrap();
+    let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+    (
+        slides_of(&kept),
+        slides_of(&folder.join(format!("{name}-converted.pptx"))),
+    )
+}
+
+/// The first element inside the slide's `p:transition`.
+fn transition(xml: &str) -> Option<&str> {
+    let inside = xml.split("<p:transition").nth(1)?;
+    let end = inside.find('>')?;
+    // An empty element says nothing of how the slide comes.
+    if inside[..end].ends_with('/') {
+        return None;
+    }
+    let inside = &inside[end + 1..];
+    let child = inside.strip_prefix("<p:")?;
+    Some(&child[..child.find(['/', ' ', '>'])?])
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn old_decks_keep_the_transitions_powerpoint_keeps() {
+    let mut failed = Vec::new();
+    for (path, folder) in decks() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let (ours, theirs) = both(&path, &folder);
+        let mut moving = 0;
+        for (n, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
+            let said = transition(theirs);
+            moving += usize::from(said.is_some());
+            if transition(ours) != said {
+                failed.push(format!(
+                    "{name} slide {}: {:?}, not {said:?}",
+                    n + 1,
+                    transition(ours)
+                ));
+            }
+        }
+        println!("{name}: {moving} slides with a transition");
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }

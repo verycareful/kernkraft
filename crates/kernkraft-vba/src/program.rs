@@ -119,6 +119,8 @@ pub(crate) struct CompiledProcedure {
     pub parameters: Vec<CompiledParameter>,
     pub returns: Type,
     pub public: bool,
+    /// Where the procedure starts.
+    pub line: u32,
     pub locals: Vec<Declared>,
     /// Locals that keep their value between calls.
     pub statics: Vec<Declared>,
@@ -416,6 +418,7 @@ impl Compiler<'_> {
             parameters,
             returns,
             public: procedure.public,
+            line: procedure.line,
             locals: body.locals,
             statics: body.statics,
             constants: body.constants,

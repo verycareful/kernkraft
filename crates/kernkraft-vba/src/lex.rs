@@ -268,7 +268,7 @@ impl Lexer {
         if suffix.is_some() {
             self.at += 1;
         }
-        let Ok(float) = text.parse::<f64>() else {
+        let Some(float) = text.parse::<f64>().ok().filter(|n| n.is_finite()) else {
             return self.fail("a number is not written well");
         };
         let integral = || text.parse::<i64>().ok().filter(|_| whole);

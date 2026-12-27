@@ -368,7 +368,7 @@ impl Interpreter<'_, '_> {
             "isobject" => Value::Boolean(matches!(args.required(0)?, Value::Object(_))),
             "isnumeric" => Value::Boolean(match args.required(0)? {
                 Value::Empty => true,
-                Value::String(s) => coerce::parse_number(&s.to_text()).is_some(),
+                Value::String(s) => coerce::parse_number(&s.to_text()).is_some_and(f64::is_finite),
                 Value::Date(_) => false,
                 v => v.is_numeric_kind(),
             }),

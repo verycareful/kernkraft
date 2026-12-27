@@ -182,6 +182,36 @@ fn deep_and_long_values_are_errors_or_harmless() {
         output("Sub Main()\nDebug.Print Val(String(300000, \"1\"))\nEnd Sub"),
         Err(VbaError::Runtime { number: 6, .. })
     ));
+    // Its own name with brackets calls a function again.
+    assert!(matches!(
+        output("Sub Main()\nF\nEnd Sub\nFunction F()\nF = F()\nEnd Function"),
+        Err(VbaError::Runtime { number: 28, .. })
+    ));
+    // An array too large to make is reported where it is declared.
+    assert!(matches!(
+        output("Sub Main()\nDim a(2000000000)\nEnd Sub"),
+        Err(VbaError::Runtime {
+            number: 7,
+            line: 1,
+            ..
+        })
+    ));
+    // A number too large for a `Double` is not one.
+    assert_eq!(
+        printed(
+            "Debug.Print IsNumeric(\"1E999\"); Format(\"1E999\", \"0E+0\")\n\
+             Debug.Print Format(1E+308, \"0E+0%\") <> \"\""
+        ),
+        ["False1E999", "True"]
+    );
+    assert!(matches!(
+        output("Sub Main()\nDebug.Print CDbl(\"1E999\")\nEnd Sub"),
+        Err(VbaError::Runtime { number: 6, .. })
+    ));
+    assert!(matches!(
+        output("Sub Main()\nDebug.Print 1E999\nEnd Sub"),
+        Err(VbaError::Syntax { line: 2, .. })
+    ));
     // Text that asks too much of dates and formats.
     assert_eq!(
         printed(

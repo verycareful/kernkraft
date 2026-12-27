@@ -37,7 +37,7 @@ pub(crate) fn round_even(value: f64) -> f64 {
 }
 
 /// A number written as VBA source or data writes one: `-1,234.5E+2`, `&HFF`,
-/// `&O17`, `$5`.
+/// `&O17`, `$5`. One too large for a `Double` is infinite.
 pub(crate) fn parse_number(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.is_empty() {
@@ -107,7 +107,8 @@ pub(crate) fn to_f64(value: &Value, env: &Env) -> Result<f64> {
         Value::String(s) => {
             let text = s.to_text();
             match parse_number(&text) {
-                Some(n) => n,
+                Some(n) if n.is_finite() => n,
+                Some(_) => return Err(Fault::new(fault::OVERFLOW)),
                 None => date::parse(&text, date::day_first(&env.short_date))
                     .ok_or_else(|| invalid(value))?,
             }

@@ -318,7 +318,7 @@ impl Interpreter<'_, '_> {
                         self.program.modules[frame.module].procedures[p].key == name.key
                     });
                     let array = self.look(&place, |v| matches!(v, Value::Array(_)))?;
-                    if own && !array && !arguments.is_empty() {
+                    if own && !array {
                         let me = frame.me.clone();
                         let value =
                             self.call_property(frame.module, me, &name.key, frame, arguments)?;

@@ -359,7 +359,8 @@ fn number_section(value: f64, section: &str) -> String {
         .last()
         .map_or(0, |(at, _)| at + 1);
     let mut exponent = 0i32;
-    if exponent_at.is_some() && value != 0.0 {
+    // A percentage of a huge number is infinite, and has no exponent.
+    if exponent_at.is_some() && value != 0.0 && value.is_finite() {
         let wanted = whole_slots.max(1) as i32;
         exponent = value.log10().floor() as i32 - (wanted - 1);
         value /= 10f64.powi(exponent);
@@ -605,7 +606,8 @@ pub(crate) fn apply(subject: Subject<'_>, format: &str, short_date: &str) -> Str
                 text.to_owned()
             } else if format.contains(['@', '&', '<', '>', '!']) {
                 string_format(text, format)
-            } else if let Some(number) = crate::coerce::parse_number(text) {
+            } else if let Some(number) = crate::coerce::parse_number(text).filter(|n| n.is_finite())
+            {
                 apply(Subject::Number(number), format, short_date)
             } else if let Some(serial) = date::parse(text, date::day_first(short_date)) {
                 apply(Subject::Date(serial), format, short_date)

@@ -238,8 +238,12 @@ impl Interpreter<'_, '_> {
         let body = &program.modules[module].procedures[procedure];
         let mut frame = Frame::new(module, Some(procedure), me);
         frame.vars = bound;
+        // A variable that cannot be made is reported at the procedure.
+        let name = &program.modules[module].name;
         for local in &body.locals {
-            let slot = self.new_variable(&frame, local)?;
+            let slot = self
+                .new_variable(&frame, local)
+                .map_err(|f| f.locate(name, body.line))?;
             frame.vars.insert(local.key.clone(), Place::whole(slot));
         }
         for local in &body.statics {
@@ -251,7 +255,9 @@ impl Interpreter<'_, '_> {
             let slot = match held {
                 Some(slot) => slot,
                 None => {
-                    let slot = self.new_variable(&frame, local)?;
+                    let slot = self
+                        .new_variable(&frame, local)
+                        .map_err(|f| f.locate(name, body.line))?;
                     self.statics
                         .entry((module, procedure))
                         .or_default()

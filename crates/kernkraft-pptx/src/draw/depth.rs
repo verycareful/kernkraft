@@ -4,11 +4,12 @@
 //! A shape turned or given depth: `a:scene3d` (ECMA-376 Part 1, 20.1.4.1.26)
 //! and `a:sp3d` (20.1.5.12) under a parallel or oblique camera. There the
 //! front face is an affine picture of the flat shape, so it and its text stay
-//! outlines; the walls behind it are flat polygons.
+//! outlines; the walls behind it and the bands of its bevel are flat polygons.
 
 use kernkraft_drawing::{turned, Colour, DrawingError, Frame, Outline, Palette, PathFill};
 use kernkraft_model3d::{
-    camera_rotation, lit, LightRig, Material, PresetCamera, Rig, Rotation, Vec3,
+    bevel_width, camera_rotation, lit, offset, Bevel, LightRig, Material, OutlinePoint,
+    PresetCamera, Rig, Rotation, Vec3,
 };
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{FillRule, Paint, Path, Rgba, Segment, Step, Transform};
@@ -25,6 +26,10 @@ const CHORDS: u32 = 16;
 const EMU_PER_POINT: f64 = 12_700.0;
 /// Angles are written in sixty-thousandths of a degree (20.1.10.3).
 const ANGLE_UNITS: f64 = 60_000.0;
+/// Chords to each curve of a bevel's profile; a bevel is a few points wide.
+const BEVEL_CHORDS: u32 = 8;
+/// `a:bevelT`'s width and height where it says none (20.1.5.3), in points.
+const BEVEL_SIZE: f64 = 6.0;
 const NOT_DRAWN: &str = "3-D effects are not drawn";
 
 pub(super) struct Depth {
@@ -36,6 +41,14 @@ pub(super) struct Depth {
     wall: Option<Rgba>,
     material: Material,
     rig: Rig,
+    bevel: Option<TopBevel>,
+}
+
+/// `a:bevelT`, in points.
+struct TopBevel {
+    profile: Bevel,
+    width: f64,
+    height: f64,
 }
 
 fn rig(name: &str) -> Option<LightRig> {
@@ -81,6 +94,25 @@ fn material(name: &str) -> Option<Material> {
     })
 }
 
+fn bevel(name: &str) -> Option<Bevel> {
+    use Bevel as B;
+    Some(match name {
+        "angle" => B::Angle,
+        "artDeco" => B::ArtDeco,
+        "circle" => B::Circle,
+        "convex" => B::Convex,
+        "coolSlant" => B::CoolSlant,
+        "cross" => B::Cross,
+        "divot" => B::Divot,
+        "hardEdge" => B::HardEdge,
+        "relaxedInset" => B::RelaxedInset,
+        "riblet" => B::Riblet,
+        "slope" => B::Slope,
+        "softRound" => B::SoftRound,
+        _ => return None,
+    })
+}
+
 /// The preset of a `prstCamera` name, which is the variant's with a small first
 /// letter.
 fn preset(name: &str) -> Option<PresetCamera> {
@@ -112,6 +144,7 @@ impl Canvas<'_> {
             wall: None,
             material: Material::WarmMatte,
             rig: LightRig::ThreePoint.rig(),
+            bevel: None,
         };
         let mut left_out = false;
         if let Some((doc, scene)) = scene {
@@ -162,15 +195,33 @@ impl Canvas<'_> {
                     depth.wall = Some(colour.resolve(&palette)?.to_rgba());
                 }
             }
-            left_out |= ["bevelT", "bevelB"]
-                .iter()
-                .any(|n| xml::a_child(doc, solid, n).is_some())
+            if let Some(top) = xml::a_child(doc, solid, "bevelT") {
+                let points = |name: &str| {
+                    xml::attr(doc, top, name)
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .map_or(BEVEL_SIZE, |v| (v / EMU_PER_POINT).max(0.0))
+                };
+                match bevel(xml::attr(doc, top, "prst").unwrap_or("circle")) {
+                    Some(profile) => {
+                        depth.bevel = Some(TopBevel {
+                            profile,
+                            width: points("w"),
+                            height: points("h"),
+                        });
+                    }
+                    None => left_out = true,
+                }
+            }
+            // A bevel on the back shows only once the shape is turned.
+            left_out |= (xml::a_child(doc, solid, "bevelB").is_some()
+                && depth.rotation != Rotation::IDENTITY)
                 || xml::attr(doc, solid, "contourW").is_some_and(|w| w != "0");
         }
         if left_out {
             self.report(NOT_DRAWN.to_owned());
         }
-        let flat = depth.rotation == Rotation::IDENTITY && depth.extrusion == 0.0;
+        let flat =
+            depth.rotation == Rotation::IDENTITY && depth.extrusion == 0.0 && depth.bevel.is_none();
         Ok((!flat).then_some(depth))
     }
 }
@@ -186,6 +237,18 @@ fn standing(paint: &Paint) -> Option<Rgba> {
         Paint::Pattern { foreground, .. } => Some(*foreground),
         Paint::Tile { .. } => None,
     }
+}
+
+/// Whether a ray from `p` to the right crosses the ring an odd number of times.
+fn inside(ring: &[(f64, f64)], p: (f64, f64)) -> bool {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .filter(|(a, b)| {
+            (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0)
+        })
+        .count()
+        % 2
+        == 1
 }
 
 /// A closed contour as points, clockwise on the canvas where it bounds the
@@ -230,17 +293,10 @@ fn contours(outline: &Outline) -> Vec<Vec<(f64, f64)>> {
         .enumerate()
         .map(|(i, points)| {
             let p = points[0];
-            let around = found.iter().enumerate().filter(|&(j, other)| {
-                let crossings = other
-                    .iter()
-                    .zip(other.iter().cycle().skip(1))
-                    .filter(|(a, b)| {
-                        (a.1 > p.1) != (b.1 > p.1)
-                            && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0)
-                    })
-                    .count();
-                i != j && crossings % 2 == 1
-            });
+            let around = found
+                .iter()
+                .enumerate()
+                .filter(|&(j, other)| i != j && inside(other, p));
             around.count() % 2 == 1
         })
         .collect();
@@ -287,11 +343,20 @@ impl Depth {
         (at, v.z)
     }
 
+    /// How far the front face stands in front of the walls.
+    fn rise(&self) -> f64 {
+        self.bevel.as_ref().map_or(0.0, |b| {
+            let top = b.profile.profile(BEVEL_CHORDS).last().map_or(0.0, |p| p[0]);
+            top * b.height
+        })
+    }
+
     /// The flat shape's plane to the front face's.
     pub(super) fn face(&self, size: &Frame) -> Transform {
-        let (o, _) = self.project(size, (0.0, 0.0), 0.0);
-        let (x, _) = self.project(size, (1.0, 0.0), 0.0);
-        let (y, _) = self.project(size, (0.0, 1.0), 0.0);
+        let z = self.rise();
+        let (o, _) = self.project(size, (0.0, 0.0), z);
+        let (x, _) = self.project(size, (1.0, 0.0), z);
+        let (y, _) = self.project(size, (0.0, 1.0), z);
         Transform {
             xx: x.0 - o.0,
             xy: y.0 - o.0,
@@ -357,6 +422,77 @@ impl Depth {
         }
     }
 
+    /// The bands of the bevel over the rim of the face, farthest first. `None`
+    /// where the shape is too narrow somewhere for them.
+    fn bands(&self, rings: &[Vec<(f64, f64)>], size: &Frame, colour: Rgba) -> Option<Vec<Step>> {
+        let Some(bevel) = &self.bevel else {
+            return Some(Vec::new());
+        };
+        let points = |ring: &[(f64, f64)]| -> Vec<OutlinePoint> {
+            ring.iter()
+                .map(|&(x, y)| OutlinePoint {
+                    x,
+                    y,
+                    smooth: false,
+                })
+                .collect()
+        };
+        let outward = |ring: &[(f64, f64)]| {
+            ring.iter()
+                .zip(ring.iter().cycle().skip(1))
+                .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+                .sum::<f64>()
+                > 0.0
+        };
+        let mut bands = Vec::new();
+        for outer in rings.iter().filter(|r| outward(r)) {
+            let outline = points(outer);
+            let holes: Vec<_> = rings
+                .iter()
+                .filter(|r| !outward(r) && r.first().is_some_and(|&p| inside(outer, p)))
+                .map(|r| points(r))
+                .collect();
+            let width = bevel_width(&outline, bevel.width);
+            let mut below: Option<(Vec<Vec<OutlinePoint>>, f64)> = None;
+            for [rise, inset] in bevel.profile.profile(BEVEL_CHORDS) {
+                let moved = offset(&outline, &holes, inset * width).ok()?;
+                let mut now = vec![moved.outline];
+                now.extend(moved.holes);
+                let z = rise * bevel.height;
+                if let Some((lower, under)) = &below {
+                    for (from, to) in lower.iter().zip(&now) {
+                        let next = |ring: &[OutlinePoint], i: usize| ring[(i + 1) % ring.len()];
+                        for i in 0..from.len().min(to.len()) {
+                            let (a, b) = (from[i], next(from, i));
+                            let (c, d) = (next(to, i), to[i]);
+                            let at = |p: OutlinePoint, z: f64| Vec3::new(p.x, p.y, z);
+                            let along = at(b, *under) - at(a, *under);
+                            let up = at(c, z) - at(a, *under);
+                            let normal = self.rotation.apply(along.cross(up));
+                            if !self.seen(normal) {
+                                continue;
+                            }
+                            let corners = [(a, *under), (b, *under), (c, z), (d, z)]
+                                .map(|(p, z)| self.project(size, (p.x, p.y), z));
+                            let near = corners.iter().map(|c| c.1).sum::<f64>();
+                            let step = Step::Fill {
+                                path: Path {
+                                    segments: polygon(&corners.map(|c| c.0)),
+                                },
+                                paint: Paint::Solid(self.shaded(colour, normal)),
+                                rule: FillRule::NonZero,
+                            };
+                            bands.push((near, step));
+                        }
+                    }
+                }
+                below = Some((now, z));
+            }
+        }
+        bands.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Some(bands.into_iter().map(|b| b.1).collect())
+    }
+
     /// The shape of `steps`, of which the first `face` are its fill and line,
     /// as the camera sees it.
     pub(super) fn draw(
@@ -365,6 +501,7 @@ impl Depth {
         face: usize,
         outline: &Outline,
         size: &Frame,
+        left_out: &mut bool,
     ) -> Result<Vec<Step>, DrawingError> {
         let front = self.rotation.apply(Vec3::new(0.0, 0.0, 1.0));
         let fill = steps.iter().take(face).find_map(|step| match step {
@@ -422,7 +559,16 @@ impl Depth {
         }
         if self.seen(front) {
             self.light(&mut steps, front);
-            drawn.extend(turned(steps, &self.face(size)));
+            let mut lifted = turned(steps, &self.face(size));
+            let text = lifted.split_off(face.min(lifted.len()));
+            drawn.extend(lifted);
+            if let Some(colour) = fill {
+                match self.bands(&rings, size, colour) {
+                    Some(bands) => drawn.extend(bands),
+                    None => *left_out = true,
+                }
+            }
+            drawn.extend(text);
         } else if let Some(colour) = fill {
             let segments = rings
                 .iter()

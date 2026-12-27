@@ -94,3 +94,20 @@ fn a_perspective_is_said_and_the_shape_drawn_flat() {
     assert_eq!(said, ["3-D effects are not drawn"]);
     assert_extent(&paths[0], [100.0, 100.0, 200.0, 200.0]);
 }
+
+#[test]
+fn a_bevel_lays_bands_round_the_face() {
+    // A straight cut 10 points wide and high, seen from the front.
+    let three = format!(
+        "{}<a:sp3d><a:bevelT w=\"127000\" h=\"127000\" prst=\"angle\"/></a:sp3d>",
+        scene("<a:camera prst=\"orthographicFront\"/>")
+    );
+    let (paths, said) = drawn(&three);
+    assert_eq!(said, Vec::<String>::new());
+    // The face and one band a side.
+    assert_eq!(paths.len(), 5);
+    let mut bands: Vec<[f64; 4]> = paths[1..].iter().map(extent).collect();
+    bands.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(bands[0], [100.0, 100.0, 110.0, 200.0]);
+    assert_eq!(bands[3], [190.0, 100.0, 200.0, 200.0]);
+}

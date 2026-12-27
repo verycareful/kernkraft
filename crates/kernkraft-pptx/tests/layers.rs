@@ -295,7 +295,7 @@ fn a_fill_overlay_is_laid_over_the_fill() {
 
 #[test]
 fn effects_not_drawn_are_said() {
-    let properties = format!("{}{RED}<a:sp3d><a:bevelT/></a:sp3d>", xfrm(0, 0, 10, 10));
+    let properties = format!("{}{RED}<a:sp3d contourW=\"12700\"/>", xfrm(0, 0, 10, 10));
     let glowing = format!(
         "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Glow\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr>\
          <p:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:effectLst><a:glow rad=\"12700\"><a:srgbClr val=\"00FF00\"/></a:glow></a:effectLst></a:rPr><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>",

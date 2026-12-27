@@ -436,7 +436,11 @@ impl<'c> Canvas<'c> {
             for text in &mut texts {
                 text.at = composed(&text.at, &on_face);
             }
-            steps = depth.draw(steps, face, &outline, &size)?;
+            let mut left_out = false;
+            steps = depth.draw(steps, face, &outline, &size, &mut left_out)?;
+            if left_out {
+                self.report("3-D effects are not drawn".to_owned());
+            }
         }
         // A shape's effects fall on its letters where it has no fill or line
         // to take them.

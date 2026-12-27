@@ -5,12 +5,13 @@
 //! the standard only names: the values of [MS-OI29500] 2.1.1274. The legacy
 //! rigs are described elsewhere there and are not included.
 
+use crate::Vec3;
+
 /// One distant light, its values as published.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RigLight {
     pub colour: [f64; 3],
-    /// In the table's own axes. [MS-OI29500] turns these into scene axes with
-    /// `scene_direction`; how those lie against model space it does not say.
+    /// In the table's own axes; `towards` turns it into model space.
     pub direction: [f64; 3],
     pub scale: f64,
     pub offset: f64,
@@ -19,11 +20,12 @@ pub struct RigLight {
 }
 
 impl RigLight {
-    /// The direction turned by the matrix [MS-OI29500] 2.1.1274 gives, rows
-    /// (0, -1, 0), (-1, 0, 0), (0, 0, 1).
-    pub fn scene_direction(&self) -> [f64; 3] {
+    /// Towards the light in model space. [MS-OI29500] 2.1.1274 gives a matrix
+    /// without saying how its result lies against the shape; the axes and signs
+    /// here were measured from PowerPoint's export of every rig.
+    pub fn towards(&self) -> Vec3 {
         let [x, y, z] = self.direction;
-        [-y, -x, z]
+        Vec3::new(y, x, -z).normalised()
     }
 }
 

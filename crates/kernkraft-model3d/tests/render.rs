@@ -9,10 +9,17 @@ use std::f64::consts::{FRAC_PI_4, SQRT_2};
 
 use kernkraft_model3d::*;
 
-const FLAT: Light = Light {
-    towards: Vec3::new(0.0, 0.0, 1.0),
-    ambient: 0.0,
-    diffuse: 1.0,
+/// One white light from straight ahead on a matte surface: the colour itself.
+const FLAT: Rig = Rig {
+    ambient: [0.0; 3],
+    lights: &[RigLight {
+        colour: [1.0; 3],
+        direction: [0.0, 0.0, -1.0],
+        scale: 1.0,
+        offset: 0.0,
+        specular: false,
+        diffuse: true,
+    }],
 };
 const RED: [u8; 3] = [200, 10, 0];
 
@@ -41,6 +48,7 @@ fn orthographic_front_equals_the_flat_shape() {
         &rectangle(2.0, 1.0, 6.5, 3.0, 0.0),
         &Camera::default(),
         RED,
+        Material::Matte,
         &FLAT,
     );
     let picture = canvas.resolve();
@@ -111,7 +119,7 @@ fn the_nearer_face_covers_the_farther_in_either_order() {
             order.reverse();
         }
         for (mesh, colour) in order {
-            canvas.draw(mesh, &Camera::default(), colour, &FLAT);
+            canvas.draw(mesh, &Camera::default(), colour, Material::Matte, &FLAT);
         }
         assert_eq!(pixel(&canvas.resolve(), 2, 0, 0), [200, 10, 0, 255]);
     }

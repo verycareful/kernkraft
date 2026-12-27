@@ -2,8 +2,14 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! A depth-buffered rasteriser with four samples a pixel.
+//!
+//! Colour is worked out as PowerPoint's export shows it, on the sRGB values
+//! themselves: the material's ambient under the rig's, its diffuse under each
+//! light by the angle to the surface, and its specular by Phong's reflection
+//! (Blinn's half angle where the material says so) to the material's power.
+//! The two Fresnel values, `metal` and translucency are not applied.
 
-use crate::{Camera, Error, Mesh, Projected, Vec3};
+use crate::{Camera, Error, Material, Mesh, Projected, Rig, Surface, Vec3};
 
 /// The largest canvas, 4096 by 2160: at 16 bytes a sample and four samples a
 /// pixel it holds about 570 MB, which bounds memory and covers a 4K slide.
@@ -17,15 +23,6 @@ const SAMPLES: [[f64; 2]; 4] = [
     [0.125, 0.625],
     [0.625, 0.875],
 ];
-
-/// One distant light and the light that reaches every face alike.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Light {
-    /// Towards the light, as the viewer sees it.
-    pub towards: Vec3,
-    pub ambient: f64,
-    pub diffuse: f64,
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Sample {
@@ -60,7 +57,14 @@ impl Canvas {
 
     /// Draws an opaque mesh. What is nearer covers what is farther, whatever
     /// the order of the calls. A triangle that reaches the eye is left out.
-    pub fn draw(&mut self, mesh: &Mesh, camera: &Camera, colour: [u8; 3], light: &Light) {
+    pub fn draw(
+        &mut self,
+        mesh: &Mesh,
+        camera: &Camera,
+        colour: [u8; 3],
+        material: Material,
+        rig: &Rig,
+    ) {
         let points: Vec<Option<Projected>> = mesh
             .positions()
             .iter()
@@ -71,7 +75,8 @@ impl Canvas {
             .iter()
             .map(|&n| camera.rotation.apply(n))
             .collect();
-        let towards = light.towards.normalised();
+        let [r, g, b] = colour.map(|c| f64::from(c) / f64::from(u8::MAX));
+        let surface = material.surface([r, g, b, 1.0]);
         for triangle in mesh.triangles() {
             let corner = |i: usize| {
                 let index = triangle[i] as usize;
@@ -80,17 +85,11 @@ impl Canvas {
             let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
                 continue;
             };
-            self.triangle([a, b, c], colour, towards, light);
+            self.triangle([a, b, c], &surface, rig);
         }
     }
 
-    fn triangle(
-        &mut self,
-        corners: [(Projected, Vec3); 3],
-        colour: [u8; 3],
-        towards: Vec3,
-        light: &Light,
-    ) {
+    fn triangle(&mut self, corners: [(Projected, Vec3); 3], surface: &Surface, rig: &Rig) {
         let [p, q, r] = corners.map(|(point, _)| point);
         // Twice the signed area: positive when the outward side is seen.
         let area = edge(&p, &q, r.x, r.y);
@@ -128,11 +127,10 @@ impl Canvas {
                         })
                         .normalised();
                     // Seen from behind, the face's other side is the lit one.
-                    let lambert = (normal.dot(towards) * side).max(0.0);
-                    let strength = light.ambient + light.diffuse * lambert;
+                    let lit = shade(surface, rig, normal * side);
                     *sample = Sample {
                         nearness,
-                        colour: Some(colour.map(|c| (f64::from(c) * strength).round() as u8)),
+                        colour: Some(lit),
                     };
                 }
             }
@@ -160,6 +158,37 @@ impl Canvas {
 
 fn edge(from: &Projected, to: &Projected, x: f64, y: f64) -> f64 {
     (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x)
+}
+
+/// The colour of a surface facing `normal`, seen from the front.
+fn shade(surface: &Surface, rig: &Rig, normal: Vec3) -> [u8; 3] {
+    let view = Vec3::new(0.0, 0.0, 1.0);
+    let mut sum: [f64; 3] =
+        std::array::from_fn(|i| surface.emissive[i] + surface.ambient[i] * rig.ambient[i]);
+    for light in rig.lights {
+        let towards = light.towards();
+        let facing = normal.dot(towards);
+        let diffuse = if light.diffuse {
+            (facing * light.scale + light.offset).max(0.0)
+        } else {
+            0.0
+        };
+        let shine = if light.specular && facing > 0.0 {
+            let along = if surface.blinn_highlight {
+                normal.dot((towards + view).normalised())
+            } else {
+                (normal * (2.0 * facing) - towards).dot(view)
+            };
+            along.max(0.0).powf(surface.specular_power)
+        } else {
+            0.0
+        };
+        for (i, total) in sum.iter_mut().enumerate() {
+            *total +=
+                light.colour[i] * (surface.diffuse[i] * diffuse + surface.specular[i] * shine);
+        }
+    }
+    sum.map(|v| (v.clamp(0.0, 1.0) * f64::from(u8::MAX)).round() as u8)
 }
 
 /// The pixels a triangle's extent touches, kept inside the canvas.

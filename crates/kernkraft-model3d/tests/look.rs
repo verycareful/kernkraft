@@ -21,7 +21,9 @@ fn rigs_hold_the_published_lights() {
     assert_eq!(three.lights.len(), 3);
     assert_eq!(three.lights[0].colour, [1.141; 3]);
     assert_eq!(three.lights[0].direction, [-0.6515, -0.2693, -0.7093]);
-    assert_eq!(three.lights[0].scene_direction(), [0.2693, 0.6515, -0.7093]);
+    let key = three.lights[0].towards();
+    // Up, to the left and in front.
+    assert!(key.x < 0.0 && key.y < 0.0 && key.z > 0.0, "{key:?}");
     let soft = LightRig::Soft.rig();
     assert_eq!((soft.lights[0].scale, soft.lights[0].offset), (0.5, 0.5));
     let bright = LightRig::BrightRoom.rig();

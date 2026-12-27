@@ -17,6 +17,8 @@ pub enum PptxError {
     Malformed { part: String, why: String },
     #[error("there is no slide {0}")]
     NoSlide(u32),
+    #[error("no slide is left to export")]
+    NothingToExport,
     #[error("there is no custom show {0}")]
     NoCustomShow(u32),
     #[error("the slide has no shape {0}")]

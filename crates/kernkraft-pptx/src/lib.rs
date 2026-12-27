@@ -9,6 +9,7 @@ mod deck;
 mod draw;
 mod edit;
 mod error;
+mod export;
 mod fields;
 mod frames;
 mod ink;
@@ -72,6 +73,7 @@ pub use edit::{
     TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
+pub use export::{ExportOptions, Paper, PerPage, PrintLayout};
 pub use frames::{PieceFrame, ShapeFrame};
 pub use ink::{InkObject, InkPoint, InkStroke};
 pub use kernkraft_chart::{
@@ -80,6 +82,7 @@ pub use kernkraft_chart::{
 pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use kernkraft_drawing::LinearRgba;
 pub use kernkraft_opc::{OpcError, Password};
+pub use kernkraft_scene::PictureFormat;
 pub use morph::{Morph, MorphFrame, MorphLayer};
 pub use new::{new_deck, theme_elements, themes, DeckTheme};
 pub use pieces::AnimationPiece;

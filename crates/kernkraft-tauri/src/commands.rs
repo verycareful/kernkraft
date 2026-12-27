@@ -1333,6 +1333,24 @@ pub(crate) async fn slides_set_password<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_export_pdf<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::ExportPdfRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_export_pdf(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_export_picture<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::ExportPictureRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_export_picture(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_diagram_picture<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,

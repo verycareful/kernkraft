@@ -143,6 +143,8 @@ Allows every kernkraft command
 - `allow-slides-themes`
 - `allow-slides-new`
 - `allow-slides-save`
+- `allow-slides-export-pdf`
+- `allow-slides-export-picture`
 - `allow-slides-set-password`
 - `allow-slides-copy`
 - `allow-slides-guides`
@@ -2345,6 +2347,58 @@ Enables the slides_edit command without any pre-configured scope.
 <td>
 
 Denies the slides_edit command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-export-pdf`
+
+</td>
+<td>
+
+Enables the slides_export_pdf command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-export-pdf`
+
+</td>
+<td>
+
+Denies the slides_export_pdf command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-export-picture`
+
+</td>
+<td>
+
+Enables the slides_export_picture command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-export-picture`
+
+</td>
+<td>
+
+Denies the slides_export_picture command without any pre-configured scope.
 
 </td>
 </tr>

@@ -390,3 +390,30 @@ fn the_outline_and_links_are_written() {
     assert_eq!(read.links(1).unwrap().len(), 2);
     assert!(bytes.starts_with(b"%PDF-"));
 }
+
+#[test]
+fn a_page_is_painted_as_its_steps_are() {
+    let steps = everything();
+    let layer = Layer::new(LayerId(1), steps.clone()).unwrap();
+    let mut pixels = Pixels::default();
+    painter()
+        .paint(
+            &[layer],
+            2.0,
+            Some(rect(0.0, 0.0, WIDTH, HEIGHT)),
+            &mut pixels,
+            &NoProgress,
+        )
+        .unwrap();
+    let drawn = painter()
+        .paint_page(&page(steps), 2.0, &NoProgress)
+        .unwrap();
+    assert_eq!((drawn.width, drawn.height), (pixels.width, pixels.height));
+    let apart = pixels
+        .data
+        .iter()
+        .zip(&drawn.data)
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    assert_eq!(apart, 0);
+}

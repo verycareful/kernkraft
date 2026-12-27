@@ -147,6 +147,8 @@ pub const COMMANDS: &[&str] = &[
     "slides_themes",
     "slides_new",
     "slides_save",
+    "slides_export_pdf",
+    "slides_export_picture",
     "slides_set_password",
     "slides_copy",
     "slides_guides",

@@ -169,6 +169,10 @@ impl Painter {
         }
     }
 
+    pub(crate) fn outlines(&mut self) -> &mut Outlines {
+        &mut self.outlines
+    }
+
     /// The outlines of the glyphs, in ems with `y` down.
     pub(crate) fn outlines_of(
         &mut self,

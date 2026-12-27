@@ -6,15 +6,16 @@
 //! writes there), the slide and section zooms of MS-PPTX, and what the
 //! presentation says of its show (19.2.1, `p:showPr`).
 
+use kernkraft_drawing::composed;
 use kernkraft_opc::{NodeId, PartName, Target, XmlDoc};
-use kernkraft_scene::Transform;
+use kernkraft_scene::{Rect, Transform};
 
 use crate::deck::Part;
 use crate::{shapes, xml, Deck, Origin, PptxError, SlideId};
 
 /// What a click asks of the show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Action {
+pub(crate) enum Action {
     Next,
     Previous,
     First,
@@ -53,7 +54,7 @@ pub enum Refusal {
 
 /// When a show that jumped comes back.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Return {
+pub(crate) enum Return {
     Never,
     /// When the show moves on from the slide jumped to.
     AfterSlide,
@@ -385,7 +386,7 @@ fn run_link(doc: &XmlDoc, node: NodeId, spot: &Spot) -> Option<NodeId> {
 
 /// What a click on the shape `shape` of the slide, its layout or its master
 /// asks: the link of the text under `at`, else the shape's own.
-pub(super) fn action(
+pub(crate) fn action(
     deck: &mut Deck,
     slide: SlideId,
     origin: Origin,
@@ -429,4 +430,78 @@ pub(super) fn action(
     Ok(own
         .and_then(|c| xml::a_child(doc, c, "hlinkClick"))
         .and_then(|l| read_link(deck, &part, l)))
+}
+
+/// The links of the text of the slide's own shapes in `layer`: the area each
+/// stretch of a line takes, in slide points before the layer is turned.
+pub(crate) fn text_links(
+    deck: &mut Deck,
+    slide: SlideId,
+    layer: u64,
+) -> Result<Vec<(Rect, Action)>, PptxError> {
+    let placed = deck.layer_texts(slide, layer)?;
+    let part = deck.part(deck.slide_part(slide)?)?;
+    let doc = &part.doc;
+    let Some(tree) = shapes::tree(doc) else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for placed in placed {
+        let Some((node, _)) = shapes::find_shown(doc, tree, placed.shape) else {
+            continue;
+        };
+        let layout = &placed.body.layout;
+        let to_layer = composed(&layout.to_box, &placed.body.map);
+        for line in layout.lines.iter().take(layout.shown) {
+            // Cells that stand in one run's link make one area.
+            let mut spans: Vec<(NodeId, f64, f64)> = Vec::new();
+            for cell in &line.cells {
+                let spot = Spot {
+                    cell: placed.cell,
+                    paragraph: line.paragraph,
+                    byte: cell.start,
+                };
+                let Some(link) = run_link(doc, node, &spot) else {
+                    continue;
+                };
+                match spans.last_mut() {
+                    Some((last, x0, x1)) if *last == link => {
+                        (*x0, *x1) = (x0.min(cell.x0), x1.max(cell.x1));
+                    }
+                    _ => spans.push((link, cell.x0, cell.x1)),
+                }
+            }
+            for (link, x0, x1) in spans {
+                let Some(action) = read_link(deck, &part, link) else {
+                    continue;
+                };
+                let corners = [
+                    (x0, line.rect.y),
+                    (x1, line.rect.y),
+                    (x0, line.rect.y + line.rect.height),
+                    (x1, line.rect.y + line.rect.height),
+                ]
+                .map(|p| to_layer.apply(p));
+                found.push((around(&corners), action));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The box of the points.
+fn around(corners: &[(f64, f64); 4]) -> Rect {
+    let [first, ..] = *corners;
+    let (low, high) = corners.iter().fold((first, first), |(low, high), p| {
+        (
+            (low.0.min(p.0), low.1.min(p.1)),
+            (high.0.max(p.0), high.1.max(p.1)),
+        )
+    });
+    Rect {
+        x: low.0,
+        y: low.1,
+        width: high.0 - low.0,
+        height: high.1 - low.1,
+    }
 }

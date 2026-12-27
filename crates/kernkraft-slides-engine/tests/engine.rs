@@ -662,3 +662,36 @@ fn a_password_is_asked_for_set_and_removed() {
     std::fs::write(&path, bytes).unwrap();
     assert_eq!(open(Some("moss")).unwrap_err().kind, "Package");
 }
+
+#[test]
+fn an_export_is_written_beside_the_deck_and_replaces_nothing_unasked() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let folder = tempfile::tempdir().unwrap();
+    let pdf = folder.path().join("deck.pdf");
+    let to = |path: &PathBuf, replace: bool| {
+        engine.export_pdf(request(json!({
+            "handle": handle, "path": path, "replace": replace,
+            "layout": "handouts", "perPage": 3, "paper": "letter",
+        })))
+    };
+    to(&pdf, false).unwrap();
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    std::fs::write(&pdf, b"mine").unwrap();
+    assert_eq!(to(&pdf, false).unwrap_err().kind, "Exists");
+    assert_eq!(std::fs::read(&pdf).unwrap(), b"mine");
+    to(&pdf, true).unwrap();
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    // A name that could be a document's is not written over.
+    let deck = folder.path().join("deck.pptx");
+    assert!(to(&deck, true).is_err());
+    assert!(!deck.exists());
+
+    let picture = folder.path().join("slide.JPG");
+    engine
+        .export_picture(request(json!({
+            "handle": handle, "slide": 256, "path": picture, "width": 320,
+        })))
+        .unwrap();
+    assert_eq!(&std::fs::read(&picture).unwrap()[..3], [0xFF, 0xD8, 0xFF]);
+}

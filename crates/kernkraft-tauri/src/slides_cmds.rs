@@ -19,13 +19,13 @@ use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     AddCaptionRequest, CaptionRequest, CaretRequest, ComposeRequest, CopyRequest,
-    DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
-    GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
-    MediaBytesRequest, Memory, ModelFileRequest, ModelPictureRequest, MorphPictureRequest,
-    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PartRequest, PasswordRequest,
-    PictureRequest, PosterRequest, Question, RangeRequest, RenderRequest, SaveRequest,
-    SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
-    TargetRequest, ThumbnailRequest, TransitionRequest,
+    DiagramPictureRequest, EditRequest, Engine, ExportPdfRequest, ExportPictureRequest,
+    FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
+    HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
+    ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
+    PartRequest, PasswordRequest, PictureRequest, PosterRequest, Question, RangeRequest,
+    RenderRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest,
+    SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -438,6 +438,19 @@ impl<R: Runtime> Kernkraft<R> {
     /// `protected` and `modified`.
     pub fn slides_set_password(&self, request: PasswordRequest) -> Result<Fields, WireError> {
         Ok(self.slides().set_password(request)?)
+    }
+
+    /// Writes the deck as a PDF: the slides, handouts, notes or outline.
+    pub fn slides_export_pdf(&self, request: ExportPdfRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().export_pdf(request)?)
+    }
+
+    /// Writes one slide as a PNG or JPEG.
+    pub fn slides_export_picture(
+        &self,
+        request: ExportPictureRequest,
+    ) -> Result<Fields, WireError> {
+        Ok(self.slides().export_picture(request)?)
     }
 
     /// Keeps objects or slides to paste into this deck or another.

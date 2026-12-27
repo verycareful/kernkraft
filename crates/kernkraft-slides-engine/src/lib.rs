@@ -6,6 +6,7 @@
 
 mod deck;
 mod editing;
+mod exporting;
 mod models;
 mod old;
 mod painting;
@@ -39,6 +40,7 @@ pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
     MoveRequest, RangeRequest, TargetRequest,
 };
+pub use exporting::{ExportPdfRequest, ExportPictureRequest, LayoutName, PaperName};
 pub use kernkraft_pptx::Question;
 pub use models::{ModelFileRequest, ModelPictureRequest};
 use painting::PaintThread;
@@ -196,6 +198,7 @@ fn wire(error: &PptxError) -> WireError {
         PptxError::Malformed { .. } => "Malformed",
         PptxError::NoSlide(_) => "NoSlide",
         PptxError::NoCustomShow(_) => "NoCustomShow",
+        PptxError::NothingToExport => "NothingToExport",
         PptxError::NoShape(_) => "NoShape",
         PptxError::NoText(_) => "NoText",
         PptxError::BadPosition => "BadPosition",

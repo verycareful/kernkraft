@@ -10,6 +10,7 @@ mod content;
 mod draw;
 mod paint;
 mod picture;
+mod picture_of_page;
 mod text;
 
 use kernkraft_fs::Progress;
@@ -23,6 +24,8 @@ use crate::geometry::{Rect, Transform};
 use crate::painter::Painter;
 use crate::scene::Step;
 use crate::SceneError;
+
+pub use picture_of_page::{encode_picture, PictureFormat};
 
 use content::{parsed, text_string, Content};
 use draw::Writer;

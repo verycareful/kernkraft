@@ -10,7 +10,8 @@ mod actions;
 use crate::{Deck, Fired, Origin, PptxError, ShowState, SlideId, Timeline};
 
 pub use actions::Refusal;
-use actions::{Action, Return};
+use actions::Return;
+pub(crate) use actions::{action, text_links, Action};
 
 /// A screen blanked by the presenter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

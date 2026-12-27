@@ -39,7 +39,10 @@ pub use kernkraft_typeset::fonts::Face;
 pub use paint::{Paint, Rgba, Space, Stops};
 pub use painter::{Painter, Pixels};
 pub use path::{FillRule, Path, Segment};
-pub use pdf::{write_pdf, PdfDocument, PdfLink, PdfObject, PdfPage, PdfTag, PdfTarget};
+pub use pdf::{
+    encode_picture, write_pdf, PdfDocument, PdfLink, PdfObject, PdfPage, PdfTag, PdfTarget,
+    PictureFormat,
+};
 pub use scene::{
     Adjust, Bitmap, BlendMode, Crop, Effect, Fade, Glyph, Layer, LayerId, Step, TextSpan,
 };

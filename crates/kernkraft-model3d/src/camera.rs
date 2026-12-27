@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! From model space to the canvas.
+
+use crate::{Rotation, Vec3};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Projection {
+    /// Orthographic: depth does not change size.
+    #[default]
+    Parallel,
+    /// Seen from `eye_distance` in front of the z = 0 plane, which keeps its
+    /// size.
+    Perspective { eye_distance: f64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    /// Turns the model about its origin.
+    pub rotation: Rotation,
+    pub projection: Projection,
+    /// Canvas pixels per model unit.
+    pub zoom: f64,
+    /// Where the model's origin lands on the canvas, in pixels.
+    pub centre: [f64; 2],
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            rotation: Rotation::IDENTITY,
+            projection: Projection::Parallel,
+            zoom: 1.0,
+            centre: [0.0, 0.0],
+        }
+    }
+}
+
+/// A point on the canvas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Projected {
+    pub x: f64,
+    pub y: f64,
+    /// Larger is nearer. It varies linearly across a projected flat face, so
+    /// it can be interpolated in canvas space.
+    pub nearness: f64,
+    /// The weight that makes attributes interpolate correctly in perspective;
+    /// one in a parallel projection.
+    pub weight: f64,
+}
+
+impl Camera {
+    /// `None` for a point level with the eye or behind it.
+    pub fn project(&self, point: Vec3) -> Option<Projected> {
+        let turned = self.rotation.apply(point);
+        let (scale, nearness, weight) = match self.projection {
+            Projection::Parallel => (1.0, turned.z, 1.0),
+            Projection::Perspective { eye_distance } => {
+                let away = eye_distance - turned.z;
+                if away <= 0.0 || !away.is_finite() {
+                    return None;
+                }
+                (eye_distance / away, away.recip(), away.recip())
+            }
+        };
+        Some(Projected {
+            x: self.centre[0] + self.zoom * scale * turned.x,
+            y: self.centre[1] + self.zoom * scale * turned.y,
+            nearness,
+            weight,
+        })
+    }
+}

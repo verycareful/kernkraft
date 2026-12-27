@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! A depth-buffered rasteriser with four samples a pixel.
+
+use crate::{Camera, Error, Mesh, Projected, Vec3};
+
+/// The largest canvas, 4096 by 2160: at 16 bytes a sample and four samples a
+/// pixel it holds about 570 MB, which bounds memory and covers a 4K slide.
+pub const MAX_PIXELS: u64 = 4096 * 2160;
+
+/// The standard four sample positions within a pixel (Vulkan specification,
+/// 'Standard Sample Locations').
+const SAMPLES: [[f64; 2]; 4] = [
+    [0.375, 0.125],
+    [0.875, 0.375],
+    [0.125, 0.625],
+    [0.625, 0.875],
+];
+
+/// One distant light and the light that reaches every face alike.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Light {
+    /// Towards the light, as the viewer sees it.
+    pub towards: Vec3,
+    pub ambient: f64,
+    pub diffuse: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    nearness: f64,
+    colour: Option<[u8; 3]>,
+}
+
+const EMPTY: Sample = Sample {
+    nearness: f64::NEG_INFINITY,
+    colour: None,
+};
+
+#[derive(Debug, Clone)]
+pub struct Canvas {
+    width: u32,
+    height: u32,
+    samples: Vec<[Sample; 4]>,
+}
+
+impl Canvas {
+    pub fn new(width: u32, height: u32) -> Result<Self, Error> {
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels > MAX_PIXELS {
+            return Err(Error::CanvasTooLarge { width, height });
+        }
+        Ok(Self {
+            width,
+            height,
+            samples: vec![[EMPTY; 4]; pixels as usize],
+        })
+    }
+
+    /// Draws an opaque mesh. What is nearer covers what is farther, whatever
+    /// the order of the calls. A triangle that reaches the eye is left out.
+    pub fn draw(&mut self, mesh: &Mesh, camera: &Camera, colour: [u8; 3], light: &Light) {
+        let points: Vec<Option<Projected>> = mesh
+            .positions()
+            .iter()
+            .map(|&p| camera.project(p))
+            .collect();
+        let normals: Vec<Vec3> = mesh
+            .normals()
+            .iter()
+            .map(|&n| camera.rotation.apply(n))
+            .collect();
+        let towards = light.towards.normalised();
+        for triangle in mesh.triangles() {
+            let corner = |i: usize| {
+                let index = triangle[i] as usize;
+                Some(((*points.get(index)?)?, *normals.get(index)?))
+            };
+            let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
+                continue;
+            };
+            self.triangle([a, b, c], colour, towards, light);
+        }
+    }
+
+    fn triangle(
+        &mut self,
+        corners: [(Projected, Vec3); 3],
+        colour: [u8; 3],
+        towards: Vec3,
+        light: &Light,
+    ) {
+        let [p, q, r] = corners.map(|(point, _)| point);
+        // Twice the signed area: positive when the outward side is seen.
+        let area = edge(&p, &q, r.x, r.y);
+        if area == 0.0 || !area.is_finite() {
+            return;
+        }
+        let side = area.signum();
+        let columns = span([p.x, q.x, r.x], self.width);
+        for y in span([p.y, q.y, r.y], self.height) {
+            for x in columns.clone() {
+                let at = y as usize * self.width as usize + x as usize;
+                let Some(pixel) = self.samples.get_mut(at) else {
+                    continue;
+                };
+                for (sample, offset) in pixel.iter_mut().zip(SAMPLES) {
+                    let (sx, sy) = (f64::from(x) + offset[0], f64::from(y) + offset[1]);
+                    let share = [
+                        edge(&q, &r, sx, sy) / area,
+                        edge(&r, &p, sx, sy) / area,
+                        edge(&p, &q, sx, sy) / area,
+                    ];
+                    if share.iter().any(|&s| s < 0.0) {
+                        continue;
+                    }
+                    let nearness =
+                        share[0] * p.nearness + share[1] * q.nearness + share[2] * r.nearness;
+                    if nearness <= sample.nearness {
+                        continue;
+                    }
+                    let normal = corners
+                        .iter()
+                        .zip(share)
+                        .fold(Vec3::default(), |sum, (&(point, normal), s)| {
+                            sum + normal * (s * point.weight)
+                        })
+                        .normalised();
+                    // Seen from behind, the face's other side is the lit one.
+                    let lambert = (normal.dot(towards) * side).max(0.0);
+                    let strength = light.ambient + light.diffuse * lambert;
+                    *sample = Sample {
+                        nearness,
+                        colour: Some(colour.map(|c| (f64::from(c) * strength).round() as u8)),
+                    };
+                }
+            }
+        }
+    }
+
+    /// The picture as premultiplied RGBA, row by row from the top.
+    pub fn resolve(&self) -> Vec<u8> {
+        let count = SAMPLES.len() as f64;
+        self.samples
+            .iter()
+            .flat_map(|pixel| {
+                let mut sum = [0.0_f64; 4];
+                for colour in pixel.iter().filter_map(|s| s.colour) {
+                    for (total, channel) in sum.iter_mut().zip(colour) {
+                        *total += f64::from(channel);
+                    }
+                    sum[3] += f64::from(u8::MAX);
+                }
+                sum.map(|total| (total / count).round() as u8)
+            })
+            .collect()
+    }
+}
+
+fn edge(from: &Projected, to: &Projected, x: f64, y: f64) -> f64 {
+    (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x)
+}
+
+/// The pixels a triangle's extent touches, kept inside the canvas.
+fn span(values: [f64; 3], limit: u32) -> std::ops::Range<u32> {
+    let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let clamp = |v: f64| v.clamp(0.0, f64::from(limit)) as u32;
+    clamp(low.floor())..clamp(high.ceil())
+}

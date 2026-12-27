@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! 3-D geometry, a camera and a software renderer (depth buffer, smooth
+//! normals, four samples a pixel).
+//!
+//! Model space has x to the right, y down and z towards the viewer, so a flat
+//! shape lies in the z = 0 plane with its usual page coordinates.
+
+mod camera;
+mod error;
+mod math;
+mod mesh;
+mod render;
+
+pub use camera::{Camera, Projected, Projection};
+pub use error::Error;
+pub use math::{Rotation, Vec3};
+pub use mesh::Mesh;
+pub use render::{Canvas, Light, MAX_PIXELS};

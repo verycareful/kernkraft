@@ -7,6 +7,7 @@
 use kernkraft_fs::Progress;
 use kernkraft_pptx::SlideId;
 
+use super::shapes::Aim;
 use super::shapes::Role;
 use super::text::{list_levels, Fields};
 use super::{Builder, LookAt, Made, Page, COLOUR_MAP, KINDS, NAMESPACES, PROLOG, TREE};
@@ -126,7 +127,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         let elements = self.theme(&self.notes_look, number, sheet.scheme.unwrap_or_default());
         self.theme_part(&theme, number, &elements);
         let mut relations = relations.0;
-        relations.push(("theme", theme));
+        relations.push(("theme", Aim::Part(theme)));
         self.parts.push(Made {
             name: MASTER_PART.to_owned(),
             content_type: format!("{KINDS}.notesMaster+xml"),
@@ -166,7 +167,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         relations.add("notesMaster", MASTER_PART);
         relations.add("slide", slide_part);
         if let Some(part) = self.parts.iter_mut().find(|p| p.name == slide_part) {
-            part.relations.push(("notesSlide", name.clone()));
+            part.relations.push(("notesSlide", Aim::Part(name.clone())));
         }
         self.parts.push(Made {
             name,

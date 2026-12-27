@@ -200,6 +200,14 @@ pub(crate) mod kind {
     pub const TEXT_RULER: u16 = 0x0FA6;
     pub const TEXT_BYTES: u16 = 0x0FA8;
     pub const INTERACTIVE_INFO: u16 = 0x0FF2;
+    pub const INTERACTIVE_INFO_ATOM: u16 = 0x0FF3;
+    pub const TEXT_INTERACTIVE_INFO_ATOM: u16 = 0x0FDF;
+    pub const EXTERNAL_OBJECT_LIST: u16 = 0x0409;
+    pub const EXTERNAL_HYPERLINK: u16 = 0x0FD7;
+    pub const EXTERNAL_HYPERLINK_ATOM: u16 = 0x0FD3;
+    pub const SOUND_COLLECTION: u16 = 0x07E4;
+    pub const SOUND: u16 = 0x07E6;
+    pub const SOUND_DATA: u16 = 0x07E7;
     pub const ANIMATION_INFO: u16 = 0x1014;
     pub const DEFAULT_RULER: u16 = 0x0FAB;
     pub const TEXT_SPECIAL_INFO: u16 = 0x0FAA;

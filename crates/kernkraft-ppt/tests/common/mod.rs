@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use kernkraft_fs::NoProgress;
 use kernkraft_opc::cfb::{self, Item};
-use kernkraft_opc::{Limits, Package, PartName};
+use kernkraft_opc::{Limits, Package, PartName, Target};
 use kernkraft_ppt::{NotCarried, PptError};
 use kernkraft_pptx::{Deck, DeckKind, EditSession, OpenOptions, SlideId};
 
@@ -508,4 +508,98 @@ pub fn numbering(items: &[Option<(u16, u16)>]) -> Vec<u8> {
         data.extend(words(&[0, 0]));
     }
     atom(0, 0, 0x0FAC, &data)
+}
+
+/// A string atom of the given instance.
+pub fn string(instance: u16, text: &str) -> Vec<u8> {
+    atom(0, instance, 0x0FBA, &utf16(text))
+}
+
+/// The document's list of external objects, holding hyperlinks as
+/// `(id, target, location)`.
+pub fn hyperlinks(links: &[(u32, &str, &str)]) -> Vec<u8> {
+    let mut children = vec![atom(0, 0, 0x040A, &words(&[100]))];
+    for &(id, target, location) in links {
+        let mut held = vec![atom(0, 0, 0x0FD3, &words(&[id]))];
+        if !target.is_empty() {
+            held.push(string(1, target));
+        }
+        if !location.is_empty() {
+            held.push(string(3, location));
+        }
+        children.push(container(0, 0x0FD7, &held));
+    }
+    container(0, 0x0409, &children)
+}
+
+/// The document's sound collection, each sound as `(id, name, data)`.
+pub fn sounds(sounds: &[(u32, &str, &[u8])]) -> Vec<u8> {
+    let mut children = vec![atom(0, 0, 0x07E5, &words(&[10]))];
+    for &(id, name, data) in sounds {
+        children.push(container(
+            0,
+            0x07E6,
+            &[
+                string(0, name),
+                string(1, ".WAV"),
+                string(2, &id.to_string()),
+                atom(0, 0, 0x07E7, data),
+            ],
+        ));
+    }
+    container(5, 0x07E4, &children)
+}
+
+/// What a click or, for `instance` 1, a hover does.
+#[derive(Default)]
+pub struct Interaction {
+    pub instance: u16,
+    pub sound: u32,
+    pub link: u32,
+    pub action: u8,
+    pub jump: u8,
+    pub link_to: u8,
+    pub macro_name: &'static str,
+}
+
+pub fn interaction(spec: &Interaction) -> Vec<u8> {
+    let mut data = words(&[spec.sound, spec.link]);
+    data.extend([spec.action, 0, spec.jump, 0, spec.link_to, 0, 0, 0]);
+    let mut children = vec![atom(0, 0, 0x0FF3, &data)];
+    if !spec.macro_name.is_empty() {
+        children.push(string(2, spec.macro_name));
+    }
+    container(spec.instance, 0x0FF2, &children)
+}
+
+/// The text range a textbox's preceding interaction covers.
+pub fn text_range(instance: u16, begin: u32, end: u32) -> Vec<u8> {
+    atom(0, instance, 0x0FDF, &words(&[begin, end]))
+}
+
+/// The XML of a part of the deck as it saves, and its relationships as
+/// `(id, target)`.
+pub fn saved_with_links(deck: Deck, part: &str) -> (String, Vec<(String, String)>, Vec<String>) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("saved.pptx");
+    EditSession::new(deck)
+        .save_as(&path, DeckKind::Pptx, false, &[])
+        .unwrap();
+    let package = Package::open(&path, &Limits::default(), &NoProgress).unwrap();
+    let name = PartName::new(part).unwrap();
+    let data = package.part(&name).unwrap().into_owned();
+    let links = package
+        .relationships(Some(&name))
+        .unwrap()
+        .into_iter()
+        .map(|r| {
+            let target = match r.target {
+                Target::Part(part) => part.as_str().to_owned(),
+                Target::External(address) | Target::Broken(address) => address,
+            };
+            (r.id, target)
+        })
+        .collect();
+    let parts = package.parts().map(|p| p.as_str().to_owned()).collect();
+    (String::from_utf8(data).unwrap(), links, parts)
 }

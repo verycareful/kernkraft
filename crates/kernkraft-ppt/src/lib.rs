@@ -9,6 +9,7 @@ mod document;
 mod drawing;
 mod error;
 mod headers;
+mod links;
 mod macros;
 mod persist;
 mod pp9;

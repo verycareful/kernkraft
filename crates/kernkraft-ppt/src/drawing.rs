@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::links::Interaction;
 use crate::pp9;
 use crate::record::{kind, Fields, Record};
 use crate::style::ParagraphStyle;
@@ -187,10 +188,11 @@ pub(crate) struct Shape<'a> {
     pub textbox: Option<Record<'a>>,
     /// The numbering of the textbox's text.
     pub numbering: Vec<ParagraphStyle>,
-    /// The shape has an animation, and a link or action when clicked or
-    /// pointed at.
+    /// The shape has an animation.
     pub animated: bool,
-    pub interactive: bool,
+    /// What a click on the shape does, and pointing at it.
+    pub click: Option<Interaction>,
+    pub hover: Option<Interaction>,
     /// A group's shapes.
     pub children: Vec<Shape<'a>>,
 }
@@ -330,7 +332,14 @@ fn client_data(record: &Record, shape: &mut Shape) -> Result<(), PptError> {
             }
             kind::EX_OBJ_REF => shape.object = Some(child.u32(0)?),
             kind::ANIMATION_INFO => shape.animated = true,
-            kind::INTERACTIVE_INFO => shape.interactive = true,
+            kind::INTERACTIVE_INFO => {
+                let slot = if child.instance == 0 {
+                    &mut shape.click
+                } else {
+                    &mut shape.hover
+                };
+                *slot = Interaction::read(&child)?;
+            }
             _ => {}
         }
     }

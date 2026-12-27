@@ -7,15 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::document::Document;
 use crate::drawing::{flag, Box4, Properties, Shape};
+use crate::links::Interaction;
 use crate::record::Record;
 use crate::style::{ParagraphStyle, TextStyle};
 use crate::text::{text_type, TextBody};
 use crate::write::geometry::{self, PICTURE_FRAME, TEXT_BOX};
+use crate::write::links::Links;
 use crate::write::look::{self, prop};
 use crate::write::pictures::{self, Picture};
 use crate::write::placeholder::{self, PlaceholderKind};
 use crate::write::text::list_levels;
-use crate::write::text::{paragraphs, Fields, Writing};
+use crate::write::text::{paragraphs, Fields, TextLinkElement, Writing};
 use crate::write::xml::{emu, escape};
 use crate::write::PlaceUsed;
 use crate::PptError;
@@ -49,19 +51,37 @@ const HIDDEN: u32 = 0x02;
 /// 16.16 fixed point.
 const FIXED_ONE: i64 = 0x1_0000;
 
+/// Where a relationship leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Aim {
+    /// A part of the package, by name.
+    Part(String),
+    /// An address outside it.
+    Outside(String),
+}
+
 /// The relationships of a part being written, `rId1` first.
 #[derive(Default)]
-pub(crate) struct Relations(pub Vec<(&'static str, String)>);
+pub(crate) struct Relations(pub Vec<(&'static str, Aim)>);
 
 impl Relations {
     /// The id of the relationship of `kind` to the part `target`.
     pub fn add(&mut self, kind: &'static str, target: &str) -> String {
+        self.found(kind, Aim::Part(target.to_owned()))
+    }
+
+    /// The id of the relationship to an address outside the package.
+    pub fn add_outside(&mut self, address: &str) -> String {
+        self.found("hyperlink", Aim::Outside(address.to_owned()))
+    }
+
+    fn found(&mut self, kind: &'static str, aim: Aim) -> String {
         let at = self
             .0
             .iter()
-            .position(|(k, t)| *k == kind && t == target)
+            .position(|(k, a)| *k == kind && *a == aim)
             .unwrap_or_else(|| {
-                self.0.push((kind, target.to_owned()));
+                self.0.push((kind, aim));
                 self.0.len() - 1
             });
         format!("rId{}", at + 1)
@@ -149,6 +169,7 @@ pub(crate) struct Writer<'a, 'g, 'p> {
     pub outline_numbering: &'a BTreeMap<usize, Vec<ParagraphStyle>>,
     pub fields: Fields,
     pub gallery: &'g mut Gallery<'p>,
+    pub links: &'g mut Links<'p>,
     pub relations: Relations,
     pub lost: Vec<String>,
     /// The next index a body placeholder of this page takes.
@@ -262,8 +283,8 @@ fn default_name(shape: &Shape) -> String {
     format!("{base} {}", (shape.id & 0x3FF).saturating_sub(1))
 }
 
-/// `p:cNvPr` of a shape.
-fn properties_of(shape: &Shape, id: u32) -> String {
+/// `p:cNvPr` of a shape, holding `children`.
+fn properties_of(shape: &Shape, id: u32, children: &str) -> String {
     let p = &shape.properties;
     let name = string(p, NAME).unwrap_or_else(|| default_name(shape));
     let description = string(p, DESCRIPTION)
@@ -274,10 +295,15 @@ fn properties_of(shape: &Shape, id: u32) -> String {
     } else {
         ""
     };
-    format!(
-        "<p:cNvPr id=\"{id}\" name=\"{}\"{description}{hidden}/>",
+    let open = format!(
+        "<p:cNvPr id=\"{id}\" name=\"{}\"{description}{hidden}",
         escape(&name)
-    )
+    );
+    if children.is_empty() {
+        format!("{open}/>")
+    } else {
+        format!("{open}>{children}</p:cNvPr>")
+    }
 }
 
 impl<'a> Writer<'a, '_, '_> {
@@ -288,7 +314,26 @@ impl<'a> Writer<'a, '_, '_> {
             .filter(|&id| id > 1 && !self.ids.contains(&id))
             .unwrap_or_else(|| self.ids.iter().next_back().map_or(2, |last| last + 1));
         self.ids.insert(id);
-        properties_of(shape, id)
+        let mut links = String::new();
+        for (tag, interaction) in [
+            ("a:hlinkClick", &shape.click),
+            ("a:hlinkHover", &shape.hover),
+        ] {
+            if let Some(interaction) = interaction {
+                links += &self.link(tag, interaction);
+            }
+        }
+        properties_of(shape, id, &links)
+    }
+
+    fn link(&mut self, tag: &str, interaction: &Interaction) -> String {
+        match self.links.element(tag, interaction, &mut self.relations) {
+            Ok(element) => element,
+            Err(what) => {
+                self.lost.push(what.to_owned());
+                String::new()
+            }
+        }
     }
 
     /// The shapes of a tree, from the back.
@@ -581,8 +626,26 @@ impl<'a> Writer<'a, '_, '_> {
             Some(held) => !held.gives(body.kind),
             None => body.kind != text_type::OTHER,
         };
+        let links: Vec<TextLinkElement> = body
+            .links
+            .iter()
+            .map(|link| {
+                let tag = if link.hover {
+                    "a:hlinkMouseOver"
+                } else {
+                    "a:hlinkClick"
+                };
+                TextLinkElement {
+                    begin: link.begin,
+                    end: link.end,
+                    hover: link.hover,
+                    element: self.link(tag, &link.interaction),
+                }
+            })
+            .collect();
         let writing = Writing {
             fonts: &self.document.fonts,
+            links: &links,
             inherited: if !notes && held.is_none() && body.kind == text_type::OTHER {
                 self.loose
             } else {

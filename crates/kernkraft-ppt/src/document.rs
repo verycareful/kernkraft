@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::drawing::Properties;
 use crate::headers::HeadersFooters;
+use crate::links::{self, Hyperlink, Sound};
 use crate::pp9;
 use crate::record::{kind, Record};
 use crate::style::{self, CharStyle, LevelStyle, ParagraphStyle, Ruler, TextStyle};
@@ -90,6 +91,8 @@ pub(crate) struct Document<'a> {
     pub notes_headers: Option<HeadersFooters>,
     /// The persist id of the storage holding the macro project.
     pub macros: Option<u32>,
+    pub hyperlinks: BTreeMap<u32, Hyperlink>,
+    pub sounds: BTreeMap<u32, Sound<'a>>,
 }
 
 impl<'a> Document<'a> {
@@ -115,6 +118,8 @@ impl<'a> Document<'a> {
             headers: None,
             notes_headers: None,
             macros: None,
+            hyperlinks: BTreeMap::new(),
+            sounds: BTreeMap::new(),
         };
         for record in container.children() {
             let record = record?;
@@ -128,6 +133,8 @@ impl<'a> Document<'a> {
                     _ => {}
                 },
                 kind::DOCUMENT_INFO_LIST => out.macros = macro_project(&record)?,
+                kind::EXTERNAL_OBJECT_LIST => out.hyperlinks = links::hyperlinks(&record)?,
+                kind::SOUND_COLLECTION => out.sounds = links::sounds(&record)?,
                 kind::HEADERS_FOOTERS if record.instance == SLIDE_HEADERS => {
                     out.headers = Some(HeadersFooters::read(&record)?);
                 }

@@ -44,6 +44,14 @@ pub(crate) struct Fields {
     pub date: String,
 }
 
+/// A link over some of the characters, as its element.
+pub(crate) struct TextLinkElement {
+    pub begin: u32,
+    pub end: u32,
+    pub hover: bool,
+    pub element: String,
+}
+
 /// What a body of text is written with.
 pub(crate) struct Writing<'a> {
     pub fonts: &'a [Font],
@@ -53,6 +61,7 @@ pub(crate) struct Writing<'a> {
     /// text lands does not inherit it.
     pub flatten: bool,
     pub fields: &'a Fields,
+    pub links: &'a [TextLinkElement],
 }
 
 fn typeface(fonts: &[Font], index: u16) -> Option<String> {
@@ -115,12 +124,13 @@ fn language_tag(id: u16) -> Option<&'static str> {
 }
 
 /// A run's properties as the element `name` (`rPr`, `defRPr` or
-/// `endParaRPr`).
+/// `endParaRPr`), with the elements of the `links` over it.
 pub(crate) fn run_properties(
     style: &CharStyle,
     name: &str,
     language: Option<u16>,
     fonts: &[Font],
+    links: &str,
 ) -> String {
     let mut attributes = String::new();
     if let Some(tag) = language.and_then(language_tag) {
@@ -166,6 +176,7 @@ pub(crate) fn run_properties(
             children += &format!("<a:{element} {face}/>");
         }
     }
+    children += links;
     if children.is_empty() {
         format!("<a:{name}{attributes}/>")
     } else {
@@ -394,7 +405,7 @@ pub(crate) fn list_levels(style: &TextStyle, fonts: &[Font]) -> String {
             let mut said = level.paragraph.clone();
             said.bullet = Some(said.bullet == Some(true));
             let (attributes, children) = paragraph_parts(&said, &level.paragraph, fonts);
-            let run = run_properties(&level.character, "defRPr", None, fonts);
+            let run = run_properties(&level.character, "defRPr", None, fonts, "");
             format!("<a:lvl{n}pPr{attributes}>{children}{run}</a:lvl{n}pPr>")
         })
         .collect()
@@ -473,16 +484,32 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
                 .find(|(p, _)| usize::try_from(*p).is_ok_and(|p| p == at))
                 .map(|(_, f)| *f)
         };
+        // The elements of the links over a character, a click's first.
+        let links_at = |at: usize| {
+            let mut over: Vec<&TextLinkElement> = writing
+                .links
+                .iter()
+                .filter(|l| {
+                    usize::try_from(l.begin).is_ok_and(|b| b <= at)
+                        && usize::try_from(l.end).is_ok_and(|e| at < e)
+                })
+                .collect();
+            over.sort_by_key(|l| l.hover);
+            over.iter().map(|l| l.element.as_str()).collect::<String>()
+        };
         let mut at = start;
         while at < end {
+            let links = links_at(at);
+            let run = |name: &str| {
+                run_properties(&style_at(at), name, languages[at], writing.fonts, &links)
+            };
             if let Some(field) = field_at(at) {
-                out += &field_element(field, &style_at(at), languages[at], writing);
+                out += &field_element(field, &run("rPr"), writing);
                 at += 1;
                 continue;
             }
             if body.chars[at] == LINE {
-                let properties = run_properties(&style_at(at), "rPr", languages[at], writing.fonts);
-                out += &format!("<a:br>{properties}</a:br>");
+                out += &format!("<a:br>{}</a:br>", run("rPr"));
                 at += 1;
                 continue;
             }
@@ -492,25 +519,32 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
                 && field_at(next).is_none()
                 && characters[next] == characters[at]
                 && languages[next] == languages[at]
+                && links_at(next) == links
             {
                 next += 1;
             }
-            let properties = run_properties(&style_at(at), "rPr", languages[at], writing.fonts);
             out += &format!(
-                "<a:r>{properties}<a:t>{}</a:t></a:r>",
+                "<a:r>{}<a:t>{}</a:t></a:r>",
+                run("rPr"),
                 escape(&utf16(&body.chars[at..next]))
             );
             at = next;
         }
-        out += &run_properties(&style_at(end), "endParaRPr", languages[end], writing.fonts);
+        out += &run_properties(
+            &style_at(end),
+            "endParaRPr",
+            languages[end],
+            writing.fonts,
+            "",
+        );
         out += "</a:p>";
         start = end + 1;
     }
     out
 }
 
-fn field_element(field: Field, style: &CharStyle, language: Option<u16>, w: &Writing) -> String {
-    let properties = run_properties(style, "rPr", language, w.fonts);
+/// A field as its element, with the run properties `properties`.
+fn field_element(field: Field, properties: &str, w: &Writing) -> String {
     let element = |id: &str, kind: &str, shown: &str| {
         format!(
             "<a:fld id=\"{id}\" type=\"{kind}\">{properties}<a:t>{}</a:t></a:fld>",

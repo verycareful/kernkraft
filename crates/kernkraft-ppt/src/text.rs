@@ -4,6 +4,7 @@
 //! A body of text: its characters, the formatting runs over them and the
 //! fields among them (MS-PPT sections 2.9.41 to 2.9.58).
 
+use crate::links::Interaction;
 use crate::record::{kind, Fields, Record};
 use crate::style::{CharStyle, ParagraphStyle, Ruler};
 use crate::PptError;
@@ -31,6 +32,16 @@ pub(crate) enum Field {
     GenericDate,
     Header,
     Footer,
+}
+
+/// A link or action over some of the characters.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextLink {
+    pub begin: u32,
+    pub end: u32,
+    /// On pointing rather than on a click.
+    pub hover: bool,
+    pub interaction: Interaction,
 }
 
 /// How many run groupings there are.
@@ -88,6 +99,7 @@ pub(crate) struct TextBody {
     pub numbering: Vec<(u32, ParagraphStyle)>,
     /// Set where the shape's text is kept in the slide list: its index there.
     pub outline: Option<usize>,
+    pub links: Vec<TextLink>,
 }
 
 impl TextBody {
@@ -100,9 +112,27 @@ impl TextBody {
             kind: text_type::OTHER,
             ..TextBody::default()
         };
+        // Each interaction comes before the range of text it covers.
+        let mut pending: [Option<Interaction>; 2] = [None, None];
         for record in records {
             let record = record?;
             match record.kind {
+                kind::INTERACTIVE_INFO => {
+                    if let Some(slot) = pending.get_mut(usize::from(record.instance)) {
+                        *slot = Interaction::read(&record)?;
+                    }
+                }
+                kind::TEXT_INTERACTIVE_INFO_ATOM => {
+                    let hover = record.instance == 1;
+                    if let Some(interaction) = pending[usize::from(hover)].take() {
+                        out.links.push(TextLink {
+                            begin: record.u32(0)?,
+                            end: record.u32(4)?,
+                            hover,
+                            interaction,
+                        });
+                    }
+                }
                 kind::TEXT_HEADER => out.kind = record.u32(0)?,
                 kind::OUTLINE_TEXT_REF => {
                     out.outline =

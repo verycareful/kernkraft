@@ -5,6 +5,7 @@
 //! the layouts its slides use, the slides and their pictures.
 
 mod geometry;
+mod links;
 mod look;
 mod notes;
 mod pictures;
@@ -27,8 +28,9 @@ use crate::style::{ParagraphStyle, TextStyle, LEVELS};
 use crate::text::text_type;
 use crate::{NotCarried, PptError};
 
+use links::Links;
 use placeholder::{DATE_INDEX, FOOTER_INDEX, NUMBER_INDEX};
-use shapes::{Gallery, Relations, Role, Writer};
+use shapes::{Aim, Gallery, Relations, Role, Writer};
 use text::Fields;
 use xml::{emu, escape, NAMESPACES, PROLOG};
 
@@ -133,7 +135,7 @@ struct Made {
     name: String,
     content_type: String,
     text: String,
-    relations: Vec<(&'static str, String)>,
+    relations: Vec<(&'static str, Aim)>,
 }
 
 pub(crate) fn package(
@@ -148,6 +150,15 @@ pub(crate) fn package(
         loose: TextStyle::default(),
         layouts: Vec::new(),
         notes_look: Look::default(),
+        links: Links::new(
+            &source.document,
+            source
+                .slides
+                .iter()
+                .enumerate()
+                .map(|(n, (listed, _))| (listed.id, slide_part(n)))
+                .collect(),
+        ),
         parts: Vec::new(),
         lost: Vec::new(),
         next_id: FIRST_MASTER_ID,
@@ -163,6 +174,7 @@ pub(crate) fn package(
 struct Builder<'a, 'b> {
     source: &'b Source<'a>,
     gallery: Gallery<'a>,
+    links: Links<'a>,
     masters: Vec<Master>,
     /// The style of "other" text outside any placeholder, which is the
     /// document's own (section 2.9.35); masters style their placeholders.
@@ -323,7 +335,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             let elements = self.theme(&self.masters[at].look, at + 1, scheme);
             self.theme_part(&theme, n, &elements);
             let mut relations = relations.0;
-            relations.push(("theme", theme));
+            relations.push(("theme", Aim::Part(theme)));
             self.parts.push(Made {
                 name: self.masters[at].name.clone(),
                 content_type: format!("{KINDS}.slideMaster+xml"),
@@ -421,6 +433,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             outline_numbering: &listed.numbering,
             fields,
             gallery: &mut self.gallery,
+            links: &mut self.links,
             relations: Relations::default(),
             lost: Vec::new(),
             next_index: 1,
@@ -448,9 +461,6 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         for shape in flattened(&sheet.drawing.shapes) {
             if shape.animated {
                 self.note(slide, "animations");
-            }
-            if shape.interactive {
-                self.note(slide, "links and actions on shapes");
             }
             if shape.object.is_some() {
                 self.note(
@@ -552,7 +562,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             escape(&label)
         );
         let mut relations = relations.0;
-        relations.push(("slideMaster", self.masters[at].name.clone()));
+        relations.push(("slideMaster", Aim::Part(self.masters[at].name.clone())));
         // The master's own relationship is named first so that pictures keep
         // the ids the shapes gave them.
         self.parts.push(Made {
@@ -660,7 +670,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             if sheet.hidden {
                 attributes += " show=\"0\"";
             }
-            let name = format!("/ppt/slides/slide{}.xml", n + 1);
+            let name = slide_part(n);
             let text = format!(
                 "{PROLOG}<p:sld {NAMESPACES}{attributes}><p:cSld>{background}<p:spTree>{TREE}{tree}</p:spTree></p:cSld>\
                  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
@@ -721,6 +731,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             inherited: &self.masters[master].look.styles[text_type::OTHER as usize],
             flatten: false,
             fields: &fields,
+            links: &[],
         };
         let mut out = String::new();
         for (n, (place, kind, index, shown, field)) in wanted.into_iter().enumerate() {
@@ -822,7 +833,8 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 .layouts
                 .iter()
                 .map(|(id, name)| {
-                    part.relations.push(("slideLayout", name.clone()));
+                    part.relations
+                        .push(("slideLayout", Aim::Part(name.clone())));
                     format!(
                         "<p:sldLayoutId id=\"{id}\" r:id=\"rId{}\"/>",
                         part.relations.len()
@@ -847,6 +859,9 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         for (name, picture) in std::mem::take(&mut self.gallery.parts) {
             package.set_part(PartName::new(&name)?, picture.content_type, picture.data)?;
         }
+        for (name, content_type, data) in std::mem::take(&mut self.links.parts) {
+            package.set_part(PartName::new(&name)?, content_type, data)?;
+        }
         if let Some(project) = &self.source.macros {
             package.set_part(PartName::new(VBA_PART)?, VBA_TYPE, project.clone())?;
         }
@@ -857,7 +872,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 .relations
                 .iter()
                 .zip(1..)
-                .map(|((kind, target), n): (_, u32)| {
+                .map(|((kind, aim), n): (_, u32)| {
                     Ok(Relationship {
                         id: format!("rId{n}"),
                         // A relationship of another namespace is whole.
@@ -866,7 +881,10 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                         } else {
                             format!("{RELATIONSHIP}/{kind}")
                         },
-                        target: Target::Part(PartName::new(target)?),
+                        target: match aim {
+                            Aim::Part(name) => Target::Part(PartName::new(name)?),
+                            Aim::Outside(address) => Target::External(address.clone()),
+                        },
                     })
                 })
                 .collect::<Result<Vec<_>, PptError>>()?;
@@ -884,6 +902,11 @@ const VBA_RELATION: &str = "http://schemas.microsoft.com/office/2006/relationshi
 
 /// Where a master's list of layouts goes, once they are made.
 const LAYOUT_LIST: &str = "<!--layouts-->";
+
+/// The part of the slide at place `n` of the list.
+fn slide_part(n: usize) -> String {
+    format!("/ppt/slides/slide{}.xml", n + 1)
+}
 
 /// Every shape of a tree, groups' own shapes included.
 fn flattened<'a, 's>(shapes: &'s [Shape<'a>]) -> Vec<&'s Shape<'a>> {

@@ -20,9 +20,11 @@ mod math;
 mod mesh;
 mod model;
 mod offset;
+mod pbr;
 mod pose;
 mod preset;
 mod render;
+mod texture;
 
 pub use affine::Affine;
 pub use bevel::Bevel;
@@ -40,6 +42,7 @@ pub use model::{
     PbrMaterial, Primitive, Property, Skin, Texture, TextureRef, Wrap,
 };
 pub use offset::{bevel_width, offset, Outlines};
+pub use pbr::{reach, render, Eye, Lens, Lighting, ModelLight, ModelView};
 pub use pose::{Posed, PosedPrimitive};
 pub use preset::{camera_rotation, eye_distance, PresetCamera, PresetView};
 pub use render::{lit, Canvas, MAX_PIXELS};

@@ -18,7 +18,7 @@ pub const MAX_PIXELS: u64 = 4096 * 2160;
 
 /// The standard four sample positions within a pixel (Vulkan specification,
 /// 'Standard Sample Locations').
-const SAMPLES: [[f64; 2]; 4] = [
+pub(crate) const SAMPLES: [[f64; 2]; 4] = [
     [0.375, 0.125],
     [0.875, 0.375],
     [0.125, 0.625],
@@ -160,7 +160,12 @@ impl Canvas {
 }
 
 fn edge(from: &Projected, to: &Projected, x: f64, y: f64) -> f64 {
-    (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x)
+    edge_of((from.x, from.y), (to.x, to.y), (x, y))
+}
+
+/// Twice the signed area of the triangle `from`, `to`, `at`.
+pub(crate) fn edge_of(from: (f64, f64), to: (f64, f64), at: (f64, f64)) -> f64 {
+    (to.0 - from.0) * (at.1 - from.1) - (to.1 - from.1) * (at.0 - from.0)
 }
 
 /// `colour` in `material` under `rig`, on a surface facing `normal` while the
@@ -207,7 +212,7 @@ fn shade(surface: &Surface, rig: &Rig, normal: Vec3, view: Vec3) -> [u8; 3] {
 }
 
 /// The pixels a triangle's extent touches, kept inside the canvas.
-fn span(values: [f64; 3], limit: u32) -> std::ops::Range<u32> {
+pub(crate) fn span(values: [f64; 3], limit: u32) -> std::ops::Range<u32> {
     let low = values.iter().copied().fold(f64::INFINITY, f64::min);
     let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let clamp = |v: f64| v.clamp(0.0, f64::from(limit)) as u32;

@@ -232,6 +232,44 @@ pub(crate) mod kind {
     pub const CURRENT_USER: u16 = 0x0FF6;
     pub const PERSIST_DIRECTORY: u16 = 0x1772;
 
+    /// The records of animations (section 2.8).
+    pub const BUILD_LIST: u16 = 0x2B02;
+    pub const PARA_BUILD: u16 = 0x2B08;
+    pub const BUILD_ATOM: u16 = 0x2B03;
+    pub const PARA_BUILD_ATOM: u16 = 0x2B09;
+    pub const SHAPE_TARGET_ATOM: u16 = 0x2AFB;
+    pub const PAGE_TARGET_ATOM: u16 = 0x2B01;
+    pub const TIME_CONDITION: u16 = 0xF125;
+    pub const TIME_NODE_ATOM: u16 = 0xF127;
+    pub const TIME_CONDITION_ATOM: u16 = 0xF128;
+    pub const TIME_MODIFIER: u16 = 0xF129;
+    pub const TIME_BEHAVIOR: u16 = 0xF12A;
+    pub const TIME_ANIMATE: u16 = 0xF12B;
+    pub const TIME_COLOR: u16 = 0xF12C;
+    pub const TIME_EFFECT: u16 = 0xF12D;
+    pub const TIME_MOTION: u16 = 0xF12E;
+    pub const TIME_ROTATION: u16 = 0xF12F;
+    pub const TIME_SCALE: u16 = 0xF130;
+    pub const TIME_SET: u16 = 0xF131;
+    pub const TIME_COMMAND: u16 = 0xF132;
+    pub const TIME_BEHAVIOR_ATOM: u16 = 0xF133;
+    pub const TIME_ANIMATE_ATOM: u16 = 0xF134;
+    pub const TIME_COLOR_ATOM: u16 = 0xF135;
+    pub const TIME_EFFECT_ATOM: u16 = 0xF136;
+    pub const TIME_MOTION_ATOM: u16 = 0xF137;
+    pub const TIME_ROTATION_ATOM: u16 = 0xF138;
+    pub const TIME_SCALE_ATOM: u16 = 0xF139;
+    pub const TIME_TARGET: u16 = 0xF13C;
+    pub const TIME_PROPERTIES: u16 = 0xF13D;
+    pub const TIME_STRINGS: u16 = 0xF13E;
+    pub const TIME_VALUES: u16 = 0xF13F;
+    pub const TIME_ITERATE: u16 = 0xF140;
+    pub const TIME_SEQUENCE: u16 = 0xF141;
+    pub const TIME_VARIANT: u16 = 0xF142;
+    pub const TIME_VALUE_ATOM: u16 = 0xF143;
+    pub const TIME_NODE: u16 = 0xF144;
+    pub const TIME_SUB_EFFECT: u16 = 0xF145;
+
     /// The drawing records (MS-ODRAW section 2.2).
     pub const DGG_CONTAINER: u16 = 0xF000;
     pub const BSTORE_CONTAINER: u16 = 0xF001;

@@ -48,6 +48,9 @@ const DESCRIPTION: u16 = 0x0381;
 const SHAPE_FLAGS: u16 = 0x03BF;
 const HIDDEN: u32 = 0x02;
 
+/// The character that ends a paragraph.
+const PARAGRAPH_BREAK: u16 = 0x000D;
+
 /// 16.16 fixed point.
 const FIXED_ONE: i64 = 0x1_0000;
 
@@ -178,6 +181,10 @@ pub(crate) struct Writer<'a, 'g, 'p> {
     pub used: Vec<PlaceUsed>,
     /// The ids the page's shapes have taken.
     pub ids: BTreeSet<u32>,
+    /// Each shape's id in the page by its id in the file.
+    pub renamed: BTreeMap<u32, u32>,
+    /// The paragraph lengths of each shape's text, breaks included.
+    pub paragraphs: BTreeMap<u32, Vec<u32>>,
 }
 
 /// The placing of a shape in EMU: offset, extent, rotation and mirroring.
@@ -314,6 +321,7 @@ impl<'a> Writer<'a, '_, '_> {
             .filter(|&id| id > 1 && !self.ids.contains(&id))
             .unwrap_or_else(|| self.ids.iter().next_back().map_or(2, |last| last + 1));
         self.ids.insert(id);
+        self.renamed.insert(shape.id, id);
         let mut links = String::new();
         for (tag, interaction) in [
             ("a:hlinkClick", &shape.click),
@@ -590,10 +598,19 @@ impl<'a> Writer<'a, '_, '_> {
                 (format!("<p:cNvSpPr{text_box}/>"), String::new())
             }
         };
+        let lengths: Option<Vec<u32>> = body.as_ref().map(|body| {
+            body.chars
+                .split(|&c| c == PARAGRAPH_BREAK)
+                .map(|p| u32::try_from(p.len() + 1).unwrap_or(u32::MAX))
+                .collect()
+        });
         let text = self.text_body(p, held, body)?;
+        let identity = self.identity(shape);
+        if let (Some(lengths), Some(&id)) = (lengths, self.renamed.get(&shape.id)) {
+            self.paragraphs.insert(id, lengths);
+        }
         Ok(format!(
-            "<p:sp><p:nvSpPr>{}{nv}<p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr>{xfrm}{geometry}{fill}{line}{}</p:spPr>{text}</p:sp>",
-            self.identity(shape),
+            "<p:sp><p:nvSpPr>{identity}{nv}<p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr>{xfrm}{geometry}{fill}{line}{}</p:spPr>{text}</p:sp>",
             look::shadow(p)
         ))
     }

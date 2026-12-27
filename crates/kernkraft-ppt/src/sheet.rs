@@ -8,6 +8,7 @@ use crate::headers::HeadersFooters;
 use crate::pp9;
 use crate::record::{kind, Record};
 use crate::style::{self, TextStyle};
+use crate::tags;
 use crate::text::text_type;
 use crate::PptError;
 
@@ -33,6 +34,9 @@ const SLIDE_SCHEME: u16 = 1;
 const MASTER_OBJECTS: u16 = 1 << 0;
 const MASTER_SCHEME: u16 = 1 << 1;
 const MASTER_BACKGROUND: u16 = 1 << 2;
+
+/// The tag holding animations (section 2.5.15).
+const TIMING_TAG: &str = "___PPT10";
 
 /// The flags of SlideShowSlideInfoAtom (section 2.6.6).
 pub(crate) mod show_flag {
@@ -81,6 +85,9 @@ pub(crate) struct Sheet<'a> {
     pub scheme: Option<Scheme>,
     pub drawing: Drawing<'a>,
     pub show: Option<ShowInfo>,
+    /// The root of the timing tree, and the builds of its shapes.
+    pub timing: Option<Record<'a>>,
+    pub builds: Option<Record<'a>>,
     /// The notes id of the slide's notes page.
     pub notes: Option<u32>,
     pub headers: Option<HeadersFooters>,
@@ -118,6 +125,14 @@ impl<'a> Sheet<'a> {
                         *slot = Some(style);
                     }
                 }
+                _ => {}
+            }
+        }
+        for record in tags::records(container, TIMING_TAG)? {
+            let record = record?;
+            match record.kind {
+                kind::TIME_NODE => out.timing = Some(record),
+                kind::BUILD_LIST => out.builds = Some(record),
                 _ => {}
             }
         }

@@ -12,6 +12,7 @@ mod pictures;
 mod placeholder;
 mod shapes;
 mod text;
+mod timing;
 mod transition;
 mod xml;
 
@@ -129,6 +130,10 @@ struct Page {
     background: String,
     relations: Relations,
     used: Vec<PlaceUsed>,
+    /// Each shape's id in the page by its id in the file, and the paragraph
+    /// lengths of the texts, for the animations that name them.
+    shapes: BTreeMap<u32, u32>,
+    paragraphs: BTreeMap<u32, Vec<u32>>,
 }
 
 /// A part and its relationships, ready to add.
@@ -309,7 +314,9 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             let Page {
                 tree,
                 background,
-                relations,
+                mut relations,
+                shapes,
+                paragraphs,
                 ..
             } = self.page(
                 sheet,
@@ -319,6 +326,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 fields,
                 None,
             )?;
+            let timing = self.timing(sheet, &shapes, &paragraphs, &mut relations, None)?;
             let styles = &self.masters[at].look.styles;
             let fonts = &source.document.fonts;
             let text_styles = format!(
@@ -330,7 +338,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             // The layout list is added once the slides have made their
             // layouts.
             let text = format!(
-                "{PROLOG}<p:sldMaster {NAMESPACES}><p:cSld>{background}<p:spTree>{TREE}{tree}</p:spTree></p:cSld>{COLOUR_MAP}{LAYOUT_LIST}{text_styles}</p:sldMaster>"
+                "{PROLOG}<p:sldMaster {NAMESPACES}><p:cSld>{background}<p:spTree>{TREE}{tree}</p:spTree></p:cSld>{COLOUR_MAP}{LAYOUT_LIST}{timing}{text_styles}</p:sldMaster>"
             );
             let theme = format!("/ppt/theme/theme{n}.xml");
             let elements = self.theme(&self.masters[at].look, at + 1, scheme);
@@ -440,6 +448,8 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             next_index: 1,
             used: Vec::new(),
             ids: BTreeSet::new(),
+            renamed: BTreeMap::new(),
+            paragraphs: BTreeMap::new(),
         };
         let tree = writer.tree(&sheet.drawing.shapes)?;
         let background = match &sheet.drawing.background {
@@ -454,13 +464,16 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             relations,
             lost,
             used,
+            renamed,
+            paragraphs,
             ..
         } = writer;
         for what in lost {
             self.note(slide, &what);
         }
         for shape in flattened(&sheet.drawing.shapes) {
-            if shape.animated {
+            // A slide with a timing tree has its animations in that.
+            if shape.animated && sheet.timing.is_none() {
                 self.note(slide, "animations");
             }
             if shape.object.is_some() {
@@ -475,7 +488,36 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             background,
             relations,
             used,
+            shapes: renamed,
+            paragraphs,
         })
+    }
+
+    /// The `p:timing` of a page's animations.
+    fn timing(
+        &mut self,
+        sheet: &Sheet,
+        shapes: &BTreeMap<u32, u32>,
+        paragraphs: &BTreeMap<u32, Vec<u32>>,
+        relations: &mut Relations,
+        slide: Option<SlideId>,
+    ) -> Result<String, PptError> {
+        let Some(root) = &sheet.timing else {
+            return Ok(String::new());
+        };
+        let mut timing = timing::Timing {
+            shapes,
+            paragraphs,
+            links: &mut self.links,
+            relations,
+            last: 0,
+            lost: BTreeSet::new(),
+        };
+        let element = timing.element(root, sheet.builds.as_ref())?;
+        for what in timing.lost {
+            self.note(slide, what);
+        }
+        Ok(element)
     }
 
     /// The layout a slide takes, made the first time one like it is wanted.
@@ -625,6 +667,8 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 background,
                 mut relations,
                 used,
+                shapes,
+                paragraphs,
             } = self.page(
                 sheet,
                 Role::Slide,
@@ -633,6 +677,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 fields,
                 slide,
             )?;
+            let timing = self.timing(sheet, &shapes, &paragraphs, &mut relations, slide)?;
             let title_slide = sheet.layout == TITLE_SLIDE || title.is_some();
             if !(source.document.omit_title_places && title_slide) {
                 tree += &self.footers(at, &headers, &used, number);
@@ -678,7 +723,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             let name = slide_part(n);
             let text = format!(
                 "{PROLOG}<p:sld {NAMESPACES}{attributes}><p:cSld>{background}<p:spTree>{TREE}{tree}</p:spTree></p:cSld>\
-                 <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}</p:sld>"
+                 <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}{timing}</p:sld>"
             );
             self.parts.push(Made {
                 name: name.clone(),

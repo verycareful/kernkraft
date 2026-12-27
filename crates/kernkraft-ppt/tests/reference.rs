@@ -247,3 +247,78 @@ fn old_decks_keep_the_transitions_powerpoint_keeps() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// The elements of a slide's `p:timing` in order, each with its attributes
+/// sorted and shapes numbered as they are first named, since PowerPoint gives
+/// shapes new ids.
+fn timing(xml: &str) -> Vec<String> {
+    let Some(start) = xml.find("<p:timing") else {
+        return Vec::new();
+    };
+    let end = xml.find("</p:timing>").unwrap();
+    let mut shapes: Vec<String> = Vec::new();
+    xml[start..end]
+        .split('<')
+        .skip(1)
+        .filter(|tag| !tag.starts_with('/'))
+        .map(|tag| {
+            let tag = &tag[..tag.find('>').unwrap()];
+            let tag = tag.trim_end_matches('/');
+            let (name, rest) = tag.split_once(' ').unwrap_or((tag, ""));
+            let mut attributes = Vec::new();
+            let mut parts = rest.split('"');
+            while let (Some(key), Some(value)) = (parts.next(), parts.next()) {
+                let key = key.trim().trim_end_matches('=').to_owned();
+                let value = if key == "spid" {
+                    let at = shapes.iter().position(|s| s == value).unwrap_or_else(|| {
+                        shapes.push(value.to_owned());
+                        shapes.len() - 1
+                    });
+                    format!("#{at}")
+                } else {
+                    value.to_owned()
+                };
+                attributes.push(format!("{key}={value}"));
+            }
+            attributes.sort();
+            format!("{name} {}", attributes.join(" "))
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn old_decks_keep_the_animations_powerpoint_keeps() {
+    let mut failed = Vec::new();
+    for (path, folder) in decks() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let (ours, theirs) = both(&path, &folder);
+        let (mut moving, mut same) = (0, 0);
+        for (n, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
+            let (ours, theirs) = (timing(ours), timing(theirs));
+            if theirs.is_empty() && ours.is_empty() {
+                continue;
+            }
+            moving += 1;
+            if ours == theirs {
+                same += 1;
+                continue;
+            }
+            let at = ours
+                .iter()
+                .zip(&theirs)
+                .position(|(a, b)| a != b)
+                .unwrap_or(ours.len().min(theirs.len()));
+            failed.push(format!(
+                "{name} slide {}: at {at} of {} and {}: {:?}, not {:?}",
+                n + 1,
+                ours.len(),
+                theirs.len(),
+                ours.get(at),
+                theirs.get(at)
+            ));
+        }
+        println!("{name}: {same} of {moving} slides with animations as PowerPoint's");
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

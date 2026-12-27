@@ -16,6 +16,7 @@ mod pp9;
 mod record;
 mod sheet;
 mod style;
+mod tags;
 mod text;
 mod write;
 

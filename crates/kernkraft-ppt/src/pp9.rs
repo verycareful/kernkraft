@@ -7,6 +7,7 @@
 
 use crate::record::{kind, Fields, Record, Records};
 use crate::style::{ParagraphStyle, TextStyle};
+use crate::tags;
 use crate::text::special_exception;
 use crate::PptError;
 
@@ -14,24 +15,7 @@ const TAG: &str = "___PPT9";
 
 /// The records of a container's `___PPT9` tag, none where it has no such tag.
 pub(crate) fn extension<'a>(container: &Record<'a>) -> Result<Records<'a>, PptError> {
-    if let Some(tags) = container.child(kind::PROG_TAGS)? {
-        for tag in tags.children() {
-            let tag = tag?;
-            if tag.kind != kind::PROG_BINARY_TAG {
-                continue;
-            }
-            let named = tag.child(kind::CSTRING)?.is_some_and(|name| {
-                name.data
-                    .iter()
-                    .copied()
-                    .eq(TAG.encode_utf16().flat_map(u16::to_le_bytes))
-            });
-            if let (true, Some(blob)) = (named, tag.child(kind::BINARY_TAG_DATA)?) {
-                return Ok(Records::of(blob.data));
-            }
-        }
-    }
-    Ok(Records::of(&[]))
+    tags::records(container, TAG)
 }
 
 /// The bits of `PFMasks` that a `TextPFException9` uses (section 2.9.21).

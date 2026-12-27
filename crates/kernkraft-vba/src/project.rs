@@ -5,8 +5,14 @@
 //! project's records and each module's compressed source ([MS-OVBA] section
 //! 2.3). It is only read; the file's bytes are never changed.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
+use encoding_rs::{
+    Encoding, BIG5, EUC_KR, GBK, SHIFT_JIS, UTF_8, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252,
+    WINDOWS_1253, WINDOWS_1254, WINDOWS_1255, WINDOWS_1256, WINDOWS_1257, WINDOWS_1258,
+    WINDOWS_874,
+};
 use kernkraft_opc::cfb::CompoundFile;
 use kernkraft_opc::Limits;
 
@@ -33,10 +39,8 @@ mod record {
 
 /// `PROJECTVERSION`'s data is this long whatever its size field says.
 const VERSION_LENGTH: usize = 6;
-/// Code pages of the source that can be read.
-const UTF8: u16 = 65_001;
+/// What a project is in until its `dir` stream says otherwise.
 const WESTERN: u16 = 1252;
-const ASCII: u16 = 20_127;
 
 /// What a module is in its project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,29 +72,41 @@ fn damaged(why: impl Into<String>) -> VbaError {
     VbaError::Project { why: why.into() }
 }
 
-fn western(byte: u8) -> char {
-    // Windows-1252 differs from ISO 8859-1 only in this range.
-    const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
-        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
-        'ž', 'Ÿ',
-    ];
-    match byte {
-        0x80..=0x9F => HIGH[usize::from(byte - 0x80)],
-        _ => char::from(byte),
-    }
+/// How text in a code page is decoded: the Windows code pages, US-ASCII (as
+/// Windows-1252, which contains it) and UTF-8 ([MS-UCODEREF] section 2.2.1).
+fn encoding(code_page: u16) -> Option<&'static Encoding> {
+    Some(match code_page {
+        874 => WINDOWS_874,
+        932 => SHIFT_JIS,
+        936 => GBK,
+        949 => EUC_KR,
+        950 => BIG5,
+        1250 => WINDOWS_1250,
+        1251 => WINDOWS_1251,
+        1252 | 20_127 => WINDOWS_1252,
+        1253 => WINDOWS_1253,
+        1254 => WINDOWS_1254,
+        1255 => WINDOWS_1255,
+        1256 => WINDOWS_1256,
+        1257 => WINDOWS_1257,
+        1258 => WINDOWS_1258,
+        65_001 => UTF_8,
+        _ => return None,
+    })
 }
 
 /// Text in the project's code page. A code page that cannot be read is an
-/// error unless the text is plain ASCII, which all of them share.
+/// error unless the text is plain ASCII, which all of them share. So is a
+/// byte the code page gives no character: nothing is replaced.
 fn decode(bytes: &[u8], code_page: u16) -> Result<String, VbaError> {
-    match code_page {
-        UTF8 => String::from_utf8(bytes.to_vec())
-            .map_err(|_| damaged("the source is not the UTF-8 its code page says")),
-        WESTERN | ASCII => Ok(bytes.iter().map(|&b| western(b)).collect()),
-        _ if bytes.is_ascii() => Ok(bytes.iter().map(|&b| char::from(b)).collect()),
-        other => Err(damaged(format!(
-            "its text is in code page {other}, which cannot be read yet"
+    match encoding(code_page) {
+        Some(encoding) => encoding
+            .decode_without_bom_handling_and_without_replacement(bytes)
+            .map(Cow::into_owned)
+            .ok_or_else(|| damaged(format!("its text is not valid in code page {code_page}"))),
+        None if bytes.is_ascii() => Ok(bytes.iter().map(|&b| char::from(b)).collect()),
+        None => Err(damaged(format!(
+            "its text is in code page {code_page}, which cannot be read yet"
         ))),
     }
 }

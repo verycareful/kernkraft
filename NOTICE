@@ -172,6 +172,13 @@ deny.toml):
   ash              0.38  MIT OR Apache-2.0           Maik Klein and contributors
   libloading       0.8   ISC                         Simonas Kazlauskas
   spellbook        0.4   MPL-2.0                     Michael Davis
+  encoding_rs      0.8   (Apache-2.0 OR MIT)         Mozilla Foundation
+                         AND BSD-3-Clause
+
+encoding_rs holds tables made from the data files of the WHATWG Encoding
+Standard, Copyright (c) WHATWG (Apple, Google, Mozilla, Microsoft), under
+BSD-3-Clause; its conditions and disclaimer are those of Appendix C, read
+with that holder's name.
 
 9. Markdown specifications (test data)
 

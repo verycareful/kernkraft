@@ -13,6 +13,7 @@
 [![zbus](https://img.shields.io/badge/zbus-5-informational?style=flat-square)](https://crates.io/crates/zbus)
 [![percent-encoding](https://img.shields.io/badge/percent--encoding-2-informational?style=flat-square)](https://crates.io/crates/percent-encoding)
 [![thiserror](https://img.shields.io/badge/thiserror-2-informational?style=flat-square)](https://crates.io/crates/thiserror)
+[![encoding_rs](https://img.shields.io/badge/encoding__rs-0.8-informational?style=flat-square)](https://crates.io/crates/encoding_rs)
 [![serde](https://img.shields.io/badge/serde-1-informational?style=flat-square)](https://crates.io/crates/serde)
 [![serde_json](https://img.shields.io/badge/serde_json-1-informational?style=flat-square)](https://crates.io/crates/serde_json)
 [![base64](https://img.shields.io/badge/base64-0.22-informational?style=flat-square)](https://crates.io/crates/base64)
@@ -37,11 +38,11 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.3.1.0.162-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.3.1.0.163-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
-<!-- Plain badges, because shields.io has no logo for them yet: image, resvg, png, simplecss, md-5, rustix, jiff, tempfile, inotify, zbus, percent-encoding, thiserror, serde, serde_json, base64, getrandom, flate2, weezl, aes, cbc, rc4, sha2, unicode-normalization, unicode-linebreak, unicode-bidi, moxcms, tiny-skia, zune-jpeg, hayro-jpeg2000, hayro-jbig2, hayro-ccitt, skrifa, read-fonts, subsetter, jni, spellbook. Swap each for a logo badge if one appears. -->
+<!-- Plain badges, because shields.io has no logo for them yet: image, resvg, png, simplecss, md-5, rustix, jiff, tempfile, inotify, zbus, percent-encoding, thiserror, serde, serde_json, base64, getrandom, flate2, weezl, aes, cbc, rc4, sha2, unicode-normalization, unicode-linebreak, unicode-bidi, moxcms, tiny-skia, zune-jpeg, hayro-jpeg2000, hayro-jbig2, hayro-ccitt, skrifa, read-fonts, subsetter, jni, spellbook, encoding_rs. Swap each for a logo badge if one appears. -->
 
 kernkraft is the shared Rust core behind Kern Desktop and Kern Android.
 It owns everything that touches a user's files: reading and

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 //! The formulas of animation values (ECMA-376 Part 1, 19.5): arithmetic over
-//! the shape's own place and size, `#ppt_x` and the like, and `$`, the value
-//! being animated.
+//! the shape's place and size, and `$`, the value being animated. A name with
+//! a hash, `#ppt_x`, is the shape as the slide lays it out; without one it is
+//! the shape as earlier animations have left it.
 
 /// What the names in a formula stand for.
 #[derive(Debug, Clone, Copy)]
 pub struct Values {
     /// The shape's centre and size, as fractions of the slide.
     pub place: [f64; 4],
+    /// The same four as they stand when the behaviour begins.
+    pub now: [f64; 4],
     /// What `$` stands for.
     pub value: f64,
 }
@@ -123,11 +126,15 @@ impl Parser<'_> {
         if first.is_ascii_digit() || first == '.' {
             return self.word(|c| c.is_ascii_digit() || c == '.').parse().ok();
         }
-        self.take('#');
+        let laid_out = self.take('#');
         let name = self
             .word(|c| c.is_ascii_alphanumeric() || c == '_')
             .to_owned();
-        let [x, y, width, height] = self.values.place;
+        let [x, y, width, height] = if laid_out {
+            self.values.place
+        } else {
+            self.values.now
+        };
         match name.as_str() {
             "ppt_x" => Some(x),
             "ppt_y" => Some(y),
@@ -184,6 +191,7 @@ mod tests {
 
     const VALUES: Values = Values {
         place: [0.5, 0.25, 0.2, 0.1],
+        now: [0.5, 0.25, 0.2, 0.1],
         value: 0.2,
     };
 
@@ -201,6 +209,16 @@ mod tests {
         close("#ppt_w*sin(2.5*pi*$)", 0.2);
         close("-ppt_x*2^2", -2.0);
         close("max(ppt_w, ppt_h)", 0.2);
+    }
+
+    #[test]
+    fn a_hash_reads_the_shape_as_laid_out() {
+        let moved = Values {
+            now: [0.9, 0.25, 0.2, 0.1],
+            ..VALUES
+        };
+        assert_eq!(evaluate("#ppt_x", moved), Some(0.5));
+        assert_eq!(evaluate("ppt_x", moved), Some(0.9));
     }
 
     #[test]

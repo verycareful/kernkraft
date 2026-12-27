@@ -106,6 +106,40 @@ fn a_fade_through_black_shows_one_slide_at_a_time() {
 }
 
 #[test]
+fn a_box_opens_from_the_middle_or_closes_onto_it() {
+    let out = lasting(TransitionKind::Zoom, "").at(250.0);
+    assert_eq!(
+        (out.pieces[0].side, out.pieces[1].side),
+        (Side::From, Side::To)
+    );
+    close(bounds(&out.pieces[1]), [0.375, 0.375, 0.625, 0.625]);
+    let inward = lasting(TransitionKind::Zoom, "in").at(250.0);
+    assert_eq!(
+        (inward.pieces[0].side, inward.pieces[1].side),
+        (Side::To, Side::From)
+    );
+    close(bounds(&inward.pieces[1]), [0.125, 0.125, 0.875, 0.875]);
+    // The picture stays where it is: only the box moves.
+    for vertex in &inward.pieces[1].vertices {
+        assert_eq!(vertex.source, vertex.at);
+    }
+}
+
+#[test]
+fn a_smooth_reveal_passes_through_white() {
+    let reveal = lasting(TransitionKind::Reveal, "");
+    for (ms, side, veil) in [(250.0, Side::From, 0.5), (750.0, Side::To, 0.5)] {
+        let frame = reveal.at(ms);
+        assert_eq!((frame.pieces[0].side, frame.pieces[0].opacity), (side, 1.0));
+        assert!((frame.flash - veil).abs() < 1e-9, "{}", frame.flash);
+    }
+    let mut black = lasting(TransitionKind::Reveal, "");
+    black.through_black = true;
+    let frame = black.at(250.0);
+    assert_eq!((frame.pieces[0].opacity, frame.flash), (0.5, 0.0));
+}
+
+#[test]
 fn every_kind_starts_on_the_old_slide_and_ends_on_the_new() {
     let whole = |side| {
         let mut shown = lasting(TransitionKind::None, "").at(0.0).pieces[0].clone();

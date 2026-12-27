@@ -327,14 +327,17 @@ impl Transition {
             }
             K::Reveal => {
                 let shift = onward * 0.1;
-                if t < 0.5 {
-                    out.push(faded(
-                        moved(From, &WHOLE, (shift * t * 2.0, 0.0)),
-                        1.0 - 2.0 * t,
-                    ));
+                let (side, moved_by, veil) = if t < 0.5 {
+                    (From, shift * t * 2.0, 2.0 * t)
                 } else {
-                    let left = shift * (t - 1.0) * 2.0;
-                    out.push(faded(moved(To, &WHOLE, (left, 0.0)), 2.0 * t - 1.0));
+                    (To, shift * (t - 1.0) * 2.0, 2.0 - 2.0 * t)
+                };
+                let shown = moved(side, &WHOLE, (moved_by, 0.0));
+                if self.through_black {
+                    out.push(faded(shown, 1.0 - veil));
+                } else {
+                    out.push(shown);
+                    frame.flash = veil;
                 }
             }
             K::Wipe => {
@@ -504,7 +507,19 @@ impl Transition {
                     }
                 }
             }
-            K::Zoom | K::Warp => {
+            // A box: the new slide opens from the middle, or the old one
+            // closes onto it. Neither picture moves.
+            K::Zoom => {
+                let (under, over, size) = if self.direction == "in" {
+                    (To, From, 1.0 - t)
+                } else {
+                    (From, To, t)
+                };
+                let (near, far) = ((1.0 - size) / 2.0, (1.0 + size) / 2.0);
+                out.push(still(under));
+                out.push(piece(over, &rect(near, near, far, far), |p| p));
+            }
+            K::Warp => {
                 if self.direction == "in" {
                     out.push(still(From));
                     out.push(faded(scaled(To, &WHOLE, (0.5, 0.5), 0.2 + 0.8 * t), t));

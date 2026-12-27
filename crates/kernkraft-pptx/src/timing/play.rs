@@ -165,6 +165,8 @@ impl Player<'_> {
         let place = self.place(target.shape);
         let slide = self.timeline.slide;
         let layer = self.layer(target);
+        // Read before this behaviour writes: what a bare name stands for.
+        let now = standing(layer);
         match action {
             Action::Set { attribute, value } => set(layer, place, attribute, value),
             Action::Animate {
@@ -178,7 +180,11 @@ impl Player<'_> {
             } => {
                 if points.is_empty() {
                     let number = |text: &Option<String>| {
-                        let values = Values { place, value: f };
+                        let values = Values {
+                            place,
+                            now,
+                            value: f,
+                        };
                         text.as_deref().and_then(|t| formula::evaluate(t, values))
                     };
                     let Some(current) = read(layer, attribute) else {
@@ -225,6 +231,16 @@ impl Player<'_> {
                 let end = to.unwrap_or(start + by.unwrap_or(0.0));
                 layer.rotation += start + (end - start) * f;
             }
+            // A scale that names only where it ends goes there from the size
+            // the shape has by then, and ends at that share of its own size.
+            Action::Scale {
+                from: None,
+                to: Some(to),
+                by: None,
+            } => {
+                layer.size.0 += (place[2] * to.0 - layer.size.0) * f;
+                layer.size.1 += (place[3] * to.1 - layer.size.1) * f;
+            }
             Action::Scale { from, to, by } => {
                 let start = from.unwrap_or((1.0, 1.0));
                 let end = to
@@ -247,6 +263,11 @@ impl Player<'_> {
             }),
         }
     }
+}
+
+/// The shape's centre and size as the frame has them.
+fn standing(layer: &LayerFrame) -> [f64; 4] {
+    [layer.centre.0, layer.centre.1, layer.size.0, layer.size.1]
 }
 
 fn read(layer: &LayerFrame, attribute: &str) -> Option<f64> {
@@ -291,7 +312,12 @@ fn set(layer: &mut LayerFrame, place: [f64; 4], attribute: &str, value: &Value) 
     if attribute == "style.visibility" {
         layer.visible = text == "visible";
     } else if read(layer, attribute).is_some() {
-        if let Some(number) = formula::evaluate(&text, Values { place, value: 1.0 }) {
+        let values = Values {
+            place,
+            now: standing(layer),
+            value: 1.0,
+        };
+        if let Some(number) = formula::evaluate(&text, values) {
             write(layer, attribute, number);
         }
     } else {
@@ -319,9 +345,11 @@ fn animate(
             1.0
         }
     });
+    let now = standing(layer);
+    let values = |value| Values { place, now, value };
     let number = |value: &Value| match value {
         Value::Number(n) => Some(*n),
-        Value::Text(text) => formula::evaluate(text, Values { place, value: f }),
+        Value::Text(text) => formula::evaluate(text, values(f)),
         Value::Colour(_) => None,
     };
     let Some(start) = number(&from.value) else {
@@ -331,10 +359,16 @@ fn animate(
     };
     let end = next.and_then(|n| number(&n.value)).unwrap_or(start);
     let mut value = start + (end - start) * along;
+    // A formula shapes the whole segment its point opens, so the last point,
+    // which opens none, keeps the one of the segment that ends at it.
+    let closing = (!discrete && last + 1 == points.len())
+        .then(|| last.checked_sub(1).and_then(|i| points.get(i)))
+        .flatten();
     if let Some(shaped) = from
         .formula
         .as_deref()
-        .and_then(|text| formula::evaluate(text, Values { place, value }))
+        .or_else(|| closing.and_then(|p| p.formula.as_deref()))
+        .and_then(|text| formula::evaluate(text, values(value)))
     {
         value = shaped;
     }

@@ -203,6 +203,53 @@ fn a_formula_places_a_shape_flying_in() {
 }
 
 #[test]
+fn a_formula_of_a_segment_still_shapes_its_end() {
+    // A swivel: the width follows sin(2.5 pi $) of the shape's width while
+    // `$` runs from 0 to 1, so it ends at sin(2.5 pi) = 1 times the width.
+    let swivel = format!(
+        r##"{}<p:anim calcmode="lin" valueType="num">{}<p:tavLst><p:tav tm="0" fmla="#ppt_w*sin(2.5*pi*$)"><p:val><p:fltVal val="0"/></p:val></p:tav><p:tav tm="100000"><p:val><p:fltVal val="1"/></p:val></p:tav></p:tavLst></p:anim>"##,
+        visibility(2, "visible", 0),
+        behaviour(2, r#"dur="1000""#, "ppt_w")
+    );
+    let show = main_sequence(&[click(&[(0, swivel)])]);
+    let width = |ms| layer(&show.at(&step(1), ms), 2).size.0;
+    near(width(200.0), 0.25);
+    near(width(1000.0), 0.25);
+}
+
+#[test]
+fn a_scale_to_a_size_starts_from_the_one_the_shape_has() {
+    // A bounce's squash: to 60 percent of the height, then back to all of it.
+    let squash = |delay: u32, to: u32| {
+        format!(
+            r#"<p:animScale><p:cBhvr><p:cTn dur="100" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="2"/></p:tgtEl></p:cBhvr><p:to x="100000" y="{to}"/></p:animScale>"#
+        )
+    };
+    let bounce = format!("{}{}", squash(0, 60_000), squash(100, 100_000));
+    let show = main_sequence(&[click(&[(0, bounce)])]);
+    let height = |ms| layer(&show.at(&step(1), ms), 2).size.1;
+    near(height(100.0), 0.12);
+    near(height(150.0), 0.16);
+    near(height(200.0), 0.2);
+}
+
+#[test]
+fn a_name_without_a_hash_is_where_the_shape_is_by_then() {
+    // A bounce's fall and rise: down by 0.2, then from there up by 0.1.
+    let leg = |delay: u32, to: &str| {
+        format!(
+            r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn dur="100" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="2"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="ppt_y"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="{to}"/></p:val></p:tav></p:tavLst></p:anim>"#
+        )
+    };
+    let bounce = format!("{}{}", leg(0, "ppt_y+0.2"), leg(100, "ppt_y-0.1"));
+    let show = main_sequence(&[click(&[(0, bounce)])]);
+    let height = |ms| layer(&show.at(&step(1), ms), 2).centre.1;
+    near(height(50.0), 0.6);
+    near(height(100.0), 0.7);
+    near(height(200.0), 0.6);
+}
+
+#[test]
 fn easing_and_the_time_filter_bend_time() {
     let turn = |common: &str| {
         let spin = format!(

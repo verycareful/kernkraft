@@ -16,6 +16,7 @@ mod parts;
 mod shapes;
 mod store;
 mod timing;
+mod transition;
 mod xml;
 
 use std::cell::RefCell;
@@ -71,6 +72,7 @@ pub use timing::{
     Clip, Fired, Frame, LayerFrame, State as ShowState, Target as AnimationTarget, TargetPart,
     Timeline, Tint,
 };
+pub use transition::{Piece, Side, Transition, TransitionFrame, TransitionKind, Vertex};
 
 /// Which part a layer's shape stands in. Shapes are numbered within their
 /// part only.

@@ -13,6 +13,7 @@ mod fields;
 mod frames;
 mod ink;
 mod media;
+mod model3d;
 mod morph;
 mod new;
 mod parts;
@@ -112,6 +113,8 @@ pub enum Kind {
     Diagram,
     Object,
     Ink,
+    /// A 3-D model.
+    Model,
     Other,
 }
 

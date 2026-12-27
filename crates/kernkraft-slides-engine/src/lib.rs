@@ -232,6 +232,7 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Diagram => "diagram",
         Kind::Object => "object",
         Kind::Ink => "ink",
+        Kind::Model => "model",
         Kind::Other => "other",
     }
 }

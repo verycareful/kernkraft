@@ -41,10 +41,11 @@ pub struct Shape {
     pub placeholder: Option<Placeholder>,
 }
 
-/// The extensions Kern draws itself: the newer chart kinds. A map chart
+/// The extensions Kern draws itself: 3-D models and the newer chart kinds. A map chart
 /// (`2016/5/10`) keeps to its fallback, the picture PowerPoint stored, since
 /// its regions need online data.
-const UNDERSTOOD: [&str; 3] = [
+const UNDERSTOOD: [&str; 4] = [
+    crate::model3d::NAMESPACE,
     "http://schemas.microsoft.com/office/drawing/2014/chartex",
     "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
     "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex",

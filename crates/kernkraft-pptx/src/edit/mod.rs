@@ -16,6 +16,7 @@ mod history;
 mod ink;
 mod input;
 mod media_edit;
+mod model3d;
 mod objects;
 mod save;
 pub(crate) mod slides;

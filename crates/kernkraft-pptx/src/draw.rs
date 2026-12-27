@@ -8,6 +8,7 @@ mod depth;
 mod details;
 mod frame;
 mod ink;
+pub(crate) mod model3d;
 mod shape;
 
 pub(crate) use frame::DiagramParts;

@@ -250,6 +250,26 @@ pub enum ObjectOp {
         #[serde(deserialize_with = "rect")]
         at: Rect,
     },
+    /// A binary glTF model, fitted into `at`.
+    #[serde(skip)]
+    InsertModel {
+        data: Arc<[u8]>,
+        #[serde(deserialize_with = "rect")]
+        at: Rect,
+    },
+    /// Turns a 3-D model as a drag does: `about_up` degrees about the
+    /// screen's vertical, then `about_right` about its horizontal.
+    RotateModel {
+        shape: u32,
+        about_up: f64,
+        about_right: f64,
+    },
+    /// Sets a 3-D model's turns about x, y and z, in degrees: the named
+    /// views, and the reset to the front.
+    SetView {
+        shape: u32,
+        turns: [f64; 3],
+    },
     /// SmartArt of one of Kern's layouts, with sample items.
     InsertDiagram {
         layout: String,
@@ -431,6 +451,8 @@ impl ObjectOp {
             ObjectOp::SetMedia { .. } => "media",
             ObjectOp::InsertChart { .. } => "insertChart",
             ObjectOp::InsertDiagram { .. } => "insertDiagram",
+            ObjectOp::InsertModel { .. } => "insertModel",
+            ObjectOp::RotateModel { .. } | ObjectOp::SetView { .. } => "turnModel",
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
             ObjectOp::Merge { .. } => "mergeShapes",
@@ -497,7 +519,9 @@ pub(super) struct Tree<'a> {
 /// An object stored twice, as alternate content: the element that is edited,
 /// and what stands for it.
 pub(super) fn wrapped(doc: &XmlDoc, node: NodeId) -> Option<(NodeId, Option<NodeId>)> {
-    chart::wrapped_chart(doc, node).or_else(|| ink::wrapped_ink(doc, node))
+    chart::wrapped_chart(doc, node)
+        .or_else(|| ink::wrapped_ink(doc, node))
+        .or_else(|| super::model3d::wrapped_model(doc, node))
 }
 
 fn walk(doc: &XmlDoc, node: NodeId, groups: &mut Vec<NodeId>, top: u32, out: &mut Vec<Found>) {
@@ -526,7 +550,7 @@ fn walk(doc: &XmlDoc, node: NodeId, groups: &mut Vec<NodeId>, top: u32, out: &mu
 
 /// The element of `node` that says who it is (19.3.1.12).
 fn identity(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
-    let node = ink::wrapped_ink(doc, node).map_or(node, |w| w.0);
+    let node = wrapped(doc, node).map_or(node, |w| w.0);
     let holder = doc
         .children(node)
         .find(|&c| xml::local(doc, c).starts_with("nv"))?;
@@ -749,6 +773,14 @@ impl Tree<'_> {
         kind: ShapeKind,
         frame: Frame,
     ) -> Result<(), PptxError> {
+        if let Some((choice, fallback)) = super::model3d::wrapped_model(self.doc, node) {
+            if let Some(fallback) = fallback {
+                self.write_frame(fallback, ShapeKind::Picture, frame)?;
+            }
+            let before = xfrm_of(self.doc, choice, kind).and_then(|x| shapes::frame(self.doc, x));
+            self.write_frame(choice, kind, frame)?;
+            return self.follow_model(choice, before, frame);
+        }
         if let Some((choice, Some(fallback))) = ink::wrapped_ink(self.doc, node) {
             let before = xfrm_of(self.doc, choice, kind).and_then(|x| shapes::frame(self.doc, x));
             self.write_frame(choice, kind, frame)?;
@@ -1482,7 +1514,7 @@ impl Tree<'_> {
 }
 
 /// A box neither turned nor mirrored.
-fn plain_frame(rect: Rect) -> Frame {
+pub(super) fn plain_frame(rect: Rect) -> Frame {
     Frame {
         rect,
         rotation: 0.0,
@@ -1772,6 +1804,22 @@ impl EditSession {
         if let ObjectOp::SetMedia { shape, change } = op {
             return self.set_media(drafts, changed, slide, *shape, change);
         }
+        if let ObjectOp::InsertModel { data, at } = op {
+            return self.insert_model(drafts, changed, slide, data, *at);
+        }
+        if let ObjectOp::RotateModel {
+            shape,
+            about_up,
+            about_right,
+        } = *op
+        {
+            return self.turn_model(drafts, changed, slide, shape, |turns| {
+                super::model3d::dragged(turns, about_up, about_right)
+            });
+        }
+        if let ObjectOp::SetView { shape, turns } = *op {
+            return self.turn_model(drafts, changed, slide, shape, |_| turns);
+        }
         if let ObjectOp::Paste { data, by } = op {
             return self.paste(drafts, changed, slide, data, *by);
         }
@@ -2031,6 +2079,9 @@ fn object(
         | ObjectOp::Paste { .. }
         | ObjectOp::InsertMedia { .. }
         | ObjectOp::SetMedia { .. }
+        | ObjectOp::InsertModel { .. }
+        | ObjectOp::RotateModel { .. }
+        | ObjectOp::SetView { .. }
         | ObjectOp::AddStroke { .. }
         | ObjectOp::EraseStroke { .. } => {}
         ObjectOp::Table { shape, op } => {

@@ -65,6 +65,12 @@ impl Canvas<'_> {
             }
             return Ok((self.stand_in("Object", size)?, Kind::Object));
         }
+        if uri == crate::model3d::NAMESPACE {
+            if let Some(drawn) = self.model(source, data, size)? {
+                return Ok((drawn, Kind::Model));
+            }
+            return Ok((self.stand_in("3-D model", size)?, Kind::Model));
+        }
         if uri.ends_with("/chart") {
             if let Some(drawn) = self.chart(source, data, size)? {
                 return Ok((drawn, Kind::Chart));

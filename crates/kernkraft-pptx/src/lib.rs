@@ -15,6 +15,7 @@ mod new;
 mod parts;
 mod shapes;
 mod store;
+mod timing;
 mod xml;
 
 use std::cell::RefCell;
@@ -63,8 +64,13 @@ pub use kernkraft_chart::{
     AxisOf, Cell, CellEdit, ChartKind, ChartOp, ChartPart, LegendAt, NewKind, Stacking, ALL_KINDS,
 };
 pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
+pub use kernkraft_drawing::LinearRgba;
 pub use new::{new_deck, themes, DeckTheme};
 pub use shapes::ShapeKind;
+pub use timing::{
+    Clip, Fired, Frame, LayerFrame, State as ShowState, Target as AnimationTarget, TargetPart,
+    Timeline, Tint,
+};
 
 /// Which part a layer's shape stands in. Shapes are numbered within their
 /// part only.

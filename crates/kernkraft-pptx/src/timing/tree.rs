@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+//! The timing tree as the file holds it (ECMA-376 Part 1, 19.5), with what
+//! playing it needs taken out of each node.
+
+use kernkraft_drawing::LinearRgba;
+use kernkraft_opc::{NodeId, XmlDoc};
+
+use super::{Target, TargetPart};
+use crate::xml;
+
+/// Times are written in milliseconds, fractions in thousandths of a percent
+/// (ST_PositiveFixedPercentage) and angles in 60000ths of a degree.
+const PERCENT: f64 = 100_000.0;
+const ANGLE: f64 = 60_000.0;
+
+pub type ColourOf<'a> = dyn Fn(&XmlDoc, NodeId) -> Option<LinearRgba> + 'a;
+
+#[derive(Debug, Default)]
+pub struct Tree {
+    /// The main sequence, one node for each click.
+    pub main: Vec<Node>,
+    /// Whether the first node of `main` starts with the slide.
+    pub starts_alone: bool,
+    pub triggered: Vec<Triggered>,
+}
+
+#[derive(Debug)]
+pub struct Triggered {
+    pub shape: u32,
+    pub steps: Vec<Node>,
+}
+
+#[derive(Debug)]
+pub struct Node {
+    pub id: Option<u32>,
+    pub delay: f64,
+    /// Another node this one waits for, and whether for its end.
+    pub after: Option<(u32, bool)>,
+    /// The simple duration, `None` where the content decides it or nothing
+    /// runs.
+    pub duration: Option<f64>,
+    pub repeat: f64,
+    pub repeat_duration: Option<f64>,
+    pub auto_reverse: bool,
+    pub accelerate: f64,
+    pub decelerate: f64,
+    pub speed: f64,
+    pub remove: bool,
+    /// The time filter: pairs of time and remapped time, both 0 to 1.
+    pub filter: Vec<(f64, f64)>,
+    pub body: Body,
+}
+
+#[derive(Debug)]
+pub enum Body {
+    Group(Vec<Node>),
+    Act(Target, Action),
+    /// A node kept in the file and not played here.
+    Idle,
+}
+
+#[derive(Debug, Clone)]
+pub enum Value {
+    Number(f64),
+    /// A formula or a word, such as `#ppt_x+0.1` or `visible`.
+    Text(String),
+    Colour(LinearRgba),
+}
+
+#[derive(Debug)]
+pub struct Point {
+    pub time: f64,
+    pub value: Value,
+    pub formula: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum Action {
+    Set {
+        attribute: String,
+        value: Value,
+    },
+    Animate {
+        attribute: String,
+        discrete: bool,
+        sum: bool,
+        points: Vec<Point>,
+        from: Option<String>,
+        to: Option<String>,
+        by: Option<String>,
+    },
+    Effect {
+        out: bool,
+        filter: String,
+        subtype: String,
+        opacity: Option<f64>,
+    },
+    Motion {
+        path: String,
+    },
+    Rotate {
+        from: Option<f64>,
+        to: Option<f64>,
+        by: Option<f64>,
+    },
+    Scale {
+        from: Option<(f64, f64)>,
+        to: Option<(f64, f64)>,
+        by: Option<(f64, f64)>,
+    },
+    Colour {
+        attribute: String,
+        from: Option<LinearRgba>,
+        to: Option<LinearRgba>,
+        shift: [f64; 3],
+    },
+}
+
+struct Reader<'a> {
+    doc: &'a XmlDoc,
+    colour: &'a ColourOf<'a>,
+    report: &'a mut dyn FnMut(String),
+}
+
+/// Reads a slide's `p:timing`; a slide without one has an empty tree.
+pub fn read<'a>(
+    doc: &'a XmlDoc,
+    colour: &'a ColourOf<'a>,
+    report: &'a mut dyn FnMut(String),
+) -> Tree {
+    let mut reader = Reader {
+        doc,
+        colour,
+        report,
+    };
+    let mut tree = Tree::default();
+    let root = reader
+        .named(doc.root(), "timing")
+        .and_then(|t| xml::path(doc, t, &["tnLst", "par", "cTn", "childTnLst"]));
+    let Some(root) = root else { return tree };
+    for sequence in reader.elements(root) {
+        if xml::local(doc, sequence) == "seq" {
+            reader.sequence(sequence, &mut tree);
+        }
+    }
+    tree
+}
+
+impl Reader<'_> {
+    /// The elements inside `node`, taking the newer choice of any
+    /// `mc:AlternateContent` among them.
+    fn elements(&self, node: NodeId) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        for child in self.doc.children(node) {
+            if xml::local(self.doc, child) == "AlternateContent" {
+                if let Some(choice) = self.doc.children(child).next() {
+                    found.extend(self.elements(choice));
+                }
+            } else {
+                found.push(child);
+            }
+        }
+        found
+    }
+
+    fn named(&self, node: NodeId, name: &str) -> Option<NodeId> {
+        self.elements(node)
+            .into_iter()
+            .find(|&c| xml::local(self.doc, c) == name)
+    }
+
+    fn sequence(&mut self, sequence: NodeId, tree: &mut Tree) {
+        let Some(common) = self.named(sequence, "cTn") else {
+            return;
+        };
+        let interactive = xml::attr(self.doc, common, "nodeType") == Some("interactiveSeq");
+        let groups: Vec<NodeId> = self
+            .named(common, "childTnLst")
+            .map(|list| self.elements(list))
+            .unwrap_or_default();
+        let steps: Vec<Node> = groups.iter().map(|&g| self.node(g)).collect();
+        if !interactive {
+            tree.starts_alone = groups.first().is_some_and(|&g| self.starts_alone(g));
+            tree.main = steps;
+            return;
+        }
+        let shape = self
+            .named(common, "stCondLst")
+            .and_then(|l| xml::path(self.doc, l, &["cond", "tgtEl", "spTgt"]))
+            .and_then(|t| xml::number(self.doc, t, "spid"));
+        match shape {
+            Some(shape) => tree.triggered.push(Triggered { shape, steps }),
+            None => (self.report)("a sequence with no shape to start it is not played".to_owned()),
+        }
+    }
+
+    fn conditions(&self, common: NodeId) -> Vec<NodeId> {
+        self.named(common, "stCondLst")
+            .map(|l| self.elements(l))
+            .unwrap_or_default()
+    }
+
+    /// A group starts with the slide where it does not wait for a click.
+    fn starts_alone(&self, group: NodeId) -> bool {
+        let Some(common) = self.named(group, "cTn") else {
+            return false;
+        };
+        let conditions = self.conditions(common);
+        conditions
+            .iter()
+            .any(|&c| xml::attr(self.doc, c, "evt") == Some("onBegin"))
+            || !conditions
+                .iter()
+                .any(|&c| xml::attr(self.doc, c, "delay") == Some("indefinite"))
+    }
+
+    /// The `cTn` of a node: its own for a container, its behaviour's for the
+    /// rest.
+    fn common(&self, node: NodeId) -> Option<NodeId> {
+        self.named(node, "cTn").or_else(|| {
+            let behaviour = self
+                .named(node, "cBhvr")
+                .or_else(|| self.named(node, "cMediaNode"))?;
+            self.named(behaviour, "cTn")
+        })
+    }
+
+    fn time(&self, node: NodeId, name: &str) -> Option<f64> {
+        match xml::attr(self.doc, node, name)? {
+            "indefinite" => Some(f64::INFINITY),
+            text => text.parse().ok(),
+        }
+    }
+
+    fn fraction(&self, node: NodeId, name: &str) -> Option<f64> {
+        xml::number::<f64>(self.doc, node, name).map(|v| v / PERCENT)
+    }
+
+    fn node(&mut self, element: NodeId) -> Node {
+        let mut node = Node {
+            id: None,
+            delay: 0.0,
+            after: None,
+            duration: None,
+            repeat: 1.0,
+            repeat_duration: None,
+            auto_reverse: false,
+            accelerate: 0.0,
+            decelerate: 0.0,
+            speed: 1.0,
+            remove: false,
+            filter: Vec::new(),
+            body: Body::Idle,
+        };
+        if let Some(common) = self.common(element) {
+            self.timing(common, &mut node);
+        }
+        node.body = match xml::local(self.doc, element) {
+            "par" | "seq" | "excl" => {
+                let children = self
+                    .named(element, "cTn")
+                    .and_then(|c| self.named(c, "childTnLst"))
+                    .map(|list| self.elements(list))
+                    .unwrap_or_default();
+                Body::Group(children.into_iter().map(|c| self.node(c)).collect())
+            }
+            "audio" | "video" | "cmd" => Body::Idle,
+            kind => match self.act(element, kind) {
+                Some((target, action)) => Body::Act(target, action),
+                None => {
+                    (self.report)(format!("an animation step `{kind}` is kept and not played"));
+                    Body::Idle
+                }
+            },
+        };
+        node
+    }
+
+    fn timing(&self, common: NodeId, node: &mut Node) {
+        node.id = xml::number(self.doc, common, "id");
+        // An indefinite duration holds what was done until the slide is left:
+        // there is nothing to run, so the show does not wait for it.
+        node.duration = self.time(common, "dur").filter(|d| d.is_finite());
+        // `repeatCount` is in thousandths of a repeat.
+        node.repeat = self.time(common, "repeatCount").map_or(1.0, |v| v / 1000.0);
+        node.repeat_duration = self.time(common, "repeatDur");
+        node.auto_reverse = xml::flag(self.doc, common, "autoRev") == Some(true);
+        node.accelerate = self.fraction(common, "accel").unwrap_or(0.0);
+        node.decelerate = self.fraction(common, "decel").unwrap_or(0.0);
+        node.speed = self.fraction(common, "spd").unwrap_or(1.0).abs();
+        node.remove = xml::attr(self.doc, common, "fill") == Some("remove");
+        node.filter = xml::attr(self.doc, common, "tmFilter")
+            .map(time_filter)
+            .unwrap_or_default();
+        let conditions = self.conditions(common);
+        let chosen = conditions
+            .iter()
+            .find(|&&c| xml::attr(self.doc, c, "evt").is_some())
+            .or_else(|| conditions.first());
+        if let Some(&condition) = chosen {
+            node.delay = self
+                .time(condition, "delay")
+                .filter(|d| d.is_finite())
+                .unwrap_or(0.0);
+            let other = self
+                .named(condition, "tn")
+                .and_then(|t| xml::number(self.doc, t, "val"));
+            let at_end = xml::attr(self.doc, condition, "evt") == Some("onEnd");
+            node.after = other.map(|id| (id, at_end));
+        }
+    }
+
+    fn target(&self, behaviour: NodeId) -> Option<Target> {
+        let shape = xml::path(self.doc, behaviour, &["tgtEl", "spTgt"])?;
+        let id = xml::number(self.doc, shape, "spid")?;
+        let range = |node: NodeId| {
+            Some((
+                xml::number(self.doc, node, "st")?,
+                xml::number(self.doc, node, "end")?,
+            ))
+        };
+        let mut part = TargetPart::Shape;
+        for inside in self.elements(shape) {
+            match xml::local(self.doc, inside) {
+                "bg" => part = TargetPart::Background,
+                "txEl" => {
+                    for text in self.elements(inside) {
+                        let Some((first, last)) = range(text) else {
+                            continue;
+                        };
+                        part = match xml::local(self.doc, text) {
+                            "pRg" => TargetPart::Paragraphs(first, last),
+                            _ => TargetPart::Characters(first, last),
+                        };
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(Target { shape: id, part })
+    }
+
+    fn value(&self, holder: NodeId) -> Option<Value> {
+        let node = self.elements(holder).into_iter().next()?;
+        let text = || xml::attr(self.doc, node, "val");
+        match xml::local(self.doc, node) {
+            "strVal" => Some(Value::Text(text()?.to_owned())),
+            "boolVal" => Some(Value::Text(text()?.to_owned())),
+            "intVal" | "fltVal" => text()?.parse().ok().map(Value::Number),
+            "clrVal" => (self.colour)(self.doc, node).map(Value::Colour),
+            _ => None,
+        }
+    }
+
+    fn pair(&self, node: NodeId, name: &str) -> Option<(f64, f64)> {
+        let point = self.named(node, name)?;
+        Some((
+            self.fraction(point, "x").unwrap_or(1.0),
+            self.fraction(point, "y").unwrap_or(1.0),
+        ))
+    }
+
+    fn act(&mut self, element: NodeId, kind: &str) -> Option<(Target, Action)> {
+        let behaviour = self.named(element, "cBhvr")?;
+        let target = self.target(behaviour)?;
+        let attribute = self
+            .named(behaviour, "attrNameLst")
+            .and_then(|l| self.named(l, "attrName"))
+            .map(|n| self.doc.text(n))
+            .unwrap_or_default();
+        let owned = |name: &str| xml::attr(self.doc, element, name).map(str::to_owned);
+        let angle = |name: &str| xml::number::<f64>(self.doc, element, name).map(|v| v / ANGLE);
+        let action = match kind {
+            "set" => Action::Set {
+                value: self.value(self.named(element, "to")?)?,
+                attribute,
+            },
+            "anim" => Action::Animate {
+                attribute,
+                discrete: xml::attr(self.doc, element, "calcmode") == Some("discrete"),
+                sum: xml::attr(self.doc, behaviour, "additive") == Some("sum"),
+                points: self.points(element),
+                from: owned("from"),
+                to: owned("to"),
+                by: owned("by"),
+            },
+            "animEffect" => {
+                let filter = xml::attr(self.doc, element, "filter")?;
+                let (name, subtype) = match filter.split_once('(') {
+                    Some((name, rest)) => (name, rest.trim_end_matches(')')),
+                    None => (filter, ""),
+                };
+                Action::Effect {
+                    out: xml::attr(self.doc, element, "transition") == Some("out"),
+                    filter: name.to_owned(),
+                    subtype: subtype.to_owned(),
+                    opacity: xml::attr(self.doc, element, "prLst")
+                        .and_then(|p| p.strip_prefix("opacity:"))
+                        .and_then(|v| v.trim().trim_end_matches(';').parse().ok()),
+                }
+            }
+            "animMotion" => Action::Motion {
+                path: owned("path")?,
+            },
+            "animRot" => Action::Rotate {
+                from: angle("from"),
+                to: angle("to"),
+                by: angle("by"),
+            },
+            "animScale" => Action::Scale {
+                from: self.pair(element, "from"),
+                to: self.pair(element, "to"),
+                by: self.pair(element, "by"),
+            },
+            "animClr" => {
+                let colour = |name| (self.colour)(self.doc, self.named(element, name)?);
+                let mut shift = [0.0; 3];
+                if let Some(by) = self.named(element, "by") {
+                    if let Some(hsl) = self.named(by, "hsl") {
+                        let part = |name| xml::number::<f64>(self.doc, hsl, name).unwrap_or(0.0);
+                        shift = [part("h") / ANGLE, part("s") / PERCENT, part("l") / PERCENT];
+                    }
+                }
+                Action::Colour {
+                    attribute,
+                    from: colour("from"),
+                    to: colour("to"),
+                    shift,
+                }
+            }
+            _ => return None,
+        };
+        Some((target, action))
+    }
+
+    fn points(&self, element: NodeId) -> Vec<Point> {
+        let Some(list) = self.named(element, "tavLst") else {
+            return Vec::new();
+        };
+        self.elements(list)
+            .into_iter()
+            .filter_map(|tav| {
+                Some(Point {
+                    // A point with no time of its own is at the start.
+                    time: self.fraction(tav, "tm").unwrap_or(0.0),
+                    value: self.value(self.named(tav, "val")?)?,
+                    formula: xml::attr(self.doc, tav, "fmla")
+                        .filter(|f| !f.is_empty())
+                        .map(str::to_owned),
+                })
+            })
+            .collect()
+    }
+}
+
+/// `"0,0; .5,1; 1,1"` as pairs.
+fn time_filter(text: &str) -> Vec<(f64, f64)> {
+    text.split(';')
+        .filter_map(|pair| {
+            let (at, to) = pair.split_once(',')?;
+            Some((at.trim().parse().ok()?, to.trim().parse().ok()?))
+        })
+        .collect()
+}

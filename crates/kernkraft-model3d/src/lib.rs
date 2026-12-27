@@ -9,12 +9,14 @@
 
 mod camera;
 mod error;
+mod extrude;
 mod math;
 mod mesh;
 mod render;
 
 pub use camera::{Camera, Projected, Projection};
 pub use error::Error;
+pub use extrude::{extrude, OutlinePoint};
 pub use math::{Rotation, Vec3};
 pub use mesh::Mesh;
 pub use render::{Canvas, Light, MAX_PIXELS};

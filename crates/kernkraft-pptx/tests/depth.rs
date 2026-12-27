@@ -121,3 +121,36 @@ fn a_bevel_lays_bands_round_the_face() {
     assert_eq!(bands[0], [100.0, 100.0, 110.0, 200.0]);
     assert_eq!(bands[3], [190.0, 100.0, 200.0, 200.0]);
 }
+
+#[test]
+fn a_picture_is_turned_with_its_box() {
+    let picture = format!(
+        "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>\
+         <p:blipFill><a:blip r:embed=\"rId9\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+         <p:spPr>{}<a:scene3d><a:camera prst=\"orthographicFront\"><a:rot lat=\"0\" lon=\"3600000\" rev=\"0\"/></a:camera>\
+         <a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d></p:spPr></p:pic>",
+        xfrm(100, 100, 100, 100)
+    );
+    let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let mut slide = Slide::with(&picture);
+    slide.rels = vec![("rId9".into(), "image".into(), "../media/image1.png".into())];
+    let mut builder = Builder::new(vec![slide]);
+    builder.parts = vec![("ppt/media/image1.png".into(), bytes.into_inner())];
+    let mut deck = builder.open();
+    let drawing = deck.layers(FIRST).unwrap();
+    fn placed(steps: &[Step]) -> Option<[f64; 2]> {
+        steps.iter().find_map(|step| match step {
+            Step::Image { placement, .. } => Some([placement.x0, placement.xx]),
+            Step::Group { steps, .. } => placed(steps),
+            _ => None,
+        })
+    }
+    let [x0, xx] = placed(&drawing.layers.last().unwrap().scene.steps).unwrap();
+    assert!(
+        (x0 - 125.0).abs() < 0.01 && (xx - 50.0).abs() < 0.01,
+        "{x0} {xx}"
+    );
+    assert!(deck.problems().is_empty(), "{:?}", deck.problems());
+}

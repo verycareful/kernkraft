@@ -505,6 +505,10 @@ impl Depth {
         })
     }
 
+    pub(super) fn in_perspective(&self) -> bool {
+        self.eye.is_some()
+    }
+
     /// The flat shape's plane to the front face's, about its middle.
     pub(super) fn face(&self, size: &Frame) -> Transform {
         self.local(size, Self::centre(size), self.rise())
@@ -658,6 +662,9 @@ impl Depth {
         });
         let mut drawn = Vec::new();
         let rings = contours(outline);
+        // Walls and bevels take a colour, which a picture's face does not give.
+        *left_out |= (self.extrusion > 0.0 && self.wall.or(fill).is_none())
+            || (self.bevel.is_some() && fill.is_none());
         if let (true, Some(colour)) = (self.extrusion > 0.0, self.wall.or(fill)) {
             let mut walls = Vec::new();
             for ring in &rings {

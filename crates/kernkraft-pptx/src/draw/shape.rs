@@ -557,6 +557,16 @@ impl<'c> Canvas<'c> {
                 steps.extend(line_step(line, one.path.clone(), &around)?);
             }
         }
+        if let Some(depth) = self.depth(&properties, looks.fill.1)? {
+            // A picture is placed as a whole, so a perspective does not narrow
+            // its far side.
+            let mut left_out = depth.in_perspective();
+            let face = steps.len();
+            steps = depth.draw(steps, face, &outline, &size, &mut left_out)?;
+            if left_out {
+                self.report("3-D effects are not drawn".to_owned());
+            }
+        }
         Ok((
             Local {
                 steps: self.effected(steps, looks.effects, size)?,

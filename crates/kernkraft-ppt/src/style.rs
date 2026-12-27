@@ -42,6 +42,9 @@ pub(crate) struct CharStyle {
     pub colour: Option<TextColour>,
     /// The baseline as a percentage of the line height, positive for above.
     pub position: Option<i16>,
+    /// The run's grouping for what a later version keeps beside it
+    /// (`pp9rt`, section 2.9.16). Nothing inherits it.
+    pub group: u8,
 }
 
 /// The bits of `CFMasks` (section 2.9.15).
@@ -53,6 +56,9 @@ mod cf {
     pub const EMBOSS: u32 = 1 << 9;
     /// Any of these, or a run grouping, means `fontStyle` is there.
     pub const STYLE: u32 = 0x3C00 | 0x2B7;
+    /// Where `pp9rt` lies in `fontStyle`, four bits.
+    pub const GROUP_SHIFT: u16 = 10;
+    pub const GROUP: u16 = 0xF;
     pub const TYPEFACE: u32 = 1 << 16;
     pub const SIZE: u32 = 1 << 17;
     pub const COLOR: u32 = 1 << 18;
@@ -74,6 +80,7 @@ impl CharStyle {
             out.underline = bit(cf::UNDERLINE, 1 << 2);
             out.shadow = bit(cf::SHADOW, 1 << 4);
             out.emboss = bit(cf::EMBOSS, 1 << 9);
+            out.group = ((style >> cf::GROUP_SHIFT) & cf::GROUP) as u8;
         }
         if mask & cf::TYPEFACE != 0 {
             out.font = Some(fields.u16()?);
@@ -113,6 +120,7 @@ impl CharStyle {
             size: self.size.or(under.size),
             colour: self.colour.or(under.colour),
             position: self.position.or(under.position),
+            group: self.group,
         }
     }
 }
@@ -127,6 +135,10 @@ pub(crate) struct ParagraphStyle {
     pub bullet_has_font: Option<bool>,
     pub bullet_has_colour: Option<bool>,
     pub bullet_has_size: Option<bool>,
+    /// Whether the bullet counts, and its scheme
+    /// (`TextAutoNumberSchemeEnum`, section 2.13.28) and first number.
+    pub numbered: Option<bool>,
+    pub scheme: Option<(u16, u16)>,
     /// A UTF-16 unit.
     pub bullet_char: Option<u16>,
     pub bullet_font: Option<u16>,
@@ -242,7 +254,8 @@ impl ParagraphStyle {
             let value = fields.u16()?;
             let bit = |m: u32, b: u16| (mask & m != 0).then_some(value & b != 0);
             out.east_asian_break = bit(pf::CHAR_WRAP, 1);
-            out.latin_break = bit(pf::WORD_WRAP, 2);
+            // The binary flag keeps words whole; DrawingML's says they may break.
+            out.latin_break = bit(pf::WORD_WRAP, 2).map(|keeps| !keeps);
             out.hanging_punctuation = bit(pf::OVERFLOW, 4);
         }
         if mask & pf::TEXT_DIRECTION != 0 {
@@ -258,6 +271,8 @@ impl ParagraphStyle {
             bullet_has_font: self.bullet_has_font.or(under.bullet_has_font),
             bullet_has_colour: self.bullet_has_colour.or(under.bullet_has_colour),
             bullet_has_size: self.bullet_has_size.or(under.bullet_has_size),
+            numbered: self.numbered.or(under.numbered),
+            scheme: self.scheme.or(under.scheme),
             bullet_char: self.bullet_char.or(under.bullet_char),
             bullet_font: self.bullet_font.or(under.bullet_font),
             bullet_size: self.bullet_size.or(under.bullet_size),

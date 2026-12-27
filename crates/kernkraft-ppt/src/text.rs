@@ -32,6 +32,37 @@ pub(crate) enum Field {
     Footer,
 }
 
+/// How many run groupings there are.
+const GROUPS: usize = 16;
+
+/// The fields of a `TextSIException` (section 2.9.32) after its mask, of
+/// which the language is returned; spelling and grammar marks are not carried.
+pub(crate) fn special_exception(fields: &mut Fields, mask: u32) -> Result<Option<u16>, PptError> {
+    if mask & (1 << 0) != 0 {
+        fields.u16()?;
+    }
+    let mut language = None;
+    if mask & (1 << 1) != 0 {
+        language = Some(fields.u16()?);
+    }
+    if mask & (1 << 2) != 0 {
+        fields.u16()?;
+    }
+    if mask & (1 << 6) != 0 {
+        fields.u16()?;
+    }
+    if mask & (1 << 5) != 0 {
+        fields.u32()?;
+    }
+    // Smart tags: a count, then that many indexes.
+    if mask & (1 << 9) != 0 {
+        for _ in 0..fields.u32()? {
+            fields.u32()?;
+        }
+    }
+    Ok(language)
+}
+
 /// A run of characters that share a paragraph's formatting.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParagraphRun {
@@ -52,6 +83,8 @@ pub(crate) struct TextBody {
     /// Runs of characters and the language of each.
     pub languages: Vec<(u32, Option<u16>)>,
     pub ruler: Option<Ruler>,
+    /// Runs of characters and the numbering of each.
+    pub numbering: Vec<(u32, ParagraphStyle)>,
     /// Set where the shape's text is kept in the slide list: its index there.
     pub outline: Option<usize>,
 }
@@ -111,6 +144,25 @@ impl TextBody {
         Ok(())
     }
 
+    /// Gives each item to the next sequence of character runs that share a
+    /// grouping, where the item's place matches it (section 2.9.67).
+    pub fn number(&mut self, items: &[ParagraphStyle]) {
+        let mut sequences = self.characters.chunk_by(|a, b| a.1.group == b.1.group);
+        let mut next = sequences.next();
+        for (place, item) in items.iter().enumerate() {
+            let Some(sequence) = next else {
+                break;
+            };
+            if place % GROUPS == usize::from(sequence[0].1.group) {
+                let count = sequence
+                    .iter()
+                    .fold(0_u32, |sum, run| sum.saturating_add(run.0));
+                self.numbering.push((count, item.clone()));
+                next = sequences.next();
+            }
+        }
+    }
+
     /// The formatting runs, which cover the characters and the closing
     /// paragraph break (section 2.9.44).
     fn styles(&mut self, record: &Record) -> Result<(), PptError> {
@@ -138,35 +190,13 @@ impl TextBody {
         Ok(())
     }
 
-    /// The language of each run (section 2.9.54); spelling and grammar marks
-    /// are not carried.
+    /// The language of each run (section 2.9.54).
     fn special_info(&mut self, record: &Record) -> Result<(), PptError> {
         let mut fields = Fields::new(record.data);
         while !fields.is_empty() {
             let count = fields.u32()?;
             let mask = fields.u32()?;
-            if mask & (1 << 0) != 0 {
-                fields.u16()?;
-            }
-            let mut language = None;
-            if mask & (1 << 1) != 0 {
-                language = Some(fields.u16()?);
-            }
-            if mask & (1 << 2) != 0 {
-                fields.u16()?;
-            }
-            if mask & (1 << 6) != 0 {
-                fields.u16()?;
-            }
-            if mask & (1 << 5) != 0 {
-                fields.u32()?;
-            }
-            // Smart tags: a count, then that many indexes.
-            if mask & (1 << 9) != 0 {
-                for _ in 0..fields.u32()? {
-                    fields.u32()?;
-                }
-            }
+            let language = special_exception(&mut fields, mask)?;
             self.languages.push((count, language));
         }
         Ok(())

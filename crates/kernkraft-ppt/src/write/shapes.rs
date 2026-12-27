@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::document::Document;
 use crate::drawing::{flag, Box4, Properties, Shape};
 use crate::record::Record;
-use crate::style::TextStyle;
+use crate::style::{ParagraphStyle, TextStyle};
 use crate::text::{text_type, TextBody};
 use crate::write::geometry::{self, PICTURE_FRAME, TEXT_BOX};
 use crate::write::look::{self, prop};
@@ -130,6 +130,7 @@ pub(crate) struct Writer<'a, 'g, 'p> {
     pub masters: &'a BTreeMap<u32, Properties>,
     /// The text of the slide's placeholders in the slide list.
     pub outline: &'a [Vec<Record<'a>>],
+    pub outline_numbering: &'a BTreeMap<usize, Vec<ParagraphStyle>>,
     pub fields: Fields,
     pub gallery: &'g mut Gallery<'p>,
     pub relations: Relations,
@@ -346,6 +347,7 @@ impl<'a> Writer<'a, '_, '_> {
             return Ok(None);
         };
         let mut body = TextBody::read(textbox.children())?;
+        let mut numbering = &shape.numbering;
         if let Some(index) = body.outline {
             let records = self
                 .outline
@@ -354,7 +356,9 @@ impl<'a> Writer<'a, '_, '_> {
             let ruler = body.ruler.take();
             body = TextBody::read(records.iter().map(|&r| Ok(r)))?;
             body.ruler = ruler.or(body.ruler);
+            numbering = self.outline_numbering.get(&index).unwrap_or(numbering);
         }
+        body.number(numbering);
         Ok(Some(body))
     }
 

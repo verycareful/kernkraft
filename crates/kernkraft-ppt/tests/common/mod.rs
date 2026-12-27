@@ -9,8 +9,9 @@ use std::path::PathBuf;
 
 use kernkraft_fs::NoProgress;
 use kernkraft_opc::cfb::{self, Item};
+use kernkraft_opc::{Limits, Package, PartName};
 use kernkraft_ppt::{NotCarried, PptError};
-use kernkraft_pptx::{Deck, OpenOptions, SlideId};
+use kernkraft_pptx::{Deck, DeckKind, EditSession, OpenOptions, SlideId};
 
 /// An atom.
 pub fn atom(version: u16, instance: u16, kind: u16, data: &[u8]) -> Vec<u8> {
@@ -239,6 +240,9 @@ pub struct ShapeSpec {
     /// `(property id, value)` and complex data.
     pub properties: Vec<(u16, u32)>,
     pub complex: Vec<(u16, Vec<u8>)>,
+    /// Complex properties whose stated length leaves out the six bytes of
+    /// their array's header.
+    pub headerless: Vec<u16>,
     /// `(position, placement id, size)`.
     pub placeholder: Option<(i32, u8, u8)>,
     pub client_data: Vec<Vec<u8>>,
@@ -261,7 +265,12 @@ pub fn shape(spec: &ShapeSpec) -> Vec<u8> {
         }
         for (id, complex) in &spec.complex {
             data.extend((id | 0x8000).to_le_bytes());
-            data.extend(u32::try_from(complex.len()).unwrap().to_le_bytes());
+            let unstated = if spec.headerless.contains(id) { 6 } else { 0 };
+            data.extend(
+                u32::try_from(complex.len() - unstated)
+                    .unwrap()
+                    .to_le_bytes(),
+            );
         }
         for (_, complex) in &spec.complex {
             data.extend(complex);
@@ -343,6 +352,29 @@ pub fn presentation(slides: Vec<Vec<u8>>) -> Made {
     made
 }
 
+/// An `IMsoArray` of elements `size` bytes each, `stated` in its header.
+pub fn array(stated: u16, size: usize, data: &[u8]) -> Vec<u8> {
+    let count = u16::try_from(data.len() / size).unwrap();
+    let mut out: Vec<u8> = [count, count, stated]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    out.extend(data);
+    out
+}
+
+/// The XML of a part of the deck as it saves.
+pub fn saved(deck: Deck, part: &str) -> String {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("saved.pptx");
+    EditSession::new(deck)
+        .save_as(&path, DeckKind::Pptx, false, &[])
+        .unwrap();
+    let package = Package::open(&path, &Limits::default(), &NoProgress).unwrap();
+    let data = package.part(&PartName::new(part).unwrap()).unwrap();
+    String::from_utf8(data.into_owned()).unwrap()
+}
+
 pub fn write(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("made.ppt");
@@ -363,4 +395,43 @@ pub fn texts(deck: &mut Deck, slide: u32) -> Vec<String> {
         .iter()
         .flat_map(|t| t.lines.iter().map(|l| l.text.clone()))
         .collect()
+}
+
+/// A `___PPT9` programmable tag holding `records`.
+pub fn pp9(records: &[Vec<u8>]) -> Vec<u8> {
+    let tag = container(
+        0,
+        0x138A,
+        &[
+            atom(0, 0, 0x0FBA, &utf16("___PPT9")),
+            atom(0, 0, 0x138B, &records.concat()),
+        ],
+    );
+    container(0, 0x1388, &[tag])
+}
+
+/// A StyleTextProp9Atom whose items number their text, each from a scheme and
+/// a first number, or do not.
+pub fn numbering(items: &[Option<(u16, u16)>]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for item in items {
+        // The number flag and, where numbered, the scheme.
+        let mask: u32 = if item.is_some() {
+            0x0300_0000
+        } else {
+            0x0200_0000
+        };
+        data.extend(mask.to_le_bytes());
+        match item {
+            Some((scheme, start)) => {
+                for v in [1, *scheme, *start] {
+                    data.extend(v.to_le_bytes());
+                }
+            }
+            None => data.extend(0_u16.to_le_bytes()),
+        }
+        // No character or language fields.
+        data.extend(words(&[0, 0]));
+    }
+    atom(0, 0, 0x0FAC, &data)
 }

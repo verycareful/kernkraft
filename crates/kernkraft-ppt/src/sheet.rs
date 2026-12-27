@@ -5,6 +5,7 @@
 
 use crate::drawing::Drawing;
 use crate::headers::HeadersFooters;
+use crate::pp9;
 use crate::record::{kind, Record};
 use crate::style::{self, TextStyle};
 use crate::text::text_type;
@@ -93,6 +94,15 @@ impl<'a> Sheet<'a> {
                     }
                 }
                 _ => {}
+            }
+        }
+        for record in pp9::extension(container)? {
+            let record = record?;
+            if record.kind != kind::TEXT_MASTER_STYLE_9 {
+                continue;
+            }
+            if let Some(slot) = out.styles.get_mut(usize::from(record.instance)) {
+                pp9::master_style(&record, slot.get_or_insert_default())?;
             }
         }
         Ok(out)

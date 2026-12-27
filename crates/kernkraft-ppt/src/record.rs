@@ -52,10 +52,7 @@ impl<'a> Record<'a> {
     /// The records inside a container. A record that does not fit ends the
     /// list with its error.
     pub fn children(&self) -> Records<'a> {
-        Records {
-            data: if self.is_container() { self.data } else { &[] },
-            at: 0,
-        }
+        Records::of(if self.is_container() { self.data } else { &[] })
     }
 
     /// The first child of a kind; a damaged record before it is an error.
@@ -97,6 +94,13 @@ pub(crate) struct Records<'a> {
     at: usize,
 }
 
+impl<'a> Records<'a> {
+    /// The records lying one after another in `data`.
+    pub fn of(data: &'a [u8]) -> Records<'a> {
+        Records { data, at: 0 }
+    }
+}
+
 impl<'a> Iterator for Records<'a> {
     type Item = Result<Record<'a>, PptError>;
 
@@ -131,6 +135,11 @@ impl<'a> Fields<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.at >= self.data.len()
+    }
+
+    /// What has not been read.
+    pub fn rest(&self) -> &'a [u8] {
+        self.data.get(self.at..).unwrap_or_default()
     }
 
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], PptError> {
@@ -198,6 +207,13 @@ pub(crate) mod kind {
     pub const HEADER_MC: u16 = 0x0FF9;
     pub const FOOTER_MC: u16 = 0x0FFA;
     pub const RTF_DATE_TIME_MC: u16 = 0x1015;
+    pub const PROG_TAGS: u16 = 0x1388;
+    pub const PROG_BINARY_TAG: u16 = 0x138A;
+    pub const BINARY_TAG_DATA: u16 = 0x138B;
+    pub const STYLE_TEXT_PROP_9: u16 = 0x0FAC;
+    pub const TEXT_MASTER_STYLE_9: u16 = 0x0FAD;
+    pub const OUTLINE_TEXT_PROPS_9: u16 = 0x0FAE;
+    pub const OUTLINE_TEXT_HEADER_9: u16 = 0x0FAF;
     pub const USER_EDIT: u16 = 0x0FF5;
     pub const CURRENT_USER: u16 = 0x0FF6;
     pub const PERSIST_DIRECTORY: u16 = 0x1772;

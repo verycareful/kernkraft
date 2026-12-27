@@ -398,6 +398,11 @@ mod segment {
     pub const ESCAPE: u16 = 5;
 }
 
+/// The escape codes that leave a path unfilled or unstroked, and those that
+/// only say how an editor moves its points (section 2.4.31). None of them
+/// takes points.
+const PATH_HINTS: std::ops::RangeInclusive<u16> = 0x0A..=0x14;
+
 /// `shapePath` values (section 2.3.6.5) that draw curves, and that close.
 const PATH_CLOSED: [u32; 2] = [1, 3];
 const PATH_CURVES: [u32; 2] = [2, 3];
@@ -448,14 +453,10 @@ fn custom(p: &Properties) -> Option<String> {
                     }
                     segment::CLOSE => path += "<a:close/>",
                     segment::END => {}
-                    // Escapes change how a path is filled and edited; those
-                    // that draw arcs take points of their own, so a path
-                    // with one is not read.
-                    segment::ESCAPE => {
-                        let code = (info >> 8) & 0x1F;
-                        if !matches!(code, 0x0A | 0x0B) {
-                            return None;
-                        }
+                    // The other escapes draw arcs from points of their own,
+                    // so a path with one is not read.
+                    segment::ESCAPE if !PATH_HINTS.contains(&((info >> 8) & 0x1F)) => {
+                        return None;
                     }
                     _ => {}
                 }

@@ -10,6 +10,7 @@ mod drawing;
 mod error;
 mod headers;
 mod persist;
+mod pp9;
 mod record;
 mod sheet;
 mod style;

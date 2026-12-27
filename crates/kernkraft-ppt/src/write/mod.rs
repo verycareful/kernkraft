@@ -347,6 +347,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             styles: &self.masters[master].styles,
             masters: &self.masters[master].shapes,
             outline: &listed.outline,
+            outline_numbering: &listed.numbering,
             fields,
             gallery: &mut self.gallery,
             relations: Relations::default(),

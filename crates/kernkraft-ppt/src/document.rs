@@ -5,8 +5,11 @@
 //! text defaults, shape defaults, pictures and the lists of masters and
 //! slides.
 
+use std::collections::BTreeMap;
+
 use crate::drawing::Properties;
 use crate::headers::HeadersFooters;
+use crate::pp9;
 use crate::record::{kind, Record};
 use crate::style::{self, CharStyle, LevelStyle, ParagraphStyle, Ruler, TextStyle};
 use crate::PptError;
@@ -54,6 +57,8 @@ pub(crate) struct Listed<'a> {
     pub id: u32,
     /// The text bodies of its placeholders, each begun by a text header.
     pub outline: Vec<Vec<Record<'a>>>,
+    /// The numbering of those bodies, by their place among them.
+    pub numbering: BTreeMap<usize, Vec<ParagraphStyle>>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,7 +118,23 @@ impl<'a> Document<'a> {
                 _ => {}
             }
         }
+        out.outline_numbering(container)?;
         Ok(out)
+    }
+
+    fn outline_numbering(&mut self, container: &Record<'a>) -> Result<(), PptError> {
+        for record in pp9::extension(container)? {
+            let record = record?;
+            if record.kind != kind::OUTLINE_TEXT_PROPS_9 {
+                continue;
+            }
+            for entry in pp9::outline_entries(&record)? {
+                if let Some(slide) = self.slides.iter_mut().find(|s| s.id == entry.slide) {
+                    slide.numbering.insert(entry.text, entry.items);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn environment(&mut self, container: &Record<'a>) -> Result<(), PptError> {
@@ -191,6 +212,7 @@ fn list<'a>(container: &Record<'a>) -> Result<Vec<Listed<'a>>, PptError> {
                 persist: record.u32(0)?,
                 id: record.u32(12)?,
                 outline: Vec::new(),
+                numbering: BTreeMap::new(),
             });
             continue;
         }

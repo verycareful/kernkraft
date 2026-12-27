@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::pp9;
 use crate::record::{kind, Fields, Record};
+use crate::style::ParagraphStyle;
 use crate::PptError;
 
 /// Groups nested deeper than this are refused; a drawing is read by
@@ -21,6 +23,36 @@ pub(crate) mod flag {
     pub const FLIP_H: u32 = 1 << 6;
     pub const FLIP_V: u32 = 1 << 7;
     pub const BACKGROUND: u32 = 1 << 10;
+}
+
+/// The properties whose complex data is an `IMsoArray` (MS-ODRAW section
+/// 2.2.51): wrap points, table rows, a path's vertices and segments, its
+/// connection sites, handles and text box, gradient stops, dashes, and a
+/// diagram's relations and bounds.
+const ARRAYS: [u16; 15] = [
+    0x0383, 0x03A0, 0x0145, 0x0146, 0x0151, 0x0152, 0x0155, 0x0157, 0x0197, 0x01CF, 0x054F, 0x058F,
+    0x05CF, 0x060F, 0x0504,
+];
+
+/// An array's header: how many elements, how many it has room for, and each
+/// one's size.
+const ARRAY_HEADER: usize = 6;
+
+/// The element size that stands for eight-byte elements cut to four.
+const CUT_ELEMENTS: u16 = 0xFFF0;
+
+/// Whether the array at the front of `data` is `length` bytes without its
+/// header. PowerPoint states such a length for arrays whose elements are cut.
+fn states_elements_only(data: &[u8], length: usize) -> bool {
+    let Some(header) = data.get(..ARRAY_HEADER) else {
+        return false;
+    };
+    let count = usize::from(u16::from_le_bytes([header[0], header[1]]));
+    let size = match u16::from_le_bytes([header[4], header[5]]) {
+        CUT_ELEMENTS => 4,
+        size => usize::from(size),
+    };
+    count.checked_mul(size) == Some(length)
 }
 
 /// A property's value, with the data of a complex one.
@@ -44,14 +76,17 @@ impl Properties {
             .map(|_| Ok((fields.u16()?, fields.u32()?)))
             .collect::<Result<_, PptError>>()?;
         for (opid, value) in entries {
+            let id = opid & 0x3FFF;
             let data = if opid & 0x8000 != 0 {
-                let length = usize::try_from(value)
+                let mut length = usize::try_from(value)
                     .map_err(|_| PptError::Malformed("a property is too long"))?;
+                if ARRAYS.contains(&id) && states_elements_only(fields.rest(), length) {
+                    length += ARRAY_HEADER;
+                }
                 Some(fields.take(length)?.to_vec())
             } else {
                 None
             };
-            let id = opid & 0x3FFF;
             // Boolean properties keep, bit by bit, the values that any table
             // says it sets.
             if id & 0x3F == 0x3F {
@@ -150,6 +185,8 @@ pub(crate) struct Shape<'a> {
     /// A reference to an embedded or linked object, sound or video.
     pub object: Option<u32>,
     pub textbox: Option<Record<'a>>,
+    /// The numbering of the textbox's text.
+    pub numbering: Vec<ParagraphStyle>,
     /// The shape has an animation, and a link or action when clicked or
     /// pointed at.
     pub animated: bool,
@@ -295,6 +332,12 @@ fn client_data(record: &Record, shape: &mut Shape) -> Result<(), PptError> {
             kind::ANIMATION_INFO => shape.animated = true,
             kind::INTERACTIVE_INFO => shape.interactive = true,
             _ => {}
+        }
+    }
+    for item in pp9::extension(record)? {
+        let item = item?;
+        if item.kind == kind::STYLE_TEXT_PROP_9 {
+            shape.numbering = pp9::style_items(&item)?;
         }
     }
     Ok(())

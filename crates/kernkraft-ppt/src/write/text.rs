@@ -194,6 +194,54 @@ fn spacing(value: i16) -> String {
     }
 }
 
+/// DrawingML's name of each `TextAutoNumberSchemeEnum` value, in order
+/// (MS-PPT section 2.13.28).
+const NUMBER_SCHEMES: [&str; 41] = [
+    "alphaLcPeriod",
+    "alphaUcPeriod",
+    "arabicParenR",
+    "arabicPeriod",
+    "romanLcParenBoth",
+    "romanLcParenR",
+    "romanLcPeriod",
+    "romanUcPeriod",
+    "alphaLcParenBoth",
+    "alphaLcParenR",
+    "alphaUcParenBoth",
+    "alphaUcParenR",
+    "arabicParenBoth",
+    "arabicPlain",
+    "romanUcParenBoth",
+    "romanUcParenR",
+    "ea1ChsPlain",
+    "ea1ChsPeriod",
+    "circleNumDbPlain",
+    "circleNumWdWhitePlain",
+    "circleNumWdBlackPlain",
+    "ea1ChtPlain",
+    "ea1ChtPeriod",
+    "arabic1Minus",
+    "arabic2Minus",
+    "hebrew2Minus",
+    "ea1JpnKorPlain",
+    "ea1JpnKorPeriod",
+    "arabicDbPlain",
+    "arabicDbPeriod",
+    "thaiAlphaPeriod",
+    "thaiAlphaParenR",
+    "thaiAlphaParenBoth",
+    "thaiNumPeriod",
+    "thaiNumParenR",
+    "thaiNumParenBoth",
+    "hindiAlphaPeriod",
+    "hindiNumPeriod",
+    "ea1JpnChsDbPeriod",
+    "hindiNumParenR",
+    "hindiAlpha1Period",
+];
+
+const ARABIC_PERIOD: u16 = 3;
+
 /// The bullet elements of a paragraph.
 fn bullet(p: &ParagraphStyle, fonts: &[Font]) -> String {
     if p.bullet == Some(false) {
@@ -223,7 +271,18 @@ fn bullet(p: &ParagraphStyle, fonts: &[Font]) -> String {
         (_, Some(face)) => out += &format!("<a:buFont {face}/>"),
         _ => {}
     }
-    if p.bullet == Some(true) {
+    if p.bullet == Some(true) && p.numbered == Some(true) {
+        let (scheme, start) = p.scheme.unwrap_or((ARABIC_PERIOD, 1));
+        let kind = NUMBER_SCHEMES
+            .get(usize::from(scheme))
+            .unwrap_or(&NUMBER_SCHEMES[usize::from(ARABIC_PERIOD)]);
+        let from = if start > 1 {
+            format!(" startAt=\"{start}\"")
+        } else {
+            String::new()
+        };
+        out += &format!("<a:buAutoNum type=\"{kind}\"{from}/>");
+    } else if p.bullet == Some(true) {
         let mark = utf16(&[p.bullet_char.unwrap_or(0x2022)]);
         out += &format!("<a:buChar char=\"{}\"/>", escape(&mark));
     }
@@ -291,10 +350,14 @@ pub(crate) fn paragraph_parts(
         || direct.bullet_char.is_some()
         || direct.bullet_font.is_some()
         || direct.bullet_colour.is_some()
-        || direct.bullet_size.is_some();
+        || direct.bullet_size.is_some()
+        || direct.numbered.is_some();
     if bullets {
-        // A bullet turned on takes its mark and face from what it inherits.
-        let shown = if direct.bullet == Some(true) {
+        // A bullet turned on, or told to count or not, takes its mark, its
+        // numbering and its face from what it inherits.
+        let turned_on = direct.bullet == Some(true)
+            || (direct.numbered.is_some() && effective.bullet == Some(true));
+        let shown = if turned_on {
             direct.over(effective)
         } else {
             direct.clone()
@@ -370,6 +433,7 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
         .map(|r| (r.count, (r.level, r.style.clone())))
         .collect();
     let paragraph_styles = spread(&levels, length, (0, ParagraphStyle::default()));
+    let numbering = spread(&body.numbering, length, ParagraphStyle::default());
     let mut out = String::new();
     let mut start = 0;
     while start < length {
@@ -383,6 +447,7 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
             Some(ruler) => direct.over(&ruled(ruler, level)),
             None => direct.clone(),
         };
+        let direct = numbering[start].over(&direct);
         let inherited = &writing.inherited[level];
         let effective = direct.over(&inherited.paragraph);
         let written = if writing.flatten { &effective } else { &direct };

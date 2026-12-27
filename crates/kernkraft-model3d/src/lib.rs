@@ -7,6 +7,7 @@
 //! Model space has x to the right, y down and z towards the viewer, so a flat
 //! shape lies in the z = 0 plane with its usual page coordinates.
 
+mod bevel;
 mod camera;
 mod error;
 mod extrude;
@@ -15,6 +16,7 @@ mod mesh;
 mod offset;
 mod render;
 
+pub use bevel::Bevel;
 pub use camera::{Camera, Projected, Projection};
 pub use error::Error;
 pub use extrude::{extrude, OutlinePoint};

@@ -4,6 +4,7 @@
 //! A slide turned into layers, one for each top-level object (ECMA-376
 //! Part 1, 19.3).
 
+mod depth;
 mod details;
 mod frame;
 mod ink;

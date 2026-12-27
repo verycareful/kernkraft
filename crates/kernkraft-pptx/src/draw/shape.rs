@@ -223,12 +223,6 @@ impl<'c> Canvas<'c> {
         around: &Surroundings<'_>,
     ) -> Result<Vec<Step>, PptxError> {
         for &(doc, properties) in levels {
-            let turned_in_depth = xml::a_child(doc, properties, "scene3d")
-                .and_then(|scene| xml::a_child(doc, scene, "camera"))
-                .is_some_and(|camera| xml::attr(doc, camera, "prst") != Some("orthographicFront"));
-            if turned_in_depth || xml::a_child(doc, properties, "sp3d").is_some() {
-                self.report("3-D effects are not drawn".to_owned());
-            }
             if xml::a_child(doc, properties, "effectDag").is_some() {
                 self.report("an effect graph is not drawn".to_owned());
             }
@@ -366,6 +360,7 @@ impl<'c> Canvas<'c> {
                 steps.extend(shape_steps(&outline, &Fill::None, Some(line), &around)?);
             }
         }
+        let face = steps.len();
         let mut texts = Vec::new();
         let doc = &source.part.doc;
         let body = xml::child(doc, shape.node, "txBody");
@@ -434,6 +429,14 @@ impl<'c> Canvas<'c> {
                 text,
                 size: (place.rect.width, place.rect.height),
             });
+        }
+        let levels: Vec<_> = levels.properties().collect();
+        if let Some(depth) = self.depth(&levels, *fill_palette)? {
+            let on_face = depth.face(&size);
+            for text in &mut texts {
+                text.at = composed(&text.at, &on_face);
+            }
+            steps = depth.draw(steps, face, &outline, &size)?;
         }
         // A shape's effects fall on its letters where it has no fill or line
         // to take them.

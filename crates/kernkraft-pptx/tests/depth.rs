@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Shapes turned and given depth under parallel and oblique cameras.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{shape, xfrm, Builder, Slide, RED};
+use kernkraft_pptx::SlideId;
+use kernkraft_scene::{Path, Segment, Step};
+
+const FIRST: SlideId = SlideId(256);
+
+/// A red square of 100 points with `three` after its fill: the paths filled and
+/// what was reported.
+fn drawn(three: &str) -> (Vec<Path>, Vec<String>) {
+    let properties = format!("{}{RED}{three}", xfrm(100, 100, 100, 100));
+    let shapes = shape(2, "", &properties, "");
+    let mut deck = Builder::new(vec![Slide::with(&shapes)]).open();
+    let drawing = deck.layers(FIRST).unwrap();
+    fn fills(steps: &[Step], into: &mut Vec<Path>) {
+        for step in steps {
+            match step {
+                Step::Fill { path, .. } => into.push(path.clone()),
+                Step::Group { steps, .. } => fills(steps, into),
+                _ => {}
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    fills(&drawing.layers.last().unwrap().scene.steps, &mut paths);
+    let said = deck.problems().iter().map(|p| p.what.clone()).collect();
+    (paths, said)
+}
+
+/// The box round a path, from the square's own corner.
+fn extent(path: &Path) -> [f64; 4] {
+    let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for segment in &path.segments {
+        if let Segment::MoveTo(p) | Segment::LineTo(p) = segment {
+            out = [
+                out[0].min(p.0),
+                out[1].min(p.1),
+                out[2].max(p.0),
+                out[3].max(p.1),
+            ];
+        }
+    }
+    out
+}
+
+fn assert_extent(path: &Path, expected: [f64; 4]) {
+    let found = extent(path);
+    assert!(
+        found
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 0.01),
+        "{found:?} against {expected:?}"
+    );
+}
+
+fn scene(camera: &str) -> String {
+    format!("<a:scene3d>{camera}<a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d>")
+}
+
+#[test]
+fn a_camera_turned_about_the_upright_narrows_the_face() {
+    // 60 degrees about the upright: the width halves, about the centre.
+    let camera = "<a:camera prst=\"orthographicFront\"><a:rot lat=\"0\" lon=\"3600000\" rev=\"0\"/></a:camera>";
+    let (paths, said) = drawn(&scene(camera));
+    assert_eq!(said, Vec::<String>::new());
+    assert_eq!(paths.len(), 1);
+    assert_extent(&paths[0], [125.0, 100.0, 175.0, 200.0]);
+}
+
+#[test]
+fn an_oblique_camera_shows_the_walls_behind_the_face() {
+    // 40 points of depth, shifted left by 0.3 of it.
+    let camera = "<a:camera prst=\"obliqueLeft\"/>";
+    let (paths, said) = drawn(&format!("{}<a:sp3d extrusionH=\"508000\"/>", scene(camera)));
+    assert_eq!(said, Vec::<String>::new());
+    // A sheet under the walls, the one wall seen, and the face.
+    assert_eq!(paths.len(), 3);
+    assert_extent(&paths[1], [88.0, 100.0, 100.0, 200.0]);
+    assert_extent(&paths[2], [100.0, 100.0, 200.0, 200.0]);
+}
+
+#[test]
+fn a_perspective_is_said_and_the_shape_drawn_flat() {
+    let (paths, said) = drawn(&scene("<a:camera prst=\"perspectiveLeft\"/>"));
+    assert_eq!(said, ["3-D effects are not drawn"]);
+    assert_extent(&paths[0], [100.0, 100.0, 200.0, 200.0]);
+}

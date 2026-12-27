@@ -160,6 +160,13 @@ fn edge(from: &Projected, to: &Projected, x: f64, y: f64) -> f64 {
     (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x)
 }
 
+/// `colour` in `material` under `rig`, on a surface facing `normal` as the
+/// viewer sees it: for a face drawn as a shape rather than as a mesh.
+pub fn lit(colour: [u8; 3], material: Material, rig: &Rig, normal: Vec3) -> [u8; 3] {
+    let [r, g, b] = colour.map(|c| f64::from(c) / f64::from(u8::MAX));
+    shade(&material.surface([r, g, b, 1.0]), rig, normal.normalised())
+}
+
 /// The colour of a surface facing `normal`, seen from the front.
 fn shade(surface: &Surface, rig: &Rig, normal: Vec3) -> [u8; 3] {
     let view = Vec3::new(0.0, 0.0, 1.0);

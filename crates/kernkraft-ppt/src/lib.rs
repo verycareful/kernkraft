@@ -9,6 +9,7 @@ mod document;
 mod drawing;
 mod error;
 mod headers;
+mod macros;
 mod persist;
 mod pp9;
 mod record;
@@ -80,7 +81,15 @@ pub fn read(
             Ok((listed.clone(), Sheet::read(&record)?))
         })
         .collect::<Result<_, PptError>>()?;
+    let macros = read
+        .macros
+        .map(|id| {
+            let record = persist.record(&document, id, &[kind::OLE_STORAGE])?;
+            macros::project(&record, &options.limits)
+        })
+        .transpose()?;
     let source = write::Source {
+        macros,
         document: read,
         masters,
         slides,

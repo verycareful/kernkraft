@@ -80,6 +80,8 @@ pub(crate) struct Document<'a> {
     pub masters: Vec<Listed<'a>>,
     pub slides: Vec<Listed<'a>>,
     pub headers: Option<HeadersFooters>,
+    /// The persist id of the storage holding the macro project.
+    pub macros: Option<u32>,
 }
 
 impl<'a> Document<'a> {
@@ -101,6 +103,7 @@ impl<'a> Document<'a> {
             masters: Vec::new(),
             slides: Vec::new(),
             headers: None,
+            macros: None,
         };
         for record in container.children() {
             let record = record?;
@@ -112,6 +115,7 @@ impl<'a> Document<'a> {
                     SLIDES => out.slides = list(&record)?,
                     _ => {}
                 },
+                kind::DOCUMENT_INFO_LIST => out.macros = macro_project(&record)?,
                 kind::HEADERS_FOOTERS if record.instance == SLIDE_HEADERS => {
                     out.headers = Some(HeadersFooters::read(&record)?);
                 }
@@ -181,6 +185,18 @@ impl<'a> Document<'a> {
         }
         Ok(())
     }
+}
+
+/// The storage a VBAInfoAtom (section 2.4.11) names, where it says the
+/// project holds macros.
+fn macro_project(list: &Record) -> Result<Option<u32>, PptError> {
+    let Some(info) = list.child(kind::VBA_INFO)? else {
+        return Ok(None);
+    };
+    let Some(atom) = info.child(kind::VBA_INFO_ATOM)? else {
+        return Ok(None);
+    };
+    Ok((atom.u32(4)? != 0).then_some(atom.u32(0)?))
 }
 
 /// A font (section 2.9.10): its name of at most 32 UTF-16 units, then its

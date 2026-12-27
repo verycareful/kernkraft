@@ -62,6 +62,21 @@ impl Made {
         self.stream.extend(record);
     }
 
+    /// The presentation stream's length.
+    pub fn length(&self) -> usize {
+        self.stream.len()
+    }
+
+    /// Changes one byte of the presentation stream.
+    pub fn alter(&mut self, at: usize, value: u8) {
+        self.stream[at] = value;
+    }
+
+    /// Cuts the presentation stream short.
+    pub fn cut(&mut self, length: usize) {
+        self.stream.truncate(length);
+    }
+
     pub fn pictures(&mut self, data: Vec<u8>) {
         self.pictures = data;
     }

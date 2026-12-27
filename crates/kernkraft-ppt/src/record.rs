@@ -177,6 +177,9 @@ pub(crate) mod kind {
     pub const SLIDE_PERSIST_ATOM: u16 = 0x03F3;
     pub const MAIN_MASTER: u16 = 0x03F8;
     pub const SLIDE_SHOW_SLIDE_INFO: u16 = 0x03F9;
+    pub const VBA_INFO: u16 = 0x03FF;
+    pub const VBA_INFO_ATOM: u16 = 0x0400;
+    pub const DOCUMENT_INFO_LIST: u16 = 0x07D0;
     pub const SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
     pub const DRAWING_GROUP: u16 = 0x040B;
     pub const DRAWING: u16 = 0x040C;
@@ -210,6 +213,7 @@ pub(crate) mod kind {
     pub const PROG_TAGS: u16 = 0x1388;
     pub const PROG_BINARY_TAG: u16 = 0x138A;
     pub const BINARY_TAG_DATA: u16 = 0x138B;
+    pub const OLE_STORAGE: u16 = 0x1011;
     pub const STYLE_TEXT_PROP_9: u16 = 0x0FAC;
     pub const TEXT_MASTER_STYLE_9: u16 = 0x0FAD;
     pub const OUTLINE_TEXT_PROPS_9: u16 = 0x0FAE;

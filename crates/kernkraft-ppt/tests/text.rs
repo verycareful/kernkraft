@@ -87,3 +87,84 @@ fn text_kept_in_the_slide_list_is_numbered_from_the_document() {
     );
     assert!(paragraphs[1].contains("<a:buChar "), "{xml}");
 }
+
+#[test]
+fn runs_rulers_and_fields_are_kept() {
+    // Paragraph: centred. First four characters: bold, 32 point, the scheme's
+    // title colour. The rest: an sRGB colour.
+    let mut styles = words(&[7]);
+    styles.extend(0_u16.to_le_bytes());
+    styles.extend(words(&[0x0800]));
+    styles.extend(1_u16.to_le_bytes());
+    styles.extend(words(&[4, 0x0006_0001]));
+    styles.extend(1_u16.to_le_bytes());
+    styles.extend(32_u16.to_le_bytes());
+    styles.extend([0, 0, 0, 3]);
+    styles.extend(words(&[3, 0x0004_0000]));
+    styles.extend([0x12, 0x34, 0x56, 0xFE]);
+    // The ruler's margin and indent of the first level.
+    let mut ruler = words(&[(1 << 3) | (1 << 8)]);
+    ruler.extend(shorts(&[576, 288]));
+    let spec = ShapeSpec {
+        kind: 202,
+        id: 2049,
+        flags: 0xA00,
+        anchor: Some(PLACE),
+        textbox: vec![
+            text_header(4),
+            text_chars("Page *"),
+            atom(0, 0, 0x0FA1, &styles[..]),
+            atom(0, 0, 0x0FD8, &words(&[5])),
+            atom(0, 0, 0x0FA6, &ruler),
+        ],
+        ..ShapeSpec::default()
+    };
+    let mut made = presentation(vec![slide(&[shape(&spec)], &[])]);
+    let (deck, lost) = read(&made.bytes()).unwrap();
+    assert_eq!(lost, []);
+    let xml = saved(deck, SLIDE);
+    for part in [
+        "marL=\"914400\" indent=\"-457200\" algn=\"ctr\"",
+        "sz=\"3200\" b=\"1\"",
+        "<a:schemeClr val=\"tx2\">",
+        "<a:srgbClr val=\"123456\">",
+        "type=\"slidenum\"",
+    ] {
+        assert!(xml.contains(part), "{part} in {xml}");
+    }
+}
+
+#[test]
+fn a_master_styles_its_text_and_a_slide_may_keep_its_own_colours() {
+    // Body text of the master: one level, 24 point.
+    let mut style = shorts(&[1]);
+    style.extend(words(&[0, 0x0002_0000]));
+    style.extend(24_u16.to_le_bytes());
+    let style = atom(0, 1, 0x0FA3, &style);
+    let mut own = SCHEME;
+    own[0] = 0x00AB_CDEF;
+    // A slide that follows the master's objects but not its colours.
+    let slide = container(
+        0,
+        0x03EE,
+        &[
+            slide_atom(7, MASTER_ID, 0x1),
+            drawing(&[textbox(2049, PLACE, "Text")], None),
+            scheme_atom(own),
+        ],
+    );
+    let mut parts = Parts::default();
+    parts.slides.push((3, 256, Vec::new()));
+    let mut made = Made::default();
+    made.add(DOCUMENT, document(&parts));
+    made.add(MASTER, main_master(&[], &[style]));
+    made.add(3, slide);
+    let (deck, lost) = read(&made.bytes()).unwrap();
+    assert_eq!(lost, []);
+    let xml = saved(deck, "/ppt/slideMasters/slideMaster1.xml");
+    let body = xml.split("<p:bodyStyle>").nth(1).unwrap();
+    assert!(body.contains("sz=\"2400\""), "{xml}");
+    let (deck, _) = read(&made.bytes()).unwrap();
+    let theme = saved(deck, "/ppt/theme/themeOverride1.xml");
+    assert!(theme.contains("ABCDEF"), "{theme}");
+}

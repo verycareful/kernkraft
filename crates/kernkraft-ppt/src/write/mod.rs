@@ -62,6 +62,8 @@ pub(crate) struct Source<'a> {
     pub slides: Vec<(Listed<'a>, Sheet<'a>)>,
     /// The Pictures stream.
     pub pictures: &'a [u8],
+    /// The macro project's compound file, kept byte for byte.
+    pub macros: Option<Vec<u8>>,
 }
 
 /// A main master as it is written.
@@ -701,9 +703,15 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             emu(document.notes_height),
             text::list_levels(&defaults, &document.fonts),
         );
+        let kind = if self.source.macros.is_some() {
+            relations.add(VBA_RELATION, VBA_PART);
+            DeckKind::Pptm
+        } else {
+            DeckKind::Pptx
+        };
         self.parts.push(Made {
             name: MAIN_PART.to_owned(),
-            content_type: DeckKind::Pptx.content_type().to_owned(),
+            content_type: kind.content_type().to_owned(),
             text,
             relations: relations.0,
         });
@@ -756,6 +764,9 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         for (name, picture) in std::mem::take(&mut self.gallery.parts) {
             package.set_part(PartName::new(&name)?, picture.content_type, picture.data)?;
         }
+        if let Some(project) = &self.source.macros {
+            package.set_part(PartName::new(VBA_PART)?, VBA_TYPE, project.clone())?;
+        }
         for part in self.parts {
             let name = PartName::new(&part.name)?;
             package.set_part(name.clone(), &part.content_type, part.text.into_bytes())?;
@@ -766,7 +777,12 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 .map(|((kind, target), n): (_, u32)| {
                     Ok(Relationship {
                         id: format!("rId{n}"),
-                        kind: format!("{RELATIONSHIP}/{kind}"),
+                        // A relationship of another namespace is whole.
+                        kind: if kind.contains("://") {
+                            (*kind).to_owned()
+                        } else {
+                            format!("{RELATIONSHIP}/{kind}")
+                        },
                         target: Target::Part(PartName::new(target)?),
                     })
                 })
@@ -778,6 +794,10 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         Ok((package, self.lost))
     }
 }
+
+const VBA_PART: &str = "/ppt/vbaProject.bin";
+const VBA_TYPE: &str = "application/vnd.ms-office.vbaProject";
+const VBA_RELATION: &str = "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
 
 /// Where a master's list of layouts goes, once they are made.
 const LAYOUT_LIST: &str = "<!--layouts-->";

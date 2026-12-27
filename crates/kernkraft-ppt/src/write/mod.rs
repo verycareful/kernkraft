@@ -11,6 +11,7 @@ mod notes;
 mod pictures;
 mod placeholder;
 mod shapes;
+mod table;
 mod text;
 mod timing;
 mod transition;

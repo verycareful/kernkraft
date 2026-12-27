@@ -16,6 +16,7 @@ use crate::write::links::Links;
 use crate::write::look::{self, prop};
 use crate::write::pictures::{self, Picture};
 use crate::write::placeholder::{self, PlaceholderKind};
+use crate::write::table;
 use crate::write::text::list_levels;
 use crate::write::text::{paragraphs, Fields, TextLinkElement, Writing};
 use crate::write::xml::{emu, escape};
@@ -24,10 +25,10 @@ use crate::PptError;
 
 /// Property ids of a shape (MS-ODRAW section 2.3).
 const ROTATION: u16 = 0x0004;
-const TEXT_LEFT: u16 = 0x0081;
-const TEXT_TOP: u16 = 0x0082;
-const TEXT_RIGHT: u16 = 0x0083;
-const TEXT_BOTTOM: u16 = 0x0084;
+pub(super) const TEXT_LEFT: u16 = 0x0081;
+pub(super) const TEXT_TOP: u16 = 0x0082;
+pub(super) const TEXT_RIGHT: u16 = 0x0083;
+pub(super) const TEXT_BOTTOM: u16 = 0x0084;
 const WRAP: u16 = 0x0085;
 const ANCHOR: u16 = 0x0087;
 const TEXT_FLOW: u16 = 0x0088;
@@ -222,6 +223,12 @@ impl Transform {
     }
 }
 
+/// The offset and extent of a shape in EMU.
+pub(super) fn placed(shape: &Shape, at: Box4) -> ((i64, i64), (i64, i64)) {
+    let transform = transform(shape, at);
+    (transform.off, transform.ext)
+}
+
 /// The rotation in degrees, in [0, 360).
 fn degrees(p: &Properties) -> f64 {
     let fixed = p.signed(ROTATION).unwrap_or(0);
@@ -275,7 +282,9 @@ fn string(p: &Properties, id: u16) -> Option<String> {
 }
 
 fn default_name(shape: &Shape) -> String {
-    let base = if shape.is(flag::GROUP) {
+    let base = if table::is_table(shape) {
+        "Table"
+    } else if shape.is(flag::GROUP) {
         "Group"
     } else {
         match shape.kind {
@@ -316,7 +325,7 @@ fn properties_of(shape: &Shape, id: u32, children: &str) -> String {
 impl<'a> Writer<'a, '_, '_> {
     /// `p:cNvPr` of a shape, which keeps its drawing's id where it is free
     /// on the page; 1 is the tree's own.
-    fn identity(&mut self, shape: &Shape) -> String {
+    pub(super) fn identity(&mut self, shape: &Shape) -> String {
         let id = Some(shape.id)
             .filter(|&id| id > 1 && !self.ids.contains(&id))
             .unwrap_or_else(|| self.ids.iter().next_back().map_or(2, |last| last + 1));
@@ -359,6 +368,11 @@ impl<'a> Writer<'a, '_, '_> {
         } else {
             shape.anchor
         };
+        if table::is_table(shape) {
+            if let Some(frame) = self.table(shape, place)? {
+                return Ok(frame);
+            }
+        }
         if shape.is(flag::GROUP) {
             return self.group(shape, place);
         }
@@ -408,7 +422,7 @@ impl<'a> Writer<'a, '_, '_> {
     /// A shape's properties over those it takes them from. A placeholder
     /// takes its look from the placeholder under it in the deck, so only its
     /// own count.
-    fn complete(&self, shape: &Shape, held: bool) -> Properties {
+    pub(super) fn complete(&self, shape: &Shape, held: bool) -> Properties {
         if held && !self.role.is_master() {
             return shape.properties.clone();
         }
@@ -424,7 +438,7 @@ impl<'a> Writer<'a, '_, '_> {
     }
 
     /// The text of a shape, from its textbox or the slide list.
-    fn body(&mut self, shape: &Shape<'a>) -> Result<Option<TextBody>, PptError> {
+    pub(super) fn body(&mut self, shape: &Shape<'a>) -> Result<Option<TextBody>, PptError> {
         let Some(textbox) = shape.textbox else {
             return Ok(None);
         };
@@ -630,6 +644,19 @@ impl<'a> Writer<'a, '_, '_> {
                 String::new()
             });
         };
+        let (style, text) = self.text_content(held, body)?;
+        let properties = body_properties(p, held.is_some() && !self.role.is_master());
+        Ok(format!(
+            "<p:txBody>{properties}<a:lstStyle>{style}</a:lstStyle>{text}</p:txBody>"
+        ))
+    }
+
+    /// The list style and paragraphs of a text in its place.
+    pub(super) fn text_content(
+        &mut self,
+        held: Option<PlaceholderKind>,
+        body: TextBody,
+    ) -> Result<(String, String), PptError> {
         let kind = usize::try_from(body.kind)
             .ok()
             .filter(|&k| k < text_type::COUNT)
@@ -672,7 +699,6 @@ impl<'a> Writer<'a, '_, '_> {
             fields: &self.fields,
         };
         let text = paragraphs(&body, &writing);
-        let properties = body_properties(p, held.is_some() && !self.role.is_master());
         // A layout's centred and smaller bodies differ from the master's
         // styles, so it says them.
         let style = match (self.role, held) {
@@ -686,9 +712,7 @@ impl<'a> Writer<'a, '_, '_> {
             }
             _ => String::new(),
         };
-        Ok(format!(
-            "<p:txBody>{properties}<a:lstStyle>{style}</a:lstStyle>{text}</p:txBody>"
-        ))
+        Ok((style, text))
     }
 }
 
@@ -708,6 +732,31 @@ fn without_default_fill(shape: &Shape, p: &Properties) -> Properties {
 
 fn without_default_line(shape: &Shape, p: &Properties) -> Properties {
     own(shape, p, prop::LINE_FLAGS, 0x08)
+}
+
+/// Which way a text runs, where not across (`MSOTXFL`, MS-ODRAW section
+/// 2.4.5).
+pub(super) fn vertical(p: &Properties) -> Option<&'static str> {
+    match p.get(TEXT_FLOW) {
+        Some(1) => Some("eaVert"),
+        Some(2) => Some("vert270"),
+        Some(3) => Some("vert"),
+        Some(5) => Some("wordArtVert"),
+        _ => None,
+    }
+}
+
+/// Where a text stands in its box and whether it is centred across
+/// (`MSOANCHOR`, MS-ODRAW section 2.4.6): top, middle, bottom, then the same
+/// centred.
+pub(super) fn anchoring(p: &Properties) -> (&'static str, bool) {
+    let anchor = p.get(ANCHOR).unwrap_or(0);
+    let place = match anchor % 3 {
+        1 => "ctr",
+        2 => "b",
+        _ => "t",
+    };
+    (place, (3..6).contains(&anchor))
 }
 
 /// `a:bodyPr`: all of a shape's text box settings, or for a placeholder that
@@ -734,29 +783,12 @@ pub(crate) fn body_properties(p: &Properties, own_only: bool) -> String {
             attributes += &format!(" {name}=\"{}\"", p.signed(id).unwrap_or(default));
         }
     }
-    if shown(TEXT_FLOW) {
-        // `MSOTXFL` (MS-ODRAW section 2.4.5).
-        let vertical = match p.get(TEXT_FLOW) {
-            Some(1) => Some("eaVert"),
-            Some(2) => Some("vert270"),
-            Some(3) => Some("vert"),
-            Some(5) => Some("wordArtVert"),
-            _ => None,
-        };
-        if let Some(vertical) = vertical {
-            attributes += &format!(" vert=\"{vertical}\"");
-        }
+    if let Some(vertical) = vertical(p).filter(|_| shown(TEXT_FLOW)) {
+        attributes += &format!(" vert=\"{vertical}\"");
     }
     if shown(ANCHOR) {
-        // `MSOANCHOR` (section 2.4.6): top, middle, bottom, then the same
-        // centred.
-        let anchor = p.get(ANCHOR).unwrap_or(0);
-        let place = match anchor % 3 {
-            1 => "ctr",
-            2 => "b",
-            _ => "t",
-        };
-        let centred = if (3..6).contains(&anchor) { "1" } else { "0" };
+        let (place, centred) = anchoring(p);
+        let centred = u8::from(centred);
         attributes += &format!(" anchor=\"{place}\" anchorCtr=\"{centred}\"");
     }
     let fit = if p.flag(TEXT_FLAGS, FIT_SHAPE_TO_TEXT) == Some(true) {

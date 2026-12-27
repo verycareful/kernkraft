@@ -11,7 +11,7 @@ use common::*;
 use kernkraft_pptx::SlideId;
 
 /// A presentation that reaches most of the reader: two saves, numbered text,
-/// an array property, a group and a macro project.
+/// an array property, a table and a macro project.
 fn rich() -> Made {
     let numbered = shape(&ShapeSpec {
         kind: 202,
@@ -32,7 +32,31 @@ fn rich() -> Made {
         headerless: vec![0x0145],
         ..ShapeSpec::default()
     });
-    let mut made = presentation(vec![slide(&[numbered, freeform], &[])]);
+    let cell = shape(&ShapeSpec {
+        kind: 1,
+        id: 2052,
+        flags: 0xA02,
+        child_anchor: Some([0, 0, 500, 500]),
+        textbox: vec![text_header(4), text_chars("Cell")],
+        ..ShapeSpec::default()
+    });
+    let line = shape(&ShapeSpec {
+        kind: 20,
+        id: 2053,
+        flags: 0xA02,
+        child_anchor: Some([0, 0, 500, 0]),
+        ..ShapeSpec::default()
+    });
+    let table = shape(&ShapeSpec {
+        id: 2051,
+        flags: 0x201,
+        group: Some([0, 0, 500, 500]),
+        anchor: Some([576, 576, 1728, 1728]),
+        tertiary: vec![(0x039F, 1)],
+        ..ShapeSpec::default()
+    });
+    let table = container(0, 0xF003, &[table, cell, line]);
+    let mut made = presentation(vec![slide(&[numbered, freeform, table], &[])]);
     made.commit();
     made.add(
         3,

@@ -297,6 +297,8 @@ pub struct ShapeSpec {
     /// Complex properties whose stated length leaves out the six bytes of
     /// their array's header.
     pub headerless: Vec<u16>,
+    /// Properties of the tertiary option table.
+    pub tertiary: Vec<(u16, u32)>,
     /// `(position, placement id, size)`.
     pub placeholder: Option<(i32, u8, u8)>,
     pub client_data: Vec<Vec<u8>>,
@@ -330,6 +332,19 @@ pub fn shape(spec: &ShapeSpec) -> Vec<u8> {
             data.extend(complex);
         }
         children.push(atom(3, u16::try_from(count).unwrap(), 0xF00B, &data));
+    }
+    if !spec.tertiary.is_empty() {
+        let data: Vec<u8> = spec
+            .tertiary
+            .iter()
+            .flat_map(|&(id, value)| {
+                let mut entry = id.to_le_bytes().to_vec();
+                entry.extend(value.to_le_bytes());
+                entry
+            })
+            .collect();
+        let count = u16::try_from(spec.tertiary.len()).unwrap();
+        children.push(atom(3, count, 0xF122, &data));
     }
     if let Some(anchor) = spec.child_anchor {
         let data: Vec<u8> = anchor.iter().flat_map(|v| v.to_le_bytes()).collect();

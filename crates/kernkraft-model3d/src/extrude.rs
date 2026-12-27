@@ -15,7 +15,7 @@ pub struct OutlinePoint {
     pub smooth: bool,
 }
 
-type Ring = Vec<(u32, OutlinePoint)>;
+pub(crate) type Ring = Vec<(u32, OutlinePoint)>;
 
 /// The solid from z = 0 back to z = `-depth`. The outline and its holes may run
 /// either way round and may be concave. No edge may cross another, and each
@@ -29,26 +29,7 @@ pub fn extrude(
     if !depth.is_finite() || depth < 0.0 {
         return Err(Error::BadOutline);
     }
-    // Every ring numbered into one list of points, the outline clockwise on the
-    // canvas (which faces the viewer) and the holes the other way.
-    let mut points: Vec<OutlinePoint> = Vec::new();
-    let mut rings: Vec<Ring> = Vec::new();
-    for (i, given) in std::iter::once(outline)
-        .chain(holes.iter().map(Vec::as_slice))
-        .enumerate()
-    {
-        let finite = given.iter().all(|p| p.x.is_finite() && p.y.is_finite());
-        if given.len() < 3 || !finite {
-            return Err(Error::BadOutline);
-        }
-        let mut ring = given.to_vec();
-        if (twice_area(&ring) < 0.0) == (i == 0) {
-            ring.reverse();
-        }
-        let first = u32::try_from(points.len()).map_err(|_| Error::BadOutline)?;
-        rings.push((first..).zip(ring.iter().copied()).collect());
-        points.extend(ring);
-    }
+    let (points, rings) = number(outline, holes)?;
     let count = u32::try_from(points.len()).map_err(|_| Error::BadOutline)?;
     check_rings(&rings)?;
     let face = triangulate(bridge(rings.clone())?)?;
@@ -91,8 +72,35 @@ pub fn extrude(
     Mesh::new(positions, triangles)
 }
 
+/// Every ring numbered into one list of points, the outline clockwise on the
+/// canvas (which faces the viewer) and the holes the other way.
+pub(crate) fn number(
+    outline: &[OutlinePoint],
+    holes: &[Vec<OutlinePoint>],
+) -> Result<(Vec<OutlinePoint>, Vec<Ring>), Error> {
+    let mut points: Vec<OutlinePoint> = Vec::new();
+    let mut rings: Vec<Ring> = Vec::new();
+    for (i, given) in std::iter::once(outline)
+        .chain(holes.iter().map(Vec::as_slice))
+        .enumerate()
+    {
+        let finite = given.iter().all(|p| p.x.is_finite() && p.y.is_finite());
+        if given.len() < 3 || !finite {
+            return Err(Error::BadOutline);
+        }
+        let mut ring = given.to_vec();
+        if (twice_area(&ring) < 0.0) == (i == 0) {
+            ring.reverse();
+        }
+        let first = u32::try_from(points.len()).map_err(|_| Error::BadOutline)?;
+        rings.push((first..).zip(ring.iter().copied()).collect());
+        points.extend(ring);
+    }
+    Ok((points, rings))
+}
+
 /// Refuses edges that cross and holes that are not where a hole can be.
-fn check_rings(rings: &[Ring]) -> Result<(), Error> {
+pub(crate) fn check_rings(rings: &[Ring]) -> Result<(), Error> {
     let edges: Vec<[OutlinePoint; 2]> = rings
         .iter()
         .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))

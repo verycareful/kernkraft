@@ -206,7 +206,18 @@ impl Canvas<'_> {
                 .map_or(0.0, |v| (v / EMU_PER_POINT).max(0.0));
             if let Some(name) = xml::attr(doc, solid, "prstMaterial") {
                 match material(name) {
-                    Some(found) => depth.material = found,
+                    Some(found) => {
+                        depth.material = found;
+                        // These change with the angle of view in a way that
+                        // is not worked out here.
+                        left_out |= matches!(
+                            found,
+                            Material::Clear
+                                | Material::TranslucentPowder
+                                | Material::Powder
+                                | Material::DkEdge
+                        );
+                    }
                     None => left_out = true,
                 }
             }

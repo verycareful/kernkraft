@@ -178,3 +178,12 @@ fn the_walls_take_the_outlines_colour() {
     let [r, g, b] = first_fill(&drawing.layers.last().unwrap().scene.steps).unwrap();
     assert!(r == g && g == b && r < 80, "{r} {g} {b}");
 }
+
+#[test]
+fn a_see_through_material_is_said_to_be_left_out() {
+    let three = format!(
+        "{}<a:sp3d extrusionH=\"508000\" prstMaterial=\"clear\"/>",
+        scene("<a:camera prst=\"obliqueLeft\"/>")
+    );
+    assert_eq!(drawn(&three).1, ["3-D effects are not drawn"]);
+}

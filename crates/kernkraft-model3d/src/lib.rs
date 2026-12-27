@@ -30,5 +30,5 @@ pub use material::{Material, Rgba, Surface};
 pub use math::{Rotation, Vec3};
 pub use mesh::Mesh;
 pub use offset::{bevel_width, offset, Outlines};
-pub use preset::{camera_rotation, PresetCamera, PresetView};
+pub use preset::{camera_rotation, eye_distance, PresetCamera, PresetView};
 pub use render::{Canvas, Light, MAX_PIXELS};

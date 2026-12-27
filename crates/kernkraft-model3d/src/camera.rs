@@ -10,6 +10,9 @@ pub enum Projection {
     /// Orthographic: depth does not change size.
     #[default]
     Parallel,
+    /// Parallel rays at a slant: depth does not change size, and each unit
+    /// behind the z = 0 plane shifts a point by `shift` on the canvas.
+    Oblique { shift: [f64; 2] },
     /// Seen from `eye_distance` in front of the z = 0 plane, which keeps its
     /// size.
     Perspective { eye_distance: f64 },
@@ -54,8 +57,16 @@ impl Camera {
     /// `None` for a point level with the eye or behind it.
     pub fn project(&self, point: Vec3) -> Option<Projected> {
         let turned = self.rotation.apply(point);
+        let mut shifted = [turned.x, turned.y];
         let (scale, nearness, weight) = match self.projection {
             Projection::Parallel => (1.0, turned.z, 1.0),
+            Projection::Oblique { shift } => {
+                shifted = [
+                    turned.x - shift[0] * turned.z,
+                    turned.y - shift[1] * turned.z,
+                ];
+                (1.0, turned.z, 1.0)
+            }
             Projection::Perspective { eye_distance } => {
                 let away = eye_distance - turned.z;
                 if away <= 0.0 || !away.is_finite() {
@@ -65,8 +76,8 @@ impl Camera {
             }
         };
         Some(Projected {
-            x: self.centre[0] + self.zoom * scale * turned.x,
-            y: self.centre[1] + self.zoom * scale * turned.y,
+            x: self.centre[0] + self.zoom * scale * shifted[0],
+            y: self.centre[1] + self.zoom * scale * shifted[1],
             nearness,
             weight,
         })

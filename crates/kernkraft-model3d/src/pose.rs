@@ -5,12 +5,9 @@
 //! specification, 3.5), skins (3.7.3), morph targets (3.7.2.2) and animations
 //! (3.11).
 
+use crate::affine::{normalised, slerp};
 use crate::model::{Channel, Interpolation, Model, NodeTransform, Primitive, Property};
 use crate::{Affine, Vec3};
-
-/// Below this angle's cosine gap, a slerp is a normalised straight blend
-/// (the specification's own suggestion, appendix C).
-const NEARLY_PARALLEL: f64 = 1e-6;
 
 /// One primitive as it stands in the scene.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,35 +48,6 @@ fn key(times: &[f64], t: f64) -> (usize, f64) {
         n if n >= times.len() => (times.len() - 1, 0.0),
         n => (n - 1, (t - times[n - 1]) / (times[n] - times[n - 1])),
     }
-}
-
-fn normalised(q: [f64; 4]) -> [f64; 4] {
-    let length = q.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if length > 0.0 {
-        q.map(|v| v / length)
-    } else {
-        [0.0, 0.0, 0.0, 1.0]
-    }
-}
-
-/// The shorter arc from one unit quaternion to another (appendix C).
-fn slerp(a: [f64; 4], b: [f64; 4], u: f64) -> [f64; 4] {
-    let mut dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    let mut b = b;
-    if dot < 0.0 {
-        dot = -dot;
-        b = b.map(|v| -v);
-    }
-    let (from, to) = if 1.0 - dot <= NEARLY_PARALLEL {
-        (1.0 - u, u)
-    } else {
-        let angle = dot.min(1.0).acos();
-        (
-            ((1.0 - u) * angle).sin() / angle.sin(),
-            (u * angle).sin() / angle.sin(),
-        )
-    };
-    normalised(std::array::from_fn(|i| a[i] * from + b[i] * to))
 }
 
 impl Channel {

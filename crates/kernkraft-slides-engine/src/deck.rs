@@ -150,11 +150,12 @@ fn question(question: Question) -> &'static str {
 
 /// A picture file's bytes, refused before reading where it is larger than any
 /// part may be.
-fn picture(path: &Path) -> Result<Arc<[u8]>, WireError> {
+/// The bytes of a file a person picked, `what` naming what it should be.
+pub(crate) fn file_bytes(path: &Path, what: &str) -> Result<Arc<[u8]>, WireError> {
     let refused = |why: String| WireError::new("Io", why);
     let found = fs::metadata(path).map_err(|e| refused(e.to_string()))?;
     if !found.is_file() || found.len() > OpenOptions::default().limits.max_total {
-        return Err(refused("this is not a picture that can be read".to_owned()));
+        return Err(refused(format!("this is not {what} that can be read")));
     }
     Ok(fs::read(path).map_err(|e| refused(e.to_string()))?.into())
 }
@@ -280,7 +281,7 @@ impl Engine {
     /// A picture file put on a slide, answered as an edit is.
     /// Gives an item of a diagram the picture in a file.
     pub fn diagram_picture(&self, request: DiagramPictureRequest) -> Result<Fields, WireError> {
-        let data = picture(&request.path)?;
+        let data = file_bytes(&request.path, "a picture")?;
         self.sessions.with(request.handle, |session| {
             let made = session
                 .edit
@@ -299,8 +300,12 @@ impl Engine {
 
     /// An audio or video file put on a slide, answered as an edit is.
     pub fn insert_media(&self, request: InsertMediaRequest) -> Result<Fields, WireError> {
-        let data = picture(&request.path)?;
-        let poster = request.poster.as_deref().map(picture).transpose()?;
+        let data = file_bytes(&request.path, "a picture")?;
+        let poster = request
+            .poster
+            .as_deref()
+            .map(|p| file_bytes(p, "a picture"))
+            .transpose()?;
         let extension = request
             .path
             .extension()
@@ -333,7 +338,7 @@ impl Engine {
 
     /// Gives a clip the picture in a file.
     pub fn set_poster(&self, request: PosterRequest) -> Result<Fields, WireError> {
-        let poster = Some(picture(&request.path)?);
+        let poster = Some(file_bytes(&request.path, "a picture")?);
         self.sessions.with(request.handle, |session| {
             let made = session
                 .edit
@@ -354,7 +359,7 @@ impl Engine {
 
     /// Adds a caption track to a clip from a file.
     pub fn add_caption(&self, request: AddCaptionRequest) -> Result<Fields, WireError> {
-        let track = picture(&request.path)?;
+        let track = file_bytes(&request.path, "a picture")?;
         let label = request.label.unwrap_or_else(|| {
             let stem = request.path.file_stem().unwrap_or_default();
             stem.to_string_lossy().into_owned()
@@ -383,7 +388,7 @@ impl Engine {
     }
 
     pub fn insert_picture(&self, request: PictureRequest) -> Result<Fields, WireError> {
-        let data = picture(&request.path)?;
+        let data = file_bytes(&request.path, "a picture")?;
         let [x, y, width, height] = request.at;
         let at = Rect {
             x,

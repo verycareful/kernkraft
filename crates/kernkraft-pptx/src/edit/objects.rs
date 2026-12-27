@@ -1814,7 +1814,7 @@ impl EditSession {
         } = *op
         {
             return self.turn_model(drafts, changed, slide, shape, |turns| {
-                super::model3d::dragged(turns, about_up, about_right)
+                crate::model3d::dragged(turns, about_up, about_right)
             });
         }
         if let ObjectOp::SetView { shape, turns } = *op {

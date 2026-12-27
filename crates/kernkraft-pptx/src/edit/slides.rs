@@ -832,20 +832,21 @@ impl EditSession {
         self.list_slide(drafts, &name, at)
     }
 
-    /// A copy of a part and of what only it holds. Pictures, sounds and what
-    /// the deck shares stay the one part; `copied` maps what has been.
+    /// A copy of a part and of what only it holds. Pictures, sounds, 3-D models
+    /// and what the deck shares stay the one part; `copied` maps what has been.
     fn copy_part(
         &mut self,
         name: &PartName,
         copied: &mut BTreeMap<PartName, PartName>,
     ) -> Result<PartName, PptxError> {
-        const SHARED: [&str; 6] = [
+        const SHARED: [&str; 7] = [
             "/slide",
             "/slideLayout",
             "/slideMaster",
             "/notesMaster",
             "/theme",
             "/image",
+            "/model3d",
         ];
         const SOUNDS: [&str; 3] = ["/audio", "/video", "/media"];
         if let Some(done) = copied.get(name) {

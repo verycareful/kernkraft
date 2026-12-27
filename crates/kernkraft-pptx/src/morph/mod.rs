@@ -14,6 +14,7 @@ use std::f64::consts::PI;
 use kernkraft_drawing::turned;
 use kernkraft_scene::{BlendMode, LayerId, Rect, Step, Transform};
 
+use crate::draw::model3d::{filling, turning_picture, Subject};
 use crate::draw::Placed;
 use crate::{
     Deck, Kind, Layer, MorphBy, Origin, PptxError, ShowState, SlideDrawing, SlideId, TargetPart,
@@ -51,6 +52,8 @@ struct Object {
     opacity: f64,
     /// Its words as shown, a line each.
     text: String,
+    /// The 3-D model it shows, where it shows one.
+    model: Option<Subject>,
 }
 
 struct Item {
@@ -158,6 +161,61 @@ impl Object {
     }
 }
 
+/// The layer of one model seen two ways, drawn anew from where it is `t` of
+/// the way. `None` where it cannot be drawn.
+fn turned_model(a: &Object, b: &Object, t: f64) -> Result<Option<MorphLayer>, PptxError> {
+    let (Some(m), Some(n)) = (&a.model, &b.model) else {
+        return Ok(None);
+    };
+    if !m.same_model(n) {
+        return Ok(None);
+    }
+    let between = blend::rect(a.layer.rect, b.layer.rect, t);
+    let Some((picture, size)) = turning_picture(m, n, t, (between.width, between.height)) else {
+        return Ok(None);
+    };
+    // How much an animation has grown each of the two.
+    let grown = |o: &Object| {
+        let share = |now: f64, was: f64| if was > 0.0 { now / was } else { 1.0 };
+        (
+            share(o.rect.width, o.layer.rect.width),
+            share(o.rect.height, o.layer.rect.height),
+        )
+    };
+    let (p, q) = (grown(a), grown(b));
+    let around = |middle: (f64, f64), size: (f64, f64)| Rect {
+        x: middle.0 - size.0 / 2.0,
+        y: middle.1 - size.1 / 2.0,
+        width: size.0,
+        height: size.1,
+    };
+    let drawn = around(middle(between), size);
+    let rect = around(
+        middle(blend::rect(a.rect, b.rect, t)),
+        (
+            size.0 * blend::number(p.0, q.0, t),
+            size.1 * blend::number(p.1, q.1, t),
+        ),
+    );
+    let steps = vec![filling(picture, drawn)];
+    Ok(Some(MorphLayer {
+        scene: kernkraft_scene::Layer::new(b.layer.scene.id, steps)?,
+        drawn,
+        rect,
+        rotation: turn_between(a.rotation, b.rotation, t),
+        flip_horizontal: b.layer.flip_horizontal,
+        flip_vertical: b.layer.flip_vertical,
+        opacity: blend::number(a.opacity, b.opacity, t),
+        origin: b.layer.origin,
+        shape: b.layer.shape,
+    }))
+}
+
+/// The rotation `t` of the way from `a` to `b`, the shorter way round.
+fn turn_between(a: f64, b: f64, t: f64) -> f64 {
+    a + ((b - a + 180.0).rem_euclid(360.0) - 180.0) * t
+}
+
 /// The layer of a pair `t` of the way, or `None` where the two cannot be
 /// turned into each other and fade instead.
 fn joined(
@@ -170,6 +228,9 @@ fn joined(
         || a.layer.flip_vertical != b.layer.flip_vertical
     {
         return Ok(None);
+    }
+    if let Some(layer) = turned_model(a, b, t)? {
+        return Ok(Some(layer));
     }
     let (under, over) = split(&a.layer.scene.steps);
     let (under2, over2) = split(&b.layer.scene.steps);
@@ -190,13 +251,11 @@ fn joined(
         steps.extend(ghost(&over, left, 1.0 - t));
         steps.extend(ghost(&over2, arrived, t));
     }
-    // The shorter way round.
-    let turn = (b.rotation - a.rotation + 180.0).rem_euclid(360.0) - 180.0;
     Ok(Some(MorphLayer {
         scene: kernkraft_scene::Layer::new(b.layer.scene.id, steps)?,
         drawn,
         rect: blend::rect(a.rect, b.rect, t),
-        rotation: a.rotation + turn * t,
+        rotation: turn_between(a.rotation, b.rotation, t),
         flip_horizontal: b.layer.flip_horizontal,
         flip_vertical: b.layer.flip_vertical,
         opacity: blend::number(a.opacity, b.opacity, t),
@@ -338,7 +397,13 @@ impl Deck {
                 .flat_map(|t| t.lines.iter().map(|l| l.text.as_str()))
                 .collect::<Vec<_>>()
                 .join("\n");
+            let model = if own && layer.kind == Kind::Model {
+                self.model_subject(id, layer.shape)?
+            } else {
+                None
+            };
             objects.push(Object {
+                model,
                 layer: layer.clone(),
                 rect,
                 rotation,

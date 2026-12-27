@@ -13,7 +13,7 @@
 //! measured from PowerPoint's export, which they match to a pixel.
 
 use kernkraft_drawing::{Colour, DrawingError, Palette};
-use kernkraft_model3d::{Affine, Eye, Lens, Lighting, ModelLight, Vec3};
+use kernkraft_model3d::{slerp, Affine, Eye, Lens, Lighting, ModelLight, Vec3};
 use kernkraft_opc::{NodeId, XmlDoc};
 
 use crate::xml;
@@ -241,5 +241,73 @@ impl ModelFrame {
             .after(&Affine::scaling(self.scale))
             .after(&Affine::translation(self.pre))
             .after(&Affine::scaling(Vec3::new(unit, unit, unit)))
+    }
+}
+
+/// The `am3d:model3d` element of a model's frame.
+pub(crate) fn element(doc: &XmlDoc, frame: NodeId) -> Option<NodeId> {
+    let data =
+        xml::a_child(doc, frame, "graphic").and_then(|g| xml::a_child(doc, g, "graphicData"))?;
+    doc.children(data)
+        .find(|&c| xml::local(doc, c) == "model3d")
+}
+
+/// The turns about x, y and z, in degrees, of the rotation in `m` (made as
+/// z after y after x).
+pub(crate) fn turns_of(m: &Affine) -> [f64; 3] {
+    let r = m.0;
+    let y = (-r[2][0]).clamp(-1.0, 1.0).asin();
+    let (x, z) = if r[2][0].abs() < 1.0 - 1e-9 {
+        (r[2][1].atan2(r[2][2]), r[1][0].atan2(r[0][0]))
+    } else {
+        // Looking straight along y, x and z turn about one line.
+        ((-r[1][2]).atan2(r[1][1]), 0.0)
+    };
+    [x, y, z].map(|a| a.to_degrees().rem_euclid(360.0))
+}
+
+/// The turns after a drag: `about_up` degrees about the screen's vertical,
+/// then `about_right` about its horizontal.
+pub(crate) fn dragged(turns: [f64; 3], about_up: f64, about_right: f64) -> [f64; 3] {
+    turns_of(
+        &ModelFrame::turning([about_right, 0.0, 0.0])
+            .after(&ModelFrame::turning([0.0, about_up, 0.0]))
+            .after(&ModelFrame::turning(turns)),
+    )
+}
+
+/// The model `t` of the way from how `a` sees it to how `b` does: turned by
+/// the shortest way, everything else in a straight line.
+pub(crate) fn between(a: &ModelFrame, b: &ModelFrame, t: f64) -> ModelFrame {
+    let number = |a: f64, b: f64| a + (b - a) * t;
+    let vector = |a: Vec3, b: Vec3| a + (b - a) * t;
+    let quaternion = |frame: &ModelFrame| ModelFrame::turning(frame.turns).quaternion();
+    let lens = match (a.eye.lens, b.eye.lens) {
+        (Lens::Perspective { fov: p }, Lens::Perspective { fov: q }) => {
+            Lens::Perspective { fov: number(p, q) }
+        }
+        (Lens::Orthographic { unit: p }, Lens::Orthographic { unit: q }) => {
+            Lens::Orthographic { unit: number(p, q) }
+        }
+        (_, lens) => lens,
+    };
+    ModelFrame {
+        turns: turns_of(&Affine::rotation(slerp(quaternion(a), quaternion(b), t))),
+        eye: Eye {
+            position: vector(a.eye.position, b.eye.position),
+            up: vector(a.eye.up, b.eye.up),
+            look_at: vector(a.eye.look_at, b.eye.look_at),
+            lens,
+        },
+        meter_per_unit: number(a.meter_per_unit, b.meter_per_unit),
+        pre: vector(a.pre, b.pre),
+        scale: vector(a.scale, b.scale),
+        post: vector(a.post, b.post),
+        viewport: a
+            .viewport
+            .zip(b.viewport)
+            .map(|(p, q)| number(p, q))
+            .or(b.viewport),
+        ..b.clone()
     }
 }

@@ -20,10 +20,11 @@ use kernkraft_slides_engine::{
     AddCaptionRequest, CaptionRequest, CaretRequest, ComposeRequest, CopyRequest,
     DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
     GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
-    MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest,
-    OpenRequest, PasswordRequest, PictureRequest, PosterRequest, RangeRequest, RenderRequest,
-    SaveRequest, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
-    TargetRequest, ThumbnailRequest, TransitionRequest,
+    MediaBytesRequest, Memory, ModelFileRequest, ModelPictureRequest, MorphPictureRequest,
+    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PasswordRequest, PictureRequest,
+    PosterRequest, RangeRequest, RenderRequest, SaveRequest, SearchRequest, ShowRequest,
+    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
+    TransitionRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -128,6 +129,8 @@ impl Slides {
     operation!(copy, CopyRequest);
     operation!(guides, GuidesRequest);
     operation!(insert_picture, PictureRequest);
+    operation!(insert_model, ModelFileRequest);
+    operation!(model_info, ObjectRequest);
     operation!(diagram_picture, DiagramPictureRequest);
 
     pub fn themes(&self, request: &str) -> String {
@@ -184,6 +187,16 @@ impl Slides {
             picture(
                 self.engine
                     .morph_picture(parsed::<MorphPictureRequest>(request)?)?,
+                buffer,
+            )
+        })
+    }
+
+    pub fn model_picture(&self, request: &str, buffer: &mut [u8]) -> String {
+        respond(|| {
+            picture(
+                self.engine
+                    .model_picture(parsed::<ModelPictureRequest>(request)?)?,
                 buffer,
             )
         })

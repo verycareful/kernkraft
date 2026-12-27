@@ -21,11 +21,11 @@ use kernkraft_slides_engine::{
     AddCaptionRequest, CaptionRequest, CaretRequest, ComposeRequest, CopyRequest,
     DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
     GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
-    MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest,
-    OpenRequest, PartRequest, PasswordRequest, PictureRequest, PosterRequest, Question,
-    RangeRequest, RenderRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest,
-    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
-    TransitionRequest,
+    MediaBytesRequest, Memory, ModelFileRequest, ModelPictureRequest, MorphPictureRequest,
+    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PartRequest, PasswordRequest,
+    PictureRequest, PosterRequest, Question, RangeRequest, RenderRequest, SaveRequest,
+    SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
+    TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -484,6 +484,43 @@ impl<R: Runtime> Kernkraft<R> {
             path,
             at,
         })?)
+    }
+
+    /// Puts a 3-D model file on a slide.
+    pub fn slides_insert_model(
+        &self,
+        handle: i64,
+        slide: u32,
+        path: WirePath,
+        at: [f64; 4],
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().insert_model(ModelFileRequest {
+            handle,
+            slide,
+            path,
+            at,
+        })?)
+    }
+
+    /// A model's turns and animations.
+    pub fn slides_model_info(
+        &self,
+        handle: i64,
+        slide: u32,
+        shape: u32,
+    ) -> Result<Fields, WireError> {
+        Ok(self.slides().model_info(ObjectRequest {
+            handle,
+            slide,
+            shape,
+        })?)
+    }
+
+    /// A model seen another way, as `slides_render` answers a layer.
+    pub fn slides_model_picture(&self, request: ModelPictureRequest) -> Result<Vec<u8>, WireError> {
+        let (answer, picture) = self.slides().model_picture(request)?;
+        render_frame(&answer, &picture)
     }
 
     pub fn slides_cancel(&self, job: JobId) -> Result<Fields, WireError> {

@@ -46,6 +46,7 @@ use store::Store;
 
 pub use clips::{Caption, ClipKind, ClipSource, ClipStart, MediaClip};
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
+pub use draw::model3d::{ModelInfo, ModelLook, ModelShot};
 pub use draw::{
     Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails, GlowDetails,
     HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint, PointDetails,

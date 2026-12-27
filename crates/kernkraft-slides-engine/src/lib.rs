@@ -6,6 +6,7 @@
 
 mod deck;
 mod editing;
+mod models;
 mod painting;
 mod showing;
 mod spelling;
@@ -38,6 +39,7 @@ pub use editing::{
     MoveRequest, RangeRequest, TargetRequest,
 };
 pub use kernkraft_pptx::Question;
+pub use models::{ModelFileRequest, ModelPictureRequest};
 use painting::PaintThread;
 pub use showing::{
     BlankColour, CaptionRequest, ClickOrigin, FiredRequest, FrameRequest, MediaBytesRequest,

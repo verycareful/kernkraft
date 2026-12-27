@@ -14,7 +14,7 @@ use std::io::Cursor;
 
 use image::{ImageFormat, RgbaImage};
 use kernkraft_drawing::Frame;
-use kernkraft_model3d::{read_glb, Affine, Model, ModelLimits};
+use kernkraft_model3d::{read_glb, Model, ModelLimits};
 use kernkraft_opc::{Name, NodeId, Relationship, Target, XmlDoc};
 use kernkraft_scene::{Bitmap, Rect};
 
@@ -22,7 +22,7 @@ use super::objects::{plain_frame, Tree};
 use super::{Changed, Drafts, EditSession};
 use crate::deck::{Part, SlideId};
 use crate::draw::model3d::{picture_of, size_of, LONGEST_SIDE, PIXELS_PER_POINT};
-use crate::model3d::{ModelFrame, ANGLE_UNITS, EMU_PER_METRE, NAMESPACE};
+use crate::model3d::{element, ModelFrame, ANGLE_UNITS, EMU_PER_METRE, NAMESPACE};
 use crate::shapes::{self, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::PptxError;
@@ -65,14 +65,6 @@ pub(super) fn wrapped_model(doc: &XmlDoc, node: NodeId) -> Option<(NodeId, Optio
     Some((frame, fallback))
 }
 
-/// The `am3d:model3d` element of a model's frame.
-fn element(doc: &XmlDoc, frame: NodeId) -> Option<NodeId> {
-    let data =
-        xml::a_child(doc, frame, "graphic").and_then(|g| xml::a_child(doc, g, "graphicData"))?;
-    doc.children(data)
-        .find(|&c| xml::local(doc, c) == "model3d")
-}
-
 fn child(doc: &XmlDoc, node: NodeId, name: &str) -> Option<NodeId> {
     doc.children(node).find(|&c| xml::local(doc, c) == name)
 }
@@ -94,30 +86,6 @@ fn emu(points: f64) -> i64 {
 
 fn metres(value: f64) -> i64 {
     (value * EMU_PER_METRE).round() as i64
-}
-
-/// The turns about x, y and z, in degrees, of the rotation in `m` (made as
-/// z after y after x).
-pub(crate) fn turns_of(m: &Affine) -> [f64; 3] {
-    let r = m.0;
-    let y = (-r[2][0]).clamp(-1.0, 1.0).asin();
-    let (x, z) = if r[2][0].abs() < 1.0 - 1e-9 {
-        (r[2][1].atan2(r[2][2]), r[1][0].atan2(r[0][0]))
-    } else {
-        // Looking straight along y, x and z turn about one line.
-        ((-r[1][2]).atan2(r[1][1]), 0.0)
-    };
-    [x, y, z].map(|a| a.to_degrees().rem_euclid(360.0))
-}
-
-/// The turns after a drag: `about_up` degrees about the screen's vertical,
-/// then `about_right` about its horizontal.
-pub(crate) fn dragged(turns: [f64; 3], about_up: f64, about_right: f64) -> [f64; 3] {
-    turns_of(
-        &ModelFrame::turning([about_right, 0.0, 0.0])
-            .after(&ModelFrame::turning([0.0, about_up, 0.0]))
-            .after(&ModelFrame::turning(turns)),
-    )
 }
 
 /// The size a model's stored picture has, PNG encoded.

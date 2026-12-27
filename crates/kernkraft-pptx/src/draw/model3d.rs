@@ -8,12 +8,14 @@ use std::sync::Arc;
 
 use kernkraft_drawing::Frame;
 use kernkraft_model3d::{reach, render, Model, ModelView, MAX_PIXELS};
-use kernkraft_opc::NodeId;
+use kernkraft_opc::{NodeId, PartName};
 use kernkraft_scene::{Adjust, Bitmap, Crop, Rect, Step, Transform};
 
-use crate::model3d::ModelFrame;
+use crate::deck::{Part, SlideId};
+use crate::model3d::{between, dragged, element, ModelFrame};
+use crate::shapes;
 use crate::xml;
-use crate::PptxError;
+use crate::{Deck, Kind, PptxError};
 
 use super::{Canvas, Local, Source};
 
@@ -23,6 +25,79 @@ use super::{Canvas, Local, Source};
 pub const PIXELS_PER_POINT: f64 = 3.0;
 /// The longest side a model is drawn at, which holds a render under 70 MiB.
 pub const LONGEST_SIDE: f64 = 2048.0;
+/// The same for a model on the move, which is drawn many times a second.
+pub const MOVING_PIXELS_PER_POINT: f64 = 1.5;
+pub const MOVING_LONGEST_SIDE: f64 = 1024.0;
+
+/// A model as a slide shows it: the part that holds it, and what its frame
+/// says.
+pub(crate) struct Subject {
+    part: PartName,
+    model: Arc<Model>,
+    frame: ModelFrame,
+}
+
+impl Subject {
+    /// Whether both show the model of one part.
+    pub(crate) fn same_model(&self, other: &Subject) -> bool {
+        self.part == other.part
+    }
+}
+
+/// What a model on a slide can be asked to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelInfo {
+    /// The turns about x, y and z it stands at, in degrees.
+    pub turns: [f64; 3],
+    /// Each animation the model carries: its name and its seconds.
+    pub animations: Vec<(String, f64)>,
+}
+
+/// A view of a model that is not the one stored.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ModelLook {
+    /// The turns to start from; the stored ones where absent.
+    pub turns: Option<[f64; 3]>,
+    /// Degrees dragged about the screen's vertical and horizontal.
+    pub drag: (f64, f64),
+    /// The animation and the seconds into it.
+    pub animation: Option<(usize, f64)>,
+    /// Drawn small, for a model on the move.
+    pub moving: bool,
+}
+
+/// A model drawn for an app to show over its frame.
+pub struct ModelShot {
+    pub bitmap: Bitmap,
+    /// The frame's size in points; its middle stays where it is.
+    pub size: (f64, f64),
+    pub turns: [f64; 3],
+}
+
+/// The model `t` of the way from `a`'s view to `b`'s, `height` points being a
+/// window's height: its picture and the size of its frame.
+pub(crate) fn turning_picture(
+    a: &Subject,
+    b: &Subject,
+    t: f64,
+    window: (f64, f64),
+) -> Option<(Arc<Bitmap>, (f64, f64))> {
+    let frame = between(&a.frame, &b.frame, t);
+    let size = match frame.viewport {
+        Some(_) => size_of(&b.model, &frame, window.1)?,
+        None => window,
+    };
+    let picture = picture_of(
+        &b.model,
+        &frame,
+        size,
+        MOVING_PIXELS_PER_POINT,
+        MOVING_LONGEST_SIDE,
+        None,
+    )
+    .ok()?;
+    Some((Arc::new(picture), size))
+}
 
 /// The size a frame of `width` by `height` points is drawn at, and the pixels
 /// to a point that gives.
@@ -102,7 +177,7 @@ pub fn size_of(model: &Model, frame: &ModelFrame, height: f64) -> Option<(f64, f
 }
 
 /// A picture that fills `rect`.
-fn filling(image: Arc<Bitmap>, rect: Rect) -> Step {
+pub(crate) fn filling(image: Arc<Bitmap>, rect: Rect) -> Step {
     Step::Image {
         image,
         placement: Transform {
@@ -171,5 +246,121 @@ impl Canvas<'_> {
             steps: vec![filling(image, size.rect)],
             texts: Vec::new(),
         }))
+    }
+}
+
+impl Canvas<'_> {
+    /// The model the shape `shape` of `slide` shows, where it shows one that
+    /// can be read.
+    fn subject(&self, slide: &Part, shape: u32) -> Result<Option<Subject>, PptxError> {
+        let doc = &slide.doc;
+        let Some(element) = shapes::tree(doc)
+            .and_then(|tree| shapes::find_shown(doc, tree, shape))
+            .and_then(|(node, _)| element(doc, node))
+        else {
+            return Ok(None);
+        };
+        let Some(frame) = ModelFrame::read(doc, element, self.palette())? else {
+            return Ok(None);
+        };
+        let Some(part) = slide.target(&frame.model) else {
+            return Ok(None);
+        };
+        Ok(self
+            .media
+            .model(self.package, part)
+            .ok()
+            .map(|model| Subject {
+                part: part.clone(),
+                model,
+                frame,
+            }))
+    }
+}
+
+impl Deck {
+    pub(crate) fn model_subject(
+        &mut self,
+        slide: SlideId,
+        shape: u32,
+    ) -> Result<Option<Subject>, PptxError> {
+        let problems = std::cell::RefCell::new(Vec::new());
+        self.with_canvas(slide, &problems, |canvas, part| canvas.subject(part, shape))
+    }
+
+    fn shown_model(&mut self, slide: SlideId, shape: u32) -> Result<Subject, PptxError> {
+        self.model_subject(slide, shape)?
+            .ok_or_else(|| PptxError::Unsupported("a shape that is not a 3-D model".to_owned()))
+    }
+
+    /// The view and the animations of the model `shape` of `slide`.
+    pub fn model_info(&mut self, slide: SlideId, shape: u32) -> Result<ModelInfo, PptxError> {
+        let subject = self.shown_model(slide, shape)?;
+        Ok(ModelInfo {
+            turns: subject.frame.turns,
+            animations: subject
+                .model
+                .animations
+                .iter()
+                .map(|a| (a.name.clone(), a.duration))
+                .collect(),
+        })
+    }
+
+    /// The model `shape` of `slide` seen as `look` says, without a change to
+    /// the slide: what a drag or a playing animation shows.
+    pub fn model_picture(
+        &mut self,
+        slide: SlideId,
+        shape: u32,
+        look: ModelLook,
+    ) -> Result<ModelShot, PptxError> {
+        let subject = self.shown_model(slide, shape)?;
+        let shown = self
+            .layers(slide)?
+            .layers
+            .iter()
+            .find(|l| l.kind == Kind::Model && l.shape == shape)
+            .map(|l| (l.rect.width, l.rect.height))
+            .ok_or(PptxError::NoShape(shape))?;
+        let (about_up, about_right) = look.drag;
+        let turns = look.turns.unwrap_or(subject.frame.turns);
+        let turns = if about_up == 0.0 && about_right == 0.0 {
+            turns
+        } else {
+            dragged(turns, about_up, about_right)
+        };
+        let numbers = turns.iter().chain([&about_up, &about_right]);
+        if numbers.into_iter().any(|t| !t.is_finite()) {
+            return Err(PptxError::BadValue("a turn is not a number".to_owned()));
+        }
+        let frame = ModelFrame {
+            turns,
+            ..subject.frame
+        };
+        let size = match frame.viewport {
+            Some(_) => size_of(&subject.model, &frame, shown.1)
+                .ok_or_else(|| PptxError::BadValue("the model cannot be seen".to_owned()))?,
+            None => shown,
+        };
+        let (per_point, longest) = if look.moving {
+            (MOVING_PIXELS_PER_POINT, MOVING_LONGEST_SIDE)
+        } else {
+            (PIXELS_PER_POINT, LONGEST_SIDE)
+        };
+        let bitmap = picture_of(
+            &subject.model,
+            &frame,
+            size,
+            per_point,
+            longest,
+            look.animation,
+        )
+        .map_err(|e| PptxError::BadValue(e.to_string()))?;
+        Ok(ModelShot {
+            bitmap,
+            size,
+            turns,
+        })
     }
 }

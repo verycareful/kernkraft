@@ -152,6 +152,47 @@ fn a_show_is_run_over_the_commands() {
 }
 
 #[test]
+fn a_model_is_put_in_and_drawn_over_the_commands() {
+    let e = env();
+    let window = e.webview("main");
+    let args = json!({ "path": square_deck() });
+    let opened = invoke(&window, "slides_open", args).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    // One triangle facing front, written by hand from the glTF 2.0
+    // specification.
+    let asset = r#"{"asset":{"version":"2.0"},"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]}"#;
+    let mut header = asset.as_bytes().to_vec();
+    while !header.len().is_multiple_of(4) {
+        header.push(b' ');
+    }
+    let corners: [f32; 9] = [-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0];
+    let mut glb = b"glTF".to_vec();
+    glb.extend(2_u32.to_le_bytes());
+    glb.extend(((12 + 8 + header.len() + 8 + 36) as u32).to_le_bytes());
+    glb.extend((header.len() as u32).to_le_bytes());
+    glb.extend(b"JSON");
+    glb.extend(header);
+    glb.extend(36_u32.to_le_bytes());
+    glb.extend(b"BIN\0");
+    glb.extend(corners.iter().flat_map(|v| v.to_le_bytes()));
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("shape.glb");
+    std::fs::write(&path, glb).unwrap();
+    let args = json!({ "handle": handle, "slide": 256, "path": kernkraft_tauri::WirePath::from(&path), "at": [0.0, 0.0, 20.0, 20.0] });
+    let made = invoke(&window, "slides_insert_model", args).unwrap();
+    let shape = made["shapes"][0].clone();
+    let args = json!({ "handle": handle, "slide": 256, "shape": shape });
+    let info = invoke(&window, "slides_model_info", args).unwrap();
+    assert_eq!(info["turns"], json!([0.0, 0.0, 0.0]));
+    let request = json!({ "request": {
+        "handle": handle, "slide": 256, "shape": shape, "drag": [20.0, 0.0] } });
+    invoke(&window, "slides_model_picture", request).unwrap();
+}
+
+#[test]
 fn a_password_is_set_and_asked_for_over_the_commands() {
     let e = env();
     let window = e.webview("main");

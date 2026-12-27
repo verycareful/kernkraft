@@ -9,7 +9,9 @@
 mod common;
 
 use common::{Builder, Slide};
-use kernkraft_pptx::{Deck, EditSession, Kind, ObjectOp, Op, SlideId};
+use kernkraft_pptx::{
+    Deck, EditSession, Kind, ModelLook, ObjectOp, Op, SlideId, SlideOp, TimingOp, TransitionChange,
+};
 use kernkraft_scene::{Rect, Step};
 
 const SLIDE: SlideId = SlideId(256);
@@ -296,4 +298,85 @@ fn a_model_that_cannot_be_read_shows_its_stored_picture() {
         deck.problems()
     );
     let _ = shape;
+}
+
+#[test]
+fn morph_turns_a_model_from_one_view_to_the_other() {
+    let mut s = session();
+    let shape = insert(&mut s);
+    let next = s
+        .apply(Op::Slides(SlideOp::Duplicate {
+            slides: vec![SLIDE],
+        }))
+        .unwrap()
+        .slides[0];
+    s.apply(Op::Object {
+        slide: next,
+        op: ObjectOp::SetView {
+            shape,
+            turns: [0.0, 90.0, 0.0],
+        },
+    })
+    .unwrap();
+    let change = TransitionChange {
+        kind: Some("morph".to_owned()),
+        duration: Some(2000.0),
+        ..TransitionChange::default()
+    };
+    s.apply(Op::Timing {
+        slide: next,
+        op: TimingOp::SetTransition { change },
+    })
+    .unwrap();
+    let width = |deck: &mut Deck, id| {
+        let drawing = deck.layers(id).unwrap();
+        let found = drawing.layers.iter().find(|l| l.kind == Kind::Model);
+        found.unwrap().rect.width
+    };
+    let (first, last) = (width(s.deck_mut(), SLIDE), width(s.deck_mut(), next));
+    let morph = s.deck_mut().morph(SLIDE, next).unwrap();
+    let halfway = morph.at(1000.0).unwrap();
+    let models: Vec<_> = halfway.layers.iter().filter(|l| l.shape == shape).collect();
+    // One picture of it, solid, seen from between: a box shows its corner
+    // there, wider than either of the faces it starts and ends on.
+    assert_eq!(models.len(), 1);
+    assert!((models[0].opacity - 1.0).abs() < 1e-9);
+    assert!(
+        models[0].rect.width > first.max(last),
+        "{:?}",
+        models[0].rect
+    );
+    // The same view asked for on its own has the same frame.
+    let look = ModelLook {
+        turns: Some([0.0, 45.0, 0.0]),
+        moving: true,
+        ..ModelLook::default()
+    };
+    let shot = s.deck_mut().model_picture(SLIDE, shape, look).unwrap();
+    assert!(
+        (shot.size.0 - models[0].rect.width).abs() < 0.5,
+        "{:?}",
+        shot.size
+    );
+    assert!((shot.turns[1] - 45.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_dragged_view_is_drawn_without_changing_the_slide() {
+    let mut s = session();
+    let shape = insert(&mut s);
+    let info = s.deck_mut().model_info(SLIDE, shape).unwrap();
+    assert_eq!(info.turns, [0.0; 3]);
+    assert!(info.animations.is_empty());
+    let (before, ..) = layer(s.deck_mut());
+    let look = ModelLook {
+        drag: (30.0, 0.0),
+        moving: true,
+        ..ModelLook::default()
+    };
+    let shot = s.deck_mut().model_picture(SLIDE, shape, look).unwrap();
+    assert!((shot.turns[1] - 30.0).abs() < 1e-9);
+    // Drawn small while it moves.
+    assert!(f64::from(shot.bitmap.width) <= shot.size.0 * 1.5 + 1.0);
+    assert_eq!(layer(s.deck_mut()).0, before);
 }

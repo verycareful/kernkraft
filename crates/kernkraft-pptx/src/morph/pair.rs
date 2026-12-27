@@ -33,6 +33,10 @@ fn words(text: &str) -> BTreeSet<&str> {
 
 /// How alike two unpaired objects of one kind are, from 0 (not at all) to 1.
 fn likeness(a: &Object, b: &Object) -> f64 {
+    // A model is alike however each of the two sees it.
+    if let (Some(m), Some(n)) = (&a.model, &b.model) {
+        return if m.same_model(n) { 1.0 } else { 0.0 };
+    }
     let (mut p, mut q) = (Vec::new(), Vec::new());
     pictures(&a.layer.scene.steps, &mut p);
     pictures(&b.layer.scene.steps, &mut q);

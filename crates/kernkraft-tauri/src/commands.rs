@@ -1358,6 +1358,39 @@ pub(crate) async fn slides_insert_picture<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_insert_model<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    path: WirePath,
+    at: [f64; 4],
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_insert_model(handle, slide, path, at)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_model_info<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    shape: u32,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_model_info(handle, slide, shape)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_model_picture<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::ModelPictureRequest,
+) -> Result<tauri::ipc::Response, WireError> {
+    let kk = app.kernkraft();
+    let picture = blocking(move || kk.slides_model_picture(request)).await?;
+    Ok(tauri::ipc::Response::new(picture))
+}
+
+#[tauri::command]
 pub(crate) async fn slides_cancel<R: Runtime>(
     app: AppHandle<R>,
     job: u64,

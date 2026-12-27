@@ -278,3 +278,71 @@ fn a_clip_is_inserted_from_a_file() {
     let found = Value::Object(engine.media(request).unwrap());
     assert_eq!(found["clips"][0]["captions"], json!([]));
 }
+
+/// A GLB of one triangle facing front, written by hand from the glTF 2.0
+/// specification.
+fn triangle() -> Vec<u8> {
+    let corners: [f32; 9] = [-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0];
+    let bin: Vec<u8> = corners.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let asset = r#"{"asset":{"version":"2.0"},"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]}"#;
+    let mut json = asset.as_bytes().to_vec();
+    while !json.len().is_multiple_of(4) {
+        json.push(b' ');
+    }
+    let mut out = b"glTF".to_vec();
+    out.extend(2_u32.to_le_bytes());
+    out.extend(((12 + 8 + json.len() + 8 + bin.len()) as u32).to_le_bytes());
+    out.extend((json.len() as u32).to_le_bytes());
+    out.extend(b"JSON");
+    out.extend(json);
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
+
+#[test]
+fn a_model_is_inserted_turned_and_drawn() {
+    let engine = engine();
+    let handle = opened(&engine, FADE);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("shape.glb");
+    std::fs::write(&path, triangle()).unwrap();
+    let request = serde_json::from_value(
+        json!({ "handle": handle, "slide": 257, "path": path, "at": [0.0, 0.0, 100.0, 100.0] }),
+    )
+    .unwrap();
+    let made = Value::Object(engine.insert_model(request).unwrap());
+    let shape = made["shapes"][0].clone();
+    let info = |engine: &Engine| {
+        let request =
+            serde_json::from_value(json!({ "handle": handle, "slide": 257, "shape": shape }))
+                .unwrap();
+        Value::Object(engine.model_info(request).unwrap())
+    };
+    assert_eq!(info(&engine)["turns"], json!([0.0, 0.0, 0.0]));
+    assert_eq!(info(&engine)["animations"], json!([]));
+    let request = serde_json::from_value(json!({
+        "handle": handle, "slide": 257, "shape": shape, "drag": [40.0, 0.0], "moving": true
+    }))
+    .unwrap();
+    let (fields, pixels) = engine.model_picture(request).unwrap();
+    let size = |at: usize| fields["size"][at].as_f64().unwrap();
+    // Turned 40 degrees, the triangle is narrower than it is tall.
+    assert!(size(0) < size(1), "{fields:?}");
+    assert_eq!(
+        pixels.len() as u64,
+        4 * fields["width"].as_u64().unwrap() * fields["height"].as_u64().unwrap()
+    );
+    assert!(pixels.chunks(4).any(|p| p[3] != 0));
+    // The drag's end makes the same turns.
+    let turn = json!({ "type": "object", "slide": 257, "op": {
+        "type": "rotateModel", "shape": shape, "aboutUp": 40.0, "aboutRight": 0.0 } });
+    let request = serde_json::from_value(json!({ "handle": handle, "edits": [turn] })).unwrap();
+    engine.edit(request).unwrap();
+    let turned = info(&engine)["turns"][1].as_f64().unwrap();
+    assert!((turned - 40.0).abs() < 1e-4, "{turned}");
+}

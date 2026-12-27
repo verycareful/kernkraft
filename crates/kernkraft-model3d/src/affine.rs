@@ -5,6 +5,39 @@
 
 use crate::Vec3;
 
+/// Below this angle's cosine gap, a slerp is a normalised straight blend
+/// (the specification's own suggestion, appendix C).
+const NEARLY_PARALLEL: f64 = 1e-6;
+
+pub(crate) fn normalised(q: [f64; 4]) -> [f64; 4] {
+    let length = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if length > 0.0 {
+        q.map(|v| v / length)
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+/// The shorter arc from one unit quaternion to another (appendix C).
+pub fn slerp(a: [f64; 4], b: [f64; 4], u: f64) -> [f64; 4] {
+    let mut dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let mut b = b;
+    if dot < 0.0 {
+        dot = -dot;
+        b = b.map(|v| -v);
+    }
+    let (from, to) = if 1.0 - dot <= NEARLY_PARALLEL {
+        (1.0 - u, u)
+    } else {
+        let angle = dot.min(1.0).acos();
+        (
+            ((1.0 - u) * angle).sin() / angle.sin(),
+            (u * angle).sin() / angle.sin(),
+        )
+    };
+    normalised(std::array::from_fn(|i| a[i] * from + b[i] * to))
+}
+
 /// A linear map and a translation, as the three rows of a 3 by 4 matrix.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Affine(pub [[f64; 4]; 3]);
@@ -62,6 +95,48 @@ impl Affine {
                 0.0,
             ],
         ])
+    }
+
+    /// The unit quaternion (x, y, z, w) of a map that is a turn alone.
+    pub fn quaternion(&self) -> [f64; 4] {
+        let [a, b, c] = self.0;
+        let (m00, m11, m22) = (a[0], b[1], c[2]);
+        // The largest of the four components is taken from the diagonal, so
+        // the others are not divided by a small number.
+        let q = if m00 + m11 + m22 > 0.0 {
+            let s = 2.0 * (1.0 + m00 + m11 + m22).sqrt();
+            [
+                (c[1] - b[2]) / s,
+                (a[2] - c[0]) / s,
+                (b[0] - a[1]) / s,
+                s / 4.0,
+            ]
+        } else if m00 > m11 && m00 > m22 {
+            let s = 2.0 * (1.0 + m00 - m11 - m22).sqrt();
+            [
+                s / 4.0,
+                (a[1] + b[0]) / s,
+                (a[2] + c[0]) / s,
+                (c[1] - b[2]) / s,
+            ]
+        } else if m11 > m22 {
+            let s = 2.0 * (1.0 + m11 - m00 - m22).sqrt();
+            [
+                (a[1] + b[0]) / s,
+                s / 4.0,
+                (b[2] + c[1]) / s,
+                (a[2] - c[0]) / s,
+            ]
+        } else {
+            let s = 2.0 * (1.0 + m22 - m00 - m11).sqrt();
+            [
+                (a[2] + c[0]) / s,
+                (b[2] + c[1]) / s,
+                s / 4.0,
+                (b[0] - a[1]) / s,
+            ]
+        };
+        normalised(q)
     }
 
     /// `self` applied after `first`.

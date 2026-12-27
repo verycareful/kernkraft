@@ -147,6 +147,9 @@ Allows every kernkraft command
 - `allow-slides-copy`
 - `allow-slides-guides`
 - `allow-slides-insert-picture`
+- `allow-slides-insert-model`
+- `allow-slides-model-info`
+- `allow-slides-model-picture`
 - `allow-slides-spelling`
 - `allow-spell-languages`
 - `allow-spell-check`
@@ -2531,6 +2534,32 @@ Denies the slides_insert_media command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-insert-model`
+
+</td>
+<td>
+
+Enables the slides_insert_model command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-insert-model`
+
+</td>
+<td>
+
+Denies the slides_insert_model command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-insert-picture`
 
 </td>
@@ -2628,6 +2657,58 @@ Enables the slides_media_bytes command without any pre-configured scope.
 <td>
 
 Denies the slides_media_bytes command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-model-info`
+
+</td>
+<td>
+
+Enables the slides_model_info command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-model-info`
+
+</td>
+<td>
+
+Denies the slides_model_info command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-model-picture`
+
+</td>
+<td>
+
+Enables the slides_model_picture command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-model-picture`
+
+</td>
+<td>
+
+Denies the slides_model_picture command without any pre-configured scope.
 
 </td>
 </tr>

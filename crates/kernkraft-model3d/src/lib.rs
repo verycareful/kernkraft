@@ -26,7 +26,7 @@ mod preset;
 mod render;
 mod texture;
 
-pub use affine::Affine;
+pub use affine::{slerp, Affine};
 pub use bevel::Bevel;
 pub use bevelled::{bevelled, TopBevel};
 pub use camera::{Camera, Projected, Projection};

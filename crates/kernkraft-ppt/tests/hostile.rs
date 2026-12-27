@@ -56,7 +56,23 @@ fn rich() -> Made {
         ..ShapeSpec::default()
     });
     let table = container(0, 0xF003, &[table, cell, line]);
-    let mut made = presentation(vec![slide(&[numbered, freeform, table], &[])]);
+    let comment = container(
+        0,
+        0x2EE0,
+        &[
+            atom(0, 1, 0x0FBA, &utf16("A comment")),
+            atom(
+                0,
+                0,
+                0x2EE1,
+                &words(&[1, 0x0003_07D4, 0x0005_0005, 0, 0, 100, 100]),
+            ),
+        ],
+    );
+    let mut made = presentation(vec![slide(
+        &[numbered, freeform, table],
+        &[pp10(&[comment])],
+    )]);
     made.commit();
     made.add(
         3,

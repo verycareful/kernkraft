@@ -212,6 +212,10 @@ pub(crate) mod kind {
     pub const DEFAULT_RULER: u16 = 0x0FAB;
     pub const TEXT_SPECIAL_INFO: u16 = 0x0FAA;
     pub const CSTRING: u16 = 0x0FBA;
+    pub const COMMENT10: u16 = 0x2EE0;
+    pub const COMMENT10_ATOM: u16 = 0x2EE1;
+    pub const COMMENT_INDEX10: u16 = 0x2EE4;
+    pub const COMMENT_INDEX10_ATOM: u16 = 0x2EE5;
     pub const HEADERS_FOOTERS: u16 = 0x0FD9;
     pub const HEADERS_FOOTERS_ATOM: u16 = 0x0FDA;
     pub const SLIDE_NUMBER_MC: u16 = 0x0FD8;

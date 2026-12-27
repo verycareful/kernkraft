@@ -488,11 +488,21 @@ pub fn texts(deck: &mut Deck, slide: u32) -> Vec<String> {
 
 /// A `___PPT9` programmable tag holding `records`.
 pub fn pp9(records: &[Vec<u8>]) -> Vec<u8> {
+    programmable("___PPT9", records)
+}
+
+/// A `___PPT10` tag holding `records`.
+pub fn pp10(records: &[Vec<u8>]) -> Vec<u8> {
+    programmable("___PPT10", records)
+}
+
+/// The programmable tags holding one binary tag named `name`.
+fn programmable(name: &str, records: &[Vec<u8>]) -> Vec<u8> {
     let tag = container(
         0,
         0x138A,
         &[
-            atom(0, 0, 0x0FBA, &utf16("___PPT9")),
+            atom(0, 0, 0x0FBA, &utf16(name)),
             atom(0, 0, 0x138B, &records.concat()),
         ],
     );

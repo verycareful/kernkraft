@@ -175,19 +175,6 @@ fn one_click(preset: (i32, i32, i32), effects: &[Vec<u8>]) -> Vec<u8> {
     ])
 }
 
-/// A `___PPT10` tag holding `records`.
-fn pp10(records: &[Vec<u8>]) -> Vec<u8> {
-    let tag = container(
-        0,
-        0x138A,
-        &[
-            atom(0, 0, 0x0FBA, &utf16("___PPT10")),
-            atom(0, 0, 0x138B, &records.concat()),
-        ],
-    );
-    container(0, 0x1388, &[tag])
-}
-
 fn animated(shapes: &[Vec<u8>], records: &[Vec<u8>]) -> (String, Vec<String>) {
     let mut made = presentation(vec![slide(shapes, &[pp10(records)])]);
     let (deck, lost) = read(&made.bytes()).unwrap();

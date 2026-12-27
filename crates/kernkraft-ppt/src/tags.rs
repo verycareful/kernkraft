@@ -7,6 +7,9 @@
 use crate::record::{kind, Record, Records};
 use crate::PptError;
 
+/// The tag of what PowerPoint 2002 and later add (section 2.5.24).
+pub(crate) const PP10: &str = "___PPT10";
+
 /// The records of a container's binary tag named `name`, none where it has
 /// no such tag.
 pub(crate) fn records<'a>(container: &Record<'a>, name: &str) -> Result<Records<'a>, PptError> {

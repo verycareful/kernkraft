@@ -5,6 +5,7 @@
 //! MS-ODRAW), read into a PresentationML deck. The file is only read: the
 //! deck stands for no file until it is saved as a new one.
 
+mod comments;
 mod document;
 mod drawing;
 mod error;

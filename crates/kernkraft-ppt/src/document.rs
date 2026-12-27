@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::comments::{self, AuthorIndex};
 use crate::drawing::Properties;
 use crate::headers::HeadersFooters;
 use crate::links::{self, Hyperlink, Sound};
@@ -93,6 +94,8 @@ pub(crate) struct Document<'a> {
     pub macros: Option<u32>,
     pub hyperlinks: BTreeMap<u32, Hyperlink>,
     pub sounds: BTreeMap<u32, Sound<'a>>,
+    /// What the document keeps of the authors of comments, by name.
+    pub comment_authors: BTreeMap<String, AuthorIndex>,
 }
 
 impl<'a> Document<'a> {
@@ -120,6 +123,7 @@ impl<'a> Document<'a> {
             macros: None,
             hyperlinks: BTreeMap::new(),
             sounds: BTreeMap::new(),
+            comment_authors: BTreeMap::new(),
         };
         for record in container.children() {
             let record = record?;
@@ -132,7 +136,10 @@ impl<'a> Document<'a> {
                     NOTES => out.notes = list(&record)?,
                     _ => {}
                 },
-                kind::DOCUMENT_INFO_LIST => out.macros = macro_project(&record)?,
+                kind::DOCUMENT_INFO_LIST => {
+                    out.macros = macro_project(&record)?;
+                    out.comment_authors = comments::authors(&record)?;
+                }
                 kind::EXTERNAL_OBJECT_LIST => out.hyperlinks = links::hyperlinks(&record)?,
                 kind::SOUND_COLLECTION => out.sounds = links::sounds(&record)?,
                 kind::HEADERS_FOOTERS if record.instance == SLIDE_HEADERS => {

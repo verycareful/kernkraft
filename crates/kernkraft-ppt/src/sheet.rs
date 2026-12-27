@@ -3,6 +3,7 @@
 
 //! A slide, title master or main master (MS-PPT sections 2.5.1 and 2.5.3).
 
+use crate::comments::Comment;
 use crate::drawing::Drawing;
 use crate::headers::HeadersFooters;
 use crate::pp9;
@@ -34,9 +35,6 @@ const SLIDE_SCHEME: u16 = 1;
 const MASTER_OBJECTS: u16 = 1 << 0;
 const MASTER_SCHEME: u16 = 1 << 1;
 const MASTER_BACKGROUND: u16 = 1 << 2;
-
-/// The tag holding animations (section 2.5.15).
-const TIMING_TAG: &str = "___PPT10";
 
 /// The flags of SlideShowSlideInfoAtom (section 2.6.6).
 pub(crate) mod show_flag {
@@ -88,6 +86,7 @@ pub(crate) struct Sheet<'a> {
     /// The root of the timing tree, and the builds of its shapes.
     pub timing: Option<Record<'a>>,
     pub builds: Option<Record<'a>>,
+    pub comments: Vec<Comment>,
     /// The notes id of the slide's notes page.
     pub notes: Option<u32>,
     pub headers: Option<HeadersFooters>,
@@ -128,11 +127,12 @@ impl<'a> Sheet<'a> {
                 _ => {}
             }
         }
-        for record in tags::records(container, TIMING_TAG)? {
+        for record in tags::records(container, tags::PP10)? {
             let record = record?;
             match record.kind {
                 kind::TIME_NODE => out.timing = Some(record),
                 kind::BUILD_LIST => out.builds = Some(record),
+                kind::COMMENT10 => out.comments.push(Comment::read(&record)?),
                 _ => {}
             }
         }

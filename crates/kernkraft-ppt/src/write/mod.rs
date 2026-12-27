@@ -4,6 +4,7 @@
 //! The deck's package: the presentation, each main master with its theme and
 //! the layouts its slides use, the slides and their pictures.
 
+mod comments;
 mod geometry;
 mod links;
 mod look;
@@ -166,6 +167,7 @@ pub(crate) fn package(
                 .map(|(n, (listed, _))| (listed.id, slide_part(n)))
                 .collect(),
         ),
+        authors: Vec::new(),
         parts: Vec::new(),
         lost: Vec::new(),
         next_id: FIRST_MASTER_ID,
@@ -175,6 +177,7 @@ pub(crate) fn package(
     let slides = builder.slides(progress)?;
     let notes_master = builder.notes(&slides, progress)?;
     builder.presentation(slides, notes_master)?;
+    builder.comment_authors();
     builder.finish(limits)
 }
 
@@ -189,6 +192,8 @@ struct Builder<'a, 'b> {
     layouts: Vec<(LayoutKey, String)>,
     /// The notes master's look, set before any notes page is written.
     notes_look: Look,
+    /// The authors of the comments written so far.
+    authors: Vec<comments::Author>,
     parts: Vec<Made>,
     lost: Vec<NotCarried>,
     next_id: u32,
@@ -690,6 +695,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 places: used,
             })?;
             relations.add("slideLayout", &layout);
+            self.comments(n, &sheet.comments, &mut relations);
             let own_scheme = sheet
                 .scheme
                 .filter(|_| !sheet.follows_scheme)

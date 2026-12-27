@@ -352,6 +352,7 @@ pub(super) fn glyph(a: &Glyph, b: &Glyph, t: f64) -> Glyph {
         id: a.id,
         x: number(a.x, b.x, t),
         y: number(a.y, b.y, t),
+        text: a.text,
         size: number(a.size, b.size, t),
         turn_about: match (a.turn_about, b.turn_about) {
             (Some(a), Some(b)) => Some(point(a, b, t)),
@@ -404,6 +405,7 @@ fn step(a: &Step, b: &Step, t: f64) -> Option<Step> {
             Step::Glyphs {
                 face,
                 glyphs,
+                text,
                 paint: k,
                 transform: m,
             },
@@ -412,6 +414,7 @@ fn step(a: &Step, b: &Step, t: f64) -> Option<Step> {
                 glyphs: glyphs2,
                 paint: k2,
                 transform: m2,
+                ..
             },
         ) if Arc::ptr_eq(face, face2)
             && glyphs.len() == glyphs2.len()
@@ -424,6 +427,7 @@ fn step(a: &Step, b: &Step, t: f64) -> Option<Step> {
                     .zip(glyphs2)
                     .map(|(a, b)| glyph(a, b, t))
                     .collect(),
+                text: Arc::clone(text),
                 paint: paint(k, k2, t)?,
                 transform: transform(m, m2, t),
             }

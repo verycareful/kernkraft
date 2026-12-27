@@ -11,6 +11,8 @@ use kernkraft_scene::{
     BlendMode, Dash, FillRule, Glyph, Paint, Path, Point, Rect, Segment, Step, Stroke, Transform,
 };
 
+use std::sync::Arc;
+
 use crate::{Limits, MetafileError, Picture, Skipped};
 
 /// The most clips that lie one inside another: each is a picture of its own
@@ -440,6 +442,8 @@ impl Output {
             Step::Glyphs {
                 face,
                 glyphs,
+                // A metafile's glyphs are not kept with their characters.
+                text: Arc::default(),
                 paint,
                 transform,
             },

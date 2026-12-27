@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use kernkraft_font::GlyphId;
-use kernkraft_scene::{Face, FillRule, Glyph, Paint, Path, Point, Rect, Transform};
+use kernkraft_scene::{Face, FillRule, Glyph, Paint, Path, Point, Rect, TextSpan, Transform};
 use kernkraft_typeset::fonts::{FontRequest, FontSet};
 use kernkraft_typeset::script::scripts_of;
 use kernkraft_typeset::shape::Features;
@@ -425,6 +425,7 @@ impl Gdi<'_> {
                     y: baseline + y,
                     size,
                     turn_about: None,
+                    text: TextSpan::default(),
                 })
                 .collect();
             self.out.glyphs(&clip, face, glyphs, paint.clone(), to)?;

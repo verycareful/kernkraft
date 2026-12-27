@@ -42,6 +42,8 @@ pub(crate) struct Object<'a> {
     pub extent: Rect,
     /// What the copies are made from, for those that are kept.
     pub content: Option<&'a Key>,
+    /// Only what is cast behind the object is drawn.
+    pub bare: bool,
 }
 
 /// The pixels a radius in layer units reaches when placed by `map`.
@@ -187,6 +189,9 @@ impl Object<'_> {
                 }
                 Effect::InnerShadow { .. } | Effect::SoftEdge { .. } | Effect::Blur { .. } => {}
             }
+        }
+        if self.bare {
+            return Ok(());
         }
         self.draw(walk, &own, map)?;
         for effect in self.effects {

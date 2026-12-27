@@ -55,6 +55,17 @@ pub struct Glyph {
     /// The point the glyph is turned a quarter anticlockwise about, as
     /// upright characters of a turned line are.
     pub turn_about: Option<Point>,
+    /// What the glyph stands for.
+    pub text: TextSpan,
+}
+
+/// The bytes of a [`Step::Glyphs`] text that one cluster of characters
+/// takes. The glyphs of one cluster carry the same span; an empty one says
+/// nothing of the glyph, as for a list's bullet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextSpan {
+    pub start: u32,
+    pub end: u32,
 }
 
 /// How a group's colours meet those under it (ECMA-376 Part 1, 20.1.10.11,
@@ -140,6 +151,9 @@ pub enum Step {
     Glyphs {
         face: Arc<Face>,
         glyphs: Vec<Glyph>,
+        /// The text the glyphs' spans point into, so that it can be found
+        /// again where the drawing is written out; empty where not known.
+        text: Arc<str>,
         paint: Paint,
         /// From the glyphs' space to the layer's.
         transform: Transform,

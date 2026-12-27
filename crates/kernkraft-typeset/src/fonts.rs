@@ -26,7 +26,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::cjk::{has_cjk, Cjk};
 use crate::TypesetError;
 
-pub use face::{Face, FaceId};
+pub use face::{Embedding, Face, FaceId};
 
 /// The CSS weights of a regular and a bold face.
 const REGULAR: u16 = 400;

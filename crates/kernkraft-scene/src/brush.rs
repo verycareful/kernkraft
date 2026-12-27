@@ -385,18 +385,21 @@ fn repeated(
         .ok_or(SceneError::BadGeometry)
 }
 
-/// The pixels of a picture that its crop keeps, ready to be drawn.
-pub(crate) struct Picture {
-    image: Image,
-    /// From the image's pixels to the unit square the picture is placed by.
-    local: Transform,
+/// The whole pixels a crop keeps of a picture, and where they stand.
+pub(crate) struct Kept {
+    pub width: u32,
+    pub height: u32,
+    /// Straight, not premultiplied.
+    pub rgba: Vec<u8>,
+    /// From the kept pixels to the unit square the picture is placed by.
+    pub local: Transform,
     /// The part of the unit square the picture covers.
-    shown: Rect,
+    pub shown: Rect,
 }
 
-impl Picture {
+impl Kept {
     /// None if the crop leaves nothing to show.
-    pub fn new(bitmap: &Bitmap, crop: Crop) -> Result<Option<Picture>, SceneError> {
+    pub fn of(bitmap: &Bitmap, crop: Crop) -> Option<Kept> {
         // Along one side: the first and past the last pixel kept, the map
         // from the kept pixels to the unit square, and the part covered.
         let side = |size: u32, low: f64, high: f64| {
@@ -419,26 +422,20 @@ impl Picture {
             side(bitmap.width, crop.left, crop.right),
             side(bitmap.height, crop.top, crop.bottom),
         ) else {
-            return Ok(None);
+            return None;
         };
         let stride = bitmap.width as usize * 4;
-        let kept: Vec<u8> = rows
+        let rgba: Vec<u8> = rows
             .clone()
             .flat_map(|y| {
                 &bitmap.rgba[y * stride + columns.start * 4..y * stride + columns.end * 4]
             })
             .copied()
             .collect();
-        let image = raster(
-            columns.len() as u32,
-            rows.len() as u32,
-            AlphaType::Unpremul,
-            &kept,
-        )
-        .and_then(|image| image.with_default_mipmaps())
-        .ok_or(SceneError::Skia("a picture"))?;
-        Ok(Some(Picture {
-            image,
+        Some(Kept {
+            width: columns.len() as u32,
+            height: rows.len() as u32,
+            rgba,
             local: Transform {
                 xx,
                 x0,
@@ -452,6 +449,32 @@ impl Picture {
                 width: right - left,
                 height: bottom - top,
             },
+        })
+    }
+}
+
+/// The pixels of a picture that its crop keeps, ready to be drawn.
+pub(crate) struct Picture {
+    image: Image,
+    /// From the image's pixels to the unit square the picture is placed by.
+    local: Transform,
+    /// The part of the unit square the picture covers.
+    shown: Rect,
+}
+
+impl Picture {
+    /// None if the crop leaves nothing to show.
+    pub fn new(bitmap: &Bitmap, crop: Crop) -> Result<Option<Picture>, SceneError> {
+        let Some(kept) = Kept::of(bitmap, crop) else {
+            return Ok(None);
+        };
+        let image = raster(kept.width, kept.height, AlphaType::Unpremul, &kept.rgba)
+            .and_then(|image| image.with_default_mipmaps())
+            .ok_or(SceneError::Skia("a picture"))?;
+        Ok(Some(Picture {
+            image,
+            local: kept.local,
+            shown: kept.shown,
         }))
     }
 
@@ -497,6 +520,11 @@ impl Picture {
 
 /// A picture's adjustments as one map of its straight colours.
 fn adjusting(adjust: Adjust) -> skia_safe::ColorFilter {
+    color_filters::matrix_row_major(&adjustment(adjust), None)
+}
+
+/// The adjustments' colour matrix: four rows of five, the last of each added.
+pub(crate) fn adjustment(adjust: Adjust) -> [f32; 20] {
     let gain = 1.0 + adjust.contrast as f32;
     let shift = adjust.brightness as f32 - adjust.contrast as f32 / 2.0;
     let keep = (1.0 - adjust.transparency as f32).clamp(0.0, 1.0);
@@ -513,11 +541,11 @@ fn adjusting(adjust: Adjust) -> skia_safe::ColorFilter {
         row[4] = shift;
     }
     matrix[18] = keep;
-    color_filters::matrix_row_major(&matrix, None)
+    matrix
 }
 
 /// The colour a share `t` of the way along the stops, premultiplied.
-fn between(stops: &Stops, t: f64) -> [f32; 4] {
+pub(crate) fn between(stops: &Stops, t: f64) -> [f32; 4] {
     let list = &stops.list;
     let after = list.partition_point(|&(at, _)| at <= t);
     let (Some(&(from, a)), Some(&(to, b))) = (list.get(after.wrapping_sub(1)), list.get(after))

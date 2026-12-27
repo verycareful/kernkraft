@@ -51,6 +51,8 @@ pub(crate) enum Node {
         bounds: Rect,
     },
     Group {
+        /// Only the effects behind the group are drawn.
+        bare: bool,
         nodes: Vec<Node>,
         opacity: f64,
         blend: BlendMode,
@@ -66,6 +68,13 @@ pub(crate) enum Node {
 }
 
 impl Node {
+    /// Leaves a group's own drawing out, keeping what it casts.
+    pub fn leave_out(&mut self) {
+        if let Node::Group { bare, .. } = self {
+            *bare = true;
+        }
+    }
+
     pub fn bounds(&self) -> Rect {
         match self {
             Node::Shape { bounds, .. }
@@ -178,6 +187,7 @@ pub(crate) fn prepare(
             Step::Glyphs {
                 face,
                 glyphs,
+                text: _,
                 paint,
                 transform,
             } => {
@@ -300,6 +310,7 @@ fn group(
         blend,
         clip,
         effects: effects.to_vec(),
+        bare: false,
         object,
         content,
         bounds,
@@ -373,7 +384,7 @@ fn check(effect: &Effect) -> Result<(), SceneError> {
 }
 
 /// The map from a glyph's outline, one em high at zero, to the step's space.
-fn placing(glyph: &Glyph) -> Transform {
+pub(crate) fn placing(glyph: &Glyph) -> Transform {
     let sized = Transform {
         xx: glyph.size,
         yy: glyph.size,

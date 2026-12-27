@@ -17,6 +17,7 @@ use crate::draw::Placed;
 struct Drawn {
     face: Arc<Face>,
     glyph: Glyph,
+    text: Arc<str>,
     paint: Paint,
     transform: Transform,
 }
@@ -98,6 +99,7 @@ fn gather(
             Step::Glyphs {
                 face,
                 glyphs,
+                text,
                 paint,
                 transform,
             } => {
@@ -107,6 +109,7 @@ fn gather(
                         into.entry(key).or_default().push(Drawn {
                             face: Arc::clone(face),
                             glyph: *glyph,
+                            text: Arc::clone(text),
                             paint: paint.clone(),
                             transform: *transform,
                         });
@@ -123,6 +126,7 @@ fn one(drawn: &Drawn, glyph: Glyph, paint: Paint, transform: Transform) -> Step 
     Step::Glyphs {
         face: Arc::clone(&drawn.face),
         glyphs: vec![glyph],
+        text: Arc::clone(&drawn.text),
         paint,
         transform,
     }

@@ -245,7 +245,9 @@ fn glyphs_are_painted_from_the_face_and_turned_about_their_point() {
                     y: 0.0,
                     size: 100.0,
                     turn_about,
+                    text: Default::default(),
                 }],
+                text: Default::default(),
                 paint: Paint::Solid(Rgba::BLACK),
                 transform: Transform::default(),
             }],
@@ -542,10 +544,12 @@ fn skia_reads_no_font() {
         y: 40.0,
         size: 40.0,
         turn_about: None,
+        text: Default::default(),
     });
     let out = painted(vec![Step::Glyphs {
         face: face.clone(),
         glyphs: glyphs.collect(),
+        text: Default::default(),
         paint: Paint::Solid(Rgba::BLACK),
         transform: Transform::default(),
     }]);

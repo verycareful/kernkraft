@@ -10,11 +10,11 @@ use std::sync::Arc;
 use kernkraft_font::{Program, Segment as GlyphSegment};
 use kernkraft_math::MathGlyph;
 use kernkraft_scene::{
-    Adjust, BlendMode, Crop, Face, FillRule, Glyph, Paint, Path, Rect, Step, Transform,
+    Adjust, BlendMode, Crop, Face, FillRule, Glyph, Paint, Path, Rect, Step, TextSpan, Transform,
 };
 use kernkraft_typeset::fonts::{FaceId, FontSet};
 use kernkraft_typeset::frame::{Anchor, Autofit, Columns, Direction};
-use kernkraft_typeset::line::{Line as SetLine, PlacedObject, TextLayout};
+use kernkraft_typeset::line::{Glyph as SetGlyph, Line as SetLine, PlacedObject, TextLayout};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 
@@ -220,7 +220,19 @@ struct Batch {
     /// The paragraph and run whose look they take.
     look: (usize, usize),
     bullet: bool,
+    /// The paragraph's text.
+    text: Arc<str>,
     glyphs: Vec<Glyph>,
+}
+
+/// The bytes of its paragraph the cluster of `glyph` takes; none for a
+/// bullet, which is no part of the text.
+fn span(line: &SetLine, glyph: &SetGlyph) -> TextSpan {
+    line.cells
+        .iter()
+        .find(|c| !glyph.bullet && (c.start..c.end).contains(&glyph.cluster))
+        .and_then(|c| Some((c.start.try_into().ok()?, c.end.try_into().ok()?)))
+        .map_or(TextSpan::default(), |(start, end)| TextSpan { start, end })
 }
 
 /// The steps that draw set text.
@@ -266,6 +278,17 @@ pub fn text_steps(
         })
         .collect();
     let mut marks = Vec::new();
+    let written: Vec<Arc<str>> = text
+        .paragraphs
+        .iter()
+        .map(|p| {
+            p.runs
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>()
+                .into()
+        })
+        .collect();
     let mut letters: Vec<Batch> = Vec::new();
     let mut under = Vec::new();
     for line in layout.lines.iter().take(layout.shown) {
@@ -309,6 +332,7 @@ pub fn text_steps(
                 y: glyph.y,
                 size: glyph.size,
                 turn_about: glyph.turn_about,
+                text: span(line, glyph),
             };
             match letters.last_mut() {
                 Some(b) if b.face == glyph.face && b.look == look && b.bullet == glyph.bullet => {
@@ -318,6 +342,10 @@ pub fn text_steps(
                     face: glyph.face,
                     look,
                     bullet: glyph.bullet,
+                    text: match written.get(line.paragraph) {
+                        Some(paragraph) => Arc::clone(paragraph),
+                        None => Arc::default(),
+                    },
                     glyphs: vec![drawn],
                 }),
             }
@@ -463,6 +491,7 @@ fn letters_of(
     let drawn = Drawn {
         face: fonts.face(batch.face)?,
         glyphs: batch.glyphs.clone(),
+        text: Arc::clone(&batch.text),
         fill,
         line,
     };
@@ -473,6 +502,7 @@ fn letters_of(
 struct Drawn<'a> {
     face: Arc<Face>,
     glyphs: Vec<Glyph>,
+    text: Arc<str>,
     fill: &'a Fill,
     line: Option<&'a Line>,
 }
@@ -501,6 +531,7 @@ impl Drawn<'_> {
             steps.push(Step::Glyphs {
                 face: self.face,
                 glyphs: self.glyphs,
+                text: self.text,
                 paint,
                 transform: *map,
             });
@@ -543,12 +574,14 @@ fn equation_of(
                     y,
                     size: g.size * scale,
                     turn_about: None,
+                    text: TextSpan::default(),
                 }
             })
             .collect();
         let drawn = Drawn {
             face: fonts.face(first.face)?,
             glyphs,
+            text: Arc::default(),
             fill: &look.fill,
             line: look.line.as_ref().filter(|l| l.fill.is_some()),
         };

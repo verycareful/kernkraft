@@ -5,7 +5,7 @@
 //! in pairs stretches each band of lines between a pair; one with an odd
 //! number of paths stands its letters along them, a line to a path.
 
-use kernkraft_scene::{FillRule, Glyph, Path, Point, Segment, Step, Transform};
+use kernkraft_scene::{FillRule, Glyph, Path, Point, Segment, Step, TextSpan, Transform};
 use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::line::{Line as SetLine, TextLayout};
 use kernkraft_typeset::paragraph::Align;
@@ -161,6 +161,8 @@ fn letters<'a>(
                 y: glyph.y,
                 size: glyph.size,
                 turn_about: glyph.turn_about,
+                // Warped letters are drawn as outlines.
+                text: TextSpan::default(),
             };
             let middle = line
                 .cells

@@ -8,6 +8,8 @@
 //! again there. One that crashed the last run is passed over the same way.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use kernkraft_fs::Progress;
 use skia_safe::surfaces;
@@ -19,9 +21,10 @@ use crate::geometry::{self, Rect, Transform};
 use crate::glyphs::Outlines;
 use crate::gpu::{self, Gpu, GpuError, Refusal, Way};
 use crate::prepare::{self, Node};
-use crate::scene::Layer;
+use crate::scene::{Glyph, Layer};
 use crate::store::Store;
 use crate::walk::{pixels_info, Walk};
+use crate::Face;
 
 /// The most pixels one picture or effect may take: 8192 squared, which is
 /// 256 MiB of finished picture and holds a slide at more than four times a 4K
@@ -147,6 +150,34 @@ impl Painter {
     }
 
     /// What paints, and why where it is not a GPU.
+    /// A painter that draws on the CPU alone, for what is written out: it
+    /// opens no GPU and leaves no crash flag.
+    pub fn cpu(cache_bytes: usize) -> Painter {
+        let mut store = Store::default();
+        store.set_budget(cache_bytes);
+        Painter {
+            options: PainterOptions {
+                state_dir: PathBuf::new(),
+                cache_bytes,
+                allow_software_gpu: false,
+            },
+            flag: None,
+            store: RefCell::new(store),
+            outlines: Outlines::default(),
+            gpu: None,
+            backend: Backend::Cpu(CpuReason::NoGpu("drawing to a file".to_owned())),
+        }
+    }
+
+    /// The outlines of the glyphs, in ems with `y` down.
+    pub(crate) fn outlines_of(
+        &mut self,
+        face: &Arc<Face>,
+        glyphs: &[Glyph],
+    ) -> Result<Vec<Option<skia_safe::Path>>, SceneError> {
+        self.outlines.of(face, glyphs)
+    }
+
     pub fn backend(&self) -> &Backend {
         &self.backend
     }
@@ -251,6 +282,30 @@ impl Painter {
         out: &mut Pixels,
         cancel: &dyn Progress,
     ) -> Result<(), SceneError> {
+        self.paint_parts(layers, scale, area, out, cancel, false)
+    }
+
+    /// As [`Painter::paint`], but of each top group only what its effects
+    /// cast behind it, not the group itself.
+    pub(crate) fn paint_behind(
+        &mut self,
+        layer: &Layer,
+        scale: f64,
+        out: &mut Pixels,
+        cancel: &dyn Progress,
+    ) -> Result<(), SceneError> {
+        self.paint_parts(std::slice::from_ref(layer), scale, None, out, cancel, true)
+    }
+
+    fn paint_parts(
+        &mut self,
+        layers: &[Layer],
+        scale: f64,
+        area: Option<Rect>,
+        out: &mut Pixels,
+        cancel: &dyn Progress,
+        behind_only: bool,
+    ) -> Result<(), SceneError> {
         *out = Pixels::default();
         if !(scale.is_finite() && scale > 0.0) {
             return Err(SceneError::BadGeometry);
@@ -259,7 +314,10 @@ impl Painter {
         let mut bounds = None;
         let mut drawing = 0;
         for layer in layers {
-            let own = prepare::prepare(&layer.steps, &mut self.outlines)?;
+            let mut own = prepare::prepare(&layer.steps, &mut self.outlines)?;
+            if behind_only {
+                own.iter_mut().for_each(Node::leave_out);
+            }
             // A layer that draws nothing has no place in the picture.
             if !own.is_empty() {
                 drawing += 1;
@@ -638,11 +696,13 @@ mod tests {
                 y: 20.0,
                 size: 24.0,
                 turn_about: None,
+                text: Default::default(),
             })
             .collect();
         Step::Glyphs {
             face,
             glyphs,
+            text: Default::default(),
             paint,
             transform: Transform::default(),
         }

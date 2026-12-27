@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use kernkraft_font::{FaceInfo, Variations};
 use skrifa::raw::types::Tag;
@@ -21,6 +21,21 @@ use crate::TypesetError;
 const PERMISSIONS: u16 = 0x000F;
 const EDITABLE: u16 = 0x0008;
 const BITMAPS_ONLY: u16 = 0x0200;
+/// The permission that forbids embedding altogether, where it is the only one.
+const RESTRICTED: u16 = 0x0002;
+const NO_SUBSETTING: u16 = 0x0100;
+
+/// What a font's `fsType` lets a document that is only shown and printed
+/// carry of it (OpenType 1.9, `OS/2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Embedding {
+    /// The glyphs the document uses.
+    Subset,
+    /// The font only with all its glyphs.
+    Whole,
+    /// None of it: the letters go in as outlines.
+    Forbidden,
+}
 
 /// A face's number in the set that chose it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +53,8 @@ pub struct Face {
     /// or, with no `OS/2` table, its `hhea` table.
     ascent: f64,
     descent: f64,
+    /// Glyphs to characters, read when first asked for.
+    characters: OnceLock<HashMap<u16, char>>,
 }
 
 impl Face {
@@ -78,6 +95,7 @@ impl Face {
             shaper,
             ascent: ascent / units,
             descent: descent / units,
+            characters: OnceLock::new(),
         })
     }
 
@@ -108,6 +126,38 @@ impl Face {
     /// How far the face reaches below the baseline, in ems.
     pub fn descent(&self) -> f64 {
         self.descent
+    }
+
+    pub fn embedding(&self) -> Embedding {
+        let fs_type = FontRef::from_index(&self.data, self.index)
+            .ok()
+            .and_then(|font| font.os2().ok().map(|os2| os2.fs_type()))
+            // With no `OS/2` table nothing is forbidden (EOT 2.3).
+            .unwrap_or(0);
+        if fs_type & PERMISSIONS == RESTRICTED || fs_type & BITMAPS_ONLY != 0 {
+            Embedding::Forbidden
+        } else if fs_type & NO_SUBSETTING != 0 {
+            Embedding::Whole
+        } else {
+            Embedding::Subset
+        }
+    }
+
+    /// The first character the font's map gives `glyph`, for a glyph drawn
+    /// without its text being kept.
+    pub fn character_of(&self, glyph: kernkraft_font::GlyphId) -> Option<char> {
+        let map = self.characters.get_or_init(|| {
+            let mut map = HashMap::new();
+            if let Ok(font) = FontRef::from_index(&self.data, self.index) {
+                for (code, id) in font.charmap().mappings() {
+                    if let (Some(c), Ok(id)) = (char::from_u32(code), u16::try_from(id.to_u32())) {
+                        map.entry(id).or_insert(c);
+                    }
+                }
+            }
+            map
+        });
+        map.get(&glyph.0).copied()
     }
 
     pub(super) fn covers_all(&self, characters: &[char]) -> bool {

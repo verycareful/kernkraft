@@ -272,11 +272,13 @@ pub fn turned(steps: Vec<Step>, by: &Transform) -> Vec<Step> {
             Step::Glyphs {
                 face,
                 glyphs,
+                text,
                 paint,
                 transform,
             } => Step::Glyphs {
                 face,
                 glyphs,
+                text,
                 paint: moved_paint(paint, by),
                 transform: composed(&transform, by),
             },

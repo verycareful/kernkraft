@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use kernkraft_font::GlyphId;
-use kernkraft_scene::{Face, FillRule, Glyph, Paint, Path, Rect, Transform};
+use kernkraft_scene::{Face, FillRule, Glyph, Paint, Path, Rect, TextSpan, Transform};
 use kernkraft_typeset::fonts::FontRequest;
 
 use super::objects::{Font, Object, StringFormat};
@@ -139,6 +139,7 @@ impl Plus {
                             y: baseline - dy * em,
                             size: em,
                             turn_about: None,
+                            text: TextSpan::default(),
                         };
                         x += advance * em;
                         glyph
@@ -239,6 +240,7 @@ impl Plus {
                 y: at.1,
                 size: em,
                 turn_about: None,
+                text: TextSpan::default(),
             };
             pen = (at.0 + advance * em, at.1);
             if Arc::ptr_eq(&of, &face) {

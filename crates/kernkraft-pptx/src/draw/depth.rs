@@ -472,6 +472,7 @@ impl Depth {
                 Step::Glyphs {
                     face,
                     glyphs,
+                    text,
                     paint,
                     transform,
                 } => {
@@ -480,6 +481,7 @@ impl Depth {
                         let one = Step::Glyphs {
                             face: face.clone(),
                             glyphs: vec![glyph],
+                            text: text.clone(),
                             paint: paint.clone(),
                             transform,
                         };

@@ -178,6 +178,7 @@ impl Walk<'_> {
                     blend,
                     clip,
                     effects,
+                    bare,
                     object: extent,
                     content,
                     bounds,
@@ -188,8 +189,10 @@ impl Walk<'_> {
                         effects,
                         extent: *extent,
                         content: content.as_deref(),
+                        bare: *bare,
                     };
-                    let plain = effects.is_empty()
+                    let plain = !*bare
+                        && effects.is_empty()
                         && clip.is_none()
                         && *opacity >= 1.0
                         && *blend == BlendMode::Normal;

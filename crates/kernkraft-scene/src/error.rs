@@ -16,4 +16,6 @@ pub enum SceneError {
     Skia(&'static str),
     #[error("a font could not be read")]
     Font(#[from] kernkraft_font::FontError),
+    #[error("the PDF could not be written")]
+    Pdf(#[from] kernkraft_pdf::PdfError),
 }

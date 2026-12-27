@@ -175,11 +175,13 @@ fn word(text: &str, size: f64, x: f64, y: f64) -> Step {
             y,
             size,
             turn_about: None,
+            text: Default::default(),
         })
         .collect();
     Step::Glyphs {
         face,
         glyphs,
+        text: Default::default(),
         paint: Paint::Solid(Rgba::BLACK),
         transform: Transform::default(),
     }

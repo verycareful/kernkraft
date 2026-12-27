@@ -23,6 +23,7 @@ mod key;
 mod paint;
 mod painter;
 mod path;
+mod pdf;
 mod prepare;
 mod reuse;
 mod scene;
@@ -38,5 +39,8 @@ pub use kernkraft_typeset::fonts::Face;
 pub use paint::{Paint, Rgba, Space, Stops};
 pub use painter::{Painter, Pixels};
 pub use path::{FillRule, Path, Segment};
-pub use scene::{Adjust, Bitmap, BlendMode, Crop, Effect, Fade, Glyph, Layer, LayerId, Step};
+pub use pdf::{write_pdf, PdfDocument, PdfLink, PdfObject, PdfPage, PdfTag, PdfTarget};
+pub use scene::{
+    Adjust, Bitmap, BlendMode, Crop, Effect, Fade, Glyph, Layer, LayerId, Step, TextSpan,
+};
 pub use stroke::{Cap, Compound, Dash, EndKind, EndSize, Join, LineEnd, Stroke};

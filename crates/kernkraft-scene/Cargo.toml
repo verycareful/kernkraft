@@ -15,6 +15,7 @@ publish.workspace = true
 ash.workspace = true
 kernkraft-font.workspace = true
 kernkraft-fs.workspace = true
+kernkraft-pdf.workspace = true
 kernkraft-typeset.workspace = true
 libloading.workspace = true
 skia-bindings.workspace = true

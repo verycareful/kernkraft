@@ -321,6 +321,8 @@ impl Key {
             y,
             size,
             turn_about,
+            // What a glyph stands for changes no pixel.
+            text: _,
         } = *glyph;
         self.whole(u64::from(id.0));
         self.numbers(&[x, y, size]);
@@ -435,6 +437,7 @@ impl Key {
                 Step::Glyphs {
                     face,
                     glyphs,
+                    text: _,
                     paint,
                     transform,
                 } => {

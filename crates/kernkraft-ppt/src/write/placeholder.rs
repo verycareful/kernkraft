@@ -18,6 +18,15 @@ pub(crate) struct PlaceholderKind {
     pub vertical: bool,
 }
 
+/// The indexes PowerPoint gives the places of a notes master.
+const NOTES_DATE_INDEX: u32 = 1;
+const NOTES_IMAGE_INDEX: u32 = 2;
+const NOTES_BODY_INDEX: u32 = 3;
+const NOTES_FOOTER_INDEX: u32 = 4;
+const NOTES_NUMBER_INDEX: u32 = 5;
+/// The index of a notes page's body.
+const PAGE_BODY_INDEX: u32 = 1;
+
 impl PlaceholderKind {
     const fn new(name: &'static str, index: Option<u32>, counted: bool) -> PlaceholderKind {
         PlaceholderKind {
@@ -54,7 +63,7 @@ impl PlaceholderKind {
             "title" | "ctrTitle" => {
                 matches!(kind, text_type::TITLE | text_type::CENTER_TITLE)
             }
-            "dt" | "ftr" | "sldNum" => kind == text_type::OTHER,
+            "dt" | "ftr" | "sldNum" | "hdr" => kind == text_type::OTHER,
             _ => matches!(
                 kind,
                 text_type::BODY
@@ -94,6 +103,23 @@ pub(crate) fn kind(placement: u8) -> Option<PlaceholderKind> {
         24 => object("media"),
         25 => vertical(object("")),
         26 => object("pic"),
+        _ => return None,
+    })
+}
+
+/// The placeholder of a notes page or the notes master that a
+/// `PlaceholderEnum` value names.
+pub(crate) fn notes_kind(placement: u8) -> Option<PlaceholderKind> {
+    let fixed = |name, index| PlaceholderKind::new(name, Some(index), false);
+    Some(match placement {
+        5 => fixed("sldImg", NOTES_IMAGE_INDEX),
+        6 => fixed("body", NOTES_BODY_INDEX),
+        7 => fixed("dt", NOTES_DATE_INDEX),
+        8 => fixed("sldNum", NOTES_NUMBER_INDEX),
+        9 => fixed("ftr", NOTES_FOOTER_INDEX),
+        10 => fixed("hdr", 0),
+        11 => fixed("sldImg", 0),
+        12 => fixed("body", PAGE_BODY_INDEX),
         _ => return None,
     })
 }

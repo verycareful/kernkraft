@@ -119,6 +119,19 @@ pub(crate) enum Role {
     /// A layout made of a title master.
     Layout,
     Slide,
+    NotesMaster,
+    Notes,
+}
+
+impl Role {
+    /// Whether the page is one that others take their look from.
+    pub fn is_master(self) -> bool {
+        matches!(self, Role::Master | Role::NotesMaster)
+    }
+
+    fn is_notes(self) -> bool {
+        matches!(self, Role::NotesMaster | Role::Notes)
+    }
 }
 
 pub(crate) struct Writer<'a, 'g, 'p> {
@@ -296,7 +309,13 @@ impl<'a> Writer<'a, '_, '_> {
         if shape.is(flag::GROUP) {
             return self.group(shape, place);
         }
-        let held = shape.placeholder.and_then(|p| placeholder::kind(p.kind));
+        let held = shape.placeholder.and_then(|p| {
+            if self.role.is_notes() {
+                placeholder::notes_kind(p.kind)
+            } else {
+                placeholder::kind(p.kind)
+            }
+        });
         let properties = self.complete(shape, held.is_some());
         let placed = place.map(|at| transform(shape, at));
         let body = self.body(shape)?;
@@ -337,7 +356,7 @@ impl<'a> Writer<'a, '_, '_> {
     /// takes its look from the placeholder under it in the deck, so only its
     /// own count.
     fn complete(&self, shape: &Shape, held: bool) -> Properties {
-        if held && self.role != Role::Master {
+        if held && !self.role.is_master() {
             return shape.properties.clone();
         }
         let mut under = self.document.shape_defaults.clone();
@@ -477,7 +496,7 @@ impl<'a> Writer<'a, '_, '_> {
         if p.data(WORDART_TEXT).is_some() {
             self.lost.push("WordArt, kept as plain text".to_owned());
         }
-        let own = held.is_some() && self.role != Role::Master;
+        let own = held.is_some() && !self.role.is_master();
         let shows = |id: u16| !own || p.get(id).is_some();
         let geometry = if own && shape.kind == 1 && p.data(0x0145).is_none() {
             String::new()
@@ -555,13 +574,16 @@ impl<'a> Writer<'a, '_, '_> {
             .ok_or(PptError::Malformed("a text is of no known type"))?;
         // What the place the text lands gives it: a placeholder's chain, or
         // the presentation's default text.
+        // All of a notes page inherits the notes style.
+        let notes = self.role.is_notes();
         let flatten = match held {
+            _ if notes => body.kind != text_type::NOTES,
             Some(held) => !held.gives(body.kind),
             None => body.kind != text_type::OTHER,
         };
         let writing = Writing {
             fonts: &self.document.fonts,
-            inherited: if held.is_none() && body.kind == text_type::OTHER {
+            inherited: if !notes && held.is_none() && body.kind == text_type::OTHER {
                 self.loose
             } else {
                 &self.styles[kind]
@@ -570,7 +592,7 @@ impl<'a> Writer<'a, '_, '_> {
             fields: &self.fields,
         };
         let text = paragraphs(&body, &writing);
-        let properties = body_properties(p, held.is_some() && self.role != Role::Master);
+        let properties = body_properties(p, held.is_some() && !self.role.is_master());
         // A layout's centred and smaller bodies differ from the master's
         // styles, so it says them.
         let style = match (self.role, held) {

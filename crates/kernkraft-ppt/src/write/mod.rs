@@ -6,6 +6,7 @@
 
 mod geometry;
 mod look;
+mod notes;
 mod pictures;
 mod placeholder;
 mod shapes;
@@ -62,19 +63,39 @@ pub(crate) struct Source<'a> {
     pub slides: Vec<(Listed<'a>, Sheet<'a>)>,
     /// The Pictures stream.
     pub pictures: &'a [u8],
+    pub notes_master: Option<Sheet<'a>>,
+    /// What stands where there is no notes master, and the text a page
+    /// without a slide list entry has.
+    pub no_notes_master: Sheet<'a>,
+    pub no_text: Listed<'a>,
+    /// Each slide's notes page, in the slides' order.
+    pub notes: Vec<Option<Sheet<'a>>>,
     /// The macro project's compound file, kept byte for byte.
     pub macros: Option<Vec<u8>>,
+}
+
+/// What the shapes of a page take from their master.
+#[derive(Default)]
+struct Look {
+    /// The text styles by type, each level complete.
+    styles: Box<[TextStyle; text_type::COUNT]>,
+    /// The master's shapes by id, for those that take their look from one.
+    shapes: BTreeMap<u32, Properties>,
+}
+
+/// Whose look a page takes.
+#[derive(Clone, Copy)]
+enum LookAt {
+    Master(usize),
+    Notes,
 }
 
 /// A main master as it is written.
 struct Master {
     name: String,
     id: u32,
-    styles: Box<[TextStyle; text_type::COUNT]>,
+    look: Look,
     scheme: Scheme,
-    /// The places of its own shapes, for those that take their look from
-    /// one.
-    shapes: BTreeMap<u32, Properties>,
     /// The kinds of date, number and footer it has a place for.
     places: BTreeSet<u8>,
     layouts: Vec<(u32, String)>,
@@ -126,6 +147,7 @@ pub(crate) fn package(
         masters: Vec::new(),
         loose: TextStyle::default(),
         layouts: Vec::new(),
+        notes_look: Look::default(),
         parts: Vec::new(),
         lost: Vec::new(),
         next_id: FIRST_MASTER_ID,
@@ -133,7 +155,8 @@ pub(crate) fn package(
     builder.loose = builder.whole(&source.document.text.other);
     builder.masters()?;
     let slides = builder.slides(progress)?;
-    builder.presentation(slides)?;
+    let notes_master = builder.notes(&slides, progress)?;
+    builder.presentation(slides, notes_master)?;
     builder.finish(limits)
 }
 
@@ -145,6 +168,8 @@ struct Builder<'a, 'b> {
     /// document's own (section 2.9.35); masters style their placeholders.
     loose: TextStyle,
     layouts: Vec<(LayoutKey, String)>,
+    /// The notes master's look, set before any notes page is written.
+    notes_look: Look,
     parts: Vec<Made>,
     lost: Vec<NotCarried>,
     next_id: u32,
@@ -242,23 +267,20 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             }
             let n = self.masters.len() + 1;
             let name = format!("/ppt/slideMasters/slideMaster{n}.xml");
-            let styles = self.styles(sheet);
             let scheme = sheet.scheme.unwrap_or_default();
-            let mut shapes = BTreeMap::new();
-            let mut places = BTreeSet::new();
-            for shape in &sheet.drawing.shapes {
-                shapes.insert(shape.id, shape.properties.clone());
-                if let Some(p) = shape.placeholder {
-                    places.insert(p.kind);
-                }
-            }
+            let look = self.look(sheet);
+            let places = sheet
+                .drawing
+                .shapes
+                .iter()
+                .filter_map(|shape| shape.placeholder.map(|p| p.kind))
+                .collect();
             let id = self.take_id();
             let master = Master {
                 name,
                 id,
-                styles,
+                look,
                 scheme,
-                shapes,
                 places,
                 layouts: Vec::new(),
             };
@@ -267,6 +289,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             let fields = Fields {
                 slide_number: 1,
                 footer: String::new(),
+                header: String::new(),
                 today: None,
                 date: String::new(),
             };
@@ -275,8 +298,15 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 background,
                 relations,
                 ..
-            } = self.page(sheet, Role::Master, at, listed, fields, None)?;
-            let styles = &self.masters[at].styles;
+            } = self.page(
+                sheet,
+                Role::Master,
+                LookAt::Master(at),
+                listed,
+                fields,
+                None,
+            )?;
+            let styles = &self.masters[at].look.styles;
             let fonts = &source.document.fonts;
             let text_styles = format!(
                 "<p:txStyles><p:titleStyle>{}</p:titleStyle><p:bodyStyle>{}</p:bodyStyle><p:otherStyle>{}</p:otherStyle></p:txStyles>",
@@ -290,16 +320,8 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 "{PROLOG}<p:sldMaster {NAMESPACES}><p:cSld>{background}<p:spTree>{TREE}{tree}</p:spTree></p:cSld>{COLOUR_MAP}{LAYOUT_LIST}{text_styles}</p:sldMaster>"
             );
             let theme = format!("/ppt/theme/theme{n}.xml");
-            let theme_text = format!(
-                "{PROLOG}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"Theme {n}\"><a:themeElements>{}</a:themeElements></a:theme>",
-                self.theme(at, scheme)
-            );
-            self.parts.push(Made {
-                name: theme.clone(),
-                content_type: THEME_TYPE.to_owned(),
-                text: theme_text,
-                relations: Vec::new(),
-            });
+            let elements = self.theme(&self.masters[at].look, at + 1, scheme);
+            self.theme_part(&theme, n, &elements);
             let mut relations = relations.0;
             relations.push(("theme", theme));
             self.parts.push(Made {
@@ -315,8 +337,31 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         Ok(())
     }
 
-    /// The theme of a colour scheme, with the master's title and body faces.
-    fn theme(&self, master: usize, scheme: Scheme) -> String {
+    fn look(&self, sheet: &Sheet) -> Look {
+        Look {
+            styles: self.styles(sheet),
+            shapes: sheet
+                .drawing
+                .shapes
+                .iter()
+                .map(|shape| (shape.id, shape.properties.clone()))
+                .collect(),
+        }
+    }
+
+    fn theme_part(&mut self, name: &str, number: usize, elements: &str) {
+        self.parts.push(Made {
+            name: name.to_owned(),
+            content_type: THEME_TYPE.to_owned(),
+            text: format!(
+                "{PROLOG}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"Theme {number}\"><a:themeElements>{elements}</a:themeElements></a:theme>"
+            ),
+            relations: Vec::new(),
+        });
+    }
+
+    /// The theme of a colour scheme, with the look's title and body faces.
+    fn theme(&self, look: &Look, number: usize, scheme: Scheme) -> String {
         let rgb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
         let s = |slot: usize| rgb(scheme[slot]);
         use scheme_slot::*;
@@ -338,14 +383,14 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         ];
         let fonts = &self.source.document.fonts;
         let face = |kind: u32| {
-            self.masters[master].styles[kind as usize][0]
+            look.styles[kind as usize][0]
                 .character
                 .font
                 .and_then(|i| fonts.get(usize::from(i)))
                 .map_or("Arial", |f| f.name.as_str())
         };
         theme_elements(
-            &format!("Scheme {}", master + 1),
+            &format!("Scheme {number}"),
             &colours,
             [face(text_type::TITLE), face(text_type::BODY)],
         )
@@ -357,17 +402,21 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         &mut self,
         sheet: &'b Sheet<'a>,
         role: Role,
-        master: usize,
+        look: LookAt,
         listed: &'b Listed<'a>,
         fields: Fields,
         slide: Option<SlideId>,
     ) -> Result<Page, PptError> {
+        let look = match look {
+            LookAt::Master(at) => &self.masters[at].look,
+            LookAt::Notes => &self.notes_look,
+        };
         let mut writer = Writer {
             document: &self.source.document,
             role,
-            styles: &self.masters[master].styles,
+            styles: &look.styles,
             loose: &self.loose,
-            masters: &self.masters[master].shapes,
+            masters: &look.shapes,
             outline: &listed.outline,
             outline_numbering: &listed.numbering,
             fields,
@@ -380,7 +429,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         };
         let tree = writer.tree(&sheet.drawing.shapes)?;
         let background = match &sheet.drawing.background {
-            Some(shape) if role == Role::Master || !sheet.follows_background => {
+            Some(shape) if role.is_master() || !sheet.follows_background => {
                 let properties = shape.properties.over(&self.source.document.shape_defaults);
                 let fill = writer.fill(&properties)?;
                 format!("<p:bg><p:bgPr>{fill}<a:effectLst/></p:bgPr></p:bg>")
@@ -443,10 +492,18 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             let fields = Fields {
                 slide_number: 1,
                 footer: String::new(),
+                header: String::new(),
                 today: None,
                 date: String::new(),
             };
-            let page = self.page(sheet, Role::Layout, at, listed, fields, None)?;
+            let page = self.page(
+                sheet,
+                Role::Layout,
+                LookAt::Master(at),
+                listed,
+                fields,
+                None,
+            )?;
             tree = page.tree;
             background = page.background;
             relations = page.relations;
@@ -463,7 +520,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             }
             let style = match place.text {
                 text_type::TITLE | text_type::BODY | text_type::OTHER => String::new(),
-                kind => text::list_levels(&self.masters[at].styles[kind as usize], fonts),
+                kind => text::list_levels(&self.masters[at].look.styles[kind as usize], fonts),
             };
             // Ids past any the title master's shapes take.
             let id = 0x1_0000 + n;
@@ -548,6 +605,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             let fields = Fields {
                 slide_number: number,
                 footer: headers.footer.clone().unwrap_or_default(),
+                header: String::new(),
                 today: headers.today,
                 date: headers.date.clone().unwrap_or_default(),
             };
@@ -556,7 +614,14 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 background,
                 mut relations,
                 used,
-            } = self.page(sheet, Role::Slide, at, listed, fields, slide)?;
+            } = self.page(
+                sheet,
+                Role::Slide,
+                LookAt::Master(at),
+                listed,
+                fields,
+                slide,
+            )?;
             let title_slide = sheet.layout == TITLE_SLIDE || title.is_some();
             if !(source.document.omit_title_places && title_slide) {
                 tree += &self.footers(at, &headers, &used, number);
@@ -579,7 +644,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                     content_type: OVERRIDE_TYPE.to_owned(),
                     text: format!(
                         "{PROLOG}<a:themeOverride xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">{}</a:themeOverride>",
-                        self.theme(at, scheme)
+                        self.theme(&self.masters[at].look, at + 1, scheme)
                     ),
                     relations: Vec::new(),
                 });
@@ -587,9 +652,6 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             }
             if sheet.transition {
                 self.note(slide, "a slide transition");
-            }
-            if sheet.has_notes {
-                self.note(slide, "speaker notes");
             }
             let mut attributes = String::new();
             if !sheet.follows_objects {
@@ -627,6 +689,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         let fields = Fields {
             slide_number: number,
             footer: headers.footer.clone().unwrap_or_default(),
+            header: String::new(),
             today: headers.today,
             date: headers.date.clone().unwrap_or_default(),
         };
@@ -655,7 +718,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         ];
         let writing = text::Writing {
             fonts: &self.source.document.fonts,
-            inherited: &self.masters[master].styles[text_type::OTHER as usize],
+            inherited: &self.masters[master].look.styles[text_type::OTHER as usize],
             flatten: false,
             fields: &fields,
         };
@@ -681,7 +744,11 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         out
     }
 
-    fn presentation(&mut self, slides: Vec<(u32, String)>) -> Result<(), PptError> {
+    fn presentation(
+        &mut self,
+        slides: Vec<(u32, String)>,
+        notes_master: Option<String>,
+    ) -> Result<(), PptError> {
         let document = &self.source.document;
         let mut relations = Relations::default();
         let masters: String = self
@@ -699,6 +766,10 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 format!("<p:sldId id=\"{id}\" r:id=\"{rel}\"/>")
             })
             .collect();
+        let notes_ids = notes_master.map_or_else(String::new, |name| {
+            let rel = relations.add("notesMaster", &name);
+            format!("<p:notesMasterIdLst><p:notesMasterId r:id=\"{rel}\"/></p:notesMasterIdLst>")
+        });
         relations.add("theme", "/ppt/theme/theme1.xml");
         let slide_ids = if listed.is_empty() {
             String::new()
@@ -706,7 +777,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             format!("<p:sldIdLst>{listed}</p:sldIdLst>")
         };
         let text = format!(
-            "{PROLOG}<p:presentation {NAMESPACES} firstSlideNum=\"{}\"><p:sldMasterIdLst>{masters}</p:sldMasterIdLst>{slide_ids}\
+            "{PROLOG}<p:presentation {NAMESPACES} firstSlideNum=\"{}\"><p:sldMasterIdLst>{masters}</p:sldMasterIdLst>{notes_ids}{slide_ids}\
              <p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"{}\" cy=\"{}\"/><p:defaultTextStyle>{}</p:defaultTextStyle></p:presentation>",
             document.first_number,
             emu(document.width),

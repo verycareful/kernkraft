@@ -17,10 +17,13 @@ use crate::PptError;
 /// The instances of the slide list containers (sections 2.4.14.1 and 3).
 const SLIDES: u16 = 0;
 const MASTERS: u16 = 1;
+const NOTES: u16 = 2;
 
 /// The instance of the document's headers and footers for slides (section
 /// 2.4.15.1).
 const SLIDE_HEADERS: u16 = 3;
+/// The instance of those for notes pages (section 2.4.15.6).
+const NOTES_HEADERS: u16 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Font {
@@ -51,7 +54,7 @@ impl TextDefaults {
 }
 
 /// A master or slide as a list names it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Listed<'a> {
     pub persist: u32,
     pub id: u32,
@@ -79,7 +82,12 @@ pub(crate) struct Document<'a> {
     pub pictures: Vec<Record<'a>>,
     pub masters: Vec<Listed<'a>>,
     pub slides: Vec<Listed<'a>>,
+    /// The notes pages, each named by its notes id.
+    pub notes: Vec<Listed<'a>>,
+    /// The persist id of the notes master.
+    pub notes_master: Option<u32>,
     pub headers: Option<HeadersFooters>,
+    pub notes_headers: Option<HeadersFooters>,
     /// The persist id of the storage holding the macro project.
     pub macros: Option<u32>,
 }
@@ -95,6 +103,7 @@ impl<'a> Document<'a> {
             notes_width: atom.i32(8)?,
             notes_height: atom.i32(12)?,
             first_number: atom.u16(32)?,
+            notes_master: Some(atom.u32(24)?).filter(|&id| id != 0),
             omit_title_places: atom.bytes::<1>(37)?[0] != 0,
             fonts: Vec::new(),
             text: TextDefaults::default(),
@@ -102,7 +111,9 @@ impl<'a> Document<'a> {
             pictures: Vec::new(),
             masters: Vec::new(),
             slides: Vec::new(),
+            notes: Vec::new(),
             headers: None,
+            notes_headers: None,
             macros: None,
         };
         for record in container.children() {
@@ -113,11 +124,15 @@ impl<'a> Document<'a> {
                 kind::SLIDE_LIST_WITH_TEXT => match record.instance {
                     MASTERS => out.masters = list(&record)?,
                     SLIDES => out.slides = list(&record)?,
+                    NOTES => out.notes = list(&record)?,
                     _ => {}
                 },
                 kind::DOCUMENT_INFO_LIST => out.macros = macro_project(&record)?,
                 kind::HEADERS_FOOTERS if record.instance == SLIDE_HEADERS => {
                     out.headers = Some(HeadersFooters::read(&record)?);
+                }
+                kind::HEADERS_FOOTERS if record.instance == NOTES_HEADERS => {
+                    out.notes_headers = Some(HeadersFooters::read(&record)?);
                 }
                 _ => {}
             }

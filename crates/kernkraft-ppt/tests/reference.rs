@@ -8,10 +8,10 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kernkraft_fs::NoProgress;
-use kernkraft_pptx::{OpenOptions, SlideId};
+use kernkraft_pptx::{Deck, OpenOptions, SlideId};
 
 /// Places are compared within a point, PowerPoint's own rounding.
 const TOLERANCE: f64 = 1.0;
@@ -147,6 +147,37 @@ fn old_decks_open_as_powerpoint_reads_them() {
         if !misses.is_empty() {
             failed.push(format!("{name}: {} misses", misses.len()));
         }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The deck PowerPoint itself made of an old one.
+fn converted(folder: &Path) -> Deck {
+    let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+    let path = folder.join(format!("{name}-converted.pptx"));
+    Deck::open(&path, &OpenOptions::default(), &NoProgress).unwrap()
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn old_decks_keep_the_notes_powerpoint_keeps() {
+    let mut failed = Vec::new();
+    for (path, folder) in decks() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let (deck, _) = kernkraft_ppt::read(&path, &OpenOptions::default(), &NoProgress).unwrap();
+        let wanted = converted(&folder);
+        let ids: Vec<SlideId> = deck.slides().map(|s| s.id).collect();
+        let theirs: Vec<SlideId> = wanted.slides().map(|s| s.id).collect();
+        let mut noted = 0;
+        for (n, (&ours, &their)) in ids.iter().zip(&theirs).enumerate() {
+            let said = wanted.notes(their).unwrap();
+            let kept = deck.notes(ours).unwrap();
+            noted += usize::from(!said.trim().is_empty());
+            if letters(&kept) != letters(&said) {
+                failed.push(format!("{name} slide {}: {kept:?}, not {said:?}", n + 1));
+            }
+        }
+        println!("{name}: {noted} slides with notes");
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }

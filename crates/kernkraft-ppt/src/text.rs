@@ -12,6 +12,7 @@ use crate::PptError;
 pub(crate) mod text_type {
     pub const TITLE: u32 = 0;
     pub const BODY: u32 = 1;
+    pub const NOTES: u32 = 2;
     pub const OTHER: u32 = 4;
     pub const CENTER_BODY: u32 = 5;
     pub const CENTER_TITLE: u32 = 6;

@@ -37,6 +37,8 @@ fn date_type(format: u8) -> String {
 pub(crate) struct Fields {
     pub slide_number: u32,
     pub footer: String,
+    /// The header of a notes page; a slide shows none.
+    pub header: String,
     /// The date the headers and footers name: a format, or written text.
     pub today: Option<u8>,
     pub date: String,
@@ -525,6 +527,7 @@ fn field_element(field: Field, style: &CharStyle, language: Option<u16>, w: &Wri
         },
         Field::Footer => run(&w.fields.footer),
         // A header is shown on notes and handouts only.
-        Field::Header => String::new(),
+        Field::Header if w.fields.header.is_empty() => String::new(),
+        Field::Header => run(&w.fields.header),
     }
 }

@@ -173,6 +173,8 @@ pub(crate) mod kind {
     pub const DOCUMENT_ATOM: u16 = 0x03E9;
     pub const SLIDE: u16 = 0x03EE;
     pub const SLIDE_ATOM: u16 = 0x03EF;
+    pub const NOTES: u16 = 0x03F0;
+    pub const NOTES_ATOM: u16 = 0x03F1;
     pub const ENVIRONMENT: u16 = 0x03F2;
     pub const SLIDE_PERSIST_ATOM: u16 = 0x03F3;
     pub const MAIN_MASTER: u16 = 0x03F8;

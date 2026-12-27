@@ -133,6 +133,10 @@ pub struct Parts {
     pub drawing_group: Option<Vec<u8>>,
     pub slides: Vec<(u32, u32, Vec<Vec<u8>>)>,
     pub masters: Vec<(u32, u32)>,
+    /// Notes pages as `(persist id, notes id)`.
+    pub notes: Vec<(u32, u32)>,
+    /// The persist id of the notes master, 0 for none.
+    pub notes_master: u32,
 }
 
 impl Default for Parts {
@@ -144,6 +148,8 @@ impl Default for Parts {
             drawing_group: None,
             slides: Vec::new(),
             masters: vec![(MASTER, MASTER_ID)],
+            notes: Vec::new(),
+            notes_master: 0,
         }
     }
 }
@@ -160,7 +166,7 @@ fn font(name: &str) -> Vec<u8> {
 }
 
 pub fn document(parts: &Parts) -> Vec<u8> {
-    let mut atom_data = words(&[5760, 4320, 4320, 5760, 1, 2, 0, 0]);
+    let mut atom_data = words(&[5760, 4320, 4320, 5760, 1, 2, parts.notes_master, 0]);
     atom_data.extend(shorts(&[1, 0]));
     atom_data.extend([0, 0, 0, 1]);
     let fonts = container(
@@ -189,6 +195,14 @@ pub fn document(parts: &Parts) -> Vec<u8> {
         slides.extend(outline.iter().cloned());
     }
     children.push(container(0, 0x0FF0, &slides));
+    if !parts.notes.is_empty() {
+        let notes: Vec<Vec<u8>> = parts
+            .notes
+            .iter()
+            .map(|&(persist, id)| persist_atom(persist, id))
+            .collect();
+        children.push(container(2, 0x0FF0, &notes));
+    }
     children.extend(parts.extra.iter().cloned());
     children.push(atom(0, 0, 0x03EA, &[]));
     container(0, 0x03E8, &children)
@@ -219,6 +233,31 @@ pub fn slide_atom(layout: u32, master: u32, flags: u16) -> Vec<u8> {
     data.extend(flags.to_le_bytes());
     data.extend([0, 0]);
     atom(2, 0, 0x03EF, &data)
+}
+
+/// A SlideAtom of a slide whose notes page is `notes`.
+pub fn slide_atom_with_notes(layout: u32, master: u32, notes: u32) -> Vec<u8> {
+    let mut data = words(&[layout]);
+    data.extend([0; 8]);
+    data.extend(words(&[master, notes]));
+    data.extend(0x7_u16.to_le_bytes());
+    data.extend([0, 0]);
+    atom(2, 0, 0x03EF, &data)
+}
+
+/// A notes page of the slide `slide`, or the notes master where it is 0x80000000.
+pub fn notes(slide: u32, shapes: &[Vec<u8>]) -> Vec<u8> {
+    let mut data = words(&[slide]);
+    data.extend([0x3, 0, 0, 0]);
+    container(
+        0,
+        0x03F0,
+        &[
+            atom(1, 0, 0x03F1, &data),
+            drawing(shapes, None),
+            scheme_atom(SCHEME),
+        ],
+    )
 }
 
 /// A drawing of the given shapes and, where given, a background shape.
@@ -321,6 +360,26 @@ pub fn text_header(kind: u32) -> Vec<u8> {
 
 pub fn text_chars(text: &str) -> Vec<u8> {
     atom(0, 0, 0x0FA0, &utf16(text))
+}
+
+/// A placeholder shape holding text of the given type.
+pub fn placeholder(
+    id: u32,
+    place: (i32, u8),
+    anchor: [i16; 4],
+    text: Option<(u32, &str)>,
+) -> Vec<u8> {
+    shape(&ShapeSpec {
+        kind: 1,
+        id,
+        flags: 0xA00,
+        anchor: Some(anchor),
+        placeholder: Some((place.0, place.1, 0)),
+        textbox: text.map_or_else(Vec::new, |(kind, text)| {
+            vec![text_header(kind), text_chars(text)]
+        }),
+        ..ShapeSpec::default()
+    })
 }
 
 /// A slide following [`MASTER_ID`] with a title-only layout.

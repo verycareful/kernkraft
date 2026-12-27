@@ -9,6 +9,7 @@ use crate::PptError;
 
 /// The instances of the strings (sections 2.4.15.3 to 2.4.15.5).
 const USER_DATE: u16 = 0;
+const HEADER: u16 = 1;
 const FOOTER: u16 = 2;
 
 /// `HeadersFootersAtom` flags (section 2.4.15.2).
@@ -16,6 +17,7 @@ const HAS_DATE: u16 = 1 << 0;
 const HAS_TODAY: u16 = 1 << 1;
 const HAS_USER_DATE: u16 = 1 << 2;
 const HAS_NUMBER: u16 = 1 << 3;
+const HAS_HEADER: u16 = 1 << 4;
 const HAS_FOOTER: u16 = 1 << 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -26,6 +28,8 @@ pub(crate) struct HeadersFooters {
     pub date: Option<String>,
     pub number: bool,
     pub footer: Option<String>,
+    /// The header, shown on notes pages and handouts only.
+    pub header: Option<String>,
 }
 
 impl HeadersFooters {
@@ -34,6 +38,7 @@ impl HeadersFooters {
         let mut format = 0;
         let mut user_date = String::new();
         let mut footer = String::new();
+        let mut header = String::new();
         for record in container.children() {
             let record = record?;
             match record.kind {
@@ -44,6 +49,7 @@ impl HeadersFooters {
                 kind::CSTRING => match record.instance {
                     USER_DATE => user_date = string(&record),
                     FOOTER => footer = string(&record),
+                    HEADER => header = string(&record),
                     _ => {}
                 },
                 _ => {}
@@ -56,6 +62,7 @@ impl HeadersFooters {
             date: (has(HAS_DATE) && has(HAS_USER_DATE)).then_some(user_date),
             number: has(HAS_NUMBER),
             footer: has(HAS_FOOTER).then_some(footer),
+            header: has(HAS_HEADER).then_some(header),
         })
     }
 }

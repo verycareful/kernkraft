@@ -81,6 +81,28 @@ pub fn read(
             Ok((listed.clone(), Sheet::read(&record)?))
         })
         .collect::<Result<_, PptError>>()?;
+    let notes_master = read
+        .notes_master
+        .map(|id| {
+            let record = persist.record(&document, id, &[kind::NOTES])?;
+            Sheet::notes_page(&record)
+        })
+        .transpose()?;
+    // Each slide's notes page, found by the notes id its atom names.
+    let notes: Vec<Option<Sheet>> = slides
+        .iter()
+        .map(|(_, slide)| {
+            let listed = slide
+                .notes
+                .and_then(|id| read.notes.iter().find(|listed| listed.id == id));
+            listed
+                .map(|listed| {
+                    let record = persist.record(&document, listed.persist, &[kind::NOTES])?;
+                    Sheet::notes_page(&record)
+                })
+                .transpose()
+        })
+        .collect::<Result<_, PptError>>()?;
     let macros = read
         .macros
         .map(|id| {
@@ -93,6 +115,10 @@ pub fn read(
         document: read,
         masters,
         slides,
+        notes_master,
+        no_notes_master: Sheet::default(),
+        no_text: Listed::default(),
+        notes,
         pictures: &pictures,
     };
     let (package, lost) = write::package(&source, &options.limits, progress)?;

@@ -54,7 +54,8 @@ pub(crate) struct Sheet<'a> {
     pub hidden: bool,
     /// A transition plays into the slide.
     pub transition: bool,
-    pub has_notes: bool,
+    /// The notes id of the slide's notes page.
+    pub notes: Option<u32>,
     pub headers: Option<HeadersFooters>,
     /// A main master's styles by text type (section 2.9.35).
     pub styles: [Option<TextStyle>; text_type::COUNT],
@@ -69,7 +70,7 @@ impl<'a> Sheet<'a> {
         let mut out = Sheet {
             layout: atom.u32(0)?,
             master_id: atom.u32(12)?,
-            has_notes: atom.u32(16)? != 0,
+            notes: Some(atom.u32(16)?).filter(|&id| id != 0),
             follows_objects: flags & MASTER_OBJECTS != 0,
             follows_scheme: flags & MASTER_SCHEME != 0,
             follows_background: flags & MASTER_BACKGROUND != 0,
@@ -103,6 +104,33 @@ impl<'a> Sheet<'a> {
             }
             if let Some(slot) = out.styles.get_mut(usize::from(record.instance)) {
                 pp9::master_style(&record, slot.get_or_insert_default())?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl<'a> Sheet<'a> {
+    /// A notes page or the notes master (section 2.5.6).
+    pub fn notes_page(container: &Record<'a>) -> Result<Sheet<'a>, PptError> {
+        let atom = container
+            .child(kind::NOTES_ATOM)?
+            .ok_or(PptError::Malformed("a notes page has no atom"))?;
+        let flags = atom.u16(4)?;
+        let mut out = Sheet {
+            follows_objects: flags & MASTER_OBJECTS != 0,
+            follows_scheme: flags & MASTER_SCHEME != 0,
+            follows_background: flags & MASTER_BACKGROUND != 0,
+            ..Sheet::default()
+        };
+        for record in container.children() {
+            let record = record?;
+            match record.kind {
+                kind::DRAWING => out.drawing = Drawing::read(&record)?,
+                kind::COLOR_SCHEME if record.instance == SLIDE_SCHEME => {
+                    out.scheme = Some(scheme(&record)?);
+                }
+                _ => {}
             }
         }
         Ok(out)

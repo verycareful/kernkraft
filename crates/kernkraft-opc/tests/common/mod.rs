@@ -201,10 +201,15 @@ pub fn types() -> Item {
 /// `stream`: a header, one FAT sector and one directory sector.
 pub fn compound(stream: &str) -> Vec<u8> {
     const SECTOR: usize = 512;
+    const MINI: usize = 64;
     const END: u32 = 0xFFFF_FFFE;
     const FAT: u32 = 0xFFFF_FFFD;
     const FREE: u32 = 0xFFFF_FFFF;
-    let mut out = vec![0u8; SECTOR * 3];
+    const NONE: u32 = 0xFFFF_FFFF;
+    const HELD: &[u8] = b"short";
+    // The header, then the FAT, the directory, the mini FAT and the mini
+    // stream, a sector each.
+    let mut out = vec![0u8; SECTOR * 5];
     out[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
     let mut put = |at: usize, bytes: &[u8]| out[at..at + bytes.len()].copy_from_slice(bytes);
     // Minor and major version, byte order, sector and mini sector shifts.
@@ -212,7 +217,8 @@ pub fn compound(stream: &str) -> Vec<u8> {
     put(44, &1u32.to_le_bytes()); // FAT sectors
     put(48, &1u32.to_le_bytes()); // first directory sector
     put(56, &4096u32.to_le_bytes()); // mini stream cutoff
-    put(60, &END.to_le_bytes());
+    put(60, &2u32.to_le_bytes()); // first mini FAT sector
+    put(64, &1u32.to_le_bytes()); // mini FAT sectors
     put(68, &END.to_le_bytes());
     for i in 0..109 {
         let v = if i == 0 { 0 } else { FREE };
@@ -221,17 +227,38 @@ pub fn compound(stream: &str) -> Vec<u8> {
     for i in 0..SECTOR / 4 {
         let v = match i {
             0 => FAT,
-            1 => END,
+            1..=3 => END,
             _ => FREE,
         };
         put(SECTOR + i * 4, &v.to_le_bytes());
+        put(
+            SECTOR * 3 + i * 4,
+            &if i == 0 { END } else { FREE }.to_le_bytes(),
+        );
     }
-    for (entry, (name, kind)) in [("Root Entry", 5u8), (stream, 2)].into_iter().enumerate() {
+    // Name, kind, left, right, child, first sector, size.
+    let entries = [
+        ("Root Entry", 5u8, NONE, NONE, 1, 3u32, MINI as u64),
+        (stream, 2, NONE, NONE, NONE, 0, HELD.len() as u64),
+    ];
+    for (entry, (name, kind, left, right, child, start, size)) in entries.into_iter().enumerate() {
         let at = SECTOR * 2 + entry * 128;
         let utf16: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
         put(at, &utf16);
         put(at + 64, &(utf16.len() as u16 + 2).to_le_bytes());
-        put(at + 66, &[kind]);
+        put(at + 66, &[kind, 1]);
+        put(at + 68, &left.to_le_bytes());
+        put(at + 72, &right.to_le_bytes());
+        put(at + 76, &child.to_le_bytes());
+        put(at + 116, &start.to_le_bytes());
+        put(at + 120, &size.to_le_bytes());
     }
+    // The unused entries point nowhere (section 2.6.3).
+    for entry in 2..SECTOR / 128 {
+        for at in [68, 72, 76] {
+            put(SECTOR * 2 + entry * 128 + at, &NONE.to_le_bytes());
+        }
+    }
+    put(SECTOR * 4, HELD);
     out
 }

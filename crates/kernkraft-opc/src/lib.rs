@@ -7,7 +7,7 @@
 //! them (section 6.5).
 
 mod archive;
-mod compound;
+pub mod cfb;
 mod content_types;
 mod error;
 mod limits;
@@ -84,8 +84,8 @@ impl Package {
     }
 
     pub fn from_bytes(bytes: Vec<u8>, limits: &Limits) -> Result<Self, OpcError> {
-        if compound::is_compound(&bytes) {
-            return Err(compound::refusal(&bytes));
+        if bytes.starts_with(&cfb::SIGNATURE) {
+            return Err(refusal(bytes, limits));
         }
         let archive = zip::read(&bytes, limits)?;
         let mut items = Vec::with_capacity(archive.entries.len());
@@ -174,6 +174,21 @@ impl Package {
             return Ok(Vec::new());
         }
         relationships::read(&self.part(&rels)?, &rels, of, &self.limits)
+    }
+}
+
+/// Why a compound file cannot be opened as a package: an Office document
+/// encrypted with a password is one that holds an `EncryptedPackage` stream
+/// (MS-OFFCRYPTO section 2.3.4.4), any other is taken for the old binary
+/// format.
+fn refusal(bytes: Vec<u8>, limits: &Limits) -> OpcError {
+    match cfb::CompoundFile::read(bytes, limits) {
+        Ok(file) => match file.stream(&["EncryptedPackage"]) {
+            Ok(Some(_)) => OpcError::Encrypted,
+            Ok(None) => OpcError::OldOfficeFormat,
+            Err(e) => e,
+        },
+        Err(e) => e,
     }
 }
 

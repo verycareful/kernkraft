@@ -129,7 +129,7 @@ fn old_ppt_and_encrypted_are_told_apart() {
         let mut bytes = compound("EncryptedPackage");
         bytes.truncate(cut);
         assert!(
-            matches!(refuse(bytes, &limits), OpcError::OldOfficeFormat),
+            matches!(refuse(bytes, &limits), OpcError::Malformed { .. }),
             "{cut}"
         );
     }

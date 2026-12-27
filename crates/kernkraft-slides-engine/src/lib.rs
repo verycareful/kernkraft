@@ -178,6 +178,7 @@ fn wire(error: &PptxError) -> WireError {
         PptxError::NotAPresentation => "NotAPresentation",
         PptxError::Malformed { .. } => "Malformed",
         PptxError::NoSlide(_) => "NoSlide",
+        PptxError::NoCustomShow(_) => "NoCustomShow",
         PptxError::NoShape(_) => "NoShape",
         PptxError::NoText(_) => "NoText",
         PptxError::BadPosition => "BadPosition",

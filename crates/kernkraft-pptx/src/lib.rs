@@ -15,6 +15,7 @@ mod morph;
 mod new;
 mod parts;
 mod shapes;
+mod show;
 mod store;
 mod timing;
 mod transition;
@@ -70,6 +71,7 @@ pub use kernkraft_drawing::LinearRgba;
 pub use morph::{Morph, MorphFrame, MorphLayer};
 pub use new::{new_deck, themes, DeckTheme};
 pub use shapes::ShapeKind;
+pub use show::{Blank, Refusal, Show, ShowMove, ShowStart};
 pub use timing::{
     Clip, Fired, Frame, LayerFrame, State as ShowState, Target as AnimationTarget, TargetPart,
     Timeline, Tint,

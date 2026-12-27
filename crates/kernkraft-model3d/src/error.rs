@@ -11,4 +11,22 @@ pub enum Error {
     BadOutline,
     #[error("a triangle names vertex {index}, and the mesh has {count}")]
     VertexOutOfRange { index: u32, count: usize },
+    #[error("this is not a binary glTF file")]
+    NotGlb,
+    #[error("the model is cut short")]
+    Truncated,
+    #[error("the model cannot be read: {0}")]
+    Model(&'static str),
+    #[error("the model's description cannot be read: {0}")]
+    Json(String),
+    #[error("the model names something outside its own file")]
+    OutsideFile,
+    #[error("the model names {0} that it does not have")]
+    IndexOutOfRange(&'static str),
+    #[error("too large to draw: {0} of the model")]
+    TooLarge(&'static str),
+    #[error("the model needs {0}, which Kern cannot read")]
+    Unsupported(String),
+    #[error("a picture in the model cannot be read: {0}")]
+    Image(String),
 }

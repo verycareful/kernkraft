@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! A body of text: its characters, the formatting runs over them and the
+//! fields among them (MS-PPT sections 2.9.41 to 2.9.58).
+
+use crate::record::{kind, Fields, Record};
+use crate::style::{CharStyle, ParagraphStyle, Ruler};
+use crate::PptError;
+
+/// `TextTypeEnum` (section 2.13.33).
+pub(crate) mod text_type {
+    pub const TITLE: u32 = 0;
+    pub const BODY: u32 = 1;
+    pub const OTHER: u32 = 4;
+    pub const CENTER_BODY: u32 = 5;
+    pub const CENTER_TITLE: u32 = 6;
+    pub const HALF_BODY: u32 = 7;
+    pub const QUARTER_BODY: u32 = 8;
+    /// The number of types a master styles.
+    pub const COUNT: usize = 9;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    SlideNumber,
+    /// The date and time in a `DateTimeMCAtom` format.
+    DateTime(u8),
+    /// The date as the header and footer settings give it.
+    GenericDate,
+    Header,
+    Footer,
+}
+
+/// A run of characters that share a paragraph's formatting.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ParagraphRun {
+    pub count: u32,
+    pub level: u16,
+    pub style: ParagraphStyle,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct TextBody {
+    pub kind: u32,
+    /// The characters as UTF-16 units, without the closing paragraph break.
+    pub chars: Vec<u16>,
+    pub paragraphs: Vec<ParagraphRun>,
+    pub characters: Vec<(u32, CharStyle)>,
+    /// Each field and the character it replaces.
+    pub fields: Vec<(u32, Field)>,
+    /// Runs of characters and the language of each.
+    pub languages: Vec<(u32, Option<u16>)>,
+    pub ruler: Option<Ruler>,
+    /// Set where the shape's text is kept in the slide list: its index there.
+    pub outline: Option<usize>,
+}
+
+impl TextBody {
+    /// The text the records make, a shape's textbox or one of the slide
+    /// list's bodies.
+    pub fn read<'a>(
+        records: impl Iterator<Item = Result<Record<'a>, PptError>>,
+    ) -> Result<TextBody, PptError> {
+        let mut out = TextBody {
+            kind: text_type::OTHER,
+            ..TextBody::default()
+        };
+        for record in records {
+            let record = record?;
+            match record.kind {
+                kind::TEXT_HEADER => out.kind = record.u32(0)?,
+                kind::OUTLINE_TEXT_REF => {
+                    out.outline =
+                        Some(usize::try_from(record.i32(0)?).map_err(|_| {
+                            PptError::Malformed("an outline reference is negative")
+                        })?);
+                }
+                kind::TEXT_CHARS => {
+                    out.chars = record
+                        .data
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c))
+                        .collect();
+                }
+                kind::TEXT_BYTES => out.chars = record.data.iter().map(|&b| b.into()).collect(),
+                kind::STYLE_TEXT_PROP => out.styles(&record)?,
+                kind::SLIDE_NUMBER_MC => out.field(&record, Field::SlideNumber)?,
+                kind::DATE_TIME_MC => {
+                    let format = record.bytes::<1>(4)?[0];
+                    out.field(&record, Field::DateTime(format))?;
+                }
+                kind::GENERIC_DATE_MC | kind::RTF_DATE_TIME_MC => {
+                    out.field(&record, Field::GenericDate)?;
+                }
+                kind::HEADER_MC => out.field(&record, Field::Header)?,
+                kind::FOOTER_MC => out.field(&record, Field::Footer)?,
+                kind::TEXT_SPECIAL_INFO => out.special_info(&record)?,
+                kind::TEXT_RULER => out.ruler = Some(Ruler::read(&record)?),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    fn field(&mut self, record: &Record, field: Field) -> Result<(), PptError> {
+        let position = record.u32(0)?;
+        self.fields.push((position, field));
+        Ok(())
+    }
+
+    /// The formatting runs, which cover the characters and the closing
+    /// paragraph break (section 2.9.44).
+    fn styles(&mut self, record: &Record) -> Result<(), PptError> {
+        let length = u64::try_from(self.chars.len()).unwrap_or(u64::MAX) + 1;
+        let mut fields = Fields::new(record.data);
+        let mut covered = 0;
+        while covered < length && !fields.is_empty() {
+            let count = fields.u32()?;
+            let level = fields.u16()?;
+            let style = ParagraphStyle::read(&mut fields)?;
+            self.paragraphs.push(ParagraphRun {
+                count,
+                level,
+                style,
+            });
+            covered += u64::from(count);
+        }
+        let mut covered = 0;
+        while covered < length && !fields.is_empty() {
+            let count = fields.u32()?;
+            let style = CharStyle::read(&mut fields)?;
+            self.characters.push((count, style));
+            covered += u64::from(count);
+        }
+        Ok(())
+    }
+
+    /// The language of each run (section 2.9.54); spelling and grammar marks
+    /// are not carried.
+    fn special_info(&mut self, record: &Record) -> Result<(), PptError> {
+        let mut fields = Fields::new(record.data);
+        while !fields.is_empty() {
+            let count = fields.u32()?;
+            let mask = fields.u32()?;
+            if mask & (1 << 0) != 0 {
+                fields.u16()?;
+            }
+            let mut language = None;
+            if mask & (1 << 1) != 0 {
+                language = Some(fields.u16()?);
+            }
+            if mask & (1 << 2) != 0 {
+                fields.u16()?;
+            }
+            if mask & (1 << 6) != 0 {
+                fields.u16()?;
+            }
+            if mask & (1 << 5) != 0 {
+                fields.u32()?;
+            }
+            // Smart tags: a count, then that many indexes.
+            if mask & (1 << 9) != 0 {
+                for _ in 0..fields.u32()? {
+                    fields.u32()?;
+                }
+            }
+            self.languages.push((count, language));
+        }
+        Ok(())
+    }
+}

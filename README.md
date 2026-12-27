@@ -38,7 +38,7 @@
 [![read-fonts](https://img.shields.io/badge/read--fonts-0.41-informational?style=flat-square)](https://crates.io/crates/read-fonts)
 [![subsetter](https://img.shields.io/badge/subsetter-0.2-informational?style=flat-square)](https://crates.io/crates/subsetter)
 [![jni](https://img.shields.io/badge/jni-0.21-informational?style=flat-square)](https://crates.io/crates/jni)
-[![Version](https://img.shields.io/badge/Version-0.3.1.0.168-informational?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/Version-0.3.1.0.169-informational?style=flat-square)](VERSION)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)](#)
 
@@ -80,6 +80,7 @@ kernkraft is in alpha: its public API will change.
 | `kernkraft-thumb` | core | image thumbnails (PNG, JPEG, WebP, GIF, SVG) and the freedesktop thumbnail cache shared with other file managers |
 | `kernkraft-bus` | core | D-Bus session and system connections that resolve the bus address themselves and only ever use a Unix socket |
 | `kernkraft-theme` | core | system theme sources (Hyprland `hyprtoolkit.conf`, portal appearance, GTK, fontconfig), Kern's design tokens and the token resolver that emits CSS custom properties |
+| `kernkraft-ppt` | core | The binary PowerPoint format ([MS-PPT], [MS-ODRAW]) read into a deck of `kernkraft-pptx`: every save the file holds, its masters, colour schemes and text styles, slides with their shapes, outlines, fills, lines, pictures and text; the file is never written, and what the deck does not hold is listed |
 | `kernkraft-vba` | core | VBA macro projects: `vbaProject.bin` read ([MS-OVBA]), the language parsed ([MS-VBAL]) and run with its operators' type rules, `On Error`, classes, user types, arrays, collections and the text, maths, date and conversion library; a macro reaches only what its host gives it, calls to files, programs, the network or other applications stop it by name and line, and a run can be stopped and is bounded in memory and depth |
 | `kernkraft-volumes` | core | mounted volumes from `/proc/self/mountinfo` (labels from udev), UDisks2 mount, unmount and eject over the system bus, and a watcher that reports mounts, unmounts and devices appearing or going away (mountinfo `poll(2)` and UDisks2 signals) |
 | `kernkraft-markdown` | core | Markdown to the HTML body of the preview, with a parser of its own (CommonMark 0.31.2 and GFM 0.29, every example of both passing, any input read in linear time) and GitHub's additions (tables, strikethrough, task lists, autolinks, footnotes, alerts, heading ids, front matter as a table), plus maths, `mermaid` fences and `:shortcode:` emoji; source lines on every block for scroll sync, a direction on lists, quotes and alerts, local images inlined (Markdown images and raw HTML `<img>` tags alike), and missing images, broken links and bad front matter reported as problems. Also the Markdown syntax in a source as byte ranges, from the same parser, for an editor's colouring, and the preview page itself (its script, stylesheet, KaTeX, Mermaid and highlight.js), served by name |

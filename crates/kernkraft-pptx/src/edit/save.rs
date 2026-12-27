@@ -69,7 +69,7 @@ impl DeckKind {
 
     /// The content type of the presentation part (MS-OFFMACRO2 and ECMA-376
     /// Part 1, 13.3.6).
-    pub(crate) fn content_type(self) -> &'static str {
+    pub fn content_type(self) -> &'static str {
         match self {
             DeckKind::Pptx => {
                 "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"

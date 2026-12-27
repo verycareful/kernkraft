@@ -397,17 +397,21 @@ fn master(theme: &DeckTheme, size: (i64, i64)) -> String {
     )
 }
 
-pub(crate) fn theme_part(theme: &DeckTheme) -> String {
+/// The elements of a theme (`a:themeElements`, ECMA-376 Part 1, 20.1.6.9):
+/// `colours` as `dk1`, `lt1`, `dk2`, `lt2`, `accent1` to `accent6`, `hlink`
+/// and `folHlink`, and the heading and text faces.
+pub fn theme_elements(name: &str, colours: &[u32; 12], fonts: [&str; 2]) -> String {
     const NAMES: [&str; 12] = [
         "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
         "accent6", "hlink", "folHlink",
     ];
     let colours: String = NAMES
         .iter()
-        .zip(theme.colours)
+        .zip(colours)
         .map(|(name, rgb)| format!("<a:{name}><a:srgbClr val=\"{rgb:06X}\"/></a:{name}>"))
         .collect();
     let face = |name: &str| {
+        let name = escaped(name);
         format!("<a:latin typeface=\"{name}\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/>")
     };
     let solid = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>";
@@ -418,15 +422,30 @@ pub(crate) fn theme_part(theme: &DeckTheme) -> String {
         .collect();
     let effect = "<a:effectStyle><a:effectLst/></a:effectStyle>";
     format!(
-        "{PROLOG}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"{name}\"><a:themeElements>\
-         <a:clrScheme name=\"{name}\">{colours}</a:clrScheme><a:fontScheme name=\"{name}\"><a:majorFont>{}</a:majorFont>\
+        "<a:clrScheme name=\"{name}\">{colours}</a:clrScheme><a:fontScheme name=\"{name}\"><a:majorFont>{}</a:majorFont>\
          <a:minorFont>{}</a:minorFont></a:fontScheme><a:fmtScheme name=\"{name}\"><a:fillStyleLst>{solid}{solid}{solid}</a:fillStyleLst>\
          <a:lnStyleLst>{lines}</a:lnStyleLst><a:effectStyleLst>{effect}{effect}{effect}</a:effectStyleLst>\
-         <a:bgFillStyleLst>{solid}{solid}{solid}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>",
-        face(theme.fonts[0]),
-        face(theme.fonts[1]),
+         <a:bgFillStyleLst>{solid}{solid}{solid}</a:bgFillStyleLst></a:fmtScheme>",
+        face(fonts[0]),
+        face(fonts[1]),
+        name = escaped(name),
+    )
+}
+
+/// A whole theme part of [`theme_elements`].
+pub(crate) fn theme_part(theme: &DeckTheme) -> String {
+    format!(
+        "{PROLOG}<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"{name}\"><a:themeElements>{}</a:themeElements></a:theme>",
+        theme_elements(theme.name, &theme.colours, theme.fonts),
         name = theme.name,
     )
+}
+
+/// Text as an attribute's value.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;")
 }
 
 /// Adds a part and its relationships, the first of them `rId1`.

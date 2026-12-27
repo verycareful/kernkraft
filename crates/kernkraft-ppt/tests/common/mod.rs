@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Presentations made record by record (MS-PPT, MS-ODRAW).
+
+#![allow(dead_code, clippy::unwrap_used)]
+
+use std::path::PathBuf;
+
+use kernkraft_fs::NoProgress;
+use kernkraft_opc::cfb::{self, Item};
+use kernkraft_ppt::{NotCarried, PptError};
+use kernkraft_pptx::{Deck, OpenOptions, SlideId};
+
+/// An atom.
+pub fn atom(version: u16, instance: u16, kind: u16, data: &[u8]) -> Vec<u8> {
+    let mut out = ((instance << 4) | version).to_le_bytes().to_vec();
+    out.extend(kind.to_le_bytes());
+    out.extend(u32::try_from(data.len()).unwrap().to_le_bytes());
+    out.extend(data);
+    out
+}
+
+pub fn container(instance: u16, kind: u16, children: &[Vec<u8>]) -> Vec<u8> {
+    atom(0xF, instance, kind, &children.concat())
+}
+
+pub fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+pub fn shorts(values: &[i16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+pub fn utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+/// The persist id of the document, and of the main master of [`Made`].
+pub const DOCUMENT: u32 = 1;
+pub const MASTER: u32 = 2;
+/// The master id the slides follow.
+pub const MASTER_ID: u32 = 0x8000_0000;
+
+/// The presentation stream and its user edits, built in order.
+#[derive(Default)]
+pub struct Made {
+    stream: Vec<u8>,
+    pending: Vec<(u32, u32)>,
+    last_edit: u32,
+    pictures: Vec<u8>,
+    pub token: Option<u32>,
+}
+
+impl Made {
+    /// Appends a persist object to the current edit.
+    pub fn add(&mut self, id: u32, record: Vec<u8>) {
+        self.pending
+            .push((id, u32::try_from(self.stream.len()).unwrap()));
+        self.stream.extend(record);
+    }
+
+    pub fn pictures(&mut self, data: Vec<u8>) {
+        self.pictures = data;
+    }
+
+    /// Ends a save: the directory of what it added, and its user edit.
+    pub fn commit(&mut self) {
+        let mut entries = Vec::new();
+        for (id, offset) in self.pending.drain(..) {
+            entries.extend(words(&[id | (1 << 20), offset]));
+        }
+        let directory = u32::try_from(self.stream.len()).unwrap();
+        self.stream.extend(atom(0, 0, 0x1772, &entries));
+        let edit = u32::try_from(self.stream.len()).unwrap();
+        let mut data = words(&[0x100, 0x0300_0000, self.last_edit, directory, DOCUMENT, 100]);
+        data.extend(shorts(&[1, 0]));
+        self.stream.extend(atom(0, 0, 0x0FF5, &data));
+        self.last_edit = edit;
+    }
+
+    /// The file's bytes.
+    pub fn bytes(&mut self) -> Vec<u8> {
+        if !self.pending.is_empty() {
+            self.commit();
+        }
+        let mut user = words(&[20, self.token.unwrap_or(0xE391_C05F), self.last_edit]);
+        user.extend(shorts(&[0, 0x03F4, 0x0003, 0]));
+        user.extend(words(&[8]));
+        let mut items = vec![
+            Item::Stream {
+                name: "Current User".to_owned(),
+                data: atom(0, 0, 0x0FF6, &user),
+            },
+            Item::Stream {
+                name: "PowerPoint Document".to_owned(),
+                data: self.stream.clone(),
+            },
+        ];
+        if !self.pictures.is_empty() {
+            items.push(Item::Stream {
+                name: "Pictures".to_owned(),
+                data: self.pictures.clone(),
+            });
+        }
+        cfb::write(&items).unwrap()
+    }
+}
+
+/// A 4:3 document of 10 by 7.5 inches (5760 by 4320 master units), with the
+/// given fonts, records in the document and slides `(persist id, slide id)`.
+pub struct Parts {
+    pub fonts: Vec<&'static str>,
+    pub environment: Vec<Vec<u8>>,
+    pub extra: Vec<Vec<u8>>,
+    pub drawing_group: Option<Vec<u8>>,
+    pub slides: Vec<(u32, u32, Vec<Vec<u8>>)>,
+    pub masters: Vec<(u32, u32)>,
+}
+
+impl Default for Parts {
+    fn default() -> Parts {
+        Parts {
+            fonts: vec!["Arial", "Times New Roman"],
+            environment: Vec::new(),
+            extra: Vec::new(),
+            drawing_group: None,
+            slides: Vec::new(),
+            masters: vec![(MASTER, MASTER_ID)],
+        }
+    }
+}
+
+fn persist_atom(persist: u32, id: u32) -> Vec<u8> {
+    atom(0, 0, 0x03F3, &words(&[persist, 0, 0, id, 0]))
+}
+
+fn font(name: &str) -> Vec<u8> {
+    let mut data = utf16(name);
+    data.resize(64, 0);
+    data.extend([0, 0, 4, 0x22]);
+    atom(0, 0, 0x0FB7, &data)
+}
+
+pub fn document(parts: &Parts) -> Vec<u8> {
+    let mut atom_data = words(&[5760, 4320, 4320, 5760, 1, 2, 0, 0]);
+    atom_data.extend(shorts(&[1, 0]));
+    atom_data.extend([0, 0, 0, 1]);
+    let fonts = container(
+        0,
+        0x07D5,
+        &parts.fonts.iter().map(|f| font(f)).collect::<Vec<_>>(),
+    );
+    let mut environment = vec![fonts];
+    environment.extend(parts.environment.iter().cloned());
+    let mut children = vec![
+        atom(1, 0, 0x03E9, &atom_data),
+        container(0, 0x03F2, &environment),
+    ];
+    if let Some(group) = &parts.drawing_group {
+        children.push(group.clone());
+    }
+    let masters: Vec<Vec<u8>> = parts
+        .masters
+        .iter()
+        .map(|&(persist, id)| persist_atom(persist, id))
+        .collect();
+    children.push(container(1, 0x0FF0, &masters));
+    let mut slides = Vec::new();
+    for (persist, id, outline) in &parts.slides {
+        slides.push(persist_atom(*persist, *id));
+        slides.extend(outline.iter().cloned());
+    }
+    children.push(container(0, 0x0FF0, &slides));
+    children.extend(parts.extra.iter().cloned());
+    children.push(atom(0, 0, 0x03EA, &[]));
+    container(0, 0x03E8, &children)
+}
+
+/// The colour scheme: background, text, shadow, title, fill, accent,
+/// hyperlink, followed hyperlink, each as RGB.
+pub const SCHEME: [u32; 8] = [
+    0xFFFFFF, 0x000000, 0x808080, 0x102030, 0x00CC99, 0x3333CC, 0x0000FF, 0x800080,
+];
+
+pub fn scheme_atom(colours: [u32; 8]) -> Vec<u8> {
+    let data: Vec<u8> = colours
+        .iter()
+        .flat_map(|&c| {
+            let [_, r, g, b] = c.to_be_bytes();
+            [r, g, b, 0]
+        })
+        .collect();
+    atom(0, 1, 0x07F0, &data)
+}
+
+/// A SlideAtom: layout type, master, notes and flags.
+pub fn slide_atom(layout: u32, master: u32, flags: u16) -> Vec<u8> {
+    let mut data = words(&[layout]);
+    data.extend([0; 8]);
+    data.extend(words(&[master, 0]));
+    data.extend(flags.to_le_bytes());
+    data.extend([0, 0]);
+    atom(2, 0, 0x03EF, &data)
+}
+
+/// A drawing of the given shapes and, where given, a background shape.
+pub fn drawing(shapes: &[Vec<u8>], background: Option<Vec<u8>>) -> Vec<u8> {
+    // The patriarch: the group every drawing holds its shapes in.
+    let patriarch = shape(&ShapeSpec {
+        kind: 0,
+        id: 1024,
+        flags: 0x5,
+        group: Some([0, 0, 0, 0]),
+        ..ShapeSpec::default()
+    });
+    let mut group = vec![patriarch];
+    group.extend(shapes.iter().cloned());
+    let mut children = vec![container(0, 0xF003, &group)];
+    if let Some(background) = background {
+        children.push(background);
+    }
+    container(0, 0x040C, &[container(0, 0xF002, &children)])
+}
+
+#[derive(Default)]
+pub struct ShapeSpec {
+    /// The `MSOSPT` shape type.
+    pub kind: u16,
+    pub id: u32,
+    pub flags: u32,
+    /// `[top, left, right, bottom]` in master units, a client anchor.
+    pub anchor: Option<[i16; 4]>,
+    /// `[left, top, right, bottom]` in the parent group's units.
+    pub child_anchor: Option<[i32; 4]>,
+    /// A group's own coordinates, `[left, top, right, bottom]`.
+    pub group: Option<[i32; 4]>,
+    /// `(property id, value)` and complex data.
+    pub properties: Vec<(u16, u32)>,
+    pub complex: Vec<(u16, Vec<u8>)>,
+    /// `(position, placement id, size)`.
+    pub placeholder: Option<(i32, u8, u8)>,
+    pub client_data: Vec<Vec<u8>>,
+    pub textbox: Vec<Vec<u8>>,
+}
+
+pub fn shape(spec: &ShapeSpec) -> Vec<u8> {
+    let mut children = Vec::new();
+    if let Some(group) = spec.group {
+        let data: Vec<u8> = group.iter().flat_map(|v| v.to_le_bytes()).collect();
+        children.push(atom(1, 0, 0xF009, &data));
+    }
+    children.push(atom(2, spec.kind, 0xF00A, &words(&[spec.id, spec.flags])));
+    let count = spec.properties.len() + spec.complex.len();
+    if count > 0 {
+        let mut data = Vec::new();
+        for &(id, value) in &spec.properties {
+            data.extend(id.to_le_bytes());
+            data.extend(value.to_le_bytes());
+        }
+        for (id, complex) in &spec.complex {
+            data.extend((id | 0x8000).to_le_bytes());
+            data.extend(u32::try_from(complex.len()).unwrap().to_le_bytes());
+        }
+        for (_, complex) in &spec.complex {
+            data.extend(complex);
+        }
+        children.push(atom(3, u16::try_from(count).unwrap(), 0xF00B, &data));
+    }
+    if let Some(anchor) = spec.child_anchor {
+        let data: Vec<u8> = anchor.iter().flat_map(|v| v.to_le_bytes()).collect();
+        children.push(atom(0, 0, 0xF00F, &data));
+    }
+    if let Some(anchor) = spec.anchor {
+        children.push(atom(0, 0, 0xF010, &shorts(&anchor)));
+    }
+    let mut data = Vec::new();
+    if let Some((position, placement, size)) = spec.placeholder {
+        let mut atom_data = position.to_le_bytes().to_vec();
+        atom_data.extend([placement, size, 0, 0]);
+        data.push(atom(0, 0, 0x0BC3, &atom_data));
+    }
+    data.extend(spec.client_data.iter().cloned());
+    if !data.is_empty() {
+        children.push(container(0, 0xF011, &data));
+    }
+    if !spec.textbox.is_empty() {
+        children.push(container(0, 0xF00D, &spec.textbox));
+    }
+    container(0, 0xF004, &children)
+}
+
+pub fn text_header(kind: u32) -> Vec<u8> {
+    atom(0, 0, 0x0F9F, &words(&[kind]))
+}
+
+pub fn text_chars(text: &str) -> Vec<u8> {
+    atom(0, 0, 0x0FA0, &utf16(text))
+}
+
+/// A slide following [`MASTER_ID`] with a title-only layout.
+pub fn slide(shapes: &[Vec<u8>], extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut children = vec![slide_atom(7, MASTER_ID, 0x7)];
+    children.extend(extra.iter().cloned());
+    children.push(drawing(shapes, None));
+    children.push(scheme_atom(SCHEME));
+    container(0, 0x03EE, &children)
+}
+
+pub fn main_master(shapes: &[Vec<u8>], styles: &[Vec<u8>]) -> Vec<u8> {
+    let mut children = vec![slide_atom(1, 0, 0)];
+    children.extend(styles.iter().cloned());
+    children.push(drawing(shapes, None));
+    children.push(scheme_atom(SCHEME));
+    container(0, 0x03F8, &children)
+}
+
+/// A textbox with text of its own.
+pub fn textbox(id: u32, anchor: [i16; 4], text: &str) -> Vec<u8> {
+    shape(&ShapeSpec {
+        kind: 202,
+        id,
+        flags: 0xA00,
+        anchor: Some(anchor),
+        textbox: vec![text_header(4), text_chars(text)],
+        ..ShapeSpec::default()
+    })
+}
+
+/// A document of one master and the given slide containers.
+pub fn presentation(slides: Vec<Vec<u8>>) -> Made {
+    let mut parts = Parts::default();
+    for (n, _) in (0u32..).zip(&slides) {
+        parts.slides.push((3 + n, 256 + n, Vec::new()));
+    }
+    let mut made = Made::default();
+    made.add(DOCUMENT, document(&parts));
+    made.add(MASTER, main_master(&[], &[]));
+    for (n, slide) in (0u32..).zip(slides) {
+        made.add(3 + n, slide);
+    }
+    made
+}
+
+pub fn write(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("made.ppt");
+    std::fs::write(&path, bytes).unwrap();
+    (folder, path)
+}
+
+pub fn read(bytes: &[u8]) -> Result<(Deck, Vec<NotCarried>), PptError> {
+    let (_folder, path) = write(bytes);
+    kernkraft_ppt::read(&path, &OpenOptions::default(), &NoProgress)
+}
+
+/// The set text of every shape of a slide, a line each.
+pub fn texts(deck: &mut Deck, slide: u32) -> Vec<String> {
+    let drawn = deck.layers(SlideId(slide)).unwrap();
+    drawn
+        .texts
+        .iter()
+        .flat_map(|t| t.lines.iter().map(|l| l.text.clone()))
+        .collect()
+}

@@ -81,7 +81,7 @@ pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use kernkraft_drawing::LinearRgba;
 pub use kernkraft_opc::{OpcError, Password};
 pub use morph::{Morph, MorphFrame, MorphLayer};
-pub use new::{new_deck, themes, DeckTheme};
+pub use new::{new_deck, theme_elements, themes, DeckTheme};
 pub use pieces::AnimationPiece;
 pub use shapes::ShapeKind;
 pub use show::{Blank, Refusal, Show, ShowMove, ShowStart};
@@ -211,6 +211,26 @@ impl Deck {
             .map(|stamp| (path.to_owned(), stamp));
         let package =
             Package::open_with(path, options.password.as_ref(), &options.limits, progress)?;
+        Deck::build(package, deck::read_only(path), file, options, progress)
+    }
+
+    /// Opens a deck that stands for no file yet, such as one made from
+    /// another format: it is saved only where the user says.
+    pub fn from_package(
+        package: Package,
+        options: &OpenOptions,
+        progress: &dyn Progress,
+    ) -> Result<Deck, PptxError> {
+        Deck::build(package, false, None, options, progress)
+    }
+
+    fn build(
+        package: Package,
+        read_only: bool,
+        file: Option<(PathBuf, FileStamp)>,
+        options: &OpenOptions,
+        progress: &dyn Progress,
+    ) -> Result<Deck, PptxError> {
         let mut problems = Vec::new();
         if package.integrity_unchecked() {
             problems.push(Problem {
@@ -243,7 +263,7 @@ impl Deck {
             media: Media::default(),
             held: None,
             store: Store::new(options.memory),
-            read_only: deck::read_only(path),
+            read_only,
             file,
             options: options.clone(),
             edited: BTreeMap::new(),

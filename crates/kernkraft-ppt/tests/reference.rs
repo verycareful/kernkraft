@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! Old presentations that cannot be published, from the folder that
+//! `KERN_REFERENCE_DIR` names, each beside what PowerPoint itself says of it.
+//! Ignored by default.
+
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
+
+use std::fs;
+use std::path::PathBuf;
+
+use kernkraft_fs::NoProgress;
+use kernkraft_pptx::{OpenOptions, SlideId};
+
+/// Places are compared within a point, PowerPoint's own rounding.
+const TOLERANCE: f64 = 1.0;
+
+/// Each old deck with the folder that holds it.
+fn decks() -> Vec<(PathBuf, PathBuf)> {
+    let Some(folder) = std::env::var_os("KERN_REFERENCE_DIR") else {
+        println!("skipped: KERN_REFERENCE_DIR is not set");
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in fs::read_dir(PathBuf::from(folder).join("decks")).unwrap() {
+        let folder = entry.unwrap().path();
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let path = folder.join(format!("{name}.ppt"));
+        if path.exists() {
+            found.push((path, folder));
+        }
+    }
+    found.sort();
+    found
+}
+
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect()
+}
+
+/// The number at `name` of a shape of `text.json`.
+fn number(shape: &serde_json::Value, name: &str) -> f64 {
+    shape[name].as_f64().unwrap()
+}
+
+#[test]
+#[ignore = "needs KERN_REFERENCE_DIR"]
+fn old_decks_open_as_powerpoint_reads_them() {
+    let mut failed = Vec::new();
+    for (path, folder) in decks() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let (mut deck, lost) =
+            match kernkraft_ppt::read(&path, &OpenOptions::default(), &NoProgress) {
+                Ok(read) => read,
+                Err(error) => {
+                    failed.push(format!("{name}: {error}"));
+                    continue;
+                }
+            };
+        let ids: Vec<SlideId> = deck.slides().map(|s| s.id).collect();
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.join("info.json")).unwrap()).unwrap();
+        let slides = info["slides"]
+            .as_u64()
+            .or_else(|| info["slideCount"].as_u64());
+        if let Some(slides) = slides {
+            if slides != ids.len() as u64 {
+                failed.push(format!("{name}: {} slides, not {slides}", ids.len()));
+            }
+        }
+        let text: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.join("text.json")).unwrap()).unwrap();
+        let (mut shapes, mut placed, mut worded) = (0, 0, 0);
+        let mut misses = Vec::new();
+        for shape in text["shapes"].as_array().unwrap() {
+            shapes += 1;
+            let slide = usize::try_from(shape["slide"].as_u64().unwrap()).unwrap() - 1;
+            let Some(&id) = ids.get(slide) else {
+                misses.push(format!("slide {} is missing", slide + 1));
+                continue;
+            };
+            let wanted = [
+                number(shape, "left"),
+                number(shape, "top"),
+                number(shape, "width"),
+                number(shape, "height"),
+            ];
+            let said: String = shape["lines"]
+                .as_array()
+                .map(|lines| lines.iter().filter_map(|l| l["text"].as_str()).collect())
+                .unwrap_or_default();
+            // PowerPoint numbers shapes anew as it opens an old deck, so a
+            // shape is found by its place and words.
+            let drawn = deck.layers(id).unwrap();
+            let mut at_place = Vec::new();
+            for object in deck.objects(id).unwrap() {
+                let Some(b) = deck.object_details(id, object.shape).unwrap().bounds else {
+                    continue;
+                };
+                let ours = [b.x, b.y, b.width, b.height];
+                if ours
+                    .iter()
+                    .zip(wanted)
+                    .all(|(a, w)| (a - w).abs() <= TOLERANCE)
+                {
+                    let words: String = drawn
+                        .texts
+                        .iter()
+                        .filter(|t| t.shape == object.shape)
+                        .flat_map(|t| t.lines.iter().map(|l| l.text.as_str()))
+                        .collect();
+                    at_place.push(words);
+                }
+            }
+            if at_place.is_empty() {
+                misses.push(format!(
+                    "slide {}: nothing at {wanted:?} ({said:?})",
+                    slide + 1
+                ));
+                continue;
+            }
+            placed += 1;
+            if at_place.iter().any(|ours| letters(ours) == letters(&said)) {
+                worded += 1;
+            } else {
+                misses.push(format!("slide {}: {at_place:?}, not {said:?}", slide + 1));
+            }
+        }
+        println!(
+            "{name}: {} slides, {shapes} shapes, {placed} placed, {worded} with their words",
+            ids.len()
+        );
+        let mut lost: Vec<&str> = lost.iter().map(|l| l.what.as_str()).collect();
+        lost.sort_unstable();
+        lost.dedup();
+        println!("  not carried: {lost:?}");
+        let mut problems: Vec<&str> = deck.problems().iter().map(|p| p.what.as_str()).collect();
+        problems.sort_unstable();
+        problems.dedup();
+        println!("  problems: {problems:?}");
+        for miss in misses.iter().take(12) {
+            println!("  {miss}");
+        }
+        if !misses.is_empty() {
+            failed.push(format!("{name}: {} misses", misses.len()));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

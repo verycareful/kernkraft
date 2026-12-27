@@ -1,0 +1,648 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+//! A drawing's shapes as PresentationML (ECMA-376 Part 1, 19.3).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::document::Document;
+use crate::drawing::{flag, Box4, Properties, Shape};
+use crate::record::Record;
+use crate::style::TextStyle;
+use crate::text::{text_type, TextBody};
+use crate::write::geometry::{self, PICTURE_FRAME, TEXT_BOX};
+use crate::write::look::{self, prop};
+use crate::write::pictures::{self, Picture};
+use crate::write::placeholder::{self, PlaceholderKind};
+use crate::write::text::list_levels;
+use crate::write::text::{paragraphs, Fields, Writing};
+use crate::write::xml::{emu, escape};
+use crate::write::PlaceUsed;
+use crate::PptError;
+
+/// Property ids of a shape (MS-ODRAW section 2.3).
+const ROTATION: u16 = 0x0004;
+const TEXT_LEFT: u16 = 0x0081;
+const TEXT_TOP: u16 = 0x0082;
+const TEXT_RIGHT: u16 = 0x0083;
+const TEXT_BOTTOM: u16 = 0x0084;
+const WRAP: u16 = 0x0085;
+const ANCHOR: u16 = 0x0087;
+const TEXT_FLOW: u16 = 0x0088;
+const TEXT_FLAGS: u16 = 0x00BF;
+const FIT_SHAPE_TO_TEXT: u32 = 0x02;
+const CROP_TOP: u16 = 0x0100;
+const CROP_BOTTOM: u16 = 0x0101;
+const CROP_LEFT: u16 = 0x0102;
+const CROP_RIGHT: u16 = 0x0103;
+const PICTURE: u16 = 0x0104;
+const PICTURE_TRANSPARENT: u16 = 0x0107;
+const PICTURE_CONTRAST: u16 = 0x0108;
+const PICTURE_BRIGHTNESS: u16 = 0x0109;
+const WORDART_TEXT: u16 = 0x00C0;
+const MASTER_SHAPE: u16 = 0x0301;
+const NAME: u16 = 0x0380;
+const DESCRIPTION: u16 = 0x0381;
+const SHAPE_FLAGS: u16 = 0x03BF;
+const HIDDEN: u32 = 0x02;
+
+/// 16.16 fixed point.
+const FIXED_ONE: i64 = 0x1_0000;
+
+/// The relationships of a part being written, `rId1` first.
+#[derive(Default)]
+pub(crate) struct Relations(pub Vec<(&'static str, String)>);
+
+impl Relations {
+    /// The id of the relationship of `kind` to the part `target`.
+    pub fn add(&mut self, kind: &'static str, target: &str) -> String {
+        let at = self
+            .0
+            .iter()
+            .position(|(k, t)| *k == kind && t == target)
+            .unwrap_or_else(|| {
+                self.0.push((kind, target.to_owned()));
+                self.0.len() - 1
+            });
+        format!("rId{}", at + 1)
+    }
+}
+
+/// The pictures of the blip store, read once each and named as parts.
+pub(crate) struct Gallery<'a> {
+    entries: &'a [Record<'a>],
+    stream: &'a [u8],
+    read: BTreeMap<usize, Option<String>>,
+    pub parts: Vec<(String, Picture)>,
+}
+
+impl<'a> Gallery<'a> {
+    pub fn new(entries: &'a [Record<'a>], stream: &'a [u8]) -> Gallery<'a> {
+        Gallery {
+            entries,
+            stream,
+            read: BTreeMap::new(),
+            parts: Vec::new(),
+        }
+    }
+
+    /// The part of picture `number`, counted from one.
+    fn part(&mut self, number: u32) -> Result<Option<String>, PptError> {
+        let Some(at) = usize::try_from(number).ok().and_then(|n| n.checked_sub(1)) else {
+            return Ok(None);
+        };
+        if let Some(found) = self.read.get(&at) {
+            return Ok(found.clone());
+        }
+        let found = match self.entries.get(at) {
+            Some(entry) => pictures::picture(entry, self.stream)?,
+            None => None,
+        };
+        let name = found.map(|picture| {
+            let name = format!(
+                "/ppt/media/image{}.{}",
+                self.parts.len() + 1,
+                picture.extension
+            );
+            self.parts.push((name.clone(), picture));
+            name
+        });
+        self.read.insert(at, name.clone());
+        Ok(name)
+    }
+}
+
+/// Where the shapes being written stand.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    Master,
+    /// A layout made of a title master.
+    Layout,
+    Slide,
+}
+
+pub(crate) struct Writer<'a, 'g, 'p> {
+    pub document: &'a Document<'a>,
+    pub role: Role,
+    /// The master's styles by text type, each level complete.
+    pub styles: &'a [TextStyle; text_type::COUNT],
+    /// The master's shapes by id, which a shape may take its look from.
+    pub masters: &'a BTreeMap<u32, Properties>,
+    /// The text of the slide's placeholders in the slide list.
+    pub outline: &'a [Vec<Record<'a>>],
+    pub fields: Fields,
+    pub gallery: &'g mut Gallery<'p>,
+    pub relations: Relations,
+    pub lost: Vec<String>,
+    /// The next index a body placeholder of this page takes.
+    pub next_index: u32,
+    /// The placeholders written.
+    pub used: Vec<PlaceUsed>,
+    /// The ids the page's shapes have taken.
+    pub ids: BTreeSet<u32>,
+}
+
+/// The placing of a shape in EMU: offset, extent, rotation and mirroring.
+struct Transform {
+    off: (i64, i64),
+    ext: (i64, i64),
+    rotation: i64,
+    flip: (bool, bool),
+}
+
+impl Transform {
+    fn attributes(&self) -> String {
+        let mut out = String::new();
+        if self.rotation != 0 {
+            out += &format!(" rot=\"{}\"", self.rotation);
+        }
+        if self.flip.0 {
+            out += " flipH=\"1\"";
+        }
+        if self.flip.1 {
+            out += " flipV=\"1\"";
+        }
+        out
+    }
+
+    fn element(&self, inner: &str) -> String {
+        format!(
+            "<a:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/>{inner}</a:xfrm>",
+            self.attributes(),
+            self.off.0,
+            self.off.1,
+            self.ext.0,
+            self.ext.1
+        )
+    }
+}
+
+/// The rotation in degrees, in [0, 360).
+fn degrees(p: &Properties) -> f64 {
+    let fixed = p.signed(ROTATION).unwrap_or(0);
+    (f64::from(fixed) / FIXED_ONE as f64).rem_euclid(360.0)
+}
+
+fn transform(shape: &Shape, at: Box4) -> Transform {
+    let [left, top, right, bottom] = at;
+    let mut x = emu(left);
+    let mut y = emu(top);
+    let mut width = (emu(right) - x).max(0);
+    let mut height = (emu(bottom) - y).max(0);
+    let turn = degrees(&shape.properties);
+    // A shape turned nearer a quarter turn than a half keeps the box of its
+    // turned self: its own is that box turned back.
+    if (45.0..135.0).contains(&turn) || (225.0..315.0).contains(&turn) {
+        let shift = (width - height) / 2;
+        x += shift;
+        y -= shift;
+        std::mem::swap(&mut width, &mut height);
+    }
+    Transform {
+        off: (x, y),
+        ext: (width, height),
+        rotation: (turn * 60_000.0).round() as i64,
+        flip: (
+            shape.is(flag::FLIP_H),
+            shape.is(flag::FLIP_V) != geometry::upside_down(shape.kind),
+        ),
+    }
+}
+
+/// A UTF-16 string property without its closing null.
+fn string(p: &Properties, id: u16) -> Option<String> {
+    let units: Vec<u16> = p
+        .data(id)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .take_while(|&u| u != 0)
+        .collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn default_name(shape: &Shape) -> String {
+    let base = if shape.is(flag::GROUP) {
+        "Group"
+    } else {
+        match shape.kind {
+            PICTURE_FRAME => "Picture",
+            TEXT_BOX => "TextBox",
+            3 => "Oval",
+            20 => "Line",
+            _ => "Rectangle",
+        }
+    };
+    // PowerPoint numbers a shape from its id within its drawing.
+    format!("{base} {}", (shape.id & 0x3FF).saturating_sub(1))
+}
+
+/// `p:cNvPr` of a shape.
+fn properties_of(shape: &Shape, id: u32) -> String {
+    let p = &shape.properties;
+    let name = string(p, NAME).unwrap_or_else(|| default_name(shape));
+    let description = string(p, DESCRIPTION)
+        .map(|d| format!(" descr=\"{}\"", escape(&d)))
+        .unwrap_or_default();
+    let hidden = if p.flag(SHAPE_FLAGS, HIDDEN) == Some(true) {
+        " hidden=\"1\""
+    } else {
+        ""
+    };
+    format!(
+        "<p:cNvPr id=\"{id}\" name=\"{}\"{description}{hidden}/>",
+        escape(&name)
+    )
+}
+
+impl<'a> Writer<'a, '_, '_> {
+    /// `p:cNvPr` of a shape, which keeps its drawing's id where it is free
+    /// on the page; 1 is the tree's own.
+    fn identity(&mut self, shape: &Shape) -> String {
+        let id = Some(shape.id)
+            .filter(|&id| id > 1 && !self.ids.contains(&id))
+            .unwrap_or_else(|| self.ids.iter().next_back().map_or(2, |last| last + 1));
+        self.ids.insert(id);
+        properties_of(shape, id)
+    }
+
+    /// The shapes of a tree, from the back.
+    pub fn tree(&mut self, shapes: &[Shape<'a>]) -> Result<String, PptError> {
+        let mut out = String::new();
+        for shape in shapes {
+            out += &self.shape(shape, false)?;
+        }
+        Ok(out)
+    }
+
+    fn shape(&mut self, shape: &Shape<'a>, grouped: bool) -> Result<String, PptError> {
+        let place = if grouped {
+            shape.child_anchor
+        } else {
+            shape.anchor
+        };
+        if shape.is(flag::GROUP) {
+            return self.group(shape, place);
+        }
+        let held = shape.placeholder.and_then(|p| placeholder::kind(p.kind));
+        let properties = self.complete(shape, held.is_some());
+        let placed = place.map(|at| transform(shape, at));
+        let body = self.body(shape)?;
+        let has_text = body.as_ref().is_some_and(|b| !b.chars.is_empty());
+        if properties.get(PICTURE).is_some() && held.is_none() && !has_text {
+            return self.picture(shape, &properties, placed);
+        }
+        if geometry::is_line(shape.kind) && !has_text && held.is_none() {
+            return Ok(self.connector(shape, &properties, placed));
+        }
+        self.sp(shape, held, &properties, placed, body)
+    }
+
+    fn group(&mut self, shape: &Shape<'a>, place: Option<Box4>) -> Result<String, PptError> {
+        let mut children = String::new();
+        for child in &shape.children {
+            children += &self.shape(child, true)?;
+        }
+        let coordinates = shape.coordinates.unwrap_or_default();
+        let inner = {
+            let [l, t, r, b] = coordinates;
+            format!(
+                "<a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/>",
+                emu(l),
+                emu(t),
+                (emu(r) - emu(l)).max(0),
+                (emu(b) - emu(t)).max(0)
+            )
+        };
+        let placed = transform(shape, place.unwrap_or(coordinates)).element(&inner);
+        Ok(format!(
+            "<p:grpSp><p:nvGrpSpPr>{}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>{placed}</p:grpSpPr>{children}</p:grpSp>",
+            self.identity(shape)
+        ))
+    }
+
+    /// A shape's properties over those it takes them from. A placeholder
+    /// takes its look from the placeholder under it in the deck, so only its
+    /// own count.
+    fn complete(&self, shape: &Shape, held: bool) -> Properties {
+        if held && self.role != Role::Master {
+            return shape.properties.clone();
+        }
+        let mut under = self.document.shape_defaults.clone();
+        if let Some(master) = shape
+            .properties
+            .get(MASTER_SHAPE)
+            .and_then(|id| self.masters.get(&id))
+        {
+            under = master.over(&under);
+        }
+        shape.properties.over(&under)
+    }
+
+    /// The text of a shape, from its textbox or the slide list.
+    fn body(&mut self, shape: &Shape<'a>) -> Result<Option<TextBody>, PptError> {
+        let Some(textbox) = shape.textbox else {
+            return Ok(None);
+        };
+        let mut body = TextBody::read(textbox.children())?;
+        if let Some(index) = body.outline {
+            let records = self
+                .outline
+                .get(index)
+                .ok_or(PptError::Malformed("an outline reference has no text"))?;
+            let ruler = body.ruler.take();
+            body = TextBody::read(records.iter().map(|&r| Ok(r)))?;
+            body.ruler = ruler.or(body.ruler);
+        }
+        Ok(Some(body))
+    }
+
+    /// The picture a fill or a frame draws, as a relationship of the part.
+    fn embed(&mut self, number: u32) -> Result<Option<String>, PptError> {
+        let part = self.gallery.part(number)?;
+        Ok(part.map(|part| self.relations.add("image", &part)))
+    }
+
+    /// The fill of a shape, embedding its picture where it has one.
+    pub fn fill(&mut self, p: &Properties) -> Result<String, PptError> {
+        let blip = match p.get(prop::FILL_BLIP) {
+            Some(number) if matches!(p.get(prop::FILL_TYPE), Some(2 | 3)) => self.embed(number)?,
+            _ => None,
+        };
+        if p.get(prop::FILL_TYPE) == Some(1) {
+            self.lost
+                .push("a pattern fill, drawn in its foreground colour".to_owned());
+        }
+        Ok(look::fill(p, &|_| blip.clone()))
+    }
+
+    fn picture(
+        &mut self,
+        shape: &Shape<'a>,
+        p: &Properties,
+        placed: Option<Transform>,
+    ) -> Result<String, PptError> {
+        let number = p.get(PICTURE).unwrap_or(0);
+        let Some(id) = self.embed(number)? else {
+            self.lost
+                .push("a picture in a form a deck cannot hold".to_owned());
+            return self.sp(shape, None, p, placed, None);
+        };
+        // Cropping is a 16.16 fraction of the picture from each side.
+        let crop = |id: u16| i64::from(p.signed(id).unwrap_or(0)) * 100_000 / FIXED_ONE;
+        let edges = [
+            ("l", crop(CROP_LEFT)),
+            ("t", crop(CROP_TOP)),
+            ("r", crop(CROP_RIGHT)),
+            ("b", crop(CROP_BOTTOM)),
+        ];
+        let cropped: String = edges
+            .iter()
+            .filter(|(_, v)| *v != 0)
+            .map(|(n, v)| format!(" {n}=\"{v}\""))
+            .collect();
+        let source = if cropped.is_empty() {
+            String::new()
+        } else {
+            format!("<a:srcRect{cropped}/>")
+        };
+        if [PICTURE_TRANSPARENT, PICTURE_CONTRAST, PICTURE_BRIGHTNESS]
+            .iter()
+            .any(|&i| p.get(i).is_some())
+        {
+            self.lost
+                .push("a picture's colour changes, shown as it is".to_owned());
+        }
+        let geometry = self.geometry(shape.kind, p, &placed);
+        let fill = self.fill(&without_default_fill(shape, p))?;
+        let line = look::line(&without_default_line(shape, p), false);
+        let xfrm = placed.map(|t| t.element("")).unwrap_or_default();
+        Ok(format!(
+            "<p:pic><p:nvPicPr>{}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"{id}\"/>{source}<a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+             <p:spPr>{xfrm}{geometry}{fill}{line}{}</p:spPr></p:pic>",
+            self.identity(shape),
+            look::shadow(p)
+        ))
+    }
+
+    fn geometry(&mut self, kind: u16, p: &Properties, placed: &Option<Transform>) -> String {
+        let kind = if kind == PICTURE_FRAME { 1 } else { kind };
+        let (width, height) = placed
+            .as_ref()
+            .map_or((1, 1), |t| (t.ext.0.max(1), t.ext.1.max(1)));
+        geometry::geometry(kind, p, width as f64, height as f64, &mut self.lost)
+    }
+
+    fn connector(
+        &mut self,
+        shape: &Shape<'a>,
+        p: &Properties,
+        placed: Option<Transform>,
+    ) -> String {
+        let geometry = self.geometry(shape.kind, p, &placed);
+        let xfrm = placed.map(|t| t.element("")).unwrap_or_default();
+        let identity = self.identity(shape);
+        format!(
+            "<p:cxnSp><p:nvCxnSpPr>{}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>{xfrm}{geometry}{}{}</p:spPr></p:cxnSp>",
+            identity,
+            look::line(p, true),
+            look::shadow(p)
+        )
+    }
+
+    fn sp(
+        &mut self,
+        shape: &Shape<'a>,
+        held: Option<PlaceholderKind>,
+        p: &Properties,
+        placed: Option<Transform>,
+        body: Option<TextBody>,
+    ) -> Result<String, PptError> {
+        if p.data(WORDART_TEXT).is_some() {
+            self.lost.push("WordArt, kept as plain text".to_owned());
+        }
+        let own = held.is_some() && self.role != Role::Master;
+        let shows = |id: u16| !own || p.get(id).is_some();
+        let geometry = if own && shape.kind == 1 && p.data(0x0145).is_none() {
+            String::new()
+        } else {
+            self.geometry(shape.kind, p, &placed)
+        };
+        let fill = if shows(prop::FILL_FLAGS) || shows(prop::FILL_COLOUR) {
+            self.fill(p)?
+        } else {
+            String::new()
+        };
+        let line = if shows(prop::LINE_FLAGS) || shows(prop::LINE_COLOUR) {
+            look::line(p, geometry::is_line(shape.kind))
+        } else {
+            String::new()
+        };
+        let xfrm = placed.map(|t| t.element("")).unwrap_or_default();
+        let (nv, ph) = match held {
+            Some(held) => {
+                let index = match held.index {
+                    Some(index) => index,
+                    None if held.counted => {
+                        let index = self.next_index;
+                        self.next_index += 1;
+                        index
+                    }
+                    None => 0,
+                };
+                let text = body.as_ref().map_or(text_type::OTHER, |b| b.kind);
+                self.used.push(PlaceUsed {
+                    placement: held,
+                    index,
+                    text,
+                });
+                (
+                    "<p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>".to_owned(),
+                    held.element(index),
+                )
+            }
+            None => {
+                let text_box = if shape.kind == TEXT_BOX {
+                    " txBox=\"1\""
+                } else {
+                    ""
+                };
+                (format!("<p:cNvSpPr{text_box}/>"), String::new())
+            }
+        };
+        let text = self.text_body(p, held, body)?;
+        Ok(format!(
+            "<p:sp><p:nvSpPr>{}{nv}<p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr>{xfrm}{geometry}{fill}{line}{}</p:spPr>{text}</p:sp>",
+            self.identity(shape),
+            look::shadow(p)
+        ))
+    }
+
+    /// The `p:txBody` of a shape, or nothing for one that holds no text and
+    /// is no placeholder.
+    fn text_body(
+        &mut self,
+        p: &Properties,
+        held: Option<PlaceholderKind>,
+        body: Option<TextBody>,
+    ) -> Result<String, PptError> {
+        let Some(body) = body else {
+            return Ok(if held.is_some() {
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>".to_owned()
+            } else {
+                String::new()
+            });
+        };
+        let kind = usize::try_from(body.kind)
+            .ok()
+            .filter(|&k| k < text_type::COUNT)
+            .ok_or(PptError::Malformed("a text is of no known type"))?;
+        // What the place the text lands gives it: a placeholder's chain, or
+        // the presentation's default text.
+        let flatten = match held {
+            Some(held) => !held.gives(body.kind),
+            None => body.kind != text_type::OTHER,
+        };
+        let writing = Writing {
+            fonts: &self.document.fonts,
+            inherited: &self.styles[kind],
+            flatten,
+            fields: &self.fields,
+        };
+        let text = paragraphs(&body, &writing);
+        let properties = body_properties(p, held.is_some() && self.role != Role::Master);
+        // A layout's centred and smaller bodies differ from the master's
+        // styles, so it says them.
+        let style = match (self.role, held) {
+            (Role::Layout, Some(_))
+                if !matches!(
+                    body.kind,
+                    text_type::TITLE | text_type::BODY | text_type::OTHER
+                ) =>
+            {
+                list_levels(&self.styles[kind], &self.document.fonts)
+            }
+            _ => String::new(),
+        };
+        Ok(format!(
+            "<p:txBody>{properties}<a:lstStyle>{style}</a:lstStyle>{text}</p:txBody>"
+        ))
+    }
+}
+
+/// Whether a picture frame's fill and line, which the drawing group defaults
+/// would turn on, are its own.
+fn own(shape: &Shape, p: &Properties, flags: u16, bit: u32) -> Properties {
+    let mut out = p.clone();
+    if shape.properties.flag(flags, bit) != Some(true) {
+        out.set_off(flags, bit);
+    }
+    out
+}
+
+fn without_default_fill(shape: &Shape, p: &Properties) -> Properties {
+    own(shape, p, prop::FILL_FLAGS, 0x10)
+}
+
+fn without_default_line(shape: &Shape, p: &Properties) -> Properties {
+    own(shape, p, prop::LINE_FLAGS, 0x08)
+}
+
+/// `a:bodyPr`: all of a shape's text box settings, or for a placeholder that
+/// takes them from the one under it only those it sets.
+pub(crate) fn body_properties(p: &Properties, own_only: bool) -> String {
+    let mut attributes = String::new();
+    let shown = |id: u16| !own_only || p.get(id).is_some();
+    if shown(WRAP) {
+        let wrap = if p.get(WRAP) == Some(2) {
+            "none"
+        } else {
+            "square"
+        };
+        attributes += &format!(" wrap=\"{wrap}\"");
+    }
+    // The insets' defaults (MS-ODRAW sections 2.3.21.2 to 2.3.21.5).
+    for (name, id, default) in [
+        ("lIns", TEXT_LEFT, 91_440),
+        ("tIns", TEXT_TOP, 45_720),
+        ("rIns", TEXT_RIGHT, 91_440),
+        ("bIns", TEXT_BOTTOM, 45_720),
+    ] {
+        if shown(id) {
+            attributes += &format!(" {name}=\"{}\"", p.signed(id).unwrap_or(default));
+        }
+    }
+    if shown(TEXT_FLOW) {
+        // `MSOTXFL` (MS-ODRAW section 2.4.5).
+        let vertical = match p.get(TEXT_FLOW) {
+            Some(1) => Some("eaVert"),
+            Some(2) => Some("vert270"),
+            Some(3) => Some("vert"),
+            Some(5) => Some("wordArtVert"),
+            _ => None,
+        };
+        if let Some(vertical) = vertical {
+            attributes += &format!(" vert=\"{vertical}\"");
+        }
+    }
+    if shown(ANCHOR) {
+        // `MSOANCHOR` (section 2.4.6): top, middle, bottom, then the same
+        // centred.
+        let anchor = p.get(ANCHOR).unwrap_or(0);
+        let place = match anchor % 3 {
+            1 => "ctr",
+            2 => "b",
+            _ => "t",
+        };
+        let centred = if (3..6).contains(&anchor) { "1" } else { "0" };
+        attributes += &format!(" anchor=\"{place}\" anchorCtr=\"{centred}\"");
+    }
+    let fit = if p.flag(TEXT_FLAGS, FIT_SHAPE_TO_TEXT) == Some(true) {
+        "<a:spAutoFit/>"
+    } else {
+        ""
+    };
+    format!("<a:bodyPr{attributes}>{fit}</a:bodyPr>")
+}

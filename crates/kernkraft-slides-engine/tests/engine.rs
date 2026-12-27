@@ -48,6 +48,7 @@ fn render(handle: i64, layer: u64, revision: u64) -> RenderRequest {
         revision,
         scale: 2.0,
         area: None,
+        part: None,
         job: None,
     }
 }
@@ -563,4 +564,30 @@ fn a_theme_colour_changes_and_the_pages_over_it_are_told() {
         .unwrap();
     assert!(page["background"].is_object());
     assert_eq!(page["notes"], "");
+}
+
+#[test]
+fn a_part_of_a_shape_is_rendered_alone() {
+    let engine = engine();
+    let labelled = shape(2, "", &format!("{}{RED}", xfrm(10, 10, 200, 100)), "Word");
+    let builder = Builder::new(vec![Slide::with(&labelled)]);
+    let fields = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+            date_format: None,
+        })
+        .unwrap();
+    let handle = fields["handle"].as_i64().unwrap();
+    let id = layers(&engine, handle)["layers"][0]["id"].as_u64().unwrap();
+    let red = |part: Value| {
+        let mut request = render(handle, id, 1);
+        request.part = serde_json::from_value(part).unwrap();
+        let (_, pixels) = engine.render(request).unwrap();
+        pixels.chunks(4).filter(|p| *p == [255, 0, 0, 255]).count()
+    };
+    let background = red(json!({ "type": "background" }));
+    let text = red(json!({ "type": "paragraphs", "from": 0, "to": 0 }));
+    assert!(background > 0);
+    assert_eq!(text, 0);
 }

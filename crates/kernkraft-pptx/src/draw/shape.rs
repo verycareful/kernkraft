@@ -18,9 +18,10 @@ use kernkraft_scene::{BlendMode, Path, Rect, Step, Transform};
 use crate::deck::Part;
 use crate::media::is_vector;
 use crate::parts;
+use crate::pieces::{reveal, run_starts};
 use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml;
-use crate::{Kind, Origin, PptxError};
+use crate::{Kind, Origin, PptxError, TargetPart};
 
 use super::{Canvas, GroupLook, Local, LocalText, Page, Source};
 
@@ -344,19 +345,26 @@ impl<'c> Canvas<'c> {
             group: group.map(|g| (g.fill, self.palette(), Frame::upright(g.rect))),
             pictures,
         };
-        let mut steps = shape_steps(&outline, fill, None, &around)?;
-        steps = self.overlaid(
-            steps,
-            &levels.properties().collect::<Vec<_>>(),
-            &outline,
-            &around,
-        )?;
-        if let Some((line, palette)) = &looks.line {
-            let around = Surroundings {
-                palette: *palette,
-                ..around
-            };
-            steps.extend(shape_steps(&outline, &Fill::None, Some(line), &around)?);
+        let text_only = matches!(
+            self.part,
+            TargetPart::Paragraphs(..) | TargetPart::Characters(..)
+        );
+        let mut steps = Vec::new();
+        if !text_only {
+            steps = shape_steps(&outline, fill, None, &around)?;
+            steps = self.overlaid(
+                steps,
+                &levels.properties().collect::<Vec<_>>(),
+                &outline,
+                &around,
+            )?;
+            if let Some((line, palette)) = &looks.line {
+                let around = Surroundings {
+                    palette: *palette,
+                    ..around
+                };
+                steps.extend(shape_steps(&outline, &Fill::None, Some(line), &around)?);
+            }
         }
         let mut texts = Vec::new();
         let doc = &source.part.doc;
@@ -413,8 +421,11 @@ impl<'c> Canvas<'c> {
             }
             let layout = set_text(&text, place.rect, self.fonts)?;
             // A body with no text draws nothing, and is kept for the caret.
-            if !shapes::plain_text(doc, body).trim().is_empty() {
-                steps.extend(text_steps(&text, &layout, self.fonts, &place, &around)?);
+            let letters = self.part != TargetPart::Background
+                && !shapes::plain_text(doc, body).trim().is_empty();
+            if letters {
+                let shown = reveal(&layout, &run_starts(&text), self.part);
+                steps.extend(text_steps(&text, &shown, self.fonts, &place, &around)?);
             }
             texts.push(LocalText {
                 layout,
@@ -424,10 +435,15 @@ impl<'c> Canvas<'c> {
                 size: (place.rect.width, place.rect.height),
             });
         }
-        Ok(Local {
-            steps: self.effected(steps, looks.effects, size)?,
-            texts,
-        })
+        // A shape's effects fall on its letters where it has no fill or line
+        // to take them.
+        let bare = matches!(fill, Fill::None) && looks.line.is_none();
+        let steps = if text_only && !bare {
+            steps
+        } else {
+            self.effected(steps, looks.effects, size)?
+        };
+        Ok(Local { steps, texts })
     }
 
     /// What a shape's text inherits from, nearest first: its placeholders,

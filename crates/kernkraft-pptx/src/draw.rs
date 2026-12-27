@@ -38,7 +38,7 @@ use crate::media::Media;
 use crate::parts::Layout;
 use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml;
-use crate::{Kind, Layer, Origin, PptxError, ShapeText, SlideDrawing, TextLine};
+use crate::{Kind, Layer, Origin, PptxError, ShapeText, SlideDrawing, TargetPart, TextLine};
 
 /// What every part of one slide is drawn with.
 pub struct Canvas<'a> {
@@ -57,6 +57,9 @@ pub struct Canvas<'a> {
     pub slide_number: u32,
     pub page: Page,
     pub problems: &'a RefCell<Vec<String>>,
+    /// The part of each shape drawn: all of it, but for a picture an
+    /// animation moves on its own.
+    pub part: TargetPart,
 }
 
 /// What kind of page is drawn.
@@ -461,6 +464,37 @@ impl Canvas<'_> {
             Some(shape) => self.frame_of(source, &shape),
             None => Ok(None),
         }
+    }
+
+    /// The slide's top level shape `id` drawing what [`Canvas::part`] takes.
+    /// `None` where the slide has no such shape, or one with no place.
+    pub fn part_layer(
+        &self,
+        slide: &Part,
+        id: u32,
+        part: TargetPart,
+    ) -> Result<Option<kernkraft_scene::Layer>, PptxError> {
+        let source = Source {
+            part: slide,
+            origin: Origin::Slide,
+        };
+        let Some(tree) = shapes::tree(&slide.doc) else {
+            return Ok(None);
+        };
+        let found = shapes::children(&slide.doc, tree)
+            .into_iter()
+            .find(|s| s.id == id);
+        let Some(shape) = found else {
+            return Ok(None);
+        };
+        if shape.kind != ShapeKind::Shape && shape.kind != ShapeKind::Connector {
+            return Err(PptxError::Unsupported(
+                "only a shape's text animates on its own".to_owned(),
+            ));
+        }
+        let canvas = Canvas { part, ..*self };
+        let layer = canvas.object(source, &shape, &mut Vec::new())?;
+        Ok(layer.map(|l| l.scene))
     }
 
     /// Every text of the slide's top level object whose layer is `layer`,

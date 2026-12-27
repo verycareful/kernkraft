@@ -7,6 +7,7 @@
 mod deck;
 mod editing;
 mod painting;
+mod showing;
 mod spelling;
 
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ pub use editing::{
 };
 pub use kernkraft_pptx::Question;
 use painting::PaintThread;
+pub use showing::PartRequest;
 pub use spelling::SpellingRequest;
 
 /// What an engine may hold, set by the application for its device.
@@ -136,6 +138,9 @@ pub struct RenderRequest {
     /// The part wanted, `[x, y, width, height]` in slide points: the visible
     /// part first, then the whole.
     pub area: Option<[f64; 4]>,
+    /// The part of the shape an animation moves on its own, the whole where
+    /// `None`.
+    pub part: Option<PartRequest>,
     pub job: Option<JobId>,
 }
 
@@ -427,12 +432,25 @@ impl Engine {
                     ),
                 ));
             }
-            drawn(session, request.slide)?
+            let drawing = drawn(session, request.slide)?;
+            let found = drawing
                 .layers
                 .iter()
                 .find(|l| l.scene.id == LayerId(request.layer))
-                .map(|l| l.scene.clone())
-                .ok_or_else(|| WireError::bad_request("the slide has no such layer"))
+                .ok_or_else(|| WireError::bad_request("the slide has no such layer"))?;
+            let Some(part) = request.part else {
+                return Ok(found.scene.clone());
+            };
+            if found.origin != Origin::Slide {
+                return Err(WireError::bad_request(
+                    "only a shape of the slide is drawn in parts",
+                ));
+            }
+            session
+                .edit
+                .deck_mut()
+                .layer_part(SlideId(request.slide), found.shape, part.into())
+                .map_err(|e| wire(&e))
         })?;
         let area = request.area.map(|[x, y, width, height]| Rect {
             x,

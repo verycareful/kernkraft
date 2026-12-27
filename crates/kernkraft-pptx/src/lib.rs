@@ -14,6 +14,7 @@ mod media;
 mod morph;
 mod new;
 mod parts;
+mod pieces;
 mod shapes;
 mod show;
 mod store;
@@ -70,6 +71,7 @@ pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use kernkraft_drawing::LinearRgba;
 pub use morph::{Morph, MorphFrame, MorphLayer};
 pub use new::{new_deck, themes, DeckTheme};
+pub use pieces::AnimationPiece;
 pub use shapes::ShapeKind;
 pub use show::{Blank, Refusal, Show, ShowMove, ShowStart};
 pub use timing::{
@@ -339,6 +341,7 @@ impl Deck {
             slide_number: number,
             page,
             problems,
+            part: TargetPart::Shape,
         };
         draw(&canvas, &part)
     }

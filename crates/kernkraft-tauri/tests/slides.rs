@@ -29,7 +29,7 @@ fn a_layer_is_drawn_as_one_frame() {
     let slide = e.kk.slides_slide(handle, 256).unwrap();
     let layer = slide["layers"][0]["id"].as_u64().unwrap();
     let frame =
-        e.kk.slides_render(handle, 256, layer, 1, 1.0, None, None)
+        e.kk.slides_render(handle, 256, layer, 1, 1.0, None, None, None)
             .unwrap();
     let length = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
     let answer: Value = serde_json::from_slice(&frame[4..4 + length]).unwrap();

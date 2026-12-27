@@ -20,9 +20,9 @@ use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest, Engine,
     FindRequest, FontsRequest, GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, Memory,
-    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PictureRequest, Question, RangeRequest,
-    RenderRequest, SaveRequest, SearchOptions, SearchRequest, SlideRequest, SpellingRequest,
-    TargetRequest, ThumbnailRequest,
+    MoveRequest, NewRequest, ObjectRequest, OpenRequest, PartRequest, PictureRequest, Question,
+    RangeRequest, RenderRequest, SaveRequest, SearchOptions, SearchRequest, SlideRequest,
+    SpellingRequest, TargetRequest, ThumbnailRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -104,6 +104,7 @@ impl<R: Runtime> Kernkraft<R> {
         revision: u64,
         scale: f64,
         area: Option<[f64; 4]>,
+        part: Option<PartRequest>,
         job: Option<JobId>,
     ) -> Result<Vec<u8>, WireError> {
         let (answer, picture) = self.slides().render(RenderRequest {
@@ -113,6 +114,7 @@ impl<R: Runtime> Kernkraft<R> {
             revision,
             scale,
             area,
+            part,
             job,
         })?;
         render_frame(&answer, &picture)

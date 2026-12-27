@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use kernkraft_fs::{Expect, FileStamp, NoProgress};
-use kernkraft_opc::{Package, PartName, Relationship, Target};
+use kernkraft_opc::{Package, PartName, Password, Relationship, Target};
 
 use crate::deck;
 use crate::xml;
@@ -107,6 +107,8 @@ pub enum Saved {
 /// The session's file, as it was last read or written.
 pub(super) struct SavedState {
     pub state: u64,
+    /// The password the file has.
+    pub password: Option<Password>,
     pub file: Option<(PathBuf, FileStamp)>,
     /// What was agreed to for this file.
     pub agreed: HashSet<Question>,
@@ -234,6 +236,7 @@ impl EditSession {
             self.history.seal();
             self.saved = SavedState {
                 state: self.history.state(),
+                password: self.deck.package.protection().cloned(),
                 file: Some((path, stamp)),
                 agreed,
             };

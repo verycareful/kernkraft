@@ -22,8 +22,8 @@ use kernkraft_pdf_engine::jobs::{Jobs, Running};
 use kernkraft_pdf_engine::registry::Registry;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest, WireError};
 use kernkraft_pptx::{
-    CopiedStyle, Deck, EditSession, Kind, Layer, OpenOptions, Origin, PptxError, SlideDrawing,
-    SlideId,
+    CopiedStyle, Deck, EditSession, Kind, Layer, OpcError, OpenOptions, Origin, Password,
+    PptxError, SlideDrawing, SlideId,
 };
 use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
 use serde::Deserialize;
@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 
 pub use deck::{
     AddCaptionRequest, CopyRequest, DiagramPictureRequest, GuidesRequest, InsertMediaRequest,
-    NewRequest, PictureRequest, PosterRequest, SaveRequest,
+    NewRequest, PasswordRequest, PictureRequest, PosterRequest, SaveRequest,
 };
 pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
@@ -108,6 +108,8 @@ pub struct OpenRequest {
     /// The system's short date pattern (`dd/MM/yyyy`, `M/d/yy`), in which
     /// chart dates that follow the system are shown.
     pub date_format: Option<String>,
+    /// The password of a protected deck.
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,7 +186,7 @@ pub struct FontsRequest {
 
 fn wire(error: &PptxError) -> WireError {
     let kind = match error {
-        PptxError::Package(e) => return WireError::new("Package", e.to_string()),
+        PptxError::Package(e) => return WireError::new(package_kind(e), e.to_string()),
         PptxError::NotAPresentation => "NotAPresentation",
         PptxError::Malformed { .. } => "Malformed",
         PptxError::NoSlide(_) => "NoSlide",
@@ -199,6 +201,18 @@ fn wire(error: &PptxError) -> WireError {
         PptxError::Cancelled => "Cancelled",
     };
     WireError::new(kind, error.to_string())
+}
+
+/// The package failures an app acts on by name: a password to ask for, a wrong
+/// one, a changed file and encryption that cannot be opened.
+fn package_kind(error: &OpcError) -> &'static str {
+    match error {
+        OpcError::Encrypted => "PasswordNeeded",
+        OpcError::WrongPassword => "WrongPassword",
+        OpcError::Altered => "Altered",
+        OpcError::UnsupportedEncryption { .. } => "UnsupportedEncryption",
+        _ => "Package",
+    }
 }
 
 fn four(rect: Rect) -> Value {
@@ -356,6 +370,7 @@ impl Engine {
             fonts: self.fonts(),
             memory: self.memory().deck,
             short_date: request.date_format,
+            password: request.password.map(Password::new),
             ..OpenOptions::default()
         };
         let deck = Deck::open(&request.path, &options, &running).map_err(|e| wire(&e))?;
@@ -369,6 +384,7 @@ impl Engine {
             "width": width,
             "height": height,
             "readOnly": deck.read_only(),
+            "protected": deck.protected(),
             "replacedFonts": replaced(&deck),
             "problems": problems(&deck),
             "backend": self.painter(PaintThread::backend)?,

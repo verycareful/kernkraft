@@ -143,6 +143,7 @@ Allows every kernkraft command
 - `allow-slides-themes`
 - `allow-slides-new`
 - `allow-slides-save`
+- `allow-slides-set-password`
 - `allow-slides-copy`
 - `allow-slides-guides`
 - `allow-slides-insert-picture`
@@ -2991,6 +2992,32 @@ Enables the slides_set_limits command without any pre-configured scope.
 <td>
 
 Denies the slides_set_limits command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-set-password`
+
+</td>
+<td>
+
+Enables the slides_set_password command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-set-password`
+
+</td>
+<td>
+
+Denies the slides_set_password command without any pre-configured scope.
 
 </td>
 </tr>

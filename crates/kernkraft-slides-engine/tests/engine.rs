@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_slides_engine::{
-    Engine, FontsRequest, HandleRequest, Memory, OpenRequest, RenderRequest, SearchRequest,
-    SlideRequest, ThumbnailRequest,
+    Engine, FontsRequest, HandleRequest, Memory, OpenRequest, PasswordRequest, RenderRequest,
+    SaveRequest, SearchRequest, SlideRequest, ThumbnailRequest,
 };
 use kernkraft_spell::{DictionarySource, Speller, UserWords};
 use serde_json::{json, Value};
@@ -31,6 +31,7 @@ fn opened(engine: &Engine) -> (i64, Value) {
             path: builder.file(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     (fields["handle"].as_i64().unwrap(), Value::Object(fields))
@@ -320,6 +321,7 @@ fn a_new_deck_lists_its_layouts_takes_a_picture_and_saves() {
             path: path.clone(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     let handle = opened["handle"].as_i64().unwrap();
@@ -376,6 +378,7 @@ fn a_slide_is_marked_in_each_texts_own_language() {
             path: builder.file(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     let handle = fields["handle"].as_i64().unwrap();
@@ -517,6 +520,7 @@ fn a_footer_applied_to_all_is_told_back() {
             path: builder.file(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     let handle = fields["handle"].as_i64().unwrap();
@@ -576,6 +580,7 @@ fn a_part_of_a_shape_is_rendered_alone() {
             path: builder.file(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     let handle = fields["handle"].as_i64().unwrap();
@@ -590,4 +595,70 @@ fn a_part_of_a_shape_is_rendered_alone() {
     let text = red(json!({ "type": "paragraphs", "from": 0, "to": 0 }));
     assert!(background > 0);
     assert_eq!(text, 0);
+}
+
+/// A protected deck asks for its password, tells a wrong one, and the password
+/// is set and removed on the open deck.
+#[test]
+fn a_password_is_asked_for_set_and_removed() {
+    let engine = engine();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("locked.pptx");
+    let open = |password: Option<&str>| {
+        engine.open(OpenRequest {
+            path: path.clone(),
+            job: None,
+            date_format: None,
+            password: password.map(str::to_owned),
+        })
+    };
+    let save = |handle: i64, to: Option<PathBuf>| {
+        engine
+            .save(SaveRequest {
+                handle,
+                path: to,
+                copy: false,
+                replace: true,
+                accepted: Vec::new(),
+            })
+            .unwrap()
+    };
+    let protect = |handle: i64, password: Option<&str>| {
+        engine
+            .set_password(PasswordRequest {
+                handle,
+                password: password.map(str::to_owned),
+            })
+            .unwrap()
+    };
+
+    let (handle, fields) = opened(&engine);
+    assert_eq!(fields["protected"], false);
+    let set = protect(handle, Some("moss"));
+    assert_eq!(
+        (&set["protected"], &set["modified"]),
+        (&json!(true), &json!(true))
+    );
+    save(handle, Some(path.clone()));
+
+    assert_eq!(open(None).unwrap_err().kind, "PasswordNeeded");
+    let wrong = open(Some("fern")).unwrap_err();
+    assert_eq!(wrong.kind, "WrongPassword");
+    assert!(!wrong.message.contains("fern"), "{}", wrong.message);
+    let held = open(Some("moss")).unwrap();
+    assert_eq!(held["protected"], true);
+    let handle = held["handle"].as_i64().unwrap();
+    let removed = protect(handle, None);
+    assert_eq!(
+        (&removed["protected"], &removed["modified"]),
+        (&json!(false), &json!(true))
+    );
+    save(handle, None);
+    assert_eq!(open(None).unwrap()["protected"], false);
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.truncate(100);
+    bytes[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    std::fs::write(&path, bytes).unwrap();
+    assert_eq!(open(Some("moss")).unwrap_err().kind, "Package");
 }

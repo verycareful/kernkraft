@@ -435,6 +435,10 @@ export!(
 export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeSave, |r| {
     with_slides(|s| s.save(r))
 });
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSetPassword,
+    |r| with_slides(|s| s.set_password(r))
+);
 export!(Java_dev_kern_slidesbridge_KernkraftSlides_nativeCopy, |r| {
     with_slides(|s| s.copy(r))
 });

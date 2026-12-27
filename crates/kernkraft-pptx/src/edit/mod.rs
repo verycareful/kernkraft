@@ -348,6 +348,7 @@ impl EditSession {
             composing: None,
             saved: save::SavedState {
                 state: 0,
+                password: deck.package.protection().cloned(),
                 file: deck.file.clone(),
                 agreed: Default::default(),
             },
@@ -364,10 +365,17 @@ impl EditSession {
         &mut self.deck
     }
 
+    /// Sets or removes the password the deck is saved with. It is no step of
+    /// undo: it says how the file is written, not what the deck holds.
+    pub fn set_password(&mut self, password: Option<crate::Password>) {
+        self.deck.package.set_protection(password);
+    }
+
     /// Whether the deck differs from the file it was opened from or last
     /// saved as.
     pub fn is_modified(&self) -> bool {
         self.history.state() != self.saved.state
+            || self.deck.package.protection() != self.saved.password.as_ref()
     }
 
     pub fn undo_name(&self) -> Option<&str> {

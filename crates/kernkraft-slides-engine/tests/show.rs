@@ -50,6 +50,7 @@ fn opened(engine: &Engine, transition: &str) -> i64 {
             path: builder.file(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     fields["handle"].as_i64().unwrap()
@@ -202,6 +203,7 @@ fn media_is_listed_and_read_by_range() {
             path: builder.file(),
             job: None,
             date_format: None,
+            password: None,
         })
         .unwrap();
     let handle = fields["handle"].as_i64().unwrap();

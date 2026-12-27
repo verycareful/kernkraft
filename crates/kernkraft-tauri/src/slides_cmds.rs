@@ -22,9 +22,10 @@ use kernkraft_slides_engine::{
     DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
     GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
     MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest,
-    OpenRequest, PartRequest, PictureRequest, PosterRequest, Question, RangeRequest, RenderRequest,
-    SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest,
-    StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
+    OpenRequest, PartRequest, PasswordRequest, PictureRequest, PosterRequest, Question,
+    RangeRequest, RenderRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest,
+    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
+    TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -62,15 +63,17 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// Opens the deck at `path`. The answer has `handle`, `slides`, `width`,
-    /// `height`, `readOnly`, `replacedFonts`, `problems` and `backend`.
+    /// `height`, `readOnly`, `protected`, `replacedFonts`, `problems` and `backend`.
     /// `origin` is the window the deck belongs to. `date_format` is the
     /// system's short date pattern (`dd/MM/yyyy`) for chart dates that follow
-    /// the system.
+    /// the system. `password` opens a protected deck: without it the error is
+    /// `PasswordNeeded`, and `WrongPassword` where it is not the one.
     pub fn slides_open(
         &self,
         path: WirePath,
         job: Option<JobId>,
         date_format: Option<String>,
+        password: Option<String>,
         origin: Option<String>,
     ) -> Result<Fields, WireError> {
         let path = PathBuf::try_from(path)?;
@@ -78,6 +81,7 @@ impl<R: Runtime> Kernkraft<R> {
             path,
             job,
             date_format,
+            password,
         })?;
         if let (Some(label), Some(handle)) = (origin, fields.get("handle").and_then(|h| h.as_i64()))
         {
@@ -428,6 +432,12 @@ impl<R: Runtime> Kernkraft<R> {
             replace,
             accepted,
         })?)
+    }
+
+    /// Sets or removes the password the deck is saved with. The answer has
+    /// `protected` and `modified`.
+    pub fn slides_set_password(&self, request: PasswordRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().set_password(request)?)
     }
 
     /// Keeps objects or slides to paste into this deck or another.

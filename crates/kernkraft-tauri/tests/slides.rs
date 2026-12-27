@@ -150,3 +150,28 @@ fn a_show_is_run_over_the_commands() {
         json!({ "request": { "handle": handle, "from": 256, "to": 256, "ms": 0.0, "width": 72 } });
     invoke(&window, "slides_morph_picture", request).unwrap();
 }
+
+#[test]
+fn a_password_is_set_and_asked_for_over_the_commands() {
+    let e = env();
+    let window = e.webview("main");
+    let opened = invoke(&window, "slides_open", json!({ "path": square_deck() })).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let request = json!({ "request": { "handle": handle, "password": "moss" } });
+    let set = invoke(&window, "slides_set_password", request).unwrap();
+    assert_eq!(set["protected"], true);
+    let folder = tempfile::tempdir().unwrap();
+    let path = json!(kernkraft_tauri::WirePath::from(
+        &folder.path().join("locked.pptx")
+    ));
+    let args = json!({ "handle": handle, "path": path, "copy": false, "replace": false,
+        "accepted": [] });
+    invoke(&window, "slides_save", args).unwrap();
+    let refused = invoke(&window, "slides_open", json!({ "path": path })).unwrap_err();
+    assert_eq!(refused["kind"], "PasswordNeeded");
+    let args = json!({ "path": path, "password": "moss" });
+    assert_eq!(
+        invoke(&window, "slides_open", args).unwrap()["protected"],
+        true
+    );
+}

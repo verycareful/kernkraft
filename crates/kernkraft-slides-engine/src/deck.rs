@@ -11,7 +11,7 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     new_deck, themes, DeckKind, DiagramOp, MediaChange, NewCaption, ObjectOp, Op, OpenOptions,
-    Question, Saved, SlideId,
+    Password, Question, Saved, SlideId,
 };
 use kernkraft_scene::Rect;
 use serde::Deserialize;
@@ -25,6 +25,15 @@ use crate::{object, wire, Engine, HandleRequest};
 pub(crate) struct Clipboard {
     pub objects: Option<Arc<[u8]>>,
     pub slides: Option<Vec<u8>>,
+}
+
+/// The password an open deck is saved with, `None` to remove it. It derives
+/// no `Debug`, so that the password cannot be printed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordRequest {
+    pub handle: i64,
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,6 +224,22 @@ impl Engine {
             Ok(object(json!({
                 "saved": saved,
                 "asks": asks,
+                "modified": session.edit.is_modified(),
+            })))
+        })
+    }
+
+    /// Sets or removes the password the deck is saved with. The answer has
+    /// `protected` and `modified`.
+    pub fn set_password(&self, request: PasswordRequest) -> Result<Fields, WireError> {
+        let password = request.password.map(Password::new);
+        if password.as_ref().is_some_and(Password::is_empty) {
+            return Err(WireError::bad_request("a password cannot be empty"));
+        }
+        self.sessions.with(request.handle, |session| {
+            session.edit.set_password(password);
+            Ok(object(json!({
+                "protected": session.edit.deck().protected(),
                 "modified": session.edit.is_modified(),
             })))
         })

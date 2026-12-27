@@ -143,6 +143,7 @@ permissions = [
     "allow-slides-themes",
     "allow-slides-new",
     "allow-slides-save",
+    "allow-slides-set-password",
     "allow-slides-copy",
     "allow-slides-guides",
     "allow-slides-insert-picture",

@@ -71,3 +71,30 @@ fn requests_that_do_not_parse_and_calls_before_init_are_named() {
         "NotInitialised"
     );
 }
+
+#[test]
+fn a_password_is_set_and_asked_for_over_the_bridge() {
+    let dir = tempfile::tempdir().unwrap();
+    let slides = slides(dir.path());
+    let theme = ok(&slides.themes("{}"))["themes"][0]["name"].clone();
+    let path = dir.path().join("d.pptx");
+    let request = json!({ "theme": theme, "width": 720.0, "height": 405.0, "path": path });
+    ok(&slides.new_deck(&request.to_string()));
+    let opened = ok(&slides.open(&json!({ "path": path }).to_string()));
+    let handle = opened["handle"].as_i64().unwrap();
+    let set = json!({ "handle": handle, "password": "moss" });
+    assert_eq!(
+        ok(&slides.set_password(&set.to_string()))["protected"],
+        json!(true)
+    );
+    ok(&slides.save(&json!({ "handle": handle }).to_string()));
+    assert_eq!(
+        failure_kind(&slides.open(&json!({ "path": path }).to_string())),
+        "PasswordNeeded"
+    );
+    let right = json!({ "path": path, "password": "moss" });
+    assert_eq!(
+        ok(&slides.open(&right.to_string()))["protected"],
+        json!(true)
+    );
+}

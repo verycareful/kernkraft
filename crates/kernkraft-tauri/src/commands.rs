@@ -858,11 +858,12 @@ pub(crate) async fn slides_open<R: Runtime>(
     path: WirePath,
     job: Option<u64>,
     date_format: Option<String>,
+    password: Option<String>,
 ) -> Result<Fields, WireError> {
     let kk = app.kernkraft();
     let origin = origin(&window);
     opening(kk, window, move |kk| {
-        kk.slides_open(path, job, date_format, origin)
+        kk.slides_open(path, job, date_format, password, origin)
     })
     .await
 }
@@ -1320,6 +1321,15 @@ pub(crate) async fn slides_save<R: Runtime>(
 ) -> Result<Fields, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.slides_save(handle, path, copy, replace, accepted)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_set_password<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::PasswordRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_set_password(request)).await
 }
 
 #[tauri::command]

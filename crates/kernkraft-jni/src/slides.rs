@@ -21,9 +21,9 @@ use kernkraft_slides_engine::{
     DiagramPictureRequest, EditRequest, Engine, FindRequest, FontsRequest, FrameRequest,
     GuidesRequest, HandleRequest, HitLayerRequest, HitRequest, InsertMediaRequest,
     MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest,
-    OpenRequest, PictureRequest, PosterRequest, RangeRequest, RenderRequest, SaveRequest,
-    SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest,
-    ThumbnailRequest, TransitionRequest,
+    OpenRequest, PasswordRequest, PictureRequest, PosterRequest, RangeRequest, RenderRequest,
+    SaveRequest, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
+    TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -94,6 +94,7 @@ impl Slides {
     operation!(search, SearchRequest);
     operation!(edit, EditRequest);
     operation!(undo, HandleRequest);
+    operation!(set_password, PasswordRequest);
     operation!(redo, HandleRequest);
     operation!(compose, ComposeRequest);
     operation!(commit, HandleRequest);

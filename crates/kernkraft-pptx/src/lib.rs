@@ -77,6 +77,7 @@ pub use kernkraft_chart::{
 };
 pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use kernkraft_drawing::LinearRgba;
+pub use kernkraft_opc::{OpcError, Password};
 pub use morph::{Morph, MorphFrame, MorphLayer};
 pub use new::{new_deck, themes, DeckTheme};
 pub use pieces::AnimationPiece;
@@ -204,8 +205,17 @@ impl Deck {
         let file = FileStamp::of(path)
             .ok()
             .map(|stamp| (path.to_owned(), stamp));
-        let package = Package::open(path, &options.limits, progress)?;
+        let package =
+            Package::open_with(path, options.password.as_ref(), &options.limits, progress)?;
         let mut problems = Vec::new();
+        if package.integrity_unchecked() {
+            problems.push(Problem {
+                slide: None,
+                what: "the file holds no check of its integrity, so damage to it may go \
+                       unnoticed"
+                    .to_owned(),
+            });
+        }
         let presentation = deck::read(&package, &options.limits, progress, &mut problems)?;
         let embedded =
             deck::embedded_fonts(&package, &presentation, &options.limits, &mut problems);
@@ -264,6 +274,11 @@ impl Deck {
 
     pub fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Whether the deck is saved protected with a password.
+    pub fn protected(&self) -> bool {
+        self.package.protection().is_some()
     }
 
     /// What could not be read, or is not shown as written, in all that has

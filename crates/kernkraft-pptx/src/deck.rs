@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use kernkraft_font::FontList;
 use kernkraft_fs::Progress;
-use kernkraft_opc::{Limits, NodeId, Package, PartName, Relationship, Target, XmlDoc};
+use kernkraft_opc::{Limits, NodeId, Package, PartName, Password, Relationship, Target, XmlDoc};
 use kernkraft_typeset::eot;
 use kernkraft_typeset::fonts::EmbeddedFont;
 
@@ -41,6 +41,8 @@ pub struct OpenOptions {
     /// The system's short date pattern (`dd/MM/yyyy`), in which dates that
     /// follow the system are shown; the file's own form where `None`.
     pub short_date: Option<String>,
+    /// The password of a protected deck.
+    pub password: Option<Password>,
 }
 
 impl Default for OpenOptions {
@@ -52,6 +54,7 @@ impl Default for OpenOptions {
             history: HISTORY,
             now: None,
             short_date: None,
+            password: None,
         }
     }
 }

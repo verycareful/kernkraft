@@ -8,6 +8,7 @@
 mod comments;
 mod document;
 mod drawing;
+mod encrypted;
 mod error;
 mod headers;
 mod links;
@@ -58,12 +59,17 @@ pub fn read(
 ) -> Result<(Deck, Vec<NotCarried>), PptError> {
     let file = CompoundFile::read(bytes(path, &options.limits)?, &options.limits)?;
     let stream = |name: &str| -> Result<Option<Vec<u8>>, PptError> { Ok(file.stream(&[name])?) };
-    let (Some(current_user), Some(document)) = (stream(CURRENT_USER)?, stream(DOCUMENT_STREAM)?)
+    let (Some(current_user), Some(mut document)) =
+        (stream(CURRENT_USER)?, stream(DOCUMENT_STREAM)?)
     else {
         return Err(PptError::NotPowerPoint);
     };
-    let pictures = stream(PICTURES)?.unwrap_or_default();
+    let mut pictures = stream(PICTURES)?.unwrap_or_default();
     let persist = Persist::read(&current_user, &document)?;
+    if let Some(session) = persist.session {
+        let password = options.password.as_ref().ok_or(PptError::Encrypted)?;
+        encrypted::decrypt(&persist, session, password, &mut document, &mut pictures)?;
+    }
     let container = persist.record(&document, persist.document, &[kind::DOCUMENT])?;
     let read = Document::read(&container)?;
     let mut masters = Vec::with_capacity(read.masters.len());
@@ -124,7 +130,11 @@ pub fn read(
         notes,
         pictures: &pictures,
     };
-    let (package, lost) = write::package(&source, &options.limits, progress)?;
+    let (mut package, lost) = write::package(&source, &options.limits, progress)?;
+    // A deck read with a password is saved with it, as the original was.
+    if persist.session.is_some() {
+        package.set_protection(options.password.clone());
+    }
     let deck = Deck::from_package(package, options, progress)?;
     Ok((deck, lost))
 }

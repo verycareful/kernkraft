@@ -32,7 +32,7 @@ use content_types::ContentTypes;
 use zip::Entry;
 
 pub use archive::Archive;
-pub use crypt::Password;
+pub use crypt::{Password, Rc4CryptoApi};
 pub use error::OpcError;
 pub use limits::Limits;
 pub use part::PartName;

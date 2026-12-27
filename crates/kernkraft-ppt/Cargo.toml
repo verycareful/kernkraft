@@ -19,6 +19,8 @@ flate2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+rc4.workspace = true
+sha1.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
 

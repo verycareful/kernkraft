@@ -24,12 +24,16 @@ const LAST_EDIT_AT: usize = 8;
 const DIRECTORY_AT: usize = 12;
 const DOCUMENT_ID_AT: usize = 16;
 const PLAIN_EDIT_LEN: usize = 28;
+/// The persist id of the encryption session, where a longer atom names one.
+const SESSION_AT: usize = 28;
 
 pub(crate) struct Persist {
     /// Each persist object's offset in the document stream.
     offsets: BTreeMap<u32, u32>,
     /// The persist id of the document container.
     pub document: u32,
+    /// The persist id of the CryptSession10Container of an encrypted file.
+    pub session: Option<u32>,
 }
 
 impl Persist {
@@ -38,21 +42,23 @@ impl Persist {
         if current.kind != kind::CURRENT_USER {
             return Err(PptError::NotPowerPoint);
         }
-        match current.u32(TOKEN_AT)? {
-            PLAIN_TOKEN => {}
-            ENCRYPTED_TOKEN => return Err(PptError::Encrypted),
-            _ => return Err(PptError::NotPowerPoint),
+        // PowerPoint 2002 writes the plain token for an encrypted file too,
+        // so it is the session below that tells.
+        let token = current.u32(TOKEN_AT)?;
+        if token != PLAIN_TOKEN && token != ENCRYPTED_TOKEN {
+            return Err(PptError::NotPowerPoint);
         }
         let mut at = current.u32(CURRENT_EDIT_AT)?;
         let mut offsets = BTreeMap::new();
         let mut document = None;
+        let mut named = None;
         loop {
             let edit = read_at(stream, at, kind::USER_EDIT)?;
-            if edit.data.len() > PLAIN_EDIT_LEN {
-                return Err(PptError::Encrypted);
-            }
             if document.is_none() {
                 document = Some(edit.u32(DOCUMENT_ID_AT)?);
+                if edit.data.len() > PLAIN_EDIT_LEN {
+                    named = Some(edit.u32(SESSION_AT)?).filter(|&id| id != 0);
+                }
             }
             let directory = read_at(stream, edit.u32(DIRECTORY_AT)?, kind::PERSIST_DIRECTORY)?;
             add_entries(&directory, &mut offsets)?;
@@ -68,7 +74,21 @@ impl Persist {
             at = previous;
         }
         let document = document.ok_or(PptError::Malformed("it has no user edit"))?;
-        Ok(Persist { offsets, document })
+        let mut out = Persist {
+            offsets,
+            document,
+            session: None,
+        };
+        out.session = named.filter(|&id| out.record(stream, id, &[kind::CRYPT_SESSION]).is_ok());
+        if token == ENCRYPTED_TOKEN && out.session.is_none() {
+            return Err(PptError::Encrypted);
+        }
+        Ok(out)
+    }
+
+    /// Each persist object's id and offset.
+    pub fn objects(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.offsets.iter().map(|(&id, &offset)| (id, offset))
     }
 
     /// The record of a persist object, whose kind is one of `kinds`.

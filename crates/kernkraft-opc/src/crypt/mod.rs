@@ -8,6 +8,7 @@
 
 mod agile;
 mod hash;
+mod rc4_api;
 mod spaces;
 mod standard;
 
@@ -17,6 +18,8 @@ use kernkraft_fs::Progress;
 
 use crate::cfb::{self, CompoundFile, Item};
 use crate::OpcError;
+
+pub use rc4_api::Rc4CryptoApi;
 
 /// The streams of an encrypted document (sections 2.3.4.4 and 2.3.4.5).
 const PACKAGE: &str = "EncryptedPackage";

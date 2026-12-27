@@ -41,6 +41,8 @@ pub fn utf16(text: &str) -> Vec<u8> {
 /// The persist id of the document, and of the main master of [`Made`].
 pub const DOCUMENT: u32 = 1;
 pub const MASTER: u32 = 2;
+/// The persist id of an encrypted presentation's session.
+const SESSION: u32 = 99;
 /// The master id the slides follow.
 pub const MASTER_ID: u32 = 0x8000_0000;
 
@@ -81,8 +83,26 @@ impl Made {
         self.pictures = data;
     }
 
+    /// Ends the one save of an encrypted presentation: `apply` encrypts each
+    /// persist object with its id as the block, and the session object,
+    /// which holds `description`, is named by the user edit.
+    pub fn encrypt(&mut self, description: &[u8], apply: &dyn Fn(u32, &mut [u8])) {
+        for &(id, offset) in &self.pending {
+            let at = offset as usize;
+            let length = u32::from_le_bytes(self.stream[at + 4..at + 8].try_into().unwrap());
+            apply(id, &mut self.stream[at..at + 8 + length as usize]);
+        }
+        self.add(SESSION, atom(0xF, 0, 0x2F14, description));
+        self.commit_naming(Some(SESSION));
+        self.token = Some(0xF3D1_C4DF);
+    }
+
     /// Ends a save: the directory of what it added, and its user edit.
     pub fn commit(&mut self) {
+        self.commit_naming(None);
+    }
+
+    fn commit_naming(&mut self, session: Option<u32>) {
         let mut entries = Vec::new();
         for (id, offset) in self.pending.drain(..) {
             entries.extend(words(&[id | (1 << 20), offset]));
@@ -92,6 +112,9 @@ impl Made {
         let edit = u32::try_from(self.stream.len()).unwrap();
         let mut data = words(&[0x100, 0x0300_0000, self.last_edit, directory, DOCUMENT, 100]);
         data.extend(shorts(&[1, 0]));
+        if let Some(session) = session {
+            data.extend(words(&[session]));
+        }
         self.stream.extend(atom(0, 0, 0x0FF5, &data));
         self.last_edit = edit;
     }

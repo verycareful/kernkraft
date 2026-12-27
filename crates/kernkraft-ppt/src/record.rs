@@ -8,10 +8,32 @@
 use crate::PptError;
 
 /// The header's length (MS-PPT section 2.3.1).
-const HEADER_LEN: usize = 8;
+pub(crate) const HEADER_LEN: usize = 8;
 
 /// `recVer` of a container.
 const CONTAINER: u8 = 0xF;
+
+/// What a record's header says of it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Header {
+    pub ver: u8,
+    pub instance: u16,
+    pub kind: u16,
+    /// The length of what follows.
+    pub length: u32,
+}
+
+impl Header {
+    pub fn read(bytes: [u8; HEADER_LEN]) -> Header {
+        let first = u16::from_le_bytes([bytes[0], bytes[1]]);
+        Header {
+            ver: (first & 0xF) as u8,
+            instance: first >> 4,
+            kind: u16::from_le_bytes([bytes[2], bytes[3]]),
+            length: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Record<'a> {
@@ -26,21 +48,19 @@ impl<'a> Record<'a> {
     pub fn at(stream: &'a [u8], offset: usize) -> Result<Record<'a>, PptError> {
         let header = stream
             .get(offset..)
-            .and_then(|rest| rest.get(..HEADER_LEN))
+            .and_then(<[u8]>::first_chunk)
+            .map(|bytes| Header::read(*bytes))
             .ok_or(PptError::Malformed("a record lies outside its stream"))?;
-        let first = u16::from_le_bytes([header[0], header[1]]);
-        let kind = u16::from_le_bytes([header[2], header[3]]);
-        let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
         let start = offset + HEADER_LEN;
-        let data = usize::try_from(length)
+        let data = usize::try_from(header.length)
             .ok()
             .and_then(|n| start.checked_add(n))
             .and_then(|end| stream.get(start..end))
             .ok_or(PptError::Malformed("a record runs past its stream"))?;
         Ok(Record {
-            ver: (first & 0xF) as u8,
-            instance: first >> 4,
-            kind,
+            ver: header.ver,
+            instance: header.instance,
+            kind: header.kind,
             data,
         })
     }
@@ -212,6 +232,7 @@ pub(crate) mod kind {
     pub const DEFAULT_RULER: u16 = 0x0FAB;
     pub const TEXT_SPECIAL_INFO: u16 = 0x0FAA;
     pub const CSTRING: u16 = 0x0FBA;
+    pub const CRYPT_SESSION: u16 = 0x2F14;
     pub const COMMENT10: u16 = 0x2EE0;
     pub const COMMENT10_ATOM: u16 = 0x2EE1;
     pub const COMMENT_INDEX10: u16 = 0x2EE4;

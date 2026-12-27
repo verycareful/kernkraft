@@ -163,3 +163,168 @@ fn a_scatter_series_with_no_line_still_shows_its_points() {
     let (steps, _) = draw(plot, "");
     assert_eq!(filled(&steps, Rgba::opaque(0, 255, 0)).len(), 1);
 }
+
+/// The corners of the first shape filled with `colour`.
+fn outline(steps: &[Step], colour: Rgba) -> Vec<(f64, f64)> {
+    steps
+        .iter()
+        .find_map(|step| match step {
+            Step::Fill {
+                path,
+                paint: Paint::Solid(c),
+                ..
+            } if *c == colour => Some(
+                path.segments
+                    .iter()
+                    .filter_map(|s| match *s {
+                        Segment::MoveTo(p) | Segment::LineTo(p) => Some((p.0, p.1)),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// A perspective view at PowerPoint's usual angles, with a plot laid out by
+/// hand as wide as the chart and `high` of its height, and walls to find.
+fn perspective(plot: &str, high: f64) -> (String, String) {
+    let layout = format!(
+        "<c:layout><c:manualLayout><c:layoutTarget val=\"inner\"/><c:xMode val=\"edge\"/>\
+         <c:yMode val=\"edge\"/><c:x val=\"0\"/><c:y val=\"0\"/><c:w val=\"1\"/>\
+         <c:h val=\"{high}\"/></c:manualLayout></c:layout>"
+    );
+    let filled = |name: &str, colour: &str| {
+        format!(
+            "<c:{name}><c:spPr><a:solidFill><a:srgbClr val=\"{colour}\"/></a:solidFill>\
+             </c:spPr></c:{name}>"
+        )
+    };
+    let after = format!(
+        "<c:view3D><c:rotX val=\"15\"/><c:rotY val=\"20\"/><c:rAngAx val=\"0\"/></c:view3D>{}{}",
+        filled("floor", "FF00FF"),
+        filled("backWall", "00FFFF")
+    );
+    (format!("{layout}{plot}{AXES}"), after)
+}
+
+const FLOOR: Rgba = Rgba::opaque(255, 0, 255);
+const BACK_WALL: Rgba = Rgba::opaque(0, 255, 255);
+
+/// Whether each corner is near the one PowerPoint draws, measured in its
+/// picture of the plot, `across` pixels wide.
+fn near(found: &[(f64, f64)], measured: &[(f64, f64)], across: f64, within: f64) {
+    for &(x, y) in measured {
+        let want = (x * SIZE.0 / across, y * SIZE.0 / across);
+        assert!(
+            found
+                .iter()
+                .any(|p| (p.0 - want.0).hypot(p.1 - want.1) <= within),
+            "no corner near {want:?} among {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_perspective_view_stands_where_powerpoint_draws_it() {
+    // Four categories and three series of 3-D lines, in a plot PowerPoint
+    // pictured 1700 by 837.
+    let lines = format!(
+        "<c:line3DChart><c:grouping val=\"standard\"/>{}{}{}<c:gapDepth val=\"150\"/>\
+         <c:axId val=\"1\"/><c:axId val=\"2\"/></c:line3DChart>",
+        series(0, &[4.3, 2.5, 3.5, 4.5]),
+        series(1, &[2.4, 4.4, 1.8, 2.8]),
+        series(2, &[2.0, 2.0, 3.0, 5.0])
+    );
+    let (plot, after) = perspective(&lines, 500.0 * 837.0 / 1700.0 / 300.0);
+    let (steps, problems) = draw(&plot, &after);
+    assert_eq!(problems, Vec::<String>::new());
+    near(
+        &outline(&steps, FLOOR),
+        &[(95., 644.), (537., 400.), (1616., 503.), (1469., 823.)],
+        1700.0,
+        1.5,
+    );
+    near(
+        &outline(&steps, BACK_WALL),
+        &[(527., 10.), (1645., 66.), (1616., 503.), (537., 400.)],
+        1700.0,
+        1.5,
+    );
+}
+
+#[test]
+fn a_perspective_area_stands_in_the_middle_of_its_depth() {
+    // Five categories of stacked areas, in a plot pictured 1719 by 837: one
+    // row, so the box is a fifth as deep as it is wide, and the body takes
+    // the middle two fifths of that (a gap depth of 150%).
+    let front = "<c:spPr><a:solidFill><a:srgbClr val=\"112233\"/></a:solidFill></c:spPr>";
+    let areas = format!(
+        "<c:area3DChart><c:grouping val=\"stacked\"/>{}{}<c:axId val=\"1\"/><c:axId val=\"2\"/>\
+         </c:area3DChart>",
+        series(0, &[32.0, 32.0, 28.0, 12.0, 15.0]).replace("<c:val>", &format!("{front}<c:val>")),
+        series(1, &[12.0, 12.0, 12.0, 21.0, 28.0])
+    );
+    let (plot, after) = perspective(&areas, 500.0 * 837.0 / 1719.0 / 300.0);
+    // An area's ends stand at the box's sides.
+    let plot = plot.replace(
+        "<c:crossAx val=\"1\"/>",
+        "<c:crossAx val=\"1\"/><c:crossBetween val=\"midCat\"/>",
+    );
+    let (steps, problems) = draw(&plot, &after);
+    assert_eq!(problems, Vec::<String>::new());
+    near(
+        &outline(&steps, Rgba::opaque(0x11, 0x22, 0x33)),
+        &[(128., 602.), (1608., 786.)],
+        1719.0,
+        2.5,
+    );
+}
+
+#[test]
+fn a_view_that_is_not_drawn_in_perspective_says_so() {
+    let bars = format!(
+        "<c:bar3DChart><c:barDir val=\"col\"/>{}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:bar3DChart>",
+        series(0, &[1.0, 2.0])
+    );
+    let (plot, after) = perspective(&bars, 0.8);
+    let (_, problems) = draw(&plot, &after);
+    assert_eq!(problems, ["the perspective of a 3-D bar chart"]);
+    let lines = format!(
+        "<c:line3DChart>{}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:line3DChart>",
+        series(0, &[1.0, 2.0])
+    );
+    let (plot, after) = perspective(&lines, 0.8);
+    let (_, problems) = draw(&plot, &after.replace("rotY val=\"20\"", "rotY val=\"200\""));
+    assert_eq!(problems, ["a 3-D chart seen from behind or below"]);
+}
+
+#[test]
+fn a_perspective_surface_stands_where_powerpoint_draws_it() {
+    // Four categories and three series, in a plot pictured 1686 by 837; the
+    // series and categories run to the box's sides.
+    let surface = format!(
+        "<c:surface3DChart>{}{}{}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:surface3DChart>",
+        series(0, &[0.0, 0.0, 0.0, 0.0]),
+        series(1, &[0.0, 0.0, 0.0, 0.0]),
+        series(2, &[0.0, 0.0, 0.0, 5.0])
+    );
+    let (plot, after) = perspective(&surface, 500.0 * 837.0 / 1686.0 / 300.0);
+    let (steps, problems) = draw(&plot, &after);
+    assert_eq!(problems, Vec::<String>::new());
+    let corners: Vec<(f64, f64)> = steps
+        .iter()
+        .flat_map(|step| match step {
+            Step::Fill { path, .. } => path.segments.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|s| match s {
+            Segment::MoveTo(p) | Segment::LineTo(p) => Some((p.0, p.1)),
+            _ => None,
+        })
+        .collect();
+    // The front left and the far right corner of the surface at its lowest
+    // and highest values.
+    near(&corners, &[(92., 645.), (1634., 66.)], 1686.0, 2.5);
+}

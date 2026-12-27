@@ -22,6 +22,7 @@ pub mod scale;
 mod stats;
 mod surface;
 mod table;
+mod view;
 mod workbook;
 
 pub use canvas::Surface;

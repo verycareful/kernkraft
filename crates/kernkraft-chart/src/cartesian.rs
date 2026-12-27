@@ -11,6 +11,7 @@ use crate::draw::{self, faces, mark_of, marker, PAD, SERIES_LINE};
 use crate::format;
 use crate::model::*;
 use crate::scale::{Asked, Scale, MOST_INTERVALS};
+use crate::view::Lens;
 use crate::ChartError;
 
 /// The grey of axis lines and gridlines that say no colour (PowerPoint's
@@ -52,20 +53,59 @@ struct Pair {
 struct Plane {
     rect: Rect,
     horizontal: bool,
-    /// The offset of the back wall of a three-dimensional chart.
+    /// The offset of the back wall of a three-dimensional chart whose axes
+    /// are at right angles.
     depth: (f64, f64),
+    /// The view of one seen in perspective.
+    lens: Option<Lens>,
 }
 
 impl Plane {
     /// The point `along` the category axis and `up` the value axis, both
     /// from 0 to 1.
     fn at(&self, along: f64, up: f64) -> (f64, f64) {
+        self.deep(along, up, 0.0)
+    }
+
+    /// The same point `back` from the front towards the back wall, from 0
+    /// to 1.
+    fn deep(&self, along: f64, up: f64, back: f64) -> (f64, f64) {
+        if let Some(lens) = self.lens {
+            return lens.at(along, up, back);
+        }
         let r = self.rect;
-        if self.horizontal {
+        let (x, y) = if self.horizontal {
             (r.x + up * r.width, r.y + (1.0 - along) * r.height)
         } else {
             (r.x + along * r.width, r.y + (1.0 - up) * r.height)
+        };
+        (x + self.depth.0 * back, y - self.depth.1 * back)
+    }
+
+    /// Where the body of series `j` of `count` starts and ends, from the
+    /// front of the chart to its back.
+    fn body(&self, group: &Group, j: usize, count: usize) -> (f64, f64) {
+        let rows = if group.grouping == Grouping::Standard {
+            count.max(1)
+        } else {
+            1
+        };
+        let row = 1.0 / rows as f64;
+        let start = if rows > 1 { j as f64 * row } else { 0.0 };
+        if self.lens.is_some() {
+            // The body in the middle of its row, the gap depth around it.
+            let share = 1.0 / (1.0 + group.gap_depth.max(0.0) / 100.0);
+            let near = start + row * (1.0 - share) / 2.0;
+            (near, near + row * share)
+        } else if group.grouping == Grouping::Standard {
+            (start, start + row * 0.6)
+        } else {
+            (start, start + row)
         }
+    }
+
+    fn flat(&self) -> bool {
+        self.lens.is_none() && self.depth == (0.0, 0.0)
     }
 }
 
@@ -523,8 +563,6 @@ fn gridlines(
     pair: &Pair,
     plane: Plane,
 ) -> Result<(), ChartError> {
-    let (dx, dy) = plane.depth;
-    let back = |p: (f64, f64)| (p.0 + dx, p.1 - dy);
     for (axis, is_value) in [(pair.y, true), (pair.x, false)] {
         let Some(axis) = axis.map(|i| &model.axes[i]) else {
             continue;
@@ -555,16 +593,17 @@ fn gridlines(
             };
             for share in shares {
                 let (a, b) = if is_value {
-                    (plane.at(0.0, share), plane.at(1.0, share))
+                    ((0.0, share), (1.0, share))
                 } else {
-                    (plane.at(share, 0.0), plane.at(share, 1.0))
+                    ((share, 0.0), (share, 1.0))
                 };
-                if dx == 0.0 && dy == 0.0 {
-                    canvas.segment(a, b, format, Some(RULE))?;
+                if plane.flat() {
+                    canvas.segment(plane.at(a.0, a.1), plane.at(b.0, b.1), format, Some(RULE))?;
                 } else {
+                    let back = |p: (f64, f64)| plane.deep(p.0, p.1, 1.0);
                     canvas.segment(back(a), back(b), format, Some(RULE))?;
                     // Across the side or the floor, to the front.
-                    canvas.segment(a, back(a), format, Some(RULE))?;
+                    canvas.segment(plane.at(a.0, a.1), back(a), format, Some(RULE))?;
                 }
             }
         }
@@ -1018,6 +1057,7 @@ fn places(
     plane: Plane,
     series: &Series,
     spans: &[Option<(f64, f64)>],
+    back: f64,
 ) -> Vec<Option<(f64, f64)>> {
     let xs = pair.x_scale.map(|scale| (scale, x_values(series)));
     spans
@@ -1033,7 +1073,7 @@ fn places(
                 None => pair.along(model, i),
             };
             let _ = group;
-            Some(plane.at(along, pair.up(model, value)))
+            Some(plane.deep(along, pair.up(model, value), back))
         })
         .collect()
 }
@@ -1086,25 +1126,31 @@ fn lines(
     }
     for &j in &order {
         let series = &group.series[j];
-        let mut points = places(model, group, pair, plane, series, &spans[j]);
+        let (near, far) = if group.three_d {
+            plane.body(group, j, group.series.len())
+        } else {
+            (0.0, 0.0)
+        };
+        let points = places(model, group, pair, plane, series, &spans[j], near);
+        // PowerPoint labels a ribbon seen in perspective at its back edge.
+        let labelled = if plane.lens.is_some() {
+            places(model, group, pair, plane, series, &spans[j], far)
+        } else {
+            points.clone()
+        };
         let colour = canvas.accent(series.index);
         if group.three_d {
             // A ribbon in the series' own row.
-            let row = 1.0 / group.series.len() as f64;
-            let at = j as f64 * row;
-            let (ox, oy) = (plane.depth.0 * at, plane.depth.1 * at);
-            for p in points.iter_mut().flatten() {
-                *p = (p.0 + ox, p.1 - oy);
-            }
-            let (dx, dy) = (plane.depth.0 * row * 0.6, plane.depth.1 * row * 0.6);
+            let behind = places(model, group, pair, plane, series, &spans[j], far);
             let front = canvas.colour_of(&series.format, colour);
-            let known: Vec<_> = points.iter().copied().flatten().collect();
+            let known: Vec<_> = points
+                .iter()
+                .zip(&behind)
+                .filter_map(|(a, b)| a.zip(*b))
+                .collect();
             for pair in known.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                canvas.solid(
-                    Path::polygon(&[a, (a.0 + dx, a.1 - dy), (b.0 + dx, b.1 - dy), b]),
-                    front,
-                );
+                let ((a, a_behind), (b, b_behind)) = (pair[0], pair[1]);
+                canvas.solid(Path::polygon(&[a, a_behind, b_behind, b]), front);
                 canvas.hairline(a, b, faces(front).1, 0.75);
             }
         } else if group.lines {
@@ -1147,7 +1193,7 @@ fn lines(
             };
             plane.at(along, reversed(model, pair.y, pair.scale.share(value)))
         })?;
-        point_labels(model, group, series, &points, waiting);
+        point_labels(model, group, series, &labelled, waiting);
     }
     let marked = |i: usize| -> Vec<(f64, f64)> {
         group
@@ -1155,7 +1201,7 @@ fn lines(
             .iter()
             .zip(&spans)
             .filter_map(|(s, spans)| {
-                places(model, group, pair, plane, s, spans)
+                places(model, group, pair, plane, s, spans, 0.0)
                     .get(i)
                     .copied()
                     .flatten()
@@ -1217,31 +1263,29 @@ fn areas(
     let spans = spans(model, group);
     let base = pair.crossing(model);
     let mut order: Vec<usize> = (0..group.series.len()).collect();
-    let rows = group.three_d && group.grouping == Grouping::Standard;
-    if rows {
+    if group.three_d && group.grouping == Grouping::Standard {
         order.reverse();
     }
-    let flat = Plane {
-        depth: (0.0, 0.0),
-        ..plane
-    };
     for &j in &order {
         let series = &group.series[j];
-        let row = 1.0 / group.series.len() as f64;
-        let (at, share) = if rows {
-            (j as f64 * row, row * 0.6)
+        let (near, far) = if group.three_d {
+            plane.body(group, j, group.series.len())
         } else {
-            (0.0, 1.0)
+            (0.0, 0.0)
         };
-        let shift = |p: (f64, f64)| (p.0 + plane.depth.0 * at, p.1 - plane.depth.1 * at);
+        // Each point along the top and the foot, at the front of the body
+        // and at its back.
         let mut upper = Vec::new();
         let mut lower = Vec::new();
+        let mut behind = Vec::new();
         for (i, span) in spans[j].iter().enumerate() {
             let along = pair.along(model, i);
             let (from, to) = span.unwrap_or((base, base));
             let from = if stacked(group) { from } else { base };
-            upper.push(shift(flat.at(along, pair.up(model, to))));
-            lower.push(shift(flat.at(along, pair.up(model, from))));
+            let (from, to) = (pair.up(model, from), pair.up(model, to));
+            upper.push(plane.deep(along, to, near));
+            lower.push(plane.deep(along, from, near));
+            behind.push((plane.deep(along, to, far), plane.deep(along, from, far)));
         }
         let mut outline = upper.clone();
         outline.extend(lower.iter().rev());
@@ -1249,19 +1293,19 @@ fn areas(
         // In a stack, only the last series has its top showing.
         if group.three_d {
             let front = canvas.colour_of(&series.format, colour);
-            let (dx, dy) = (plane.depth.0 * share, plane.depth.1 * share);
-            let back = |p: (f64, f64)| (p.0 + dx, p.1 - dy);
-            if let (Some(&top), Some(&foot)) = (upper.last(), lower.last()) {
+            if let (Some(&top), Some(&foot), Some(&(top_behind, foot_behind))) =
+                (upper.last(), lower.last(), behind.last())
+            {
                 canvas.solid(
-                    Path::polygon(&[top, back(top), back(foot), foot]),
+                    Path::polygon(&[top, top_behind, foot_behind, foot]),
                     faces(front).1,
                 );
             }
             let topmost = !stacked(group) || j + 1 == group.series.len();
-            for edge in upper.windows(2).filter(|_| topmost) {
+            for (i, edge) in upper.windows(2).enumerate().filter(|_| topmost) {
                 let (a, b) = (edge[0], edge[1]);
                 canvas.solid(
-                    Path::polygon(&[a, (a.0 + dx, a.1 - dy), (b.0 + dx, b.1 - dy), b]),
+                    Path::polygon(&[a, behind[i].0, behind[i + 1].0, b]),
                     faces(front).0,
                 );
             }
@@ -1306,7 +1350,7 @@ fn bubbles(
         plane.rect.width.min(plane.rect.height) * BUBBLE_SHARE * group.bubble_scale / 100.0;
     let spans = spans(model, group);
     for (series, spans) in group.series.iter().zip(&spans) {
-        let points = places(model, group, pair, plane, series, spans);
+        let points = places(model, group, pair, plane, series, spans, 0.0);
         let colour = canvas.accent(series.index);
         for (i, point) in points.iter().enumerate() {
             let Some(at) = *point else { continue };
@@ -1372,10 +1416,11 @@ fn series_names(canvas: &mut Canvas<'_>, model: &Model, plane: Plane) -> Result<
     );
     for (j, series) in group.series.iter().enumerate() {
         let along = (j as f64 + 0.5) / group.series.len() as f64;
-        let at = (
-            right + plane.depth.0 * along + TICK,
-            foot - plane.depth.1 * along,
-        );
+        let (x, y) = match plane.lens {
+            Some(lens) => lens.at(1.0, 0.0, along),
+            None => (right + plane.depth.0 * along, foot - plane.depth.1 * along),
+        };
+        let at = (x + TICK, y);
         canvas.write(&draw::name_of(series), &look, at, LEFT, 0.0)?;
     }
     Ok(())
@@ -1411,12 +1456,14 @@ fn depth(model: &Model, pairs: &[Pair], rect: Rect) -> (f64, f64) {
     )
 }
 
-pub fn draw(
+/// The part of `room` the data is drawn in, inside the axes' labels and the
+/// data table, or where the chart's own layout puts it.
+pub(crate) fn plot_rect(
     canvas: &mut Canvas<'_>,
     model: &Model,
     room: Rect,
     manual: Option<(Rect, bool)>,
-) -> Result<(), ChartError> {
+) -> Result<Rect, ChartError> {
     let horizontal = model.groups.iter().any(|g| g.horizontal);
     let size = canvas.size_of(&model.look);
     let mut room = room;
@@ -1437,8 +1484,6 @@ pub fn draw(
             rect
         }
     };
-    // Divided again now that the axes' lengths are known.
-    let pairs = pairs(model, (rect.width, rect.height), size);
     let mut rect = rect;
     if manual.is_none() {
         let named = model
@@ -1453,8 +1498,87 @@ pub fn draw(
             rect.width = (rect.width - widest - PAD).max(1.0);
         }
     }
-    let (dx, dy) = depth(model, &pairs, rect);
+    Ok(rect)
+}
+
+/// The series axis of a chart seen in perspective: its line along the side
+/// of the floor, with a mark at each of `marks`, shares of the depth.
+pub(crate) fn series_axis(
+    canvas: &mut Canvas<'_>,
+    model: &Model,
+    lens: Lens,
+    marks: &[f64],
+) -> Result<(), ChartError> {
+    let Some(axis) = model
+        .axes
+        .iter()
+        .find(|a| a.kind == AxisKind::Series && !a.deleted)
+    else {
+        return Ok(());
+    };
+    canvas.segment(
+        lens.at(1.0, 0.0, 0.0),
+        lens.at(1.0, 0.0, 1.0),
+        &axis.format,
+        Some(RULE),
+    )?;
+    if axis.major_mark != TickMark::None {
+        for &back in marks {
+            let p = lens.at(1.0, 0.0, back);
+            canvas.segment(p, (p.0 + TICK, p.1), &axis.format, Some(RULE))?;
+        }
+    }
+    Ok(())
+}
+
+/// The view of a chart whose three-dimensional lines and areas are seen in
+/// perspective.
+fn lens(canvas: &Canvas<'_>, model: &Model, rect: Rect) -> Option<Lens> {
+    let view = model.view.filter(|v| !v.right_angle)?;
+    let deep = || model.groups.iter().filter(|g| g.three_d);
+    let group = deep().next()?;
+    if deep().any(|g| g.plot == Plot::Bar) {
+        canvas.report("the perspective of a 3-D bar chart");
+        return None;
+    }
+    if let Some(why) = crate::view::refusal(&view) {
+        canvas.report(why);
+        return None;
+    }
+    let categories = group
+        .series
+        .iter()
+        .map(|s| s.values.len())
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let rows = if group.grouping == Grouping::Standard {
+        group.series.len().max(1)
+    } else {
+        1
+    };
+    // A row is as deep as a category is wide.
+    let depth = view.depth / 100.0 * rows as f64 / categories as f64;
+    Some(Lens::new(&view, rect, depth.max(f64::EPSILON)))
+}
+
+pub fn draw(
+    canvas: &mut Canvas<'_>,
+    model: &Model,
+    room: Rect,
+    manual: Option<(Rect, bool)>,
+) -> Result<(), ChartError> {
+    let horizontal = model.groups.iter().any(|g| g.horizontal);
+    let size = canvas.size_of(&model.look);
+    let rect = plot_rect(canvas, model, room, manual)?;
+    let pairs = pairs(model, (rect.width, rect.height), size);
+    let lens = lens(canvas, model, rect);
+    let (dx, dy) = match lens {
+        Some(_) => (0.0, 0.0),
+        None => depth(model, &pairs, rect),
+    };
     let plane = Plane {
+        lens,
         rect: Rect {
             x: rect.x,
             y: rect.y + dy,
@@ -1464,31 +1588,58 @@ pub fn draw(
         horizontal,
         depth: (dx, dy),
     };
-    if dx == 0.0 && dy == 0.0 {
+    if plane.flat() {
         canvas.block(plane.rect, &model.plot, None, None)?;
     } else {
-        let r = plane.rect;
-        let (left, bottom) = (r.x, r.y + r.height);
-        let right = r.x + r.width;
         let wall = Path::polygon(&[
-            (left + dx, r.y - dy),
-            (right + dx, r.y - dy),
-            (right + dx, bottom - dy),
-            (left + dx, bottom - dy),
+            plane.deep(0.0, 1.0, 1.0),
+            plane.deep(1.0, 1.0, 1.0),
+            plane.deep(1.0, 0.0, 1.0),
+            plane.deep(0.0, 0.0, 1.0),
         ]);
+        let floor = Path::polygon(&[
+            plane.deep(0.0, 0.0, 0.0),
+            plane.deep(0.0, 0.0, 1.0),
+            plane.deep(1.0, 0.0, 1.0),
+            plane.deep(1.0, 0.0, 0.0),
+        ]);
+        // The floor of bars that lie down is under their values' axis.
+        let (wall, floor) = if plane.horizontal {
+            let r = plane.rect;
+            let (left, bottom, right) = (r.x, r.y + r.height, r.x + r.width);
+            (
+                Path::polygon(&[
+                    (left + dx, r.y - dy),
+                    (right + dx, r.y - dy),
+                    (right + dx, bottom - dy),
+                    (left + dx, bottom - dy),
+                ]),
+                Path::polygon(&[
+                    (left, bottom),
+                    (left + dx, bottom - dy),
+                    (right + dx, bottom - dy),
+                    (right, bottom),
+                ]),
+            )
+        } else {
+            (wall, floor)
+        };
         canvas.fill(&wall, &model.wall, None)?;
         canvas.stroke(&wall, &model.wall, None)?;
-        let floor = Path::polygon(&[
-            (left, bottom),
-            (left + dx, bottom - dy),
-            (right + dx, bottom - dy),
-            (right, bottom),
-        ]);
         canvas.fill(&floor, &model.floor, None)?;
         canvas.stroke(&floor, &model.floor, Some(RULE))?;
     }
     if let Some(pair) = pairs.first() {
         gridlines(canvas, model, pair, plane)?;
+    }
+    if let Some(lens) = plane.lens {
+        let rows = model
+            .groups
+            .iter()
+            .find(|g| g.three_d && g.grouping == Grouping::Standard)
+            .map_or(1, |g| g.series.len().max(1));
+        let marks: Vec<f64> = (0..=rows).map(|j| j as f64 / rows as f64).collect();
+        series_axis(canvas, model, lens, &marks)?;
     }
     series_names(canvas, model, plane)?;
     let mut waiting = Vec::new();

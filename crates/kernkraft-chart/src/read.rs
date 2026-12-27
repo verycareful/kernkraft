@@ -22,6 +22,8 @@ const CHART: [&str; 2] = [
 const MOST_POINTS: usize = 100_000;
 /// `ST_GapAmount`'s default (21.2.3.11).
 const GAP_WIDTH: f64 = 150.0;
+/// The angle of view a perspective view gives none (CT_Perspective).
+const PERSPECTIVE: f64 = 30.0;
 /// `ST_HoleSize`'s default (21.2.3.15).
 const HOLE: f64 = 10.0;
 /// `ST_SecondPieSize`'s default (21.2.3.35).
@@ -560,6 +562,7 @@ impl<'a> Reader<'a> {
             horizontal,
             vary_colours: self.flag(node, "varyColors", false),
             gap_width: self.number(node, "gapWidth").unwrap_or(GAP_WIDTH),
+            gap_depth: self.number(node, "gapDepth").unwrap_or(GAP_WIDTH),
             overlap: self.number(node, "overlap").unwrap_or(0.0),
             first_slice: self.number(node, "firstSliceAng").unwrap_or(0.0),
             hole: self.number(node, "holeSize").unwrap_or(HOLE),
@@ -754,6 +757,8 @@ impl<'a> Reader<'a> {
                 rotate_y: self.number(view, "rotY").unwrap_or(0.0),
                 right_angle: self.flag(view, "rAngAx", true),
                 depth: self.number(view, "depthPercent").unwrap_or(100.0),
+                height: self.number(view, "hPercent"),
+                perspective: self.number(view, "perspective").unwrap_or(PERSPECTIVE),
             });
         }
         for node in self.children(area) {

@@ -7,11 +7,12 @@
 use kernkraft_scene::{Path, Rect, Rgba};
 
 use crate::canvas::{Canvas, LEFT, RIGHT, TOP};
-use crate::cartesian::RULE;
+use crate::cartesian::{plot_rect, series_axis, RULE};
 use crate::draw::{name_of, PAD};
 use crate::format;
 use crate::model::*;
 use crate::scale::{Asked, Scale};
+use crate::view::Lens;
 use crate::ChartError;
 
 /// The view of a surface chart that gives none.
@@ -108,7 +109,14 @@ fn clip(polygon: &[([f64; 3], f64)], level: f64, side: f64) -> Vec<([f64; 3], f6
     out
 }
 
-pub fn draw(canvas: &mut Canvas<'_>, model: &Model, room: Rect) -> Result<(), ChartError> {
+pub fn draw(
+    canvas: &mut Canvas<'_>,
+    model: &Model,
+    room: Rect,
+    manual: Option<(Rect, bool)>,
+) -> Result<(), ChartError> {
+    let outer = room;
+    let room = manual.map_or(room, |m| m.0);
     canvas.block(room, &model.plot, None, None)?;
     let Some(group) = group(model) else {
         return Ok(());
@@ -168,15 +176,40 @@ pub fn draw(canvas: &mut Canvas<'_>, model: &Model, room: Rect) -> Result<(), Ch
         width: (room.width - 2.0 * (label + PAD)).max(1.0),
         height: (room.height - label - 2.0 * PAD).max(1.0),
     };
+    let lens = match view.filter(|v| !v.right_angle && !above) {
+        Some(v) => match crate::view::refusal(&v) {
+            Some(why) => {
+                canvas.report(why);
+                None
+            }
+            None => {
+                // The box stands where those of other charts do, and a
+                // series is as deep as a category is wide.
+                let rect = plot_rect(canvas, model, outer, manual)?;
+                let depth = v.depth / 100.0 * rows as f64 / columns as f64;
+                Some(Lens::new(&v, rect, depth))
+            }
+        },
+        None => None,
+    };
     let fit = (inner.width / (across.1 - across.0)).min(inner.height / (up.1 - up.0));
     let (mid_x, mid_y) = (inner.x + inner.width / 2.0, inner.y + inner.height / 2.0);
     let place = move |p: [f64; 3]| {
+        if let Some(lens) = lens {
+            return lens.at(p[0], p[1], p[2]);
+        }
         let e = turned(p);
         (
             mid_x + (e[0] - (across.0 + across.1) / 2.0) * fit,
             mid_y - (e[1] - (up.0 + up.1) / 2.0) * fit,
         )
     };
+    if let Some(lens) = lens {
+        let front = lens.at(0.0, 0.0, 0.0);
+        canvas.hairline(front, lens.at(1.0, 0.0, 0.0), RULE.0, RULE.1);
+        let marks: Vec<f64> = (0..rows).map(|j| j as f64 / (rows - 1) as f64).collect();
+        series_axis(canvas, model, lens, &marks)?;
+    }
     // The back wall's gridlines.
     if !above {
         for mark in scale.majors() {
@@ -210,7 +243,13 @@ pub fn draw(canvas: &mut Canvas<'_>, model: &Model, room: Rect) -> Result<(), Ch
             let (a, b) = (corner(i, j), corner(i + 1, j));
             let (c, d) = (corner(i + 1, j + 1), corner(i, j + 1));
             for triangle in [[a, b, c], [a, c, d]] {
-                let away: f64 = triangle.iter().map(|p| turned(p.0)[2]).sum();
+                let away: f64 = triangle
+                    .iter()
+                    .map(|p| match lens {
+                        Some(lens) => -lens.nearness(p.0[0], p.0[1], p.0[2]),
+                        None => turned(p.0)[2],
+                    })
+                    .sum();
                 triangles.push((away, triangle));
             }
         }

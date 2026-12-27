@@ -247,6 +247,8 @@ pub struct Group {
     pub vary_colours: bool,
     /// Percent of a bar's width.
     pub gap_width: f64,
+    /// Percent of a three-dimensional body's depth left between rows.
+    pub gap_depth: f64,
     /// Percent of a bar's width.
     pub overlap: f64,
     /// Degrees clockwise from twelve o'clock.
@@ -359,6 +361,10 @@ pub struct View {
     pub right_angle: bool,
     /// Percent of the width.
     pub depth: f64,
+    /// Percent of the width, where the chart gives one.
+    pub height: Option<f64>,
+    /// The angle of view in degrees.
+    pub perspective: f64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -15,6 +15,7 @@ publish.workspace = true
 jiff.workspace = true
 kernkraft-drawing.workspace = true
 kernkraft-font.workspace = true
+kernkraft-model3d.workspace = true
 kernkraft-opc.workspace = true
 kernkraft-scene.workspace = true
 kernkraft-typeset.workspace = true

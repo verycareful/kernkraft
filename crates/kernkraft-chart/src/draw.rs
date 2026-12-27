@@ -592,7 +592,7 @@ pub fn steps(
             polar::pies(&mut canvas, model, plot.map_or(room, |p| p.0))?;
         }
         Some(Plot::Radar) => polar::radar(&mut canvas, model, plot.map_or(room, |p| p.0))?,
-        Some(Plot::Surface) => surface::draw(&mut canvas, model, plot.map_or(room, |p| p.0))?,
+        Some(Plot::Surface) => surface::draw(&mut canvas, model, room, plot)?,
         Some(_) => cartesian::draw(&mut canvas, model, room, plot)?,
         None => canvas.report("a chart of a kind that is not drawn"),
     }

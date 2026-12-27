@@ -144,7 +144,7 @@ fn inside(ring: &Ring, point: &OutlinePoint) -> bool {
 /// Joins each hole to the outline by a cut there and back, which leaves one
 /// ring to clip. The hole furthest right goes first, so that nothing not yet
 /// joined lies between a hole and the ring to its right.
-fn bridge(mut rings: Vec<Ring>) -> Result<Ring, Error> {
+pub(crate) fn bridge(mut rings: Vec<Ring>) -> Result<Ring, Error> {
     let right = |ring: &Ring| ring.iter().fold(f64::NEG_INFINITY, |x, (_, p)| x.max(p.x));
     let mut joined = if rings.is_empty() {
         return Err(Error::BadOutline);
@@ -235,7 +235,7 @@ fn turn(a: &OutlinePoint, b: &OutlinePoint, c: &OutlinePoint) -> f64 {
 
 /// Ear clipping: cuts off one corner triangle that holds no other point, until
 /// three points are left.
-fn triangulate(mut left: Ring) -> Result<Vec<[u32; 3]>, Error> {
+pub(crate) fn triangulate(mut left: Ring) -> Result<Vec<[u32; 3]>, Error> {
     let mut triangles = Vec::new();
     while left.len() >= 3 {
         let n = left.len();

@@ -8,6 +8,7 @@
 //! shape lies in the z = 0 plane with its usual page coordinates.
 
 mod bevel;
+mod bevelled;
 mod camera;
 mod error;
 mod extrude;
@@ -19,6 +20,7 @@ mod offset;
 mod render;
 
 pub use bevel::Bevel;
+pub use bevelled::{bevelled, TopBevel};
 pub use camera::{Camera, Projected, Projection};
 pub use error::Error;
 pub use extrude::{extrude, OutlinePoint};

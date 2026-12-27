@@ -89,8 +89,18 @@ fn an_oblique_camera_shows_the_walls_behind_the_face() {
 }
 
 #[test]
-fn a_perspective_is_said_and_the_shape_drawn_flat() {
-    let (paths, said) = drawn(&scene("<a:camera prst=\"perspectiveLeft\"/>"));
+fn a_perspective_draws_the_farther_side_smaller() {
+    // Turned 20.2 degrees about the upright with a field of view of 45: the eye is 453 / tan(22.5) = 1093.64 points away, the left edge
+    // 17.26 points behind the middle and the right as far in front of it.
+    let camera = "<a:camera prst=\"perspectiveFront\" fov=\"2700000\"><a:rot lat=\"0\" lon=\"1212000\" rev=\"0\"/></a:camera>";
+    let (paths, said) = drawn(&scene(camera));
+    assert_eq!(said, Vec::<String>::new());
+    assert_extent(&paths[0], [103.805, 99.198, 197.677, 200.802]);
+}
+
+#[test]
+fn a_legacy_perspective_is_said_and_the_shape_drawn_flat() {
+    let (paths, said) = drawn(&scene("<a:camera prst=\"legacyPerspectiveLeft\"/>"));
     assert_eq!(said, ["3-D effects are not drawn"]);
     assert_extent(&paths[0], [100.0, 100.0, 200.0, 200.0]);
 }

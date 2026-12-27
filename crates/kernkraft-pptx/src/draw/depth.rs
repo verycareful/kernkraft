@@ -2,14 +2,16 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! A shape turned or given depth: `a:scene3d` (ECMA-376 Part 1, 20.1.4.1.26)
-//! and `a:sp3d` (20.1.5.12) under a parallel or oblique camera. There the
-//! front face is an affine picture of the flat shape, so it and its text stay
-//! outlines; the walls behind it and the bands of its bevel are flat polygons.
+//! and `a:sp3d` (20.1.5.12). The front face and its text stay outlines: under
+//! a parallel or oblique camera they are an affine picture of the flat shape,
+//! and in perspective each point is projected and each letter placed by the
+//! affine map at its own spot. The walls behind and the bands of a bevel are
+//! flat polygons.
 
 use kernkraft_drawing::{turned, Colour, DrawingError, Frame, Outline, Palette, PathFill};
 use kernkraft_model3d::{
-    bevel_width, camera_rotation, lit, offset, Bevel, LightRig, Material, OutlinePoint,
-    PresetCamera, Rig, Rotation, Vec3,
+    bevel_width, camera_rotation, eye_distance, lit, offset, Bevel, LightRig, Material,
+    OutlinePoint, PresetCamera, Rig, Rotation, Vec3,
 };
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{FillRule, Paint, Path, Rgba, Segment, Step, Transform};
@@ -30,6 +32,10 @@ const ANGLE_UNITS: f64 = 60_000.0;
 const BEVEL_CHORDS: u32 = 8;
 /// `a:bevelT`'s width and height where it says none (20.1.5.3), in points.
 const BEVEL_SIZE: f64 = 6.0;
+/// Points either side of a spot that its affine map is taken from.
+const NEARBY: f64 = 0.01;
+/// Degrees: a field of view is less than this.
+const HALF_TURN: f64 = 180.0;
 const NOT_DRAWN: &str = "3-D effects are not drawn";
 
 pub(super) struct Depth {
@@ -42,6 +48,8 @@ pub(super) struct Depth {
     material: Material,
     rig: Rig,
     bevel: Option<TopBevel>,
+    /// A perspective camera's distance from the shape, in points.
+    eye: Option<f64>,
 }
 
 /// `a:bevelT`, in points.
@@ -145,17 +153,29 @@ impl Canvas<'_> {
             material: Material::WarmMatte,
             rig: LightRig::ThreePoint.rig(),
             bevel: None,
+            eye: None,
         };
+        let mut unsized_perspective = false;
         let mut left_out = false;
         if let Some((doc, scene)) = scene {
             if let Some(camera) = xml::a_child(doc, scene, "camera") {
                 let name = xml::attr(doc, camera, "prst").unwrap_or_default();
                 let view = preset(name).map(PresetCamera::view);
                 let rot = xml::a_child(doc, camera, "rot");
-                // A perspective is not an affine picture of the shape.
-                if name.contains("erspective") || view.is_none() {
+                // The legacy perspective presets have not been measured.
+                if view.is_none() {
                     self.report(NOT_DRAWN.to_owned());
                     return Ok(None);
+                }
+                if name.starts_with("perspective") {
+                    // The camera's own field of view comes before the preset's.
+                    let fov = xml::attr(doc, camera, "fov")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .map(|v| v / ANGLE_UNITS)
+                        .filter(|&v| v > 0.0 && v < HALF_TURN)
+                        .or_else(|| view.and_then(|v| v.fov));
+                    depth.eye = fov.map(eye_distance);
+                    unsized_perspective = fov.is_none();
                 }
                 if let Some(view) = view {
                     depth.shift = view.shift;
@@ -217,6 +237,8 @@ impl Canvas<'_> {
                 && depth.rotation != Rotation::IDENTITY)
                 || xml::attr(doc, solid, "contourW").is_some_and(|w| w != "0");
         }
+        // Depth under `perspectiveFront` needs a field of view to be drawn.
+        left_out |= unsized_perspective && depth.extrusion > 0.0;
         if left_out {
             self.report(NOT_DRAWN.to_owned());
         }
@@ -327,20 +349,152 @@ fn polygon(corners: &[(f64, f64)]) -> Vec<Segment> {
 }
 
 impl Depth {
-    /// Where a point `z` in front of the flat shape lands, and how near it is.
-    fn project(&self, size: &Frame, p: (f64, f64), z: f64) -> ((f64, f64), f64) {
-        let centre = (
+    fn centre(size: &Frame) -> (f64, f64) {
+        (
             size.rect.x + size.rect.width / 2.0,
             size.rect.y + size.rect.height / 2.0,
-        );
-        let v = self
-            .rotation
-            .apply(Vec3::new(p.0 - centre.0, p.1 - centre.1, z));
+        )
+    }
+
+    /// A point `z` in front of the flat shape, as turned about its middle.
+    fn turn(&self, size: &Frame, p: (f64, f64), z: f64) -> Vec3 {
+        let centre = Self::centre(size);
+        self.rotation
+            .apply(Vec3::new(p.0 - centre.0, p.1 - centre.1, z))
+    }
+
+    /// Where that point lands, and how near it is.
+    fn project(&self, size: &Frame, p: (f64, f64), z: f64) -> ((f64, f64), f64) {
+        let centre = Self::centre(size);
+        let v = self.turn(size, p, z);
+        // A shape that reaches the eye is held just short of it.
+        let scale = self.eye.map_or(1.0, |eye| eye / (eye - v.z).max(NEARBY));
         let at = (
-            centre.0 + v.x - self.shift[0] * v.z,
-            centre.1 + v.y - self.shift[1] * v.z,
+            centre.0 + (v.x - self.shift[0] * v.z) * scale,
+            centre.1 + (v.y - self.shift[1] * v.z) * scale,
         );
         (at, v.z)
+    }
+
+    /// The affine map of the plane at `z` that agrees with the camera about
+    /// `p`; all of it, where the camera has no perspective.
+    fn local(&self, size: &Frame, p: (f64, f64), z: f64) -> Transform {
+        let at = |x: f64, y: f64| self.project(size, (x, y), z).0;
+        let (o, x, y) = (at(p.0, p.1), at(p.0 + NEARBY, p.1), at(p.0, p.1 + NEARBY));
+        let (xx, xy) = ((x.0 - o.0) / NEARBY, (y.0 - o.0) / NEARBY);
+        let (yx, yy) = ((x.1 - o.1) / NEARBY, (y.1 - o.1) / NEARBY);
+        Transform {
+            xx,
+            xy,
+            x0: o.0 - xx * p.0 - xy * p.1,
+            yx,
+            yy,
+            y0: o.1 - yx * p.0 - yy * p.1,
+        }
+    }
+
+    /// `path` on the front face, its curves cut into chords first.
+    fn warped(&self, size: &Frame, path: &Path) -> Path {
+        let z = self.rise();
+        let to = |p: (f64, f64)| self.project(size, p, z).0;
+        let mix =
+            |a: (f64, f64), b: (f64, f64), t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let chords = || (1..=CHORDS).map(|i| f64::from(i) / f64::from(CHORDS));
+        let mut segments = Vec::new();
+        let mut from = (0.0, 0.0);
+        for segment in &path.segments {
+            match *segment {
+                Segment::MoveTo(a) => {
+                    segments.push(Segment::MoveTo(to(a)));
+                    from = a;
+                }
+                Segment::LineTo(a) => {
+                    segments.push(Segment::LineTo(to(a)));
+                    from = a;
+                }
+                Segment::QuadTo(c, end) => {
+                    segments.extend(
+                        chords()
+                            .map(|t| Segment::LineTo(to(mix(mix(from, c, t), mix(c, end, t), t)))),
+                    );
+                    from = end;
+                }
+                Segment::CubicTo(c, d, end) => {
+                    segments.extend(chords().map(|t| {
+                        let (a, b, e) = (mix(from, c, t), mix(c, d, t), mix(d, end, t));
+                        Segment::LineTo(to(mix(mix(a, b, t), mix(b, e, t), t)))
+                    }));
+                    from = end;
+                }
+                Segment::Close => segments.push(Segment::Close),
+            }
+        }
+        Path { segments }
+    }
+
+    /// The front face's steps as the camera sees them.
+    fn on_face(&self, size: &Frame, steps: Vec<Step>) -> Vec<Step> {
+        if self.eye.is_none() {
+            return turned(steps, &self.face(size));
+        }
+        let z = self.rise();
+        let near = |p: (f64, f64)| self.local(size, p, z);
+        let mut out = Vec::new();
+        for step in steps {
+            match step {
+                Step::Fill { ref path, .. } | Step::Stroke { ref path, .. } => {
+                    let bounds = path.segments.iter().find_map(|s| match *s {
+                        Segment::MoveTo(p) => Some(p),
+                        _ => None,
+                    });
+                    let warped = self.warped(size, path);
+                    // The paint moves by the map at the path's start.
+                    let map = near(bounds.unwrap_or(Self::centre(size)));
+                    let mut moved = turned(vec![step], &map);
+                    if let Some(Step::Fill { path, .. } | Step::Stroke { path, .. }) =
+                        moved.first_mut()
+                    {
+                        *path = warped;
+                    }
+                    out.extend(moved);
+                }
+                Step::Glyphs {
+                    face,
+                    glyphs,
+                    paint,
+                    transform,
+                } => {
+                    for glyph in glyphs {
+                        let map = near(transform.apply((glyph.x, glyph.y)));
+                        let one = Step::Glyphs {
+                            face: face.clone(),
+                            glyphs: vec![glyph],
+                            paint: paint.clone(),
+                            transform,
+                        };
+                        out.extend(turned(vec![one], &map));
+                    }
+                }
+                Step::Image { ref placement, .. } => {
+                    let map = near(placement.apply((0.5, 0.5)));
+                    out.extend(turned(vec![step], &map));
+                }
+                Step::Group {
+                    steps,
+                    opacity,
+                    blend,
+                    clip,
+                    effects,
+                } => out.push(Step::Group {
+                    steps: self.on_face(size, steps),
+                    opacity,
+                    blend,
+                    clip: clip.map(|path| self.warped(size, &path)),
+                    effects,
+                }),
+            }
+        }
+        out
     }
 
     /// How far the front face stands in front of the walls.
@@ -351,25 +505,19 @@ impl Depth {
         })
     }
 
-    /// The flat shape's plane to the front face's.
+    /// The flat shape's plane to the front face's, about its middle.
     pub(super) fn face(&self, size: &Frame) -> Transform {
-        let z = self.rise();
-        let (o, _) = self.project(size, (0.0, 0.0), z);
-        let (x, _) = self.project(size, (1.0, 0.0), z);
-        let (y, _) = self.project(size, (0.0, 1.0), z);
-        Transform {
-            xx: x.0 - o.0,
-            xy: y.0 - o.0,
-            x0: o.0,
-            yx: x.1 - o.1,
-            yy: y.1 - o.1,
-            y0: o.1,
-        }
+        self.local(size, Self::centre(size), self.rise())
     }
 
-    /// Whether a surface facing `normal`, as turned, shows to the viewer.
-    fn seen(&self, normal: Vec3) -> bool {
-        normal.dot(Vec3::new(self.shift[0], self.shift[1], 1.0)) > 0.0
+    /// Whether a surface facing `normal` at `point`, both as turned, shows to
+    /// the viewer.
+    fn seen(&self, normal: Vec3, point: Vec3) -> bool {
+        let towards = match self.eye {
+            Some(eye) => Vec3::new(0.0, 0.0, eye) - point,
+            None => Vec3::new(self.shift[0], self.shift[1], 1.0),
+        };
+        normal.dot(towards) > 0.0
     }
 
     fn shaded(&self, colour: Rgba, normal: Vec3) -> Rgba {
@@ -469,7 +617,7 @@ impl Depth {
                             let along = at(b, *under) - at(a, *under);
                             let up = at(c, z) - at(a, *under);
                             let normal = self.rotation.apply(along.cross(up));
-                            if !self.seen(normal) {
+                            if !self.seen(normal, self.turn(size, (a.x, a.y), *under)) {
                                 continue;
                             }
                             let corners = [(a, *under), (b, *under), (c, z), (d, z)]
@@ -516,7 +664,7 @@ impl Depth {
                 for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                     // Out of the solid from this edge, then as turned.
                     let out = self.rotation.apply(Vec3::new(b.1 - a.1, a.0 - b.0, 0.0));
-                    if !self.seen(out) {
+                    if !self.seen(out, self.turn(size, a, 0.0)) {
                         continue;
                     }
                     let corners = [
@@ -557,18 +705,18 @@ impl Depth {
                 rule: FillRule::NonZero,
             }));
         }
-        if self.seen(front) {
+        let middle = self.turn(size, Self::centre(size), self.rise());
+        if self.seen(front, middle) {
             self.light(&mut steps, front);
-            let mut lifted = turned(steps, &self.face(size));
-            let text = lifted.split_off(face.min(lifted.len()));
-            drawn.extend(lifted);
+            let text = steps.split_off(face.min(steps.len()));
+            drawn.extend(self.on_face(size, steps));
             if let Some(colour) = fill {
                 match self.bands(&rings, size, colour) {
                     Some(bands) => drawn.extend(bands),
                     None => *left_out = true,
                 }
             }
-            drawn.extend(text);
+            drawn.extend(self.on_face(size, text));
         } else if let Some(colour) = fill {
             let segments = rings
                 .iter()

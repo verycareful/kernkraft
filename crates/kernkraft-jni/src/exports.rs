@@ -207,6 +207,18 @@ export_into!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeThumbnail,
     |r, b| with_slides(|s| s.thumbnail(r, b))
 );
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeMedia,
+    |r| { with_slides(|s| s.media(r)) }
+);
+export_into!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeMediaBytes,
+    |r, b| with_slides(|s| s.media_bytes(r, b))
+);
+export_into!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeCaption,
+    |r, b| with_slides(|s| s.caption(r, b))
+);
 export_into!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeStill,
     |r, b| with_slides(|s| s.still(r, b))

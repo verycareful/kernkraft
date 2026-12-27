@@ -12,14 +12,15 @@ use std::sync::Arc;
 use kernkraft_drawing::{composed, turn_of, turned, Frame as Box2d, LinearRgba};
 use kernkraft_pdf_engine::{Fields, JobId, WireError};
 use kernkraft_pptx::{
-    Blank, Deck, Fired, Frame, Morph, Origin, PieceFrame, Refusal, ShapeFrame, Show, ShowMove,
-    ShowStart, ShowState, Side, SlideId, TargetPart, Timeline, Transition, TransitionKind,
+    Blank, ClipKind, ClipSource, ClipStart, Deck, Fired, Frame, MediaClip, Morph, Origin,
+    PieceFrame, Refusal, ShapeFrame, Show, ShowMove, ShowStart, ShowState, Side, SlideId,
+    TargetPart, Timeline, Transition, TransitionKind,
 };
 use kernkraft_scene::{BlendMode, FillRule, LayerId, Paint, Path, Rect, Rgba, Step, Transform};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{cancelled, object, picture, wire, Engine, Session};
+use crate::{cancelled, object, picture, wire, Engine, Session, SlideRequest};
 
 /// What a session keeps of its show and of the last pictures asked for.
 #[derive(Default)]
@@ -163,6 +164,65 @@ pub struct MorphPictureRequest {
     pub ms: f64,
     pub width: u32,
     pub job: Option<JobId>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaBytesRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
+    pub from: u64,
+    pub length: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptionRequest {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
+    /// Which of the clip's captions, from 0.
+    pub index: usize,
+}
+
+fn clip_fields(clip: &MediaClip) -> Value {
+    let source = match &clip.source {
+        ClipSource::Embedded { content_type, size } => {
+            json!({ "embedded": true, "contentType": content_type, "size": size })
+        }
+        ClipSource::Linked(address) => json!({ "embedded": false, "address": address }),
+    };
+    let captions: Vec<Value> = clip
+        .captions
+        .iter()
+        .map(|c| json!({ "label": c.label, "language": c.language }))
+        .collect();
+    json!({
+        "shape": clip.shape,
+        "name": clip.name,
+        "kind": match clip.kind {
+            ClipKind::Audio => "audio",
+            ClipKind::Video => "video",
+        },
+        "source": source,
+        "trimStart": clip.trim_start,
+        "trimEnd": clip.trim_end,
+        "fadeIn": clip.fade_in,
+        "fadeOut": clip.fade_out,
+        "volume": clip.volume,
+        "mute": clip.mute,
+        "start": match clip.start {
+            ClipStart::WhenClicked => "whenClicked",
+            ClipStart::InClickSequence => "inClickSequence",
+            ClipStart::Automatically => "automatically",
+        },
+        "loop": clip.looping,
+        "acrossSlides": clip.across_slides,
+        "hideWhenStopped": clip.hide_when_stopped,
+        "fullScreen": clip.full_screen,
+        "captions": captions,
+    })
 }
 
 /// Whole numbers of milliseconds, `null` for no end.
@@ -608,6 +668,51 @@ impl Engine {
         cancelled(&running)?;
         let layer = over_white(morph_steps(&morph, request.ms)?, width, height)?;
         self.whole(layer, width, height, request.width, &running)
+    }
+
+    /// The audio and video of a slide, each with how it plays.
+    pub fn media(&self, request: SlideRequest) -> Result<Fields, WireError> {
+        self.sessions.with(request.handle, |session| {
+            let clips = session
+                .edit
+                .deck()
+                .media(SlideId(request.slide))
+                .map_err(|e| wire(&e))?;
+            Ok(object(json!({
+                "clips": clips.iter().map(clip_fields).collect::<Vec<_>>(),
+            })))
+        })
+    }
+
+    /// Up to `length` bytes of a clip embedded in the deck, from byte `from`.
+    pub fn media_bytes(&self, request: MediaBytesRequest) -> Result<(Fields, Vec<u8>), WireError> {
+        self.sessions.with(request.handle, |session| {
+            let bytes = session
+                .edit
+                .deck_mut()
+                .media_bytes(
+                    SlideId(request.slide),
+                    request.shape,
+                    request.from,
+                    request.length,
+                )
+                .map_err(|e| wire(&e))?;
+            let fields = object(json!({ "from": request.from, "length": bytes.len() }));
+            Ok((fields, bytes))
+        })
+    }
+
+    /// The WebVTT bytes of one caption of a clip.
+    pub fn caption(&self, request: CaptionRequest) -> Result<(Fields, Vec<u8>), WireError> {
+        self.sessions.with(request.handle, |session| {
+            let bytes = session
+                .edit
+                .deck()
+                .caption_bytes(SlideId(request.slide), request.shape, request.index)
+                .map_err(|e| wire(&e))?;
+            let fields = object(json!({ "length": bytes.len() }));
+            Ok((fields, bytes))
+        })
     }
 
     /// Paints a layer covering the slide at `wide` pixels across.

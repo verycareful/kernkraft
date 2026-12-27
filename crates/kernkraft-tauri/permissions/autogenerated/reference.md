@@ -132,6 +132,9 @@ Allows every kernkraft command
 - `allow-slides-transition`
 - `allow-slides-still`
 - `allow-slides-morph-picture`
+- `allow-slides-media`
+- `allow-slides-media-bytes`
+- `allow-slides-caption`
 - `allow-slides-layouts`
 - `allow-slides-themes`
 - `allow-slides-new`
@@ -1925,6 +1928,32 @@ Denies the slides_cancel command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-caption`
+
+</td>
+<td>
+
+Enables the slides_caption command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-caption`
+
+</td>
+<td>
+
+Denies the slides_caption command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-caret`
 
 </td>
@@ -2464,6 +2493,58 @@ Enables the slides_layouts command without any pre-configured scope.
 <td>
 
 Denies the slides_layouts command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-media`
+
+</td>
+<td>
+
+Enables the slides_media command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-media`
+
+</td>
+<td>
+
+Denies the slides_media command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-media-bytes`
+
+</td>
+<td>
+
+Enables the slides_media_bytes command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-media-bytes`
+
+</td>
+<td>
+
+Denies the slides_media_bytes command without any pre-configured scope.
 
 </td>
 </tr>

@@ -39,8 +39,8 @@ pub use editing::{
 pub use kernkraft_pptx::Question;
 use painting::PaintThread;
 pub use showing::{
-    BlankColour, ClickOrigin, FiredRequest, FrameRequest, MorphPictureRequest, PartRequest, ShowOp,
-    ShowRequest, StillRequest, TransitionRequest,
+    BlankColour, CaptionRequest, ClickOrigin, FiredRequest, FrameRequest, MediaBytesRequest,
+    MorphPictureRequest, PartRequest, ShowOp, ShowRequest, StillRequest, TransitionRequest,
 };
 pub use spelling::SpellingRequest;
 

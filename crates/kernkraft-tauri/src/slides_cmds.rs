@@ -18,12 +18,12 @@ use std::sync::Mutex;
 use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
-    CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest, Engine,
-    FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
-    HitRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
-    PartRequest, PictureRequest, Question, RangeRequest, RenderRequest, SaveRequest, SearchOptions,
-    SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest,
-    ThumbnailRequest, TransitionRequest,
+    CaptionRequest, CaretRequest, ComposeRequest, CopyRequest, DiagramPictureRequest, EditRequest,
+    Engine, FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
+    HitRequest, MediaBytesRequest, Memory, MorphPictureRequest, MoveRequest, NewRequest,
+    ObjectRequest, OpenRequest, PartRequest, PictureRequest, Question, RangeRequest, RenderRequest,
+    SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest,
+    StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde_json::json;
 use tauri::Runtime;
@@ -300,6 +300,23 @@ impl<R: Runtime> Kernkraft<R> {
     pub fn slides_morph_picture(&self, request: MorphPictureRequest) -> Result<Vec<u8>, WireError> {
         let (answer, picture) = self.slides().morph_picture(request)?;
         render_frame(&answer, &picture)
+    }
+
+    /// The audio and video of a slide.
+    pub fn slides_media(&self, handle: i64, slide: u32) -> Result<Fields, WireError> {
+        Ok(self.slides().media(SlideRequest { handle, slide })?)
+    }
+
+    /// A range of a clip's bytes, as `slides_render` answers a layer.
+    pub fn slides_media_bytes(&self, request: MediaBytesRequest) -> Result<Vec<u8>, WireError> {
+        let (answer, bytes) = self.slides().media_bytes(request)?;
+        render_frame(&answer, &bytes)
+    }
+
+    /// A clip's caption, as `slides_render` answers a layer.
+    pub fn slides_caption(&self, request: CaptionRequest) -> Result<Vec<u8>, WireError> {
+        let (answer, bytes) = self.slides().caption(request)?;
+        render_frame(&answer, &bytes)
     }
 
     /// The layouts a slide of the deck can be given.

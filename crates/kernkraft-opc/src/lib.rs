@@ -145,6 +145,15 @@ impl Package {
         }
     }
 
+    /// The unpacked length of a part, without unpacking it.
+    pub fn part_size(&self, name: &PartName) -> Option<u64> {
+        let &at = self.index.get(name)?;
+        Some(match &self.items[at].content {
+            Content::Kept(entry) => entry.size,
+            Content::Written { data, .. } => data.len() as u64,
+        })
+    }
+
     pub fn content_type(&self, name: &PartName) -> Option<&str> {
         self.types.of(name)
     }

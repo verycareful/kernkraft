@@ -181,3 +181,44 @@ fn a_morph_ends_on_the_arriving_slide() {
     assert_eq!(reds(&morphed), reds(&arrived));
     assert_eq!(morphed, arrived);
 }
+
+#[test]
+fn media_is_listed_and_read_by_range() {
+    let engine = engine();
+    let film = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"film\"/><p:cNvPicPr/><p:nvPr><a:videoFile r:link=\"rId2\"/></p:nvPr></p:nvPicPr>\
+        <p:blipFill/><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic>";
+    let mut slide = Slide::with(film);
+    slide.rels.push((
+        "rId2".to_owned(),
+        "video".to_owned(),
+        "../media/media1.mp4".to_owned(),
+    ));
+    let mut builder = Builder::new(vec![slide]);
+    builder
+        .parts
+        .push(("ppt/media/media1.mp4".to_owned(), (0..50u8).collect()));
+    let fields = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+            date_format: None,
+        })
+        .unwrap();
+    let handle = fields["handle"].as_i64().unwrap();
+    let request = serde_json::from_value(json!({ "handle": handle, "slide": 256 })).unwrap();
+    let found = Value::Object(engine.media(request).unwrap());
+    let clip = &found["clips"][0];
+    assert_eq!(clip["kind"], "video");
+    assert_eq!(
+        clip["source"],
+        json!({ "embedded": true, "contentType": "video/mp4", "size": 50 })
+    );
+    assert_eq!(clip["start"], "whenClicked");
+    let request = serde_json::from_value(
+        json!({ "handle": handle, "slide": 256, "shape": 2, "from": 40, "length": 100 }),
+    )
+    .unwrap();
+    let (answer, bytes) = engine.media_bytes(request).unwrap();
+    assert_eq!(answer["from"], 40);
+    assert_eq!(bytes, (40..50).collect::<Vec<u8>>());
+}

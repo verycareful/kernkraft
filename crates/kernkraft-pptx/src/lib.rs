@@ -4,6 +4,7 @@
 //! PresentationML decks (ECMA-376 Part 1, 19): opened, and each slide turned
 //! into layers of drawing steps, one for each top-level object.
 
+mod clips;
 mod deck;
 mod draw;
 mod edit;
@@ -42,6 +43,7 @@ use media::Media;
 use parts::Parts;
 use store::Store;
 
+pub use clips::{Caption, ClipKind, ClipSource, ClipStart, MediaClip};
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use draw::{
     Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails, GlowDetails,
@@ -171,6 +173,8 @@ pub struct Deck {
     parts: Parts,
     media: Media,
     store: Store,
+    /// The media last read, kept for the ranges asked of it next.
+    held: Option<(PartName, Arc<[u8]>)>,
     /// Parts as edited, which stand for those of the package.
     edited: BTreeMap<PartName, Arc<Part>>,
     /// The masters and layouts by their ids, `true` for a master.
@@ -219,6 +223,7 @@ impl Deck {
             fonts: Arc::new(FontSet::new(embedded, options.fonts.clone())),
             parts: Parts::default(),
             media: Media::default(),
+            held: None,
             store: Store::new(options.memory),
             read_only: deck::read_only(path),
             file,

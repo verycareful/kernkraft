@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-media"
+description = "Enables the slides_media command without any pre-configured scope."
+commands.allow = ["slides_media"]
+
+[[permission]]
+identifier = "deny-slides-media"
+description = "Denies the slides_media command without any pre-configured scope."
+commands.deny = ["slides_media"]

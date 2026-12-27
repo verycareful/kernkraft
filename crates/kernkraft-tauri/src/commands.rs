@@ -1186,6 +1186,36 @@ pub(crate) async fn slides_morph_picture<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_media<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_media(handle, slide)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_media_bytes<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::MediaBytesRequest,
+) -> Result<tauri::ipc::Response, WireError> {
+    let kk = app.kernkraft();
+    let bytes = blocking(move || kk.slides_media_bytes(request)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub(crate) async fn slides_caption<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::CaptionRequest,
+) -> Result<tauri::ipc::Response, WireError> {
+    let kk = app.kernkraft();
+    let bytes = blocking(move || kk.slides_caption(request)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 pub(crate) async fn slides_layouts<R: Runtime>(
     app: AppHandle<R>,
     request: kernkraft_slides_engine::HandleRequest,

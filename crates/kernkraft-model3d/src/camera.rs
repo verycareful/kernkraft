@@ -54,6 +54,15 @@ pub struct Projected {
 }
 
 impl Camera {
+    /// From the model towards the eye, in model space.
+    pub fn towards_eye(&self) -> Vec3 {
+        let straight = match self.projection {
+            Projection::Oblique { shift } => Vec3::new(shift[0], shift[1], 1.0),
+            _ => Vec3::new(0.0, 0.0, 1.0),
+        };
+        self.rotation.inverse().apply(straight).normalised()
+    }
+
     /// `None` for a point level with the eye or behind it.
     pub fn project(&self, point: Vec3) -> Option<Projected> {
         let turned = self.rotation.apply(point);

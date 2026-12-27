@@ -122,6 +122,16 @@ impl Rotation {
         ])
     }
 
+    /// The turn back.
+    pub fn inverse(self) -> Self {
+        let [a, b, c] = self.0;
+        Self([
+            Vec3::new(a.x, b.x, c.x),
+            Vec3::new(a.y, b.y, c.y),
+            Vec3::new(a.z, b.z, c.z),
+        ])
+    }
+
     pub fn apply(self, v: Vec3) -> Vec3 {
         let [a, b, c] = self.0;
         Vec3::new(a.dot(v), b.dot(v), c.dot(v))

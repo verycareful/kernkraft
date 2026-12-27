@@ -3,8 +3,9 @@
 
 //! A depth-buffered rasteriser with four samples a pixel.
 //!
-//! Colour is worked out as PowerPoint's export shows it, on the sRGB values
-//! themselves: the material's ambient under the rig's, its diffuse under each
+//! Colour is worked out as PowerPoint's export shows it: the lights stand fixed
+//! to the model while the camera moves round it, so only the shine changes with
+//! the view. On the sRGB values themselves: the material's ambient under the rig's, its diffuse under each
 //! light by the angle to the surface, and its specular by Phong's reflection
 //! (Blinn's half angle where the material says so) to the material's power.
 //! The two Fresnel values, `metal` and translucency are not applied.
@@ -70,26 +71,28 @@ impl Canvas {
             .iter()
             .map(|&p| camera.project(p))
             .collect();
-        let normals: Vec<Vec3> = mesh
-            .normals()
-            .iter()
-            .map(|&n| camera.rotation.apply(n))
-            .collect();
+        let view = camera.towards_eye();
         let [r, g, b] = colour.map(|c| f64::from(c) / f64::from(u8::MAX));
         let surface = material.surface([r, g, b, 1.0]);
         for triangle in mesh.triangles() {
             let corner = |i: usize| {
                 let index = triangle[i] as usize;
-                Some(((*points.get(index)?)?, *normals.get(index)?))
+                Some(((*points.get(index)?)?, *mesh.normals().get(index)?))
             };
             let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
                 continue;
             };
-            self.triangle([a, b, c], &surface, rig);
+            self.triangle([a, b, c], &surface, rig, view);
         }
     }
 
-    fn triangle(&mut self, corners: [(Projected, Vec3); 3], surface: &Surface, rig: &Rig) {
+    fn triangle(
+        &mut self,
+        corners: [(Projected, Vec3); 3],
+        surface: &Surface,
+        rig: &Rig,
+        view: Vec3,
+    ) {
         let [p, q, r] = corners.map(|(point, _)| point);
         // Twice the signed area: positive when the outward side is seen.
         let area = edge(&p, &q, r.x, r.y);
@@ -127,7 +130,7 @@ impl Canvas {
                         })
                         .normalised();
                     // Seen from behind, the face's other side is the lit one.
-                    let lit = shade(surface, rig, normal * side);
+                    let lit = shade(surface, rig, normal * side, view);
                     *sample = Sample {
                         nearness,
                         colour: Some(lit),
@@ -160,16 +163,21 @@ fn edge(from: &Projected, to: &Projected, x: f64, y: f64) -> f64 {
     (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x)
 }
 
-/// `colour` in `material` under `rig`, on a surface facing `normal` as the
-/// viewer sees it: for a face drawn as a shape rather than as a mesh.
-pub fn lit(colour: [u8; 3], material: Material, rig: &Rig, normal: Vec3) -> [u8; 3] {
+/// `colour` in `material` under `rig`, on a surface facing `normal` while the
+/// camera looks from `view`, both in model space: for a face drawn as a shape
+/// rather than as a mesh.
+pub fn lit(colour: [u8; 3], material: Material, rig: &Rig, normal: Vec3, view: Vec3) -> [u8; 3] {
     let [r, g, b] = colour.map(|c| f64::from(c) / f64::from(u8::MAX));
-    shade(&material.surface([r, g, b, 1.0]), rig, normal.normalised())
+    shade(
+        &material.surface([r, g, b, 1.0]),
+        rig,
+        normal.normalised(),
+        view.normalised(),
+    )
 }
 
-/// The colour of a surface facing `normal`, seen from the front.
-fn shade(surface: &Surface, rig: &Rig, normal: Vec3) -> [u8; 3] {
-    let view = Vec3::new(0.0, 0.0, 1.0);
+/// The colour of a surface facing `normal`, seen from `view`.
+fn shade(surface: &Surface, rig: &Rig, normal: Vec3, view: Vec3) -> [u8; 3] {
     let mut sum: [f64; 3] =
         std::array::from_fn(|i| surface.emissive[i] + surface.ambient[i] * rig.ambient[i]);
     for light in rig.lights {

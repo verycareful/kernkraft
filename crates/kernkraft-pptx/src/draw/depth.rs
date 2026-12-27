@@ -524,12 +524,20 @@ impl Depth {
         normal.dot(towards) > 0.0
     }
 
+    /// From the shape towards the eye, in the shape's own space.
+    fn towards_eye(&self) -> Vec3 {
+        self.rotation
+            .inverse()
+            .apply(Vec3::new(self.shift[0], self.shift[1], 1.0))
+    }
+
     fn shaded(&self, colour: Rgba, normal: Vec3) -> Rgba {
         let [r, g, b] = lit(
             [colour.r, colour.g, colour.b],
             self.material,
             &self.rig,
             normal,
+            self.towards_eye(),
         );
         Rgba {
             r,
@@ -620,8 +628,9 @@ impl Depth {
                             let at = |p: OutlinePoint, z: f64| Vec3::new(p.x, p.y, z);
                             let along = at(b, *under) - at(a, *under);
                             let up = at(c, z) - at(a, *under);
-                            let normal = self.rotation.apply(along.cross(up));
-                            if !self.seen(normal, self.turn(size, (a.x, a.y), *under)) {
+                            let normal = along.cross(up);
+                            let turned = self.rotation.apply(normal);
+                            if !self.seen(turned, self.turn(size, (a.x, a.y), *under)) {
                                 continue;
                             }
                             let corners = [(a, *under), (b, *under), (c, z), (d, z)]
@@ -660,18 +669,26 @@ impl Depth {
             Step::Fill { paint, .. } => standing(paint),
             _ => None,
         });
+        // PowerPoint's walls take the outline's colour where there is one.
+        let line = steps.iter().take(face).find_map(|step| match step {
+            Step::Stroke { paint, .. } => standing(paint),
+            _ => None,
+        });
+        let side = self.wall.or(line).or(fill);
         let mut drawn = Vec::new();
         let rings = contours(outline);
         // Walls and bevels take a colour, which a picture's face does not give.
-        *left_out |= (self.extrusion > 0.0 && self.wall.or(fill).is_none())
+        *left_out |= (self.extrusion > 0.0
+            && self.wall.or(fill).is_none()
+            && !steps.iter().any(|s| matches!(s, Step::Stroke { .. })))
             || (self.bevel.is_some() && fill.is_none());
-        if let (true, Some(colour)) = (self.extrusion > 0.0, self.wall.or(fill)) {
+        if let (true, Some(colour)) = (self.extrusion > 0.0, side) {
             let mut walls = Vec::new();
             for ring in &rings {
                 for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                     // Out of the solid from this edge, then as turned.
-                    let out = self.rotation.apply(Vec3::new(b.1 - a.1, a.0 - b.0, 0.0));
-                    if !self.seen(out, self.turn(size, a, 0.0)) {
+                    let out = Vec3::new(b.1 - a.1, a.0 - b.0, 0.0);
+                    if !self.seen(self.rotation.apply(out), self.turn(size, a, 0.0)) {
                         continue;
                     }
                     let corners = [
@@ -714,7 +731,7 @@ impl Depth {
         }
         let middle = self.turn(size, Self::centre(size), self.rise());
         if self.seen(front, middle) {
-            self.light(&mut steps, front);
+            self.light(&mut steps, Vec3::new(0.0, 0.0, 1.0));
             let text = steps.split_off(face.min(steps.len()));
             drawn.extend(self.on_face(size, steps));
             if let Some(colour) = fill {
@@ -737,7 +754,7 @@ impl Depth {
                 .collect();
             drawn.push(Step::Fill {
                 path: Path { segments },
-                paint: Paint::Solid(self.shaded(colour, front * -1.0)),
+                paint: Paint::Solid(self.shaded(colour, Vec3::new(0.0, 0.0, -1.0))),
                 rule: FillRule::EvenOdd,
             });
         }

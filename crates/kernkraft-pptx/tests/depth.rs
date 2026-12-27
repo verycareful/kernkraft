@@ -154,3 +154,27 @@ fn a_picture_is_turned_with_its_box() {
     );
     assert!(deck.problems().is_empty(), "{:?}", deck.problems());
 }
+
+#[test]
+fn the_walls_take_the_outlines_colour() {
+    let three = format!(
+        "<a:ln><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>{}<a:sp3d extrusionH=\"508000\"/>",
+        scene("<a:camera prst=\"obliqueLeft\"/>")
+    );
+    let properties = format!("{}{RED}{three}", xfrm(100, 100, 100, 100));
+    let mut deck = Builder::new(vec![Slide::with(&shape(2, "", &properties, ""))]).open();
+    let drawing = deck.layers(FIRST).unwrap();
+    fn first_fill(steps: &[Step]) -> Option<[u8; 3]> {
+        steps.iter().find_map(|step| match step {
+            Step::Fill {
+                paint: kernkraft_scene::Paint::Solid(c),
+                ..
+            } => Some([c.r, c.g, c.b]),
+            Step::Group { steps, .. } => first_fill(steps),
+            _ => None,
+        })
+    }
+    // The sheet under the walls: black, shaded, with no red in it.
+    let [r, g, b] = first_fill(&drawing.layers.last().unwrap().scene.steps).unwrap();
+    assert!(r == g && g == b && r < 80, "{r} {g} {b}");
+}

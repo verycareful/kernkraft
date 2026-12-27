@@ -12,20 +12,20 @@ const SHAPE: [u8; 3] = [47, 111, 176];
 /// The export's colours are a step or two from the arithmetic.
 const WITHIN: u8 = 4;
 
-/// The middle pixel of a large square turned by `rotation`.
-fn colour(rig: LightRig, rotation: Rotation) -> [u8; 3] {
+/// The middle pixel of a large square tilted by `tilt` in the model and looked
+/// at through a camera turned by `turned`.
+fn drawn(rig: LightRig, tilt: Rotation, turned: Rotation) -> [u8; 3] {
+    let corners = [[-8.0, -8.0], [8.0, -8.0], [8.0, 8.0], [-8.0, 8.0]];
     let square = Mesh::new(
-        vec![
-            Vec3::new(-8.0, -8.0, 0.0),
-            Vec3::new(8.0, -8.0, 0.0),
-            Vec3::new(8.0, 8.0, 0.0),
-            Vec3::new(-8.0, 8.0, 0.0),
-        ],
+        corners
+            .iter()
+            .map(|&[x, y]| tilt.apply(Vec3::new(x, y, 0.0)))
+            .collect(),
         vec![[0, 1, 2], [0, 2, 3]],
     )
     .unwrap();
     let camera = Camera {
-        rotation,
+        rotation: turned,
         centre: [2.0, 2.0],
         ..Camera::default()
     };
@@ -33,6 +33,10 @@ fn colour(rig: LightRig, rotation: Rotation) -> [u8; 3] {
     canvas.draw(&square, &camera, SHAPE, Material::WarmMatte, &rig.rig());
     let picture = canvas.resolve();
     [picture[40], picture[41], picture[42]]
+}
+
+fn colour(rig: LightRig, tilt: Rotation) -> [u8; 3] {
+    drawn(rig, tilt, Rotation::IDENTITY)
 }
 
 fn assert_near(got: [u8; 3], exported: [u8; 3]) {
@@ -66,4 +70,19 @@ fn the_lights_stand_where_powerpoint_has_them() {
     let bottom = Rotation::about_x(-tilt);
     assert_near(colour(LightRig::Morning, top), [16, 40, 54]);
     assert_near(colour(LightRig::Morning, bottom), [58, 135, 199]);
+}
+
+#[test]
+fn the_lights_stay_with_the_shape_as_the_camera_turns() {
+    let view = |lat, lon, rev| {
+        drawn(
+            LightRig::ThreePoint,
+            Rotation::IDENTITY,
+            camera_rotation(lat, lon, rev),
+        )
+    };
+    assert_near(view(30.0, 0.0, 0.0), [57, 123, 191]);
+    assert_near(view(30.0, 30.0, 0.0), [50, 116, 184]);
+    // The shine of the first light falls on this view.
+    assert_near(view(330.0, 40.0, 20.0), [105, 171, 239]);
 }

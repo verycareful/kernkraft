@@ -3,6 +3,8 @@
 //! The timing tree as the file holds it (ECMA-376 Part 1, 19.5), with what
 //! playing it needs taken out of each node.
 
+use std::collections::HashMap;
+
 use kernkraft_drawing::LinearRgba;
 use kernkraft_opc::{NodeId, XmlDoc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -14,6 +16,11 @@ use crate::xml;
 /// (ST_PositiveFixedPercentage) and angles in 60000ths of a degree.
 const PERCENT: f64 = 100_000.0;
 const ANGLE: f64 = 60_000.0;
+
+/// The most letters or words animated in turn; longer text moves as one. A
+/// copy of the effect is held for each, and this is more than a slide can
+/// show.
+const MOST_UNITS: usize = 4000;
 
 pub type ColourOf<'a> = dyn Fn(&XmlDoc, NodeId) -> Option<LinearRgba> + 'a;
 
@@ -35,6 +42,10 @@ pub struct Triggered {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub id: Option<u32>,
+    /// When the node begins in its parent's time, and the length of one pass
+    /// through it: worked out once, when the tree is read.
+    pub begin: f64,
+    pub length: f64,
     pub delay: f64,
     /// Another node this one waits for, and whether for its end.
     pub after: Option<(u32, bool)>,
@@ -123,6 +134,8 @@ impl Node {
     fn group(delay: f64, children: Vec<Node>) -> Node {
         Node {
             id: None,
+            begin: 0.0,
+            length: 0.0,
             delay,
             after: None,
             duration: None,
@@ -137,6 +150,59 @@ impl Node {
             body: Body::Group(children),
         }
     }
+}
+
+/// The node's time in use, in its own time.
+pub fn active(node: &Node) -> f64 {
+    node.repeat_duration.unwrap_or_else(|| {
+        let cycle = cycle(node);
+        if cycle == 0.0 {
+            0.0
+        } else {
+            cycle * node.repeat
+        }
+    })
+}
+
+/// How long one repeat takes, there and back where it reverses.
+pub fn cycle(node: &Node) -> f64 {
+    node.length * if node.auto_reverse { 2.0 } else { 1.0 }
+}
+
+/// How long the node lasts for its parent.
+pub fn span(node: &Node) -> f64 {
+    if node.speed > 0.0 {
+        active(node) / node.speed
+    } else {
+        active(node)
+    }
+}
+
+/// Works out when each node begins and how long it lasts, the leaves first
+/// and every node once, so that no nesting makes it costly.
+fn settle(node: &mut Node) {
+    let mut end = 0.0_f64;
+    if let Body::Group(children) = &mut node.body {
+        let mut known = HashMap::new();
+        for child in children {
+            settle(child);
+            let waited = child
+                .after
+                .and_then(|(id, at_end)| {
+                    known
+                        .get(&id)
+                        .map(|&(begin, end)| if at_end { end } else { begin })
+                })
+                .unwrap_or(0.0);
+            child.begin = child.delay + waited;
+            let last = child.begin + span(child);
+            if let Some(id) = child.id {
+                known.insert(id, (child.begin, last));
+            }
+            end = end.max(last);
+        }
+    }
+    node.length = node.duration.unwrap_or(end);
 }
 
 /// The longest behaviour in a node.
@@ -244,6 +310,10 @@ pub fn read<'a>(
             reader.sequence(sequence, &mut tree);
         }
     }
+    tree.main
+        .iter_mut()
+        .chain(tree.triggered.iter_mut().flat_map(|s| &mut s.steps))
+        .for_each(settle);
     tree
 }
 
@@ -390,14 +460,17 @@ impl Reader<'_> {
                 _ => value,
             }
         });
-        let Some(target) = children.iter().find_map(target_of) else {
+        // An effect inside one already taken in turns is left as it is, so
+        // that no nesting multiplies the copies.
+        let target = children.iter().find_map(target_of);
+        let Some(target) = target.filter(|t| !matches!(t.part, TargetPart::Characters(..))) else {
             return children;
         };
         let mut units = text_units(self.doc, target, letters);
         if xml::flag(self.doc, iterate, "backwards") == Some(true) {
             units.reverse();
         }
-        if units.is_empty() {
+        if units.is_empty() || units.len() > MOST_UNITS {
             return children;
         }
         let step = step.unwrap_or(0.0).max(0.0);

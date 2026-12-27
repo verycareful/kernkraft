@@ -190,7 +190,7 @@ impl Timeline {
     /// Milliseconds the effects of a step run for; infinite where one repeats
     /// until the next click.
     pub fn duration(&self, step: usize) -> f64 {
-        self.group(step).map_or(0.0, play::span)
+        self.group(step).map_or(0.0, tree::span)
     }
 
     /// The slide `ms` milliseconds into the step `state` is at.

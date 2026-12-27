@@ -3,79 +3,14 @@
 //! Playing the tree: each node maps the time since it began onto its own
 //! time (repeats, reversing, easing), and its children are played at that.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::formula::{self, Values};
-use super::tree::{Action, Body, Node, Point, Value};
+use super::tree::{active, cycle, Action, Body, Node, Point, Value};
 use super::{path, Clip, Frame, LayerFrame, State, Target, Timeline, Tint};
 
 /// A target with no layer on the slide is taken to fill its middle.
 const NO_PLACE: [f64; 4] = [0.5, 0.5, 0.0, 0.0];
-
-/// Where a child begins in its parent's time.
-fn begin(node: &Node, siblings: &HashMap<u32, (f64, f64)>) -> f64 {
-    let waited = node
-        .after
-        .and_then(|(id, at_end)| {
-            siblings
-                .get(&id)
-                .map(|&(begin, end)| if at_end { end } else { begin })
-        })
-        .unwrap_or(0.0);
-    node.delay + waited
-}
-
-/// Each child of a group with the time it begins at.
-fn schedule(children: &[Node]) -> Vec<(f64, &Node)> {
-    let mut known = HashMap::new();
-    children
-        .iter()
-        .map(|child| {
-            let at = begin(child, &known);
-            if let Some(id) = child.id {
-                known.insert(id, (at, at + span(child)));
-            }
-            (at, child)
-        })
-        .collect()
-}
-
-/// The length of one pass through a node, before repeats.
-fn simple(node: &Node) -> f64 {
-    node.duration.unwrap_or_else(|| match &node.body {
-        Body::Group(children) => schedule(children)
-            .into_iter()
-            .map(|(at, child)| at + span(child))
-            .fold(0.0, f64::max),
-        _ => 0.0,
-    })
-}
-
-/// How long one repeat takes, there and back where it reverses.
-fn cycle(node: &Node) -> f64 {
-    simple(node) * if node.auto_reverse { 2.0 } else { 1.0 }
-}
-
-/// The node's time in use, in its own time.
-fn active(node: &Node) -> f64 {
-    node.repeat_duration.unwrap_or_else(|| {
-        let cycle = cycle(node);
-        if cycle == 0.0 {
-            0.0
-        } else {
-            cycle * node.repeat
-        }
-    })
-}
-
-/// How long the node lasts for its parent.
-pub fn span(node: &Node) -> f64 {
-    if node.speed > 0.0 {
-        active(node) / node.speed
-    } else {
-        active(node)
-    }
-}
 
 /// Speeding up over the first `up` of the time and slowing over the last
 /// `down`, at a steady speed between.
@@ -181,7 +116,7 @@ impl Player<'_> {
         if done && node.remove {
             return;
         }
-        let (simple, cycle) = (simple(node), cycle(node));
+        let (simple, cycle) = (node.length, cycle(node));
         let mut into = if !cycle.is_finite() {
             local.min(length)
         } else if cycle > 0.0 {
@@ -217,8 +152,8 @@ impl Player<'_> {
                 } else {
                     into
                 };
-                for (at, child) in schedule(children) {
-                    self.play(child, now - at);
+                for child in children {
+                    self.play(child, now - child.begin);
                 }
             }
             Body::Act(target, action) => self.act(*target, action, fraction),

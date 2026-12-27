@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.3.1+0.154"
+version = "0.3.1+0.155"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -64,6 +64,10 @@ aes = "0.9"
 cbc = "0.2"
 rc4 = "0.2"
 sha2 = "0.11"
+# SHA-1 and HMAC (RustCrypto, MIT OR Apache-2.0), for the encryption of Office
+# documents with a password (MS-OFFCRYPTO).
+sha1 = "0.11"
+hmac = "0.13"
 unicode-normalization = "0.1"
 # Spelling against Hunspell dictionaries (MPL-2.0, a rewrite of Nuspell in Rust; no
 # C and no I/O of its own).

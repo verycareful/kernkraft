@@ -18,6 +18,16 @@ pub enum OpcError {
     OldOfficeFormat,
     #[error("the package is encrypted with a password")]
     Encrypted,
+    #[error("the password is wrong")]
+    WrongPassword,
+    /// The password is right and the data is not what was encrypted.
+    #[error("the encrypted file was changed or damaged: it fails its integrity check")]
+    Altered,
+    #[error("encrypted in a way Kern cannot open: {what}")]
+    UnsupportedEncryption { what: String },
+    /// Nothing was written.
+    #[error("no random bytes to encrypt with: {0}")]
+    NoRandom(getrandom::Error),
     #[error("too large: {what}")]
     TooLarge { what: &'static str },
     #[error("{part}: {why}")]

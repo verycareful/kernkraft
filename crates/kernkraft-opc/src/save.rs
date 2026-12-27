@@ -8,9 +8,10 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use kernkraft_fs::{Expect, FileStamp};
+use kernkraft_fs::{Expect, FileStamp, NoProgress};
 use percent_encoding::{utf8_percent_encode, CONTROLS};
 
+use crate::crypt;
 use crate::relationships;
 use crate::zip_write::Writer;
 use crate::{Content, Item, Limits, OpcError, Package, PartName, Relationship, Target};
@@ -172,7 +173,9 @@ impl Package {
 
     /// Writes the package to `path`, as far as `expect` allows. The bytes are
     /// opened as a package again, compared with what was to be saved and given
-    /// to `verify` first: when any of that fails nothing is written.
+    /// to `verify` first: when any of that fails nothing is written. A
+    /// protected package is then encrypted, and written only once it decrypts
+    /// to the same bytes.
     pub fn save(
         &self,
         path: &Path,
@@ -184,10 +187,29 @@ impl Package {
             .map_err(|e| not_verified(e.to_string()))?;
         self.compare(&written).map_err(not_verified)?;
         verify(&written).map_err(not_verified)?;
+        let sealed = match &self.protection {
+            None => None,
+            Some(password) => {
+                let sealed = crypt::encrypt(&written.bytes, password)?;
+                let opened = Self::from_bytes_with(
+                    sealed.clone(),
+                    Some(password),
+                    &self.limits,
+                    &NoProgress,
+                )
+                .map_err(|e| not_verified(e.to_string()))?;
+                if opened.bytes != written.bytes || opened.integrity_unchecked {
+                    return Err(not_verified(
+                        "it does not decrypt to what was encrypted".to_owned(),
+                    ));
+                }
+                Some(sealed)
+            }
+        };
         Ok(kernkraft_fs::write_bytes_atomic(
             path,
             expect,
-            &written.bytes,
+            sealed.as_deref().unwrap_or(&written.bytes),
         )?)
     }
 

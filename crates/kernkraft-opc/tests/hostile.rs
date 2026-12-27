@@ -121,9 +121,10 @@ fn old_ppt_and_encrypted_are_told_apart() {
         refuse(compound("PowerPoint Document"), &limits),
         OpcError::OldOfficeFormat
     ));
+    // An encrypted package with nothing to say how is damaged.
     assert!(matches!(
         refuse(compound("EncryptedPackage"), &limits),
-        OpcError::Encrypted
+        OpcError::Malformed { .. }
     ));
     for cut in [8, 100, 512, 1100] {
         let mut bytes = compound("EncryptedPackage");

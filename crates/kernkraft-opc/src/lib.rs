@@ -9,6 +9,7 @@
 mod archive;
 pub mod cfb;
 mod content_types;
+mod crypt;
 mod error;
 mod limits;
 mod markup;
@@ -25,12 +26,13 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use kernkraft_fs::Progress;
+use kernkraft_fs::{NoProgress, Progress};
 
 use content_types::ContentTypes;
 use zip::Entry;
 
 pub use archive::Archive;
+pub use crypt::Password;
 pub use error::OpcError;
 pub use limits::Limits;
 pub use part::PartName;
@@ -57,6 +59,9 @@ pub struct Package {
     /// The archive's comment.
     comment: Vec<u8>,
     limits: Limits,
+    /// The password the package is encrypted with when saved.
+    protection: Option<Password>,
+    integrity_unchecked: bool,
 }
 
 /// One entry of the archive.
@@ -84,9 +89,48 @@ impl Package {
     }
 
     pub fn from_bytes(bytes: Vec<u8>, limits: &Limits) -> Result<Self, OpcError> {
-        if bytes.starts_with(&cfb::SIGNATURE) {
-            return Err(refusal(bytes, limits));
+        Self::from_bytes_with(bytes, None, limits, &NoProgress)
+    }
+
+    /// As [`Package::open`], with the password of a protected document. A file
+    /// that needs none is opened without it.
+    pub fn open_with(
+        path: &Path,
+        password: Option<&Password>,
+        limits: &Limits,
+        progress: &dyn Progress,
+    ) -> Result<Self, OpcError> {
+        let bytes = read_file(path, limits, progress)?;
+        Self::from_bytes_with(bytes, password, limits, progress)
+    }
+
+    /// As [`Package::from_bytes`], with the password of a protected document.
+    pub fn from_bytes_with(
+        bytes: Vec<u8>,
+        password: Option<&Password>,
+        limits: &Limits,
+        progress: &dyn Progress,
+    ) -> Result<Self, OpcError> {
+        if !bytes.starts_with(&cfb::SIGNATURE) {
+            return Self::from_zip(bytes, limits);
         }
+        // A protected document is a compound file holding the package
+        // encrypted (MS-OFFCRYPTO section 2.3.4); any other compound file is
+        // taken for the old binary format.
+        let file = cfb::CompoundFile::read(bytes, limits)?;
+        let descriptor = match crypt::examine(&file)? {
+            crypt::Kind::NotEncrypted => return Err(OpcError::OldOfficeFormat),
+            crypt::Kind::Encrypted(descriptor) => descriptor,
+        };
+        let password = password.ok_or(OpcError::Encrypted)?;
+        let opened = crypt::decrypt(&file, &descriptor, password, progress)?;
+        let mut package = Self::from_zip(opened.package, limits)?;
+        package.protection = Some(password.clone());
+        package.integrity_unchecked = opened.unchecked;
+        Ok(package)
+    }
+
+    fn from_zip(bytes: Vec<u8>, limits: &Limits) -> Result<Self, OpcError> {
         let archive = zip::read(&bytes, limits)?;
         let mut items = Vec::with_capacity(archive.entries.len());
         let mut index = BTreeMap::new();
@@ -119,7 +163,25 @@ impl Package {
             types,
             comment: archive.comment,
             limits: *limits,
+            protection: None,
+            integrity_unchecked: false,
         })
+    }
+
+    /// The password the package is encrypted with when saved: the one it was
+    /// opened with, or set since.
+    pub fn protection(&self) -> Option<&Password> {
+        self.protection.as_ref()
+    }
+
+    /// Sets or removes the password the package is saved with.
+    pub fn set_protection(&mut self, password: Option<Password>) {
+        self.protection = password;
+    }
+
+    /// The file held no check of its integrity, though its encryption has one.
+    pub fn integrity_unchecked(&self) -> bool {
+        self.integrity_unchecked
     }
 
     /// The parts, in the order of the file.
@@ -174,21 +236,6 @@ impl Package {
             return Ok(Vec::new());
         }
         relationships::read(&self.part(&rels)?, &rels, of, &self.limits)
-    }
-}
-
-/// Why a compound file cannot be opened as a package: an Office document
-/// encrypted with a password is one that holds an `EncryptedPackage` stream
-/// (MS-OFFCRYPTO section 2.3.4.4), any other is taken for the old binary
-/// format.
-fn refusal(bytes: Vec<u8>, limits: &Limits) -> OpcError {
-    match cfb::CompoundFile::read(bytes, limits) {
-        Ok(file) => match file.stream(&["EncryptedPackage"]) {
-            Ok(Some(_)) => OpcError::Encrypted,
-            Ok(None) => OpcError::OldOfficeFormat,
-            Err(e) => e,
-        },
-        Err(e) => e,
     }
 }
 

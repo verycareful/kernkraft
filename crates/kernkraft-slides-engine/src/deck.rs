@@ -205,6 +205,9 @@ impl Engine {
     /// to before anything is written.
     pub fn save(&self, request: SaveRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
+            if let (Some(original), Some(path)) = (&session.original, &request.path) {
+                original.refuse(path)?;
+            }
             let accepted = &request.accepted;
             let outcome = match &request.path {
                 None => session.edit.save(accepted),

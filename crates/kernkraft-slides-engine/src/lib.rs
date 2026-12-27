@@ -7,6 +7,7 @@
 mod deck;
 mod editing;
 mod models;
+mod old;
 mod painting;
 mod showing;
 mod spelling;
@@ -80,6 +81,8 @@ struct Session {
     /// The style last copied.
     copied: Option<CopiedStyle>,
     showing: showing::Showing,
+    /// The old presentation the deck was made from, which is never written.
+    original: Option<old::Original>,
 }
 
 impl Session {
@@ -376,7 +379,8 @@ impl Engine {
             password: request.password.map(Password::new),
             ..OpenOptions::default()
         };
-        let deck = Deck::open(&request.path, &options, &running).map_err(|e| wire(&e))?;
+        let opened = old::open(&request.path, &options, &running)?;
+        let deck = opened.deck;
         let (width, height) = deck.size();
         let slides: Vec<Value> = deck
             .slides()
@@ -390,6 +394,8 @@ impl Engine {
             "protected": deck.protected(),
             "replacedFonts": replaced(&deck),
             "problems": problems(&deck),
+            "converted": opened.original.is_some(),
+            "notCarried": opened.not_carried,
             "backend": self.painter(PaintThread::backend)?,
         });
         let handle = self.sessions.insert(Session {
@@ -400,6 +406,7 @@ impl Engine {
             redrawn: HashMap::new(),
             copied: None,
             showing: showing::Showing::default(),
+            original: opened.original,
         });
         let mut fields = object(fields);
         fields.insert("handle".to_owned(), json!(handle));

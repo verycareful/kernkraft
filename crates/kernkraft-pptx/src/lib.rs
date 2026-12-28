@@ -338,6 +338,41 @@ impl Deck {
         Ok(drawing)
     }
 
+    /// Runs `draw` with what a notes page or a handout sheet of `master` is
+    /// drawn with, `page` being the notes slide where there is one.
+    fn with_master_canvas<R>(
+        &mut self,
+        master: &PartName,
+        page: Option<&Part>,
+        number: u32,
+        problems: &RefCell<Vec<String>>,
+        draw: impl FnOnce(&Canvas<'_>) -> Result<R, PptxError>,
+    ) -> Result<R, PptxError> {
+        let limits = &self.options.limits;
+        let layout = self
+            .parts
+            .master_page(&self.package, &self.edited, master, limits)?;
+        let over = page.map(parts::map_override).transpose()?.flatten();
+        let canvas = Canvas {
+            package: &self.package,
+            edited: &self.edited,
+            limits,
+            presentation: &self.presentation,
+            layout: &layout,
+            theme: &layout.master.theme,
+            map: kernkraft_drawing::ColourMap::in_force(layout.master.map, None, over),
+            fonts: &self.fonts,
+            media: &self.media,
+            now: self.now,
+            short_date: self.short_date.as_ref(),
+            slide_number: number,
+            page: Page::Slide,
+            problems,
+            part: TargetPart::Shape,
+        };
+        draw(&canvas)
+    }
+
     /// Runs `draw` with what the slide `id` is drawn with, and its part.
     fn with_canvas<R>(
         &mut self,

@@ -3,13 +3,21 @@
 
 //! The layouts for paper: handouts, notes pages and the outline.
 
+use std::cell::RefCell;
+
 use kernkraft_fs::Progress;
-use kernkraft_scene::{Path, PdfObject, PdfPage, PdfTag, Rect, Rgba, Transform};
+use kernkraft_opc::PartName;
+use kernkraft_scene::{Path, PdfObject, PdfPage, PdfTag, Rect, Rgba, Step, Transform};
 
 use super::text::{Flow, Words};
 use super::{frame, line, ExportOptions, PerPage};
+use crate::draw::notes::{Sheet, Usual};
+use crate::xml::EMU_PER_POINT;
 use crate::{shapes, xml, Deck, PptxError, SlideId};
 
+/// A notes page where the deck says no size: 7.5 by 10 inches, what
+/// PowerPoint makes, in points.
+const NOTES_PAGE: (f64, f64) = (540.0, 720.0);
 /// The blank edge of a sheet: half an inch, which desktop printers can
 /// print inside.
 const MARGIN: f64 = 36.0;
@@ -112,6 +120,7 @@ impl Deck {
                 .position(|&s| s == to)
                 .map(|at| at / per_page.count())
         };
+        let master = self.master_of("/handoutMaster");
         let mut pages = Vec::new();
         for (index, sheet) in slides.chunks(per_page.count()).enumerate() {
             let mut page = PdfPage {
@@ -119,6 +128,9 @@ impl Deck {
                 height,
                 ..PdfPage::default()
             };
+            if let Some(master) = &master {
+                page.objects = self.handout_furniture(master, index, options)?;
+            }
             for (place_on, &id) in (0..).zip(sheet) {
                 cancelled(progress)?;
                 let (column, row) = (place_on % columns, place_on / columns);
@@ -145,14 +157,18 @@ impl Deck {
         Ok(pages)
     }
 
-    /// The slide in the upper half, its notes under it, running on to more
-    /// sheets where they are long.
+    /// The notes pages as the notes master lays them out, or else the slide
+    /// in the upper half with its notes under it. Long notes run on to more
+    /// sheets.
     pub(super) fn notes_pages(
         &mut self,
         slides: &[SlideId],
         options: &ExportOptions,
         progress: &dyn Progress,
     ) -> Result<Vec<PdfPage>, PptxError> {
+        if let Some(master) = self.master_of("/notesMaster") {
+            return self.mastered_notes(&master, slides, options, progress);
+        }
         let size = self.size();
         let (width, height) = options.paper.size();
         let inside = width - 2.0 * MARGIN;
@@ -205,6 +221,144 @@ impl Deck {
                     ..PdfPage::default()
                 });
             }
+        }
+        Ok(pages)
+    }
+
+    /// The notes or handout master, where the deck has one.
+    fn master_of(&self, kind: &str) -> Option<PartName> {
+        self.presentation.part.of_kind(kind).cloned()
+    }
+
+    /// The size of a notes page and a handout sheet, in points (`notesSz`,
+    /// 19.2.1.22).
+    fn notes_size(&self) -> (f64, f64) {
+        let doc = &self.presentation.part.doc;
+        let size = xml::child(doc, doc.root(), "notesSz");
+        let side = |name, usual| {
+            size.and_then(|s| xml::number::<i64>(doc, s, name))
+                .filter(|&v| v > 0)
+                .map_or(usual, |v| v as f64 / EMU_PER_POINT)
+        };
+        (side("cx", NOTES_PAGE.0), side("cy", NOTES_PAGE.1))
+    }
+
+    fn handout_furniture(
+        &mut self,
+        master: &PartName,
+        index: usize,
+        options: &ExportOptions,
+    ) -> Result<Vec<PdfObject>, PptxError> {
+        let size = self.notes_size();
+        let (width, height) = options.paper.size();
+        let (place, area) = fitted(
+            size,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+        );
+        let problems = RefCell::new(Vec::new());
+        let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        let sheet = self.with_master_canvas(master, None, number, &problems, |canvas| {
+            canvas.sheet(None, size, None)
+        })?;
+        Ok(super::layer_objects(&sheet.layers, &place, area, options))
+    }
+
+    fn mastered_notes(
+        &mut self,
+        master: &PartName,
+        slides: &[SlideId],
+        options: &ExportOptions,
+        progress: &dyn Progress,
+    ) -> Result<Vec<PdfPage>, PptxError> {
+        let size = self.notes_size();
+        let (width, height) = options.paper.size();
+        let (place, area) = fitted(
+            size,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+        );
+        let inside = size.0 - 2.0 * MARGIN;
+        let half = size.1 / 2.0;
+        let usual = Usual {
+            image: fitted(
+                self.size(),
+                Rect {
+                    x: MARGIN,
+                    y: MARGIN,
+                    width: inside,
+                    height: half - MARGIN - GAP / 2.0,
+                },
+            )
+            .1,
+            words: Rect {
+                x: MARGIN,
+                y: half + GAP / 2.0,
+                width: inside,
+                height: size.1 - MARGIN - half - GAP / 2.0,
+            },
+            margin: MARGIN,
+        };
+        let mut pages: Vec<PdfPage> = Vec::new();
+        for &id in slides {
+            cancelled(progress)?;
+            let slide = self.part(self.slide_part(id)?)?;
+            let notes = slide
+                .of_kind("/notesSlide")
+                .map(|name| self.part(name))
+                .transpose()?;
+            let number = self.number_of(id)?;
+            let problems = RefCell::new(Vec::new());
+            let sheet =
+                self.with_master_canvas(master, notes.as_deref(), number, &problems, |canvas| {
+                    canvas.sheet(notes.as_deref(), size, Some(&usual))
+                })?;
+            for what in problems.into_inner() {
+                self.report(id, what);
+            }
+            let mut page = PdfPage {
+                width,
+                height,
+                objects: super::layer_objects(&sheet.layers, &place, area, options),
+                links: Vec::new(),
+                bookmark: Some(self.called(id)),
+            };
+            if let Some(image) = sheet.image {
+                let (to_image, covered) = fitted(self.size(), super::mapped(image, &place));
+                let index = pages.len();
+                let placed =
+                    self.placed(id, &to_image, covered, options, index, &|_| None, slides)?;
+                page.objects.extend(placed.objects);
+                page.links.extend(placed.links);
+                page.objects
+                    .extend(outline_over(&sheet, &place, area, options));
+                if options.frames {
+                    page.objects.push(frame(covered));
+                }
+            }
+            let mut words = sheet.words.into_iter().map(|steps| PdfObject {
+                steps,
+                place,
+                clip: None,
+                tag: PdfTag::Text,
+            });
+            page.objects
+                .extend(words.next().filter(|w| !w.steps.is_empty()));
+            pages.push(page);
+            pages.extend(words.map(|object| PdfPage {
+                width,
+                height,
+                objects: vec![object],
+                ..PdfPage::default()
+            }));
         }
         Ok(pages)
     }
@@ -287,6 +441,26 @@ impl Deck {
         }
         Ok(found)
     }
+}
+
+/// The line of the slide image's box, drawn again over the slide.
+fn outline_over(
+    sheet: &Sheet,
+    place: &Transform,
+    clip: Rect,
+    options: &ExportOptions,
+) -> Vec<PdfObject> {
+    let Some(under) = sheet.image_layer.and_then(|at| sheet.layers.get(at..=at)) else {
+        return Vec::new();
+    };
+    let mut over = super::layer_objects(under, place, clip, options);
+    for object in &mut over {
+        object
+            .steps
+            .retain(|step| matches!(step, Step::Stroke { .. }));
+    }
+    over.retain(|object| !object.steps.is_empty());
+    over
 }
 
 /// A sheet's lines as one object read as text.

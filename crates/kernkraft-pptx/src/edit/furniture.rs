@@ -19,7 +19,7 @@ use super::{guid, Drafts, EditSession};
 /// The furniture of a slide and of a notes page, in the order PowerPoint
 /// writes their placeholders.
 const SLIDE_KINDS: [&str; 3] = ["dt", "ftr", "sldNum"];
-const NOTES_KINDS: [&str; 4] = ["hdr", "dt", "ftr", "sldNum"];
+pub(crate) const NOTES_KINDS: [&str; 4] = ["hdr", "dt", "ftr", "sldNum"];
 /// The share of a notes page each of its furniture boxes takes, as
 /// PowerPoint's own notes master draws them: 2971800 by 458788 EMU on a page
 /// of 6858000 by 9144000.
@@ -295,7 +295,7 @@ fn mark(
 }
 
 /// The furniture a master's `hf` gives new pages, `None` where it has none.
-fn enabled<'a>(master: &XmlDoc, kinds: &[&'a str]) -> Option<Vec<&'a str>> {
+pub(crate) fn enabled<'a>(master: &XmlDoc, kinds: &[&'a str]) -> Option<Vec<&'a str>> {
     let hf = xml::child(master, master.root(), "hf")?;
     Some(
         kinds

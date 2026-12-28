@@ -9,6 +9,7 @@ mod details;
 mod frame;
 mod ink;
 pub(crate) mod model3d;
+pub(crate) mod notes;
 mod shape;
 
 pub(crate) use frame::DiagramParts;
@@ -174,12 +175,16 @@ impl Canvas<'_> {
     /// The layer behind all others: the slide's background, else its
     /// layout's, else its master's (19.3.1.1).
     pub fn background(&self, slide: &Part) -> Result<Layer, PptxError> {
-        let (width, height) = (self.presentation.width, self.presentation.height);
+        self.background_over(slide, (self.presentation.width, self.presentation.height))
+    }
+
+    /// The same, over a page of `size` points.
+    pub fn background_over(&self, slide: &Part, size: (f64, f64)) -> Result<Layer, PptxError> {
         let rect = Rect {
             x: 0.0,
             y: 0.0,
-            width,
-            height,
+            width: size.0,
+            height: size.1,
         };
         let mut steps = Vec::new();
         for part in [slide, &self.layout.part, &self.layout.master.part] {

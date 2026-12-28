@@ -290,6 +290,31 @@ impl Deck {
     }
 }
 
+/// The layers of a notes or handout master's page as objects of a sheet.
+fn layer_objects(
+    layers: &[Layer],
+    place: &Transform,
+    clip: Rect,
+    options: &ExportOptions,
+) -> Vec<PdfObject> {
+    layers
+        .iter()
+        .map(|layer| {
+            let steps = layer.scene.steps.clone();
+            PdfObject {
+                steps: if options.grey {
+                    grey::steps(steps)
+                } else {
+                    steps
+                },
+                place: composed(&turned(layer), place),
+                clip: Some(clip),
+                tag: tag(layer, false),
+            }
+        })
+        .collect()
+}
+
 /// The map a layer is shown by: mirrored, then turned about its middle.
 fn turned(layer: &Layer) -> Transform {
     let middle = (

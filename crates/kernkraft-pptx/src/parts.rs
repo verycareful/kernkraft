@@ -184,7 +184,14 @@ fn placeholders(part: &Part) -> Vec<(NodeId, Placeholder)> {
 pub fn chain<'a>(layout: &'a Layout, of: &Placeholder) -> (Vec<(&'a Part, NodeId)>, String) {
     let mut chain = Vec::new();
     let mut kind = of.kind.clone();
-    let on_layout = placeholders(&layout.part);
+    // A master standing as its own layout, as a notes master does for a notes
+    // slide, is matched by type alone, below: the `idx` of a notes slide's
+    // placeholder is not the master's.
+    let on_layout = if layout.part.name == layout.master.part.name {
+        Vec::new()
+    } else {
+        placeholders(&layout.part)
+    };
     let found = on_layout
         .iter()
         .find(|(_, p)| p.index == of.index && family(&p.kind) == family(&of.kind))

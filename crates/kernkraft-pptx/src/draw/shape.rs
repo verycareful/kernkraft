@@ -470,7 +470,15 @@ impl<'c> Canvas<'c> {
             .collect();
         if let Some(name) = levels.style {
             let doc = &self.layout.master.part.doc;
-            if let Some(node) = xml::path(doc, doc.root(), &["txStyles", name]) {
+            // A notes master has one style, for the notes themselves.
+            let node = if xml::local(doc, doc.root()) == "notesMaster" {
+                (name == "bodyStyle")
+                    .then(|| xml::child(doc, doc.root(), "notesStyle"))
+                    .flatten()
+            } else {
+                xml::path(doc, doc.root(), &["txStyles", name])
+            };
+            if let Some(node) = node {
                 inherited.push(Inherited {
                     doc,
                     body_properties: None,

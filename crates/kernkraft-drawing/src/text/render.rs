@@ -243,6 +243,21 @@ pub fn text_steps(
     place: &TextPlace,
     around: &Surroundings<'_>,
 ) -> Result<Vec<Step>, DrawingError> {
+    text_steps_of(text, layout, fonts, place, around, 0..layout.shown)
+}
+
+/// The steps that draw the lines `lines` of set text, each where the whole
+/// text has it. Warped text is stretched to its box as a whole, so it is all
+/// drawn.
+pub fn text_steps_of(
+    text: &Text,
+    layout: &TextLayout,
+    fonts: &FontSet,
+    place: &TextPlace,
+    around: &Surroundings<'_>,
+    lines: Range<usize>,
+) -> Result<Vec<Step>, DrawingError> {
+    let lines = lines.start..lines.end.min(layout.shown);
     if let Some(warp) = &text.body.warp {
         let around = Surroundings {
             frame: Frame {
@@ -291,7 +306,7 @@ pub fn text_steps(
         .collect();
     let mut letters: Vec<Batch> = Vec::new();
     let mut under = Vec::new();
-    for line in layout.lines.iter().take(layout.shown) {
+    for line in layout.lines.iter().take(lines.end).skip(lines.start) {
         let paragraph = line.paragraph;
         let (Some(runs), Some(looks), Some(set)) = (
             ranges.get(paragraph),
@@ -323,7 +338,7 @@ pub fn text_steps(
             }
         }
     }
-    for line in layout.lines.iter().take(layout.shown) {
+    for line in layout.lines.iter().take(lines.end).skip(lines.start) {
         for glyph in layout.glyphs.get(line.glyphs.clone()).unwrap_or_default() {
             let look = (line.paragraph, if glyph.bullet { 0 } else { glyph.run });
             let drawn = Glyph {
@@ -361,11 +376,17 @@ pub fn text_steps(
             .get(object.paragraph)
             .and_then(|l| l.get(object.run))
             .and_then(|l| l.equation.as_deref());
-        if let (true, Some(equation)) = (object.line < layout.shown, equation) {
+        if let (true, Some(equation)) = (lines.contains(&object.line), equation) {
             equation_of(equation, object, fonts, &map, &whole, &around, &mut steps)?;
         }
     }
-    for picture in &layout.pictures {
+    // A picture bullet stands on its paragraph's first line.
+    let first_line = |paragraph| layout.lines.iter().position(|l| l.paragraph == paragraph);
+    for picture in layout
+        .pictures
+        .iter()
+        .filter(|p| first_line(p.paragraph).is_some_and(|at| lines.contains(&at)))
+    {
         let Some(bitmap) = text
             .bullets
             .get(picture.paragraph)

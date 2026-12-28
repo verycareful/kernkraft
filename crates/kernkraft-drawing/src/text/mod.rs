@@ -27,7 +27,7 @@ pub use body::BodyProperties;
 pub(crate) use body::{anchor, direction};
 pub use equation::SetEquation;
 pub use read::read_text;
-pub use render::{set_text, text_steps, TextPlace};
+pub use render::{set_text, text_steps, text_steps_of, TextPlace};
 
 /// What a text body inherits from one level further out: a placeholder of
 /// the layout or master, the master's text style or the presentation's

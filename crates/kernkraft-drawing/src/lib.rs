@@ -45,7 +45,7 @@ pub use picture::{picture_steps, PictureEffects, Recolour};
 pub use style::{ShapeStyle, StyleRef, ThemeFont};
 pub use table::{table_steps, table_style, CellText, DrawnTable, TableSource};
 pub use text::{
-    read_text, set_text, text_steps, BodyProperties, BulletLook, Inherited, Link, Look, Strike,
-    StyleText, Text, TextContext, TextPlace, TextSource, Underline,
+    read_text, set_text, text_steps, text_steps_of, BodyProperties, BulletLook, Inherited, Link,
+    Look, Strike, StyleText, Text, TextContext, TextPlace, TextSource, Underline,
 };
 pub use theme::{ColourMap, ColourScheme, FontCollection, FontScheme, FormatScheme, Slot, Theme};

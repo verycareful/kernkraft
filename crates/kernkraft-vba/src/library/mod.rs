@@ -18,7 +18,7 @@ use crate::value::{Array, Bound, Object, Type, Value};
 
 /// Procedures of the library that open files, run programs, read the
 /// environment or the registry, or otherwise leave the document.
-const REFUSED: [&str; 40] = [
+pub(crate) const REFUSED: [&str; 40] = [
     "appactivate",
     "chdir",
     "chdrive",

@@ -20,6 +20,7 @@ mod error;
 mod fault;
 mod format;
 mod host;
+mod inspect;
 mod interp;
 mod lex;
 mod library;
@@ -33,6 +34,7 @@ pub use control::Control;
 pub use deck::{run_on_deck, Desk, Navigate, Outcome, ShowStand};
 pub use error::VbaError;
 pub use host::{Host, HostArg, HostError, HostObject, HostValue};
+pub use inspect::{inspect, Notice, NoticeKind};
 pub use project::{ModuleKind, Project, SourceModule};
 
 /// The stack a run has. Parsing and calls recurse, so a run gets its own

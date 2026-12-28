@@ -44,7 +44,7 @@ const FAILED: i32 = 0x8000_4005_u32 as i32;
 
 /// Members that would reach a file, another program or the network, whatever
 /// object they are asked of.
-const REFUSED_MEMBERS: [&str; 25] = [
+pub(crate) const REFUSED_MEMBERS: [&str; 25] = [
     "addmediaobject",
     "addmediaobject2",
     "addoleobject",

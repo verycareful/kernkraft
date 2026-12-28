@@ -287,6 +287,15 @@ impl EditSession {
         Ok(found)
     }
 
+    /// See [`crate::Deck::text_colour_at`].
+    pub fn text_colour(
+        &mut self,
+        target: TextTarget,
+        at: TextPosition,
+    ) -> Result<Option<crate::ColourDetails>, PptxError> {
+        self.deck.text_colour_at(target, at)
+    }
+
     /// Puts an input method's text over `range`, and gives the range it now
     /// composes. Composing on over the same range is one step of undo.
     pub fn compose(

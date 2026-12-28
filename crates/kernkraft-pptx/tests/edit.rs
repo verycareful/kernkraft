@@ -602,3 +602,78 @@ fn a_point_of_a_layer_names_its_cell_or_grouped_shape() {
     assert_eq!((hit.shape, hit.cell, at.offset), (6, None, 0));
     assert!(edit.hit_layer(SLIDE, 12345, 0.0, 0.0).is_err());
 }
+
+#[test]
+fn a_step_held_open_is_one_step_of_undo() {
+    let mut edit = simple("abc");
+    let before = edit.paragraphs(target(2)).unwrap();
+    let mark = edit.begin_step();
+    for text in ["x", "y"] {
+        edit.apply(Op::InsertText {
+            range: range(2, at(0, 0), at(0, 0)),
+            text: text.to_owned(),
+            style: RunStyle::default(),
+        })
+        .unwrap();
+        // A pause between two changes does not divide the step.
+        sleep(Duration::from_millis(1100));
+    }
+    let changed = edit.end_step(mark, "macro");
+    assert!(!changed.layers.is_empty());
+    assert_eq!(edit.undo_name(), Some("macro"));
+    edit.undo().unwrap();
+    assert_eq!(edit.paragraphs(target(2)).unwrap(), before);
+    assert!(edit.undo().is_none());
+}
+
+#[test]
+fn a_step_cancelled_leaves_the_deck_as_it_was() {
+    let mut edit = simple("abc");
+    let mark = edit.begin_step();
+    edit.apply(Op::InsertText {
+        range: range(2, at(0, 0), at(0, 0)),
+        text: "x".to_owned(),
+        style: RunStyle::default(),
+    })
+    .unwrap();
+    let changed = edit.cancel_step(mark);
+    assert!(
+        !changed.layers.is_empty(),
+        "what was taken back is drawn again"
+    );
+    assert_eq!(edit.paragraphs(target(2)).unwrap(), ["abc"]);
+    assert!(!edit.is_modified());
+    assert!(edit.undo().is_none());
+    assert!(edit.redo().is_none());
+}
+
+#[test]
+fn the_colour_of_text_is_the_one_it_is_drawn_in() {
+    let paragraph = format!(
+        "<a:p>{}{}</a:p>",
+        "<a:r><a:rPr><a:solidFill><a:srgbClr val=\"123456\"/></a:solidFill></a:rPr><a:t>ab</a:t></a:r>",
+        "<a:r><a:rPr><a:solidFill><a:schemeClr val=\"accent2\"/></a:solidFill></a:rPr><a:t>cd</a:t></a:r>"
+    );
+    let mut edit = session(&boxed(2, "", &paragraph));
+    let first = edit.text_colour(target(2), at(0, 0)).unwrap().unwrap();
+    assert_eq!((first.rgb, first.theme), (0x123456, None));
+    // The theme of the test decks makes accent 2 pure red.
+    let second = edit.text_colour(target(2), at(0, 2)).unwrap().unwrap();
+    assert_eq!((second.rgb, second.theme), (0xFF0000, Some("accent2")));
+}
+
+#[test]
+fn a_decks_macro_project_is_given_as_it_is_stored() {
+    let mut builder = Builder::new(vec![Slide::with("")]);
+    assert!(builder.open().macro_project().unwrap().is_none());
+    builder
+        .parts
+        .push(("ppt/vbaProject.bin".to_owned(), vec![0xD0, 0xCF, 1, 2, 3]));
+    builder.presentation_rels.push((
+        "rId9".to_owned(),
+        "http://schemas.microsoft.com/office/2006/relationships/vbaProject".to_owned(),
+        "vbaProject.bin".to_owned(),
+    ));
+    let stored = builder.open().macro_project().unwrap();
+    assert_eq!(stored, Some(vec![0xD0, 0xCF, 1, 2, 3]));
+}

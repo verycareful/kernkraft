@@ -331,6 +331,10 @@ struct Drafts {
     touched: Vec<(TextTarget, u32)>,
 }
 
+/// Where a held step began.
+#[derive(Debug)]
+pub struct StepMark(u64);
+
 /// A deck being edited.
 pub struct EditSession {
     deck: Deck,
@@ -407,28 +411,47 @@ impl EditSession {
         name: &str,
         body: impl FnOnce(&mut EditSession) -> Result<T, PptxError>,
     ) -> Result<(T, Changed), PptxError> {
-        self.commit();
-        let mark = self.history.open_group();
+        let mark = self.begin_step();
         match body(self) {
-            Ok(value) => {
-                self.composing = None;
-                self.history.close_group(mark, name);
-                let changed = self
-                    .history
-                    .last_changed()
-                    .filter(|_| self.history.changed_since(mark))
-                    .cloned()
-                    .unwrap_or_default();
-                Ok((value, changed))
-            }
+            Ok(value) => Ok((value, self.end_step(mark, name))),
             Err(error) => {
-                self.composing = None;
-                for part in self.history.abandon_group(mark) {
-                    self.deck.put_part(part);
-                }
+                self.cancel_step(mark);
                 Err(error)
             }
         }
+    }
+
+    /// Holds a step open: all applied until [`EditSession::end_step`] is one
+    /// step of undo, for a caller that cannot wrap its changes in
+    /// [`EditSession::group`].
+    pub fn begin_step(&mut self) -> StepMark {
+        self.commit();
+        StepMark(self.history.open_group())
+    }
+
+    /// Makes one step, named `name`, of all applied since `mark`, and gives
+    /// what it changed.
+    pub fn end_step(&mut self, mark: StepMark, name: &str) -> Changed {
+        self.composing = None;
+        self.history.close_group(mark.0, name);
+        self.history
+            .last_changed()
+            .filter(|_| self.history.changed_since(mark.0))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Takes back all applied since `mark`, and gives what is to be drawn
+    /// again.
+    pub fn cancel_step(&mut self, mark: StepMark) -> Changed {
+        self.composing = None;
+        let (parts, mut changed) = self.history.abandon_group(mark.0);
+        for part in parts {
+            changed.structure |= self.deck.put_part(part);
+        }
+        changed.caret = None;
+        changed.shapes.clear();
+        changed
     }
 
     pub fn undo(&mut self) -> Option<Changed> {

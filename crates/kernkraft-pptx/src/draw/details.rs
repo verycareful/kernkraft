@@ -16,7 +16,7 @@ use kernkraft_typeset::frame::{Anchor, Autofit, Direction};
 use crate::deck::Part;
 use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
-use crate::{Origin, PptxError, TextAnchor, TextDirection, TextFit};
+use crate::{Origin, PptxError, TextAnchor, TextDirection, TextFit, TextPosition, TextTarget};
 
 use super::{Canvas, Source};
 
@@ -273,6 +273,39 @@ fn locate(doc: &XmlDoc, node: NodeId, id: u32, groups: &mut Vec<NodeId>) -> Opti
 
 impl<'c> Canvas<'c> {
     /// What the slide's object `id` shows.
+    /// See [`crate::Deck::text_colour_at`].
+    pub fn text_colour(
+        &'c self,
+        part: &Part,
+        target: TextTarget,
+        at: TextPosition,
+    ) -> Result<Option<ColourDetails>, PptxError> {
+        let set = self
+            .body_text(part, target.shape, target.cell)?
+            .ok_or(PptxError::NoText(target.shape))?;
+        let (paragraph, looks) = set
+            .text
+            .paragraphs
+            .get(at.paragraph)
+            .zip(set.text.looks.get(at.paragraph))
+            .ok_or(PptxError::BadPosition)?;
+        let mut end = 0;
+        let mut found = None;
+        for (run, look) in paragraph.runs.iter().zip(looks) {
+            end += run.text.len();
+            if !run.text.is_empty() || found.is_none() {
+                found = Some(look);
+            }
+            if end > at.offset {
+                break;
+            }
+        }
+        match found.map(|look| &look.fill) {
+            Some(Fill::Solid(colour)) => colour_details(colour, &self.palette()).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     pub fn details(&'c self, part: &Part, id: u32) -> Result<ObjectDetails, PptxError> {
         let doc = &part.doc;
         let tree = shapes::tree(doc).ok_or(PptxError::BadPosition)?;

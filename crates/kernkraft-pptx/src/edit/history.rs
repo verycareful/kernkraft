@@ -229,19 +229,22 @@ impl History {
     }
 
     /// Takes back all recorded since `mark`, and gives the parts to put back,
-    /// the newest step's first. What it took back cannot be redone.
-    pub fn abandon_group(&mut self, mark: u64) -> Vec<Arc<Part>> {
+    /// the newest step's first, with what the steps had changed. What it took
+    /// back cannot be redone.
+    pub fn abandon_group(&mut self, mark: u64) -> (Vec<Arc<Part>>, Changed) {
         self.grouping = false;
         let mut back = Vec::new();
+        let mut changed = Changed::default();
         while self.done.back().is_some_and(|step| step.after >= mark) {
             if let Some(step) = self.done.pop_back() {
                 self.held -= step.bytes;
                 self.current = step.before;
+                changed.merge(step.changed);
                 back.extend(step.parts.into_iter().map(|(before, _)| before));
             }
         }
         self.trim();
-        back
+        (back, changed)
     }
 }
 

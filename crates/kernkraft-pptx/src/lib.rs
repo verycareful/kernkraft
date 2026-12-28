@@ -69,7 +69,7 @@ pub use edit::{
     Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
     MergeKind, Move, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange,
     PictureChange, Question, RunStyle, Saved, SelectionStyle, Shadow, Sides, SlideOp, State,
-    StyleOptions, TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit,
+    StepMark, StyleOptions, TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit,
     TextPosition, TextQuad, TextRange, TextTarget, Tone,
 };
 pub use error::PptxError;
@@ -776,6 +776,30 @@ impl Deck {
     pub fn set_memory(&mut self, bytes: usize) {
         self.options.memory = bytes;
         self.store = Store::new(bytes);
+    }
+
+    /// The deck's VBA project (`vbaProject.bin`) as it is stored, or `None`
+    /// for a deck with no macros.
+    pub fn macro_project(&self) -> Result<Option<Vec<u8>>, PptxError> {
+        let presentation = self.part(&self.presentation.part.name)?;
+        match presentation.of_kind("/vbaProject") {
+            Some(name) => Ok(Some(self.package.part(name)?.into_owned())),
+            None => Ok(None),
+        }
+    }
+
+    /// The colour of the character after `at` as it is painted, or of the one
+    /// before it at a paragraph's end. `None` where the text is not filled
+    /// with one colour.
+    pub(crate) fn text_colour_at(
+        &mut self,
+        target: TextTarget,
+        at: TextPosition,
+    ) -> Result<Option<ColourDetails>, PptxError> {
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(target.slide, &problems, |canvas, part| {
+            canvas.text_colour(part, target, at)
+        })
     }
 
     /// The text of the slide's notes, empty where it has none: a paragraph a

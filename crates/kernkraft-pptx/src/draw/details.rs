@@ -30,6 +30,13 @@ pub struct ObjectEntry {
     pub hidden: bool,
     /// The group that holds it, if one does.
     pub group: Option<u32>,
+    /// What it holds the place of (`ST_PlaceholderType`), if it is a
+    /// placeholder.
+    #[serde(skip)]
+    pub placeholder: Option<String>,
+    /// Whether it was made as a text box (`txBox`).
+    #[serde(skip)]
+    pub text_box: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -241,6 +248,10 @@ pub fn objects(part: &Part) -> Vec<ObjectEntry> {
                 name: shape.name.clone(),
                 hidden: shape.hidden,
                 group,
+                placeholder: shape.placeholder.as_ref().map(|p| p.kind.clone()),
+                text_box: xml::path(doc, shape.node, &["nvSpPr", "cNvSpPr"])
+                    .and_then(|n| xml::flag(doc, n, "txBox"))
+                    == Some(true),
             });
             if shape.kind == ShapeKind::Group {
                 walk(doc, shape.node, Some(shape.id), out);

@@ -4,9 +4,10 @@
 //! VBA macro projects: reading one (MS-OVBA), parsing its language (MS-VBAL)
 //! and running it.
 //!
-//! A running macro reaches nothing but its [`Host`]: there is no function here
-//! that opens a file, starts a process, reads the environment or a time zone,
-//! and a macro that asks for one stops with [`VbaError::Refused`].
+//! A running macro reaches nothing but its [`Host`]: the language opens no
+//! file, starts no process and reads no environment or time zone, and a macro
+//! that asks for one stops with [`VbaError::Refused`]. [`run_on_deck`] is the
+//! host of a deck's macros, which reaches the open deck and nothing past it.
 
 mod ast;
 mod coerce;
@@ -14,6 +15,7 @@ mod compression;
 mod control;
 mod date;
 mod decimal;
+mod deck;
 mod error;
 mod fault;
 mod format;
@@ -28,6 +30,7 @@ mod project;
 mod value;
 
 pub use control::Control;
+pub use deck::{run_on_deck, Desk, Navigate, Outcome, ShowStand};
 pub use error::VbaError;
 pub use host::{Host, HostArg, HostError, HostObject, HostValue};
 pub use project::{ModuleKind, Project, SourceModule};
@@ -50,6 +53,19 @@ pub fn run(
     host: &mut dyn Host,
     control: &Control,
 ) -> Result<(), VbaError> {
+    run_with(project, entry, &[], host, control)
+}
+
+/// [`run`] for a `Sub` that may take arguments, such as the shape whose
+/// action started it: the `Sub` is given as many of `arguments` as it takes,
+/// and must take all it requires from them.
+pub fn run_with(
+    project: &Project,
+    entry: &str,
+    arguments: &[HostValue],
+    host: &mut dyn Host,
+    control: &Control,
+) -> Result<(), VbaError> {
     std::thread::scope(|scope| {
         let run = std::thread::Builder::new()
             .name("vba".to_owned())
@@ -58,7 +74,7 @@ pub fn run(
                 let program = program::compile(project)?;
                 // What is left after the run's own frames and the host's.
                 let most = STACK - STACK / 8;
-                interp::Interpreter::new(&program, host, control, most).run(entry)
+                interp::Interpreter::new(&program, host, control, most).run(entry, arguments)
             })
             .map_err(|e| VbaError::Start { why: e.to_string() })?;
         run.join()

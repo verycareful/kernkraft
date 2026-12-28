@@ -3,7 +3,7 @@
 
 [package]
 name = "kernkraft-vba"
-description = "VBA macro projects: reading them, parsing their language and running it against a host"
+description = "VBA macro projects: reading them, parsing their language and running it against a host or an open deck"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,11 @@ publish.workspace = true
 [dependencies]
 encoding_rs.workspace = true
 kernkraft-opc.workspace = true
+kernkraft-pptx.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+kernkraft-fs.workspace = true
 
 [lints]
 workspace = true

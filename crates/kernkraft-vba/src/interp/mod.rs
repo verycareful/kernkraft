@@ -17,7 +17,7 @@ use crate::coerce::{self, Env};
 use crate::control::Control;
 use crate::error::VbaError;
 use crate::fault::{self, Fault, Result};
-use crate::host::Host;
+use crate::host::{Host, HostValue};
 use crate::ops;
 use crate::program::{Op, OpKind, Program};
 use crate::value::{Collection, Instance, Meter, Object, Released, Slot, Type, Value};
@@ -209,8 +209,13 @@ impl<'p, 'h> Interpreter<'p, 'h> {
         Ok(())
     }
 
-    /// Runs the public `Sub` named by `entry`, with no arguments.
-    pub fn run(&mut self, entry: &str) -> std::result::Result<(), VbaError> {
+    /// Runs the public `Sub` named by `entry`, given as many of `arguments`
+    /// as it takes.
+    pub fn run(
+        &mut self,
+        entry: &str,
+        arguments: &[HostValue],
+    ) -> std::result::Result<(), VbaError> {
         let wanted = entry.to_lowercase();
         let (module, name) = match wanted.rsplit_once('.') {
             Some((module, name)) => (Some(module), name),
@@ -229,7 +234,10 @@ impl<'p, 'h> Interpreter<'p, 'h> {
                         p.key == name
                             && p.public
                             && p.kind == crate::ast::ProcedureKind::Sub
-                            && p.parameters.iter().all(|q| q.optional || q.param_array)
+                            && p.parameters
+                                .iter()
+                                .skip(arguments.len())
+                                .all(|q| q.optional || q.param_array)
                     })
                     .map(|p| (at, p))
             });
@@ -240,10 +248,7 @@ impl<'p, 'h> Interpreter<'p, 'h> {
         };
         let result = self
             .prepare()
-            .and_then(|()| {
-                let mut frame = Frame::new(module, None, None);
-                self.call(&mut frame, module, procedure, None, &[])
-            })
+            .and_then(|()| self.call_entry(module, procedure, arguments))
             .and_then(|_| self.terminate());
         self.clear();
         match result {

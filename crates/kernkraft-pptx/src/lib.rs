@@ -36,7 +36,6 @@ use kernkraft_font::FontList;
 use kernkraft_fs::FileStamp;
 use kernkraft_fs::Progress;
 use kernkraft_opc::{Package, PartName, Target};
-use kernkraft_scene::Rect;
 use kernkraft_typeset::fonts::{FontSet, Replaced};
 
 use deck::{Part, Presentation};
@@ -82,7 +81,7 @@ pub use kernkraft_chart::{
 pub use kernkraft_diagram::edit::{Item as DiagramItem, Place};
 pub use kernkraft_drawing::LinearRgba;
 pub use kernkraft_opc::{OpcError, Password};
-pub use kernkraft_scene::PictureFormat;
+pub use kernkraft_scene::{PictureFormat, Rect};
 pub use morph::{Morph, MorphFrame, MorphLayer};
 pub use new::{new_deck, theme_elements, themes, DeckTheme};
 pub use pieces::AnimationPiece;

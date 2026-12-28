@@ -13,6 +13,7 @@ use super::{stack_position, ErrState, Frame, Interpreter};
 use crate::ast::{Argument, Expr, ProcedureKind};
 use crate::coerce;
 use crate::fault::{self, Fault, Result};
+use crate::host::HostValue;
 use crate::program::{CompiledParameter, Wanted};
 use crate::value::{
     slot, too_deep, Array, Bound, Charge, Collection, Instance, Object, Type, Value,
@@ -112,6 +113,37 @@ impl Interpreter<'_, '_> {
             );
         }
         self.invoke(module, procedure, me, bound)
+    }
+
+    /// Calls the procedure a run starts at, giving it what of `arguments` it
+    /// takes.
+    pub fn call_entry(
+        &mut self,
+        module: usize,
+        procedure: usize,
+        arguments: &[HostValue],
+    ) -> Result<Value> {
+        let program = self.program;
+        let parameters = &program.modules[module].procedures[procedure].parameters;
+        let given: Vec<Value> = arguments
+            .iter()
+            .take(parameters.iter().filter(|p| !p.param_array).count())
+            .map(|value| self.value_of_host(value.clone()))
+            .collect();
+        let mut given = given.into_iter();
+        let mut caller = Frame::new(module, None, None);
+        let mut bound = HashMap::new();
+        for parameter in parameters {
+            let place = if parameter.param_array {
+                let array = self.array_of(Vec::new(), Type::Variant)?;
+                Place::whole(slot(array, parameter.ty.clone()))
+            } else {
+                let value = given.next().map_or(Given::Missing, Given::Value);
+                self.bind(&mut caller, module, parameter, value)?
+            };
+            bound.insert(parameter.key.clone(), place);
+        }
+        self.invoke(module, procedure, None, bound)
     }
 
     /// Calls a procedure with values already worked out.

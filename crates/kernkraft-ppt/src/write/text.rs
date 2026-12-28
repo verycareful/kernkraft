@@ -447,8 +447,13 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
         .collect();
     let paragraph_styles = spread(&levels, length, (0, ParagraphStyle::default()));
     let numbering = spread(&body.numbering, length, ParagraphStyle::default());
+    let spacing = |at: usize| {
+        let kept = body.copy.as_ref().and_then(|c| c.spacing.get(at));
+        kept.copied().unwrap_or(0)
+    };
     let mut out = String::new();
     let mut start = 0;
+    let mut number = 0;
     while start < length {
         let end = body.chars[start.min(body.chars.len())..]
             .iter()
@@ -464,7 +469,16 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
         let inherited = &writing.inherited[level];
         let effective = direct.over(&inherited.paragraph);
         let written = if writing.flatten { &effective } else { &direct };
-        let (attributes, children) = paragraph_parts(written, &effective, writing.fonts);
+        let (mut attributes, children) = paragraph_parts(written, &effective, writing.fonts);
+        // The copy's places stand over the records'.
+        if let Some(&(margin, indent)) = body.copy.as_ref().and_then(|c| c.places.get(number)) {
+            for (name, value) in [("marL", margin), ("indent", indent)] {
+                if let Some(value) = value {
+                    attributes = with_attribute(&attributes, name, value);
+                }
+            }
+        }
+        number += 1;
         let level_attribute = if level > 0 {
             format!(" lvl=\"{level}\"")
         } else {
@@ -501,7 +515,16 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
         while at < end {
             let links = links_at(at);
             let run = |name: &str| {
-                run_properties(&style_at(at), name, languages[at], writing.fonts, &links)
+                let properties =
+                    run_properties(&style_at(at), name, languages[at], writing.fonts, &links);
+                match spacing(at) {
+                    0 => properties,
+                    kept => properties.replacen(
+                        &format!("<a:{name}"),
+                        &format!("<a:{name} spc=\"{kept}\""),
+                        1,
+                    ),
+                }
             };
             if let Some(field) = field_at(at) {
                 out += &field_element(field, &run("rPr"), writing);
@@ -518,6 +541,7 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
                 && body.chars[next] != LINE
                 && field_at(next).is_none()
                 && characters[next] == characters[at]
+                && spacing(next) == spacing(at)
                 && languages[next] == languages[at]
                 && links_at(next) == links
             {
@@ -541,6 +565,19 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
         start = end + 1;
     }
     out
+}
+
+/// `attributes` with `name` set to `value`, in place of what they said of it.
+fn with_attribute(attributes: &str, name: &str, value: i64) -> String {
+    let start = format!(" {name}=\"");
+    let mut out = attributes.to_owned();
+    if let Some(at) = out.find(&start) {
+        let from = at + start.len();
+        if let Some(end) = out[from..].find('"') {
+            out.replace_range(at..=from + end, "");
+        }
+    }
+    out + &format!("{start}{value}\"")
 }
 
 /// A field as its element, with the run properties `properties`.

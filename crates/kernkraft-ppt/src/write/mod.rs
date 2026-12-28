@@ -153,6 +153,7 @@ pub(crate) fn package(
 ) -> Result<(Package, Vec<NotCarried>), PptError> {
     let mut builder = Builder {
         source,
+        limits,
         gallery: Gallery::new(&source.document.pictures, source.pictures),
         masters: Vec::new(),
         loose: TextStyle::default(),
@@ -182,6 +183,7 @@ pub(crate) fn package(
 }
 
 struct Builder<'a, 'b> {
+    limits: &'b Limits,
     source: &'b Source<'a>,
     gallery: Gallery<'a>,
     links: Links<'a>,
@@ -449,6 +451,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             fields,
             gallery: &mut self.gallery,
             links: &mut self.links,
+            limits: self.limits,
             relations: Relations::default(),
             lost: Vec::new(),
             next_index: 1,

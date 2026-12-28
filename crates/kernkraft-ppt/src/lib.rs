@@ -13,6 +13,7 @@ mod error;
 mod headers;
 mod links;
 mod macros;
+mod metro;
 mod persist;
 mod pp9;
 mod record;

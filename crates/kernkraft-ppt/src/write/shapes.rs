@@ -5,9 +5,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use kernkraft_opc::Limits;
+
 use crate::document::Document;
 use crate::drawing::{flag, Box4, Properties, Shape};
 use crate::links::Interaction;
+use crate::metro;
 use crate::record::Record;
 use crate::style::{ParagraphStyle, TextStyle};
 use crate::text::{text_type, TextBody};
@@ -174,6 +177,7 @@ pub(crate) struct Writer<'a, 'g, 'p> {
     pub fields: Fields,
     pub gallery: &'g mut Gallery<'p>,
     pub links: &'g mut Links<'p>,
+    pub limits: &'p Limits,
     pub relations: Relations,
     pub lost: Vec<String>,
     /// The next index a body placeholder of this page takes.
@@ -618,6 +622,7 @@ impl<'a> Writer<'a, '_, '_> {
                 .map(|p| u32::try_from(p.len() + 1).unwrap_or(u32::MAX))
                 .collect()
         });
+        let body = body.map(|body| self.with_copy(shape, body));
         let text = self.text_body(p, held, body)?;
         let identity = self.identity(shape);
         if let (Some(lengths), Some(&id)) = (lengths, self.renamed.get(&shape.id)) {
@@ -627,6 +632,20 @@ impl<'a> Writer<'a, '_, '_> {
             "<p:sp><p:nvSpPr>{identity}{nv}<p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr>{xfrm}{geometry}{fill}{line}{}</p:spPr>{text}</p:sp>",
             look::shadow(p)
         ))
+    }
+
+    /// `body` with what the shape's own newer copy adds to it.
+    fn with_copy(&mut self, shape: &Shape<'a>, mut body: TextBody) -> TextBody {
+        if let Some(blob) = shape.properties.data(metro::METRO_BLOB) {
+            match metro::read(blob, &body, self.limits) {
+                Ok(kept) => body.copy = kept,
+                Err(metro::Unreadable) => self.lost.push(
+                    "the indents and letter spacing of a shape's newer copy, which cannot be read"
+                        .to_owned(),
+                ),
+            }
+        }
+        body
     }
 
     /// The `p:txBody` of a shape, or nothing for one that holds no text and

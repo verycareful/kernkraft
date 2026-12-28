@@ -5,6 +5,7 @@
 //! fields among them (MS-PPT sections 2.9.41 to 2.9.58).
 
 use crate::links::Interaction;
+use crate::metro::Kept;
 use crate::record::{kind, Fields, Record};
 use crate::style::{CharStyle, ParagraphStyle, Ruler};
 use crate::PptError;
@@ -100,6 +101,8 @@ pub(crate) struct TextBody {
     /// Set where the shape's text is kept in the slide list: its index there.
     pub outline: Option<usize>,
     pub links: Vec<TextLink>,
+    /// What the shape's newer copy adds, where its words are these.
+    pub copy: Option<Kept>,
 }
 
 impl TextBody {

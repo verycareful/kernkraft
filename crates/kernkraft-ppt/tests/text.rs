@@ -221,3 +221,86 @@ fn a_master_level_takes_what_it_leaves_unsaid_from_the_level_above() {
     assert!(second.contains("<a:buChar char=\"-\"/>"), "{second}");
     assert!(second.contains("<a:spcPct val=\"20000\"/>"), "{second}");
 }
+
+/// The property that holds the newer copy of a shape (MS-ODRAW section
+/// 2.3.4.41).
+const METRO_BLOB: u16 = 0x03A9;
+
+/// The copy PowerPoint keeps: a package whose shape is written as DrawingML.
+fn copy(paragraphs: &str) -> Vec<u8> {
+    use std::io::Write;
+    let shape = format!(
+        "<p:sp xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+         xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+         <p:txBody><a:bodyPr/>{paragraphs}</p:txBody></p:sp>"
+    );
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    out.start_file("drs/shapexml.xml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    out.write_all(shape.as_bytes()).unwrap();
+    out.finish().unwrap().into_inner()
+}
+
+/// A numbered box saying "One" and "Two words", with `blob` beside it.
+fn boxed(blob: Vec<u8>) -> (String, usize) {
+    let spec = ShapeSpec {
+        kind: 202,
+        id: 2049,
+        flags: 0xA00,
+        anchor: Some(PLACE),
+        complex: vec![(METRO_BLOB, blob)],
+        textbox: vec![text_header(4), text_chars("One\rTwo words")],
+        ..ShapeSpec::default()
+    };
+    let mut made = presentation(vec![slide(&[shape(&spec)], &[])]);
+    let (deck, lost) = read(&made.bytes()).unwrap();
+    (saved(deck, SLIDE), lost.len())
+}
+
+fn said(text: &str, spacing: &str) -> String {
+    format!("<a:r><a:rPr{spacing}/><a:t>{text}</a:t></a:r>")
+}
+
+#[test]
+fn indents_and_letter_spacing_come_from_the_newer_copy() {
+    let place = "<a:pPr marL=\"624078\" indent=\"-514350\"/>";
+    let blob = copy(&format!(
+        "<a:p>{place}{}</a:p><a:p><a:pPr marL=\"0\" indent=\"0\"/>{}{}</a:p>",
+        said("One", ""),
+        said("Two ", " spc=\"0\""),
+        said("words", " spc=\"300\" b=\"1\""),
+    ));
+    let (xml, lost) = boxed(blob);
+    assert_eq!(lost, 0);
+    let paragraphs: Vec<&str> = xml.split("<a:p>").skip(1).collect();
+    assert!(
+        paragraphs[0].contains(" marL=\"624078\" indent=\"-514350\""),
+        "{xml}"
+    );
+    assert!(paragraphs[1].contains(" marL=\"0\" indent=\"0\""), "{xml}");
+    // The spaced word is a run of its own; only its spacing is taken.
+    let spaced = paragraphs[1].split("<a:r>").nth(2).unwrap();
+    assert!(spaced.starts_with("<a:rPr spc=\"300\""), "{xml}");
+    assert!(spaced.contains("<a:t>words</a:t>"), "{xml}");
+    assert!(!spaced.contains("b=\"1\""), "{xml}");
+    assert!(!paragraphs[0].contains("spc="), "{xml}");
+}
+
+#[test]
+fn a_copy_of_other_words_is_left_alone() {
+    let blob = copy(&format!(
+        "<a:p><a:pPr marL=\"624078\"/>{}</a:p><a:p>{}</a:p>",
+        said("Won", " spc=\"300\""),
+        said("Two words", ""),
+    ));
+    let (xml, lost) = boxed(blob);
+    assert_eq!(lost, 0);
+    assert!(!xml.contains("624078") && !xml.contains("spc="), "{xml}");
+}
+
+#[test]
+fn a_copy_that_cannot_be_read_is_reported() {
+    let (xml, lost) = boxed(b"PK\x03\x04 not a package".to_vec());
+    assert_eq!(lost, 1);
+    assert!(xml.contains("Two words"), "{xml}");
+}

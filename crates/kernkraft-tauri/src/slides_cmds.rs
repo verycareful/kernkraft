@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 
 use kernkraft_fs::BaseDirs;
@@ -24,10 +25,11 @@ use kernkraft_slides_engine::{
     HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
     PartRequest, PasswordRequest, PictureRequest, PosterRequest, Question, RangeRequest,
-    RenderRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest,
-    SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
+    RenderRequest, RunMacroRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest,
+    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
+    TransitionRequest,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use tauri::Runtime;
 
 use crate::error::WireError;
@@ -43,6 +45,8 @@ const PAINTER_FOLDER: &str = "kernkraft/slides-painter";
 pub(crate) struct SlidesState {
     engine: Engine,
     owners: Mutex<HashMap<i64, String>>,
+    /// Where the answer of the question a deck's macro waits on goes.
+    answers: Mutex<HashMap<i64, Sender<Value>>>,
 }
 
 impl SlidesState {
@@ -53,6 +57,7 @@ impl SlidesState {
         SlidesState {
             engine: Engine::new(folder, Memory::default()),
             owners: Mutex::new(HashMap::new()),
+            answers: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -92,6 +97,7 @@ impl<R: Runtime> Kernkraft<R> {
 
     pub fn slides_close(&self, handle: i64) -> Result<Fields, WireError> {
         lock(&self.0.slides.owners).remove(&handle);
+        lock(&self.0.slides.answers).remove(&handle);
         Ok(self.slides().close(HandleRequest { handle }))
     }
 
@@ -559,6 +565,56 @@ impl<R: Runtime> Kernkraft<R> {
         Ok(self.slides().try_gpu_again()?)
     }
 
+    /// The deck's macros, their code and what in it to look at first.
+    pub fn slides_macros(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        Ok(self.slides().macros(request)?)
+    }
+
+    /// Runs a macro of the deck and returns when it ends. `tell` is given
+    /// each event of the engine's `MacroScreen`, answering whether it was
+    /// delivered; a `message`, `input` or `keep` event then waits for
+    /// `slides_answer_macro`.
+    pub fn slides_run_macro(
+        &self,
+        request: RunMacroRequest,
+        mut tell: impl FnMut(Value) -> bool,
+    ) -> Result<Fields, WireError> {
+        let handle = request.handle;
+        let mut screen = |event: Value| {
+            if !matches!(event["type"].as_str(), Some("message" | "input" | "keep")) {
+                // What is only shown needs no answer, delivered or not.
+                tell(event);
+                return Value::Null;
+            }
+            let (sender, answer) = channel();
+            lock(&self.0.slides.answers).insert(handle, sender);
+            if !tell(event) {
+                lock(&self.0.slides.answers).remove(&handle);
+            }
+            // With the sender dropped the question goes unanswered.
+            answer.recv().unwrap_or(Value::Null)
+        };
+        Ok(self.slides().run_macro(request, &mut screen)?)
+    }
+
+    /// Answers the question the deck's macro waits on; `answered` says
+    /// whether one was waiting.
+    pub fn slides_answer_macro(&self, handle: i64, answer: Value) -> Result<Fields, WireError> {
+        let waiting = lock(&self.0.slides.answers).remove(&handle);
+        let answered = waiting.is_some_and(|sender| sender.send(answer).is_ok());
+        let mut fields = Fields::new();
+        fields.insert("answered".to_owned(), json!(answered));
+        Ok(fields)
+    }
+
+    /// Stops the deck's macro, giving up a question it waits on.
+    pub fn slides_stop_macro(&self, request: HandleRequest) -> Result<Fields, WireError> {
+        let handle = request.handle;
+        let stopped = self.slides().stop_macro(request);
+        lock(&self.0.slides.answers).remove(&handle);
+        Ok(stopped)
+    }
+
     /// Closes the decks opened from window `label`, or all for `None`.
     pub(crate) fn slides_shutdown(&self, label: Option<&str>) {
         let handles: Vec<i64> = {
@@ -574,6 +630,7 @@ impl<R: Runtime> Kernkraft<R> {
             handles
         };
         for handle in handles {
+            lock(&self.0.slides.answers).remove(&handle);
             self.slides().close(HandleRequest { handle });
         }
     }

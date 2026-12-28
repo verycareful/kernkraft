@@ -98,3 +98,49 @@ fn a_password_is_set_and_asked_for_over_the_bridge() {
         json!(true)
     );
 }
+
+#[path = "../../kernkraft-pptx/tests/common/mod.rs"]
+mod deck;
+
+#[path = "../../kernkraft-vba/tests/support/project_file.rs"]
+mod project_file;
+
+#[test]
+fn a_macro_is_listed_and_run_with_its_questions_as_strings() {
+    let dir = tempfile::tempdir().unwrap();
+    let slides = slides(dir.path());
+    let mut builder = deck::Builder::new(vec![deck::Slide::with("")]);
+    builder.parts.push((
+        "ppt/vbaProject.bin".to_owned(),
+        project_file::file(&[(
+            "Module1",
+            true,
+            "Sub Main()\r\nMsgBox InputBox(\"Name?\")\r\nEnd Sub\r\n",
+        )]),
+    ));
+    builder.presentation_rels.push((
+        "rId9".to_owned(),
+        "http://schemas.microsoft.com/office/2006/relationships/vbaProject".to_owned(),
+        "vbaProject.bin".to_owned(),
+    ));
+    let opened = ok(&slides.open(&json!({ "path": builder.file() }).to_string()));
+    let request = json!({ "handle": opened["handle"] }).to_string();
+    assert_eq!(
+        ok(&slides.macros(&request))["macros"][0]["name"],
+        "Module1.Main"
+    );
+
+    let run = json!({ "handle": opened["handle"], "name": "Main" }).to_string();
+    let mut asked = Vec::new();
+    let answer = ok(&slides.run_macro(&run, &mut |event| {
+        asked.push(event.to_owned());
+        Some(if event.contains("\"input\"") {
+            "{\"text\":\"Kern\"}".to_owned()
+        } else {
+            "{\"button\":1}".to_owned()
+        })
+    }));
+    assert_eq!(answer["error"], serde_json::Value::Null);
+    assert!(asked[1].contains("\"prompt\":\"Kern\""), "{asked:?}");
+    assert_eq!(ok(&slides.stop_macro(&request))["stopping"], json!(false));
+}

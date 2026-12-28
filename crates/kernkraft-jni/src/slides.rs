@@ -22,12 +22,12 @@ use kernkraft_slides_engine::{
     FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
     HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
-    PasswordRequest, PictureRequest, PosterRequest, RangeRequest, RenderRequest, SaveRequest,
-    SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest,
-    ThumbnailRequest, TransitionRequest,
+    PasswordRequest, PictureRequest, PosterRequest, RangeRequest, RenderRequest, RunMacroRequest,
+    SaveRequest, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
+    TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::guard::{respond, run};
 use crate::spell::spelling;
@@ -83,6 +83,30 @@ impl Slides {
         })
     }
 
+    /// Runs a macro, giving `screen` each event as JSON and reading its
+    /// answer, as `MacroScreen` of the engine does. An answer of `None`
+    /// answers nothing.
+    pub fn run_macro(
+        &self,
+        request: &str,
+        screen: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> String {
+        run(request, |request: RunMacroRequest| {
+            let mut exchange = |event: Value| {
+                screen(&event.to_string())
+                    .and_then(|answer| serde_json::from_str(&answer).ok())
+                    .unwrap_or(Value::Null)
+            };
+            self.engine.run_macro(request, &mut exchange)
+        })
+    }
+
+    pub fn stop_macro(&self, request: &str) -> String {
+        run(request, |request: HandleRequest| {
+            Ok(self.engine.stop_macro(request))
+        })
+    }
+
     pub fn close(&self, request: &str) -> String {
         run(request, |request: HandleRequest| {
             self.handles().remove(&request.handle);
@@ -97,6 +121,7 @@ impl Slides {
     operation!(undo, HandleRequest);
     operation!(set_password, PasswordRequest);
     operation!(redo, HandleRequest);
+    operation!(macros, HandleRequest);
     operation!(compose, ComposeRequest);
     operation!(commit, HandleRequest);
     operation!(paragraphs, TargetRequest);

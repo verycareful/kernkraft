@@ -25,7 +25,7 @@ use crate::{cancelled, object, picture, wire, Engine, Session, SlideRequest};
 /// What a session keeps of its show and of the last pictures asked for.
 #[derive(Default)]
 pub(crate) struct Showing {
-    show: Option<Show>,
+    pub(crate) show: Option<Show>,
     /// The animations of a slide, read at a revision of the deck.
     timeline: Option<(u32, u64, Arc<Timeline>)>,
     /// A Morph between two slides, worked out at a revision of the deck.
@@ -304,7 +304,7 @@ fn transition_fields(found: &Transition) -> Value {
 }
 
 /// Where a show stands, with what `done` did.
-fn standing(show: &Show, deck: &Deck, done: ShowMove) -> Result<Fields, WireError> {
+pub(crate) fn standing(show: &Show, deck: &Deck, done: ShowMove) -> Result<Fields, WireError> {
     let state = show.state();
     let timeline = show.timeline();
     let slide = show.slide();

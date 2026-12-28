@@ -302,7 +302,8 @@ impl Changed {
         }
     }
 
-    fn merge(&mut self, later: Changed) {
+    /// Adds what a later change made differ.
+    pub fn merge(&mut self, later: Changed) {
         for (slide, layer) in later.layers {
             self.layer(slide, layer);
         }

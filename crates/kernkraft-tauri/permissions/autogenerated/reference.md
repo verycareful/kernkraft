@@ -128,6 +128,10 @@ Allows every kernkraft command
 - `allow-slides-set-limits`
 - `allow-slides-try-gpu-again`
 - `allow-slides-show`
+- `allow-slides-macros`
+- `allow-slides-run-macro`
+- `allow-slides-answer-macro`
+- `allow-slides-stop-macro`
 - `allow-slides-frame`
 - `allow-slides-transition`
 - `allow-slides-still`
@@ -1964,6 +1968,32 @@ Denies the slides_animations command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-answer-macro`
+
+</td>
+<td>
+
+Enables the slides_answer_macro command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-answer-macro`
+
+</td>
+<td>
+
+Denies the slides_answer_macro command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-cancel`
 
 </td>
@@ -2666,6 +2696,32 @@ Denies the slides_layouts command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-macros`
+
+</td>
+<td>
+
+Enables the slides_macros command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-macros`
+
+</td>
+<td>
+
+Denies the slides_macros command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-media`
 
 </td>
@@ -3004,6 +3060,32 @@ Denies the slides_render command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-run-macro`
+
+</td>
+<td>
+
+Enables the slides_run_macro command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-run-macro`
+
+</td>
+<td>
+
+Denies the slides_run_macro command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-save`
 
 </td>
@@ -3309,6 +3391,32 @@ Enables the slides_still command without any pre-configured scope.
 <td>
 
 Denies the slides_still command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-stop-macro`
+
+</td>
+<td>
+
+Enables the slides_stop_macro command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-stop-macro`
+
+</td>
+<td>
+
+Denies the slides_stop_macro command without any pre-configured scope.
 
 </td>
 </tr>

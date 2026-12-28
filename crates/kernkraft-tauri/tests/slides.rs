@@ -216,3 +216,74 @@ fn a_password_is_set_and_asked_for_over_the_commands() {
         true
     );
 }
+
+#[path = "../../kernkraft-vba/tests/support/project_file.rs"]
+mod project_file;
+
+/// A macro that asks for a name and shows it.
+fn macro_deck() -> Value {
+    let mut builder = Builder::new(vec![Slide::with("")]);
+    builder.parts.push((
+        "ppt/vbaProject.bin".to_owned(),
+        project_file::file(&[(
+            "Module1",
+            true,
+            "Sub Main()\r\nMsgBox InputBox(\"Name?\")\r\nEnd Sub\r\n",
+        )]),
+    ));
+    builder.presentation_rels.push((
+        "rId9".to_owned(),
+        "http://schemas.microsoft.com/office/2006/relationships/vbaProject".to_owned(),
+        "vbaProject.bin".to_owned(),
+    ));
+    json!(kernkraft_tauri::WirePath::from(&builder.file()))
+}
+
+#[test]
+fn a_macro_waits_for_each_answer_and_can_be_stopped() {
+    let e = env();
+    let window = e.webview("main");
+    let opened = invoke(&window, "slides_open", json!({ "path": macro_deck() })).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let request = json!({ "request": { "handle": handle } });
+    let found = invoke(&window, "slides_macros", request.clone()).unwrap();
+    assert_eq!(found["macros"][0]["name"], "Module1.Main");
+
+    let run = || serde_json::from_value(json!({ "handle": handle, "name": "Main" })).unwrap();
+    let mut asked = Vec::new();
+    let done =
+        e.kk.slides_run_macro(run(), |event| {
+            let answer = match event["type"].as_str() {
+                Some("input") => json!({ "text": "Kern" }),
+                _ => json!({ "button": 1 }),
+            };
+            asked.push(event);
+            // The webview answers from another command, on another thread.
+            let kk = e.kk.clone();
+            std::thread::spawn(move || {
+                while kk.slides_answer_macro(handle, answer.clone()).unwrap()["answered"] == false {
+                    std::thread::yield_now();
+                }
+            });
+            true
+        })
+        .unwrap();
+    assert_eq!(done["error"], Value::Null);
+    assert_eq!(asked[1]["prompt"], "Kern");
+
+    // Stopping gives up the question it waits on.
+    let kk = e.kk.clone();
+    let done =
+        e.kk.slides_run_macro(run(), |_| {
+            let kk = kk.clone();
+            std::thread::spawn(move || {
+                let request = serde_json::from_value(json!({ "handle": handle })).unwrap();
+                kk.slides_stop_macro(request).unwrap();
+            });
+            true
+        })
+        .unwrap();
+    assert_ne!(done["error"], Value::Null);
+    let answered = e.kk.slides_answer_macro(handle, json!({})).unwrap();
+    assert_eq!(answered["answered"], false);
+}

@@ -7,8 +7,8 @@
 //! in the functions they call: these are shells.
 
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JByteBuffer, JClass, JString};
-use jni::{Env, EnvUnowned};
+use jni::objects::{JByteBuffer, JClass, JObject, JString, JValue};
+use jni::{jni_sig, jni_str, Env, EnvUnowned};
 
 use kernkraft_pdf_engine::WireError;
 
@@ -47,6 +47,73 @@ fn read(env: &Env<'_>, request: &JString<'_>) -> Result<String, WireError> {
 
 fn give<'local>(env: &mut Env<'local>, reply: &str) -> jni::errors::Result<JString<'local>> {
     JString::from_str(env, reply)
+}
+
+/// The local references one event's strings need.
+const EVENT_REFERENCES: usize = 8;
+
+/// Gives `screen` one event of a running macro through its
+/// `String exchange(String)` and answers what it returned.
+fn exchange(
+    env: &mut Env<'_>,
+    screen: &JObject<'_>,
+    event: &str,
+) -> jni::errors::Result<Option<String>> {
+    env.with_local_frame(EVENT_REFERENCES, |env| {
+        let event = JString::from_str(env, event)?;
+        let answer = env
+            .call_method(
+                screen,
+                jni_str!("exchange"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(&event)],
+            )?
+            .l()?;
+        if answer.is_null() {
+            return Ok(None);
+        }
+        let answer = env.cast_local::<JString>(answer)?;
+        Ok(Some(answer.try_to_string(env)?))
+    })
+}
+
+/// Runs a macro of the deck, its events going to `screen`. An exception the
+/// screen throws stops the macro and is thrown on to the caller once the run
+/// has ended.
+#[no_mangle]
+pub extern "system" fn Java_dev_kern_slidesbridge_KernkraftSlides_nativeRunMacro<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    request: JString<'local>,
+    screen: JObject<'local>,
+) -> JString<'local> {
+    env.with_env(|env| {
+        let reply = match read(env, &request) {
+            Ok(text) => {
+                let mut failed = None;
+                let reply = with_slides(|slides| {
+                    slides.run_macro(&text, &mut |event| {
+                        // No call may follow one that failed, whose exception
+                        // is still pending.
+                        if failed.is_some() {
+                            return None;
+                        }
+                        exchange(env, &screen, event).unwrap_or_else(|error| {
+                            failed = Some(error);
+                            None
+                        })
+                    })
+                });
+                if let Some(error) = failed {
+                    return Err(error);
+                }
+                reply
+            }
+            Err(error) => respond(|| Err(error)),
+        };
+        give(env, &reply)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Defines the export `$symbol`, which answers `$operation` applied to the
@@ -218,6 +285,14 @@ export!(
 export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeAddCaption,
     |r| with_slides(|s| s.add_caption(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeMacros,
+    |r| with_slides(|s| s.macros(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeStopMacro,
+    |r| with_slides(|s| s.stop_macro(r))
 );
 export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeExportPdf,

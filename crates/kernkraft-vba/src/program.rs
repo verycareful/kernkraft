@@ -115,6 +115,8 @@ pub(crate) struct CompiledParameter {
 #[derive(Debug)]
 pub(crate) struct CompiledProcedure {
     pub key: String,
+    /// The name as written.
+    pub name: String,
     pub kind: ProcedureKind,
     pub parameters: Vec<CompiledParameter>,
     pub returns: Type,
@@ -414,6 +416,7 @@ impl Compiler<'_> {
         }
         Ok(CompiledProcedure {
             key: procedure.name.key.clone(),
+            name: procedure.name.text.clone(),
             kind: procedure.kind,
             parameters,
             returns,

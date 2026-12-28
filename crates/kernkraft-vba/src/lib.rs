@@ -42,6 +42,42 @@ pub use project::{ModuleKind, Project, SourceModule};
 /// used are ever touched.
 const STACK: usize = 64 * 1024 * 1024;
 
+/// A `Sub` that can be run by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroEntry {
+    /// `Module.Name`, as [`run`] takes it.
+    pub name: String,
+    /// Whether it takes the shape whose action starts it.
+    pub takes_shape: bool,
+}
+
+/// The `Sub`s of `project` a user can choose to run, in the order they stand:
+/// the public ones of its modules that are not classes, requiring no argument
+/// or one.
+pub fn macros(project: &Project) -> Result<Vec<MacroEntry>, VbaError> {
+    let program = program::compile(project)?;
+    Ok(program
+        .modules
+        .iter()
+        .filter(|module| !module.is_class)
+        .flat_map(|module| {
+            module.procedures.iter().filter_map(|procedure| {
+                let required = procedure
+                    .parameters
+                    .iter()
+                    .filter(|p| !p.optional && !p.param_array)
+                    .count();
+                let runs =
+                    procedure.public && procedure.kind == ast::ProcedureKind::Sub && required <= 1;
+                runs.then(|| MacroEntry {
+                    name: format!("{}.{}", module.name, procedure.name),
+                    takes_shape: required == 1,
+                })
+            })
+        })
+        .collect())
+}
+
 /// Runs the public `Sub` of `project` named by `entry` (`Name` or
 /// `Module.Name`) against `host`, and returns when it ends. Nothing runs
 /// unless this is called: no module's automatic procedures are ever started on

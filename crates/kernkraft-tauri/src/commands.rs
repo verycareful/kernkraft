@@ -22,6 +22,7 @@ use kernkraft_pdf_engine::edit::Op;
 use kernkraft_pdf_engine::Fields;
 use kernkraft_theme::{Follow, UserChoice};
 use kernkraft_volumes::{Device, DiskId};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime, Window};
 
 use crate::apps_cmds::{WireAppDefault, WireAppList, WireMime, WireOpened, WireServiceActions};
@@ -1137,6 +1138,44 @@ pub(crate) async fn slides_find<R: Runtime>(
 ) -> Result<Fields, WireError> {
     let kk = app.kernkraft();
     blocking(move || kk.slides_find(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_macros<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HandleRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_macros(request)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_run_macro<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::RunMacroRequest,
+    events: Channel<serde_json::Value>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_run_macro(request, |event| events.send(event).is_ok())).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_answer_macro<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    answer: serde_json::Value,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_answer_macro(handle, answer)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_stop_macro<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::HandleRequest,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_stop_macro(request)).await
 }
 
 #[tauri::command]

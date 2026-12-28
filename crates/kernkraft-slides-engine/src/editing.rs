@@ -769,6 +769,7 @@ impl Engine {
     /// Applies the edits in order. With a name, or more than one, they are
     /// one step of undo, and all or none are made.
     pub fn edit(&self, request: EditRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         // Read before the deck is taken: a paste needs what was copied.
         let clipboard = self.clipboard().clone();
         self.sessions.with(request.handle, |session| {
@@ -806,6 +807,7 @@ impl Engine {
     }
 
     pub fn undo(&self, request: crate::HandleRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         self.sessions.with(request.handle, |session| {
             let made = session.edit.undo().unwrap_or_default();
             changed(session, &made)
@@ -813,6 +815,7 @@ impl Engine {
     }
 
     pub fn redo(&self, request: crate::HandleRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         self.sessions.with(request.handle, |session| {
             let made = session.edit.redo().unwrap_or_default();
             changed(session, &made)
@@ -822,6 +825,7 @@ impl Engine {
     /// An input method's text over `range`; the answer's `composing` is what
     /// it now composes.
     pub fn compose(&self, request: ComposeRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         self.sessions.with(request.handle, |session| {
             let range = Texts::default().range(&session.edit, request.range)?;
             let (composing, made) = session

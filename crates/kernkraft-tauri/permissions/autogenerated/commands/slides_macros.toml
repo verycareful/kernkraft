@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-macros"
+description = "Enables the slides_macros command without any pre-configured scope."
+commands.allow = ["slides_macros"]
+
+[[permission]]
+identifier = "deny-slides-macros"
+description = "Denies the slides_macros command without any pre-configured scope."
+commands.deny = ["slides_macros"]

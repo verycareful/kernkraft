@@ -7,6 +7,7 @@
 mod deck;
 mod editing;
 mod exporting;
+mod macros;
 mod models;
 mod old;
 mod painting;
@@ -15,8 +16,7 @@ mod spelling;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use kernkraft_drawing::{turn_of, turned, Frame};
 use kernkraft_font::FontList;
@@ -29,6 +29,7 @@ use kernkraft_pptx::{
     PptxError, SlideDrawing, SlideId,
 };
 use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
+use kernkraft_vba::Control;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -42,6 +43,7 @@ pub use editing::{
 };
 pub use exporting::{ExportPdfRequest, ExportPictureRequest, LayoutName, PaperName};
 pub use kernkraft_pptx::Question;
+pub use macros::{MacroScreen, MacroShape, RunMacroRequest};
 pub use models::{ModelFileRequest, ModelPictureRequest};
 use painting::PaintThread;
 pub use showing::{
@@ -85,6 +87,10 @@ struct Session {
     showing: showing::Showing,
     /// The old presentation the deck was made from, which is never written.
     original: Option<old::Original>,
+    /// The file's name, as a macro reads it.
+    name: String,
+    /// The short date pattern the deck was opened with.
+    date_format: Option<String>,
 }
 
 impl Session {
@@ -105,6 +111,8 @@ pub struct Engine {
     fonts: RwLock<Arc<FontList>>,
     memory: RwLock<Memory>,
     painter: RwLock<PaintThread>,
+    /// The macro running on each deck that has one, to be stopped.
+    running: Mutex<HashMap<i64, Arc<Control>>>,
 }
 
 #[derive(Deserialize)]
@@ -347,11 +355,18 @@ impl Engine {
         Engine {
             sessions: Registry::new(),
             clipboard: Mutex::default(),
+            running: Mutex::default(),
             jobs: Jobs::default(),
             fonts: RwLock::new(Arc::new(FontList::default())),
             memory: RwLock::new(memory),
             painter: RwLock::new(PaintThread::new(state_dir, memory.painter)),
         }
+    }
+
+    /// The running macros. A panic while it is locked leaves it whole: each
+    /// step that holds the lock is one `HashMap` call or a flag set.
+    fn running(&self) -> MutexGuard<'_, HashMap<i64, Arc<Control>>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn painter<R>(&self, body: impl FnOnce(&PaintThread) -> R) -> R {
@@ -378,7 +393,7 @@ impl Engine {
         let options = OpenOptions {
             fonts: self.fonts(),
             memory: self.memory().deck,
-            short_date: request.date_format,
+            short_date: request.date_format.clone(),
             password: request.password.map(Password::new),
             ..OpenOptions::default()
         };
@@ -410,6 +425,12 @@ impl Engine {
             copied: None,
             showing: showing::Showing::default(),
             original: opened.original,
+            name: request
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            date_format: request.date_format,
         });
         let mut fields = object(fields);
         fields.insert("handle".to_owned(), json!(handle));
@@ -418,6 +439,9 @@ impl Engine {
 
     pub fn close(&self, request: HandleRequest) -> Fields {
         self.jobs.cancel_for(request.handle);
+        self.stop_macro(HandleRequest {
+            handle: request.handle,
+        });
         let mut fields = Fields::new();
         fields.insert(
             "closed".to_owned(),

@@ -567,6 +567,31 @@ fn a_macro_run_from_a_shape_is_given_that_shape() {
     assert!(matches!(outcome.result, Err(VbaError::NoSuchMacro { .. })));
 }
 
+#[test]
+fn the_macros_a_user_can_choose_are_listed() {
+    let source = "Sub Main()\nEnd Sub\n\
+                  Sub Mark(s As Shape)\nEnd Sub\n\
+                  Private Sub Hidden()\nEnd Sub\n\
+                  Sub Two(a, b)\nEnd Sub\n\
+                  Function Half()\nEnd Function\n";
+    let project = project(vec![
+        module("Module1", ModuleKind::Standard, source),
+        module("Class1", ModuleKind::Class, "Sub Inner()\nEnd Sub\n"),
+    ]);
+    let found: Vec<(String, bool)> = kernkraft_vba::macros(&project)
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.name, m.takes_shape))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Module1.Main".to_owned(), false),
+            ("Module1.Mark".to_owned(), true)
+        ]
+    );
+}
+
 /// A quiz: a slide a question, the answer typed into a box, and the score
 /// written on the last slide.
 #[test]

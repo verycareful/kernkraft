@@ -107,7 +107,10 @@ impl EngineDesk<'_> {
 
     /// Tells the screen what to draw again.
     fn flush(&mut self) {
-        let pending = std::mem::take(&mut self.pending);
+        let mut pending = std::mem::take(&mut self.pending);
+        // A macro's changes move neither the user's caret nor the selection.
+        pending.caret = None;
+        pending.shapes.clear();
         if pending == Changed::default() {
             return;
         }
@@ -365,8 +368,9 @@ impl Engine {
 
     /// Runs a macro the user chose, and returns when it ends: `error` where it
     /// failed (as the `keep` event gives it), `kept` whether what it changed
-    /// stays, then what to draw again as `slides_edit` answers. While it runs,
-    /// the deck takes no other edit, undo or redo.
+    /// stays, then `modified`, `undo` and `redo` as `slides_edit` answers;
+    /// what to draw again has come in `changed` events. While it runs, the
+    /// deck takes no other edit, undo or redo.
     pub fn run_macro(
         &self,
         request: RunMacroRequest,

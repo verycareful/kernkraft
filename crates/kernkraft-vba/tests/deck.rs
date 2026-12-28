@@ -442,6 +442,14 @@ fn without_a_show_its_window_is_an_error_a_macro_can_handle() {
 fn a_macro_undoes_as_one_step() {
     let mut bench = bench("one-step");
     let before = slide_ids(&bench).len();
+    let parts = |bench: &Bench| {
+        bench
+            .edit
+            .changed_parts()
+            .map(|(name, bytes)| (name.as_str().to_owned(), bytes))
+            .collect::<Vec<_>>()
+    };
+    let bytes = parts(&bench);
     let outcome = run_main(
         &mut bench,
         "ActivePresentation.Slides(2).Shapes(\"Box\").TextFrame.TextRange.Text = \"one\"\n\
@@ -456,6 +464,8 @@ fn a_macro_undoes_as_one_step() {
     assert_eq!(slide_ids(&bench).len(), before);
     assert_eq!(text_of(&bench, 1, "Box"), "");
     assert_ne!(bench.edit.undo_name(), Some("macro"));
+    // Undone, every part is byte for byte what it was.
+    assert_eq!(parts(&bench), bytes);
 }
 
 #[test]

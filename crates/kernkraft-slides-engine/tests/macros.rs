@@ -160,6 +160,7 @@ fn a_run_asks_the_screen_and_tells_it_what_to_draw() {
     assert_eq!(types(&events), ["input", "changed", "message"]);
     assert_eq!(events[0]["prompt"], "Name?");
     assert_eq!(events[1]["layers"][0]["slide"], 256);
+    assert_eq!(events[1]["caret"], Value::Null);
     assert_eq!(while_running, ["MacroRunning", "MacroRunning"]);
     assert_eq!(answer["error"], Value::Null);
     assert_eq!(answer["kept"], true);

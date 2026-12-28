@@ -316,6 +316,11 @@ pub enum ObjectOp {
         shapes: Vec<u32>,
         effects: NewEffects,
     },
+    /// Changes the objects' 3-D settings.
+    SetThreeD {
+        shapes: Vec<u32>,
+        change: ThreeDChange,
+    },
     SetPicture {
         shape: u32,
         change: PictureChange,
@@ -459,6 +464,7 @@ impl ObjectOp {
             ObjectOp::SetFill { .. } => "fill",
             ObjectOp::SetLine { .. } => "line",
             ObjectOp::SetEffects { .. } => "effects",
+            ObjectOp::SetThreeD { .. } => "threeD",
             ObjectOp::SetPicture { .. } => "picture",
             ObjectOp::CompressPictures { .. } => "compressPictures",
             ObjectOp::Table { .. } => "table",
@@ -495,9 +501,11 @@ pub(super) use clipboard::REFERENCES;
 pub(super) mod paint;
 mod table;
 mod table_style;
+mod three_d;
 
 pub use clipboard::Guide;
 pub use table::{Cells, Sides, StyleOptions, TableOp};
+pub use three_d::{BevelChange, CameraChange, DepthColour, Inherited, ThreeDChange};
 
 /// An object and the groups that hold it, the outermost first.
 #[derive(Clone)]
@@ -1791,6 +1799,23 @@ impl EditSession {
         drafts: &mut Drafts,
         changed: &mut Changed,
     ) -> Result<(), PptxError> {
+        if let ObjectOp::SetThreeD { shapes, change } = op {
+            change.check()?;
+            let inherited = self.deck.inherited_three_d(slide)?;
+            return self.on_tree(drafts, changed, slide, |tree| {
+                let mut tops = Vec::new();
+                let none = three_d::Inherited::default();
+                for found in tree.drawn(shapes)? {
+                    if let Ok(properties) = tree.geometry_holder(&found) {
+                        let from = inherited.get(&found.shape.id).unwrap_or(&none);
+                        if tree.three_d(properties, change, from)? {
+                            tops.push(found.top);
+                        }
+                    }
+                }
+                Ok(tops)
+            });
+        }
         if let ObjectOp::InsertMedia {
             data,
             extension,
@@ -2077,6 +2102,7 @@ fn object(
         // Done by the session, which holds the pictures and parts.
         ObjectOp::CompressPictures { .. }
         | ObjectOp::Paste { .. }
+        | ObjectOp::SetThreeD { .. }
         | ObjectOp::InsertMedia { .. }
         | ObjectOp::SetMedia { .. }
         | ObjectOp::InsertModel { .. }

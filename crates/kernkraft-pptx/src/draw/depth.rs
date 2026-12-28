@@ -27,11 +27,11 @@ const CHORDS: u32 = 16;
 /// English Metric Units to a point (20.1.2.1).
 const EMU_PER_POINT: f64 = 12_700.0;
 /// Angles are written in sixty-thousandths of a degree (20.1.10.3).
-const ANGLE_UNITS: f64 = 60_000.0;
+pub(super) const ANGLE_UNITS: f64 = 60_000.0;
 /// Chords to each curve of a bevel's profile; a bevel is a few points wide.
 const BEVEL_CHORDS: u32 = 8;
 /// `a:bevelT`'s width and height where it says none (20.1.5.3), in points.
-const BEVEL_SIZE: f64 = 6.0;
+pub(super) const BEVEL_SIZE: f64 = 6.0;
 /// Points either side of a spot that its affine map is taken from.
 const NEARBY: f64 = 0.01;
 /// Degrees: a field of view is less than this.
@@ -59,7 +59,7 @@ struct TopBevel {
     height: f64,
 }
 
-fn rig(name: &str) -> Option<LightRig> {
+pub(crate) fn rig(name: &str) -> Option<LightRig> {
     use LightRig as R;
     Some(match name {
         "threePt" => R::ThreePoint,
@@ -81,7 +81,7 @@ fn rig(name: &str) -> Option<LightRig> {
     })
 }
 
-fn material(name: &str) -> Option<Material> {
+pub(crate) fn material(name: &str) -> Option<Material> {
     use Material as M;
     Some(match name {
         "legacyMatte" => M::LegacyMatte,
@@ -102,7 +102,7 @@ fn material(name: &str) -> Option<Material> {
     })
 }
 
-fn bevel(name: &str) -> Option<Bevel> {
+pub(crate) fn bevel(name: &str) -> Option<Bevel> {
     use Bevel as B;
     Some(match name {
         "angle" => B::Angle,
@@ -123,7 +123,7 @@ fn bevel(name: &str) -> Option<Bevel> {
 
 /// The preset of a `prstCamera` name, which is the variant's with a small first
 /// letter.
-fn preset(name: &str) -> Option<PresetCamera> {
+pub(crate) fn preset(name: &str) -> Option<PresetCamera> {
     PresetCamera::ALL.iter().copied().find(|p| {
         let variant = format!("{p:?}");
         variant.len() == name.len() && variant.eq_ignore_ascii_case(name)

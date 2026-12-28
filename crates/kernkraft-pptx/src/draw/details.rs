@@ -5,9 +5,11 @@
 //! fill, line, effects, text box and adjustments, resolved the way it is
 //! drawn.
 
+use std::collections::HashMap;
+
 use kernkraft_drawing::{
-    adjustment_values, carry, outline, Adjustments, Axis, BodyProperties, Course, EffectSpec,
-    EndStyle, Fill, Frame, Geometry, GroupTransform, Line, Palette, Size,
+    adjustment_values, carry, outline, Adjustments, Axis, BodyProperties, Colour, Course,
+    EffectSpec, EndStyle, Fill, Frame, Geometry, GroupTransform, Line, Palette, Size,
 };
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{Dash, EndKind};
@@ -18,7 +20,9 @@ use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::{Origin, PptxError, TextAnchor, TextDirection, TextFit, TextPosition, TextTarget};
 
+use super::depth::{ANGLE_UNITS, BEVEL_SIZE};
 use super::{Canvas, Source};
+use crate::edit::InheritedThreeD;
 
 /// One object of a slide, hidden ones and those inside groups included.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -56,6 +60,8 @@ pub struct ObjectDetails {
     pub fill: Option<FillDetails>,
     pub line: Option<LineDetails>,
     pub effects: Option<EffectDetails>,
+    /// `None` where neither the object nor its placeholder says any.
+    pub three_d: Option<ThreeDDetails>,
     pub text_box: Option<TextBoxDetails>,
     pub adjustments: Vec<Adjustment>,
     /// The yellow handles of a preset or a custom outline, in points from the
@@ -64,6 +70,41 @@ pub struct ObjectDetails {
     /// The points of a custom outline that can be moved.
     pub points: Vec<PointDetails>,
     pub table: Option<TableDetails>,
+}
+
+/// An object's 3-D settings as the file has them.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreeDDetails {
+    /// Whether the object says them itself.
+    pub own: bool,
+    pub bevel: Option<BevelDetails>,
+    /// Points from the front face to the back.
+    pub depth: f64,
+    pub depth_colour: Option<ColourDetails>,
+    pub material: Option<String>,
+    pub camera: Option<CameraDetails>,
+    /// The light rig.
+    pub light: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BevelDetails {
+    pub preset: String,
+    /// In points.
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraDetails {
+    pub preset: String,
+    /// Degrees of latitude, longitude and revolution in place of the preset's.
+    pub rotation: Option<[f64; 3]>,
+    /// Degrees.
+    pub field_of_view: Option<f64>,
 }
 
 /// The size of a table and its merged cells.
@@ -317,6 +358,37 @@ impl<'c> Canvas<'c> {
         }
     }
 
+    pub fn inherited_three_d(&'c self, part: &Part) -> HashMap<u32, InheritedThreeD> {
+        let mut out = HashMap::new();
+        let Some(tree) = shapes::tree(&part.doc) else {
+            return out;
+        };
+        let source = Source {
+            part,
+            origin: Origin::Slide,
+        };
+        // A picture takes nothing after a placeholder's shape properties.
+        let placeholders = shapes::children(&part.doc, tree)
+            .into_iter()
+            .filter(|s| s.placeholder.is_some() && s.kind != ShapeKind::Picture);
+        for shape in placeholders {
+            let levels = self.levels(source, &shape);
+            let first = |name: &str| {
+                levels.all().skip(1).find_map(|(part, node)| {
+                    let properties = xml::child(&part.doc, node, "spPr")?;
+                    let found = xml::a_child(&part.doc, properties, name)?;
+                    Some((part.doc.clone(), found))
+                })
+            };
+            let inherited = InheritedThreeD {
+                scene: first("scene3d"),
+                solid: first("sp3d"),
+            };
+            out.insert(shape.id, inherited);
+        }
+        out
+    }
+
     pub fn details(&'c self, part: &Part, id: u32) -> Result<ObjectDetails, PptxError> {
         let doc = &part.doc;
         let tree = shapes::tree(doc).ok_or(PptxError::BadPosition)?;
@@ -338,6 +410,7 @@ impl<'c> Canvas<'c> {
             fill: None,
             line: None,
             effects: None,
+            three_d: None,
             text_box: None,
             adjustments: Vec::new(),
             handles: Vec::new(),
@@ -380,6 +453,11 @@ impl<'c> Canvas<'c> {
         if let Some((effects, palette)) = &looks.effects {
             details.effects = Some(effect_details(effects, palette, is_own("effectLst"))?);
         }
+        details.three_d = three_d_details(
+            &properties,
+            &looks.fill.1,
+            is_own("scene3d") || is_own("sp3d"),
+        )?;
         if shape.kind == ShapeKind::Shape {
             details.text_box = Some(text_box(&levels)?);
         }
@@ -594,6 +672,68 @@ fn effect_details(
         }
     }
     Ok(out)
+}
+
+/// What the nearest of `levels` that says so writes of the 3-D settings.
+fn three_d_details(
+    levels: &[(&XmlDoc, NodeId)],
+    palette: &Palette<'_>,
+    own: bool,
+) -> Result<Option<ThreeDDetails>, PptxError> {
+    let first = |name: &str| {
+        levels
+            .iter()
+            .find_map(|&(doc, node)| Some((doc, xml::a_child(doc, node, name)?)))
+    };
+    let (scene, solid) = (first("scene3d"), first("sp3d"));
+    if scene.is_none() && solid.is_none() {
+        return Ok(None);
+    }
+    let mut out = ThreeDDetails {
+        own,
+        bevel: None,
+        depth: 0.0,
+        depth_colour: None,
+        material: None,
+        camera: None,
+        light: None,
+    };
+    let number =
+        |doc: &XmlDoc, node, name| xml::attr(doc, node, name).and_then(|v| v.parse::<f64>().ok());
+    if let Some((doc, solid)) = solid {
+        out.depth = number(doc, solid, "extrusionH").map_or(0.0, |v| v / EMU_PER_POINT);
+        out.material = xml::attr(doc, solid, "prstMaterial").map(str::to_owned);
+        if let Some(top) = xml::a_child(doc, solid, "bevelT") {
+            let points = |name| number(doc, top, name).map_or(BEVEL_SIZE, |v| v / EMU_PER_POINT);
+            out.bevel = Some(BevelDetails {
+                preset: xml::attr(doc, top, "prst").unwrap_or("circle").to_owned(),
+                width: points("w"),
+                height: points("h"),
+            });
+        }
+        if let Some(colour) = xml::a_child(doc, solid, "extrusionClr") {
+            if let Some(colour) = Colour::inside(doc, colour)? {
+                out.depth_colour = Some(colour_details(&colour, palette)?);
+            }
+        }
+    }
+    if let Some((doc, scene)) = scene {
+        if let Some(camera) = xml::a_child(doc, scene, "camera") {
+            let degrees = |node, name| number(doc, node, name).map_or(0.0, |v| v / ANGLE_UNITS);
+            out.camera = Some(CameraDetails {
+                preset: xml::attr(doc, camera, "prst")
+                    .unwrap_or_default()
+                    .to_owned(),
+                rotation: xml::a_child(doc, camera, "rot")
+                    .map(|r| [degrees(r, "lat"), degrees(r, "lon"), degrees(r, "rev")]),
+                field_of_view: number(doc, camera, "fov").map(|v| v / ANGLE_UNITS),
+            });
+        }
+        out.light = xml::a_child(doc, scene, "lightRig")
+            .and_then(|light| xml::attr(doc, light, "rig"))
+            .map(str::to_owned);
+    }
+    Ok(Some(out))
 }
 
 fn text_box(levels: &super::shape::Levels<'_>) -> Result<TextBoxDetails, PptxError> {

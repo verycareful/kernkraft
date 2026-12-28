@@ -4,7 +4,7 @@
 //! A slide turned into layers, one for each top-level object (ECMA-376
 //! Part 1, 19.3).
 
-mod depth;
+pub(crate) mod depth;
 mod details;
 mod frame;
 mod ink;
@@ -16,9 +16,10 @@ pub(crate) use ink::ink_steps;
 pub(crate) use shape::content_xfrm;
 
 pub use details::{
-    objects, Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails,
-    GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint,
-    PointDetails, ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
+    objects, Adjustment, AxisDetails, BevelDetails, Bounds, CameraDetails, ColourDetails,
+    EffectDetails, FillDetails, GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails,
+    ObjectEntry, Paint, PointDetails, ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
+    ThreeDDetails,
 };
 
 use std::cell::RefCell;

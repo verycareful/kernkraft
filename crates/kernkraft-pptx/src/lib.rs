@@ -27,7 +27,7 @@ mod transition;
 mod xml;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -48,9 +48,9 @@ pub use clips::{Caption, ClipKind, ClipSource, ClipStart, MediaClip};
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use draw::model3d::{ModelInfo, ModelLook, ModelShot};
 pub use draw::{
-    Adjustment, AxisDetails, Bounds, ColourDetails, EffectDetails, FillDetails, GlowDetails,
-    HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry, Paint, PointDetails,
-    ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
+    Adjustment, AxisDetails, BevelDetails, Bounds, CameraDetails, ColourDetails, EffectDetails,
+    FillDetails, GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry,
+    Paint, PointDetails, ShadowDetails, StopDetails, TableDetails, TextBoxDetails, ThreeDDetails,
 };
 pub use edit::chart::ChartData;
 pub use edit::comments::{Comment, CommentOp, Reply, ThreadKind};
@@ -64,12 +64,13 @@ pub use edit::timing_types::{
     CustomShowOp, EffectClass, EffectStart, MediaChange, NewCaption, TimingOp, TransitionChange,
 };
 pub use edit::{
-    Affinity, Alignment, CapsChoice, Cells, Changed, ColourChoice, CopiedStyle, DeckKind, Depth,
-    Edge, EditSession, End, FindOptions, Guide, LanguageText, LineSpacing, LinkTarget, List, Look,
-    MergeKind, Move, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, ParagraphChange,
-    PictureChange, Question, RunStyle, Saved, SelectionStyle, Shadow, Sides, SlideOp, State,
-    StepMark, StyleOptions, TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit,
-    TextPosition, TextQuad, TextRange, TextTarget, Tone,
+    Affinity, Alignment, BevelChange, CameraChange, CapsChoice, Cells, Changed, ColourChoice,
+    CopiedStyle, DeckKind, Depth, DepthColour, Edge, EditSession, End, FindOptions, Guide,
+    LanguageText, LineSpacing, LinkTarget, List, Look, MergeKind, Move, NewEffects, NewFill,
+    NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange, Question, RunStyle, Saved,
+    SelectionStyle, Shadow, Sides, SlideOp, State, StepMark, StyleOptions, TableOp, TextAnchor,
+    TextBoxChange, TextCaret, TextDirection, TextFit, TextPosition, TextQuad, TextRange,
+    TextTarget, ThreeDChange, Tone,
 };
 pub use error::PptxError;
 pub use export::{ExportOptions, Paper, PerPage, PrintLayout};
@@ -580,6 +581,18 @@ impl Deck {
     }
 
     /// Where the target's top level shape stands.
+    /// The 3-D settings the slide's placeholders take from their layout or
+    /// master, by shape id.
+    pub(crate) fn inherited_three_d(
+        &mut self,
+        slide: SlideId,
+    ) -> Result<HashMap<u32, edit::InheritedThreeD>, PptxError> {
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(slide, &problems, |canvas, part| {
+            Ok(canvas.inherited_three_d(part))
+        })
+    }
+
     pub(crate) fn top_frame(
         &mut self,
         target: TextTarget,

@@ -48,10 +48,11 @@ pub use comments::CommentOp;
 pub use diagram::DiagramOp;
 pub use input::{FindOptions, LanguageText, SelectionStyle, State, TextCaret, TextQuad};
 pub use kernkraft_typeset::caret::{Affinity, Move, Position as TextPosition};
+pub(crate) use objects::Inherited as InheritedThreeD;
 pub use objects::{
-    Cells, Depth, Edge, End, Guide, MergeKind, NewEffects, NewFill, NewGeometry, NewLine, ObjectOp,
-    PictureChange, Shadow, Sides, StyleOptions, TableOp, TextAnchor, TextBoxChange, TextDirection,
-    TextFit, Tone,
+    BevelChange, CameraChange, Cells, Depth, DepthColour, Edge, End, Guide, MergeKind, NewEffects,
+    NewFill, NewGeometry, NewLine, ObjectOp, PictureChange, Shadow, Sides, StyleOptions, TableOp,
+    TextAnchor, TextBoxChange, TextDirection, TextFit, ThreeDChange, Tone,
 };
 pub use save::{DeckKind, Question, Saved};
 pub use slides::{Look, SlideOp};

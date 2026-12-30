@@ -38,6 +38,7 @@ use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::line::TextLayout;
 
 use crate::deck::{Part, Presentation};
+use crate::emphasis::Emphasis;
 use crate::media::Media;
 use crate::parts::Layout;
 use crate::shapes::{self, Shape, ShapeKind};
@@ -64,6 +65,8 @@ pub struct Canvas<'a> {
     /// The part of each shape drawn: all of it, but for a picture an
     /// animation moves on its own.
     pub part: TargetPart,
+    /// What an effect of the show changes of the shape drawn.
+    pub emphasis: Option<&'a Emphasis>,
 }
 
 /// What kind of page is drawn.
@@ -495,7 +498,8 @@ impl Canvas<'_> {
         let Some(shape) = found else {
             return Ok(None);
         };
-        if shape.kind != ShapeKind::Shape && shape.kind != ShapeKind::Connector {
+        let has_text = shape.kind == ShapeKind::Shape || shape.kind == ShapeKind::Connector;
+        if part != TargetPart::Shape && !has_text {
             return Err(PptxError::Unsupported(
                 "only a shape's text animates on its own".to_owned(),
             ));

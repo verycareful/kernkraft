@@ -52,7 +52,32 @@ fn byte(share: f64) -> u8 {
     (share.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// `colour` with `shift` added to its hue in degrees, its saturation and its
+/// luminance, the last two as fractions.
+pub fn hsl_shifted(colour: Rgba, [hue, saturation, luminance]: [f64; 3]) -> Rgba {
+    let mut hsl = Hsl::of([colour.r, colour.g, colour.b].map(|c| f64::from(c) / 255.0));
+    hsl.hue += hue;
+    hsl.saturation += saturation;
+    hsl.luminance += luminance;
+    let [r, g, b] = hsl.srgb().map(byte);
+    Rgba {
+        r,
+        g,
+        b,
+        a: colour.a,
+    }
+}
+
 impl LinearRgba {
+    /// An sRGB colour as linear light.
+    pub fn from_rgba(colour: Rgba) -> LinearRgba {
+        let share = |c: u8| f64::from(c) / 255.0;
+        LinearRgba {
+            a: share(colour.a),
+            ..LinearRgba::from_srgb([colour.r, colour.g, colour.b].map(share))
+        }
+    }
+
     pub(crate) fn from_srgb([r, g, b]: [f64; 3]) -> LinearRgba {
         LinearRgba {
             r: decode(r),

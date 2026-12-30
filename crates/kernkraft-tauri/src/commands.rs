@@ -899,12 +899,16 @@ pub(crate) async fn slides_render<R: Runtime>(
     scale: f64,
     area: Option<[f64; 4]>,
     part: Option<kernkraft_slides_engine::PartRequest>,
+    emphasis: Option<kernkraft_slides_engine::EmphasisRequest>,
     job: Option<u64>,
 ) -> Result<tauri::ipc::Response, WireError> {
     let kk = app.kernkraft();
-    let picture =
-        blocking(move || kk.slides_render(handle, slide, layer, revision, scale, area, part, job))
-            .await?;
+    let picture = blocking(move || {
+        kk.slides_render(
+            handle, slide, layer, revision, scale, area, part, emphasis, job,
+        )
+    })
+    .await?;
     Ok(tauri::ipc::Response::new(picture))
 }
 

@@ -9,6 +9,7 @@ mod deck;
 mod draw;
 mod edit;
 mod embedded;
+mod emphasis;
 mod error;
 mod export;
 mod fields;
@@ -74,6 +75,7 @@ pub use edit::{
     TextOutline, TextPosition, TextQuad, TextRange, TextTarget, ThreeDChange, Tone,
 };
 pub use embedded::EmbeddedFile;
+pub use emphasis::Emphasis;
 pub use error::PptxError;
 pub use export::{ExportOptions, Paper, PerPage, PrintLayout};
 pub use frames::{PieceFrame, ShapeFrame};
@@ -366,6 +368,7 @@ impl Deck {
             layout: &layout,
             theme: &layout.master.theme,
             map: kernkraft_drawing::ColourMap::in_force(layout.master.map, None, over),
+            emphasis: None,
             fonts: &self.fonts,
             media: &self.media,
             now: self.now,
@@ -427,6 +430,7 @@ impl Deck {
             layout: &layout,
             theme: overridden.as_ref().unwrap_or(theme),
             map,
+            emphasis: None,
             fonts: &self.fonts,
             media: &self.media,
             now: self.now,

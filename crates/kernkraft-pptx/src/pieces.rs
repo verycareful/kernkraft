@@ -11,8 +11,8 @@ use std::cell::RefCell;
 use kernkraft_scene::{Rect, Transform};
 use kernkraft_typeset::line::TextLayout;
 
-use crate::draw::BodyText;
-use crate::{Deck, Origin, PptxError, SlideId, TargetPart, TextTarget};
+use crate::draw::{BodyText, Canvas};
+use crate::{Deck, Emphasis, Origin, PptxError, SlideId, TargetPart, TextTarget};
 
 /// One part of a shape, drawn by [`Deck::layer_part`].
 #[derive(Debug, Clone, PartialEq)]
@@ -261,6 +261,28 @@ impl Deck {
         // What cannot be drawn is told when the slide is drawn.
         let problems = RefCell::new(Vec::new());
         self.with_canvas(id, &problems, |canvas, slide| {
+            canvas.part_layer(slide, shape, part)
+        })?
+        .ok_or(PptxError::NoShape(shape))
+    }
+
+    /// As [`Deck::layer_part`], with the colours and styles an emphasis
+    /// effect gives it. A picture or a group takes the colours of its shapes'
+    /// fills and lines.
+    pub fn emphasised_layer(
+        &mut self,
+        id: SlideId,
+        shape: u32,
+        part: TargetPart,
+        emphasis: &Emphasis,
+    ) -> Result<kernkraft_scene::Layer, PptxError> {
+        // What cannot be drawn is told when the slide is drawn.
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(id, &problems, |canvas, slide| {
+            let canvas = Canvas {
+                emphasis: Some(emphasis),
+                ..*canvas
+            };
             canvas.part_layer(slide, shape, part)
         })?
         .ok_or(PptxError::NoShape(shape))

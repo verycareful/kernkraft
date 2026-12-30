@@ -8,14 +8,15 @@ use std::sync::Arc;
 
 use kernkraft_drawing::{
     composed, line_step, outline, picture_steps, read_effects, read_text, set_text, shape_effects,
-    shape_steps, text_steps, turn_of, with_effects, Adjustments, EffectSpec, Fill, Frame, Geometry,
-    Inherited, Line, Outline, Palette, Picture, PictureFill, ShapeStyle, Size, StyleText,
+    shape_steps, text_steps, turn_of, with_effects, Adjustments, Colour, EffectSpec, Fill, Frame,
+    Geometry, Inherited, Line, Outline, Palette, Picture, PictureFill, ShapeStyle, Size, StyleText,
     Surroundings, TextContext, TextPlace, TextSource, ThemeFont,
 };
 use kernkraft_opc::{NodeId, XmlDoc};
 use kernkraft_scene::{BlendMode, Path, Rect, Step, Transform};
 
 use crate::deck::Part;
+use crate::emphasis::{self, Emphasis};
 use crate::media::is_vector;
 use crate::parts;
 use crate::pieces::{reveal, run_starts};
@@ -333,6 +334,12 @@ impl<'c> Canvas<'c> {
         pictures: &dyn Fn(&str) -> Option<Picture>,
     ) -> Result<Local, PptxError> {
         let (fill, fill_palette) = &looks.fill;
+        let blank = Fill::Solid(Colour::rgb([0; 3]));
+        let emphasis = self.emphasis;
+        let fill = match fill {
+            Fill::None if emphasis.is_some_and(Emphasis::fills) => &blank,
+            own => own,
+        };
         let themed = self.styled_three_d(style.as_ref());
         let around = Surroundings {
             palette: *fill_palette,
@@ -353,12 +360,19 @@ impl<'c> Canvas<'c> {
                 &outline,
                 &around,
             )?;
+            if let Some(emphasis) = emphasis {
+                emphasis.recolour(emphasis::FILL, &mut steps, false);
+            }
             if let Some((line, palette)) = &looks.line {
                 let around = Surroundings {
                     palette: *palette,
                     ..around
                 };
-                steps.extend(shape_steps(&outline, &Fill::None, Some(line), &around)?);
+                let mut lines = shape_steps(&outline, &Fill::None, Some(line), &around)?;
+                if let Some(emphasis) = emphasis {
+                    emphasis.recolour(emphasis::LINE, &mut lines, false);
+                }
+                steps.extend(lines);
             }
         }
         let face = steps.len();
@@ -398,7 +412,7 @@ impl<'c> Canvas<'c> {
             let number = self.slide_number;
             let now = self.now;
             let fields = |kind: &str| crate::fields::text(kind, number, now);
-            let text = read_text(
+            let mut text = read_text(
                 &TextSource {
                     doc,
                     body,
@@ -415,13 +429,21 @@ impl<'c> Canvas<'c> {
             for problem in &text.problems {
                 self.report(problem.clone());
             }
+            if let Some(emphasis) = emphasis {
+                emphasis.restyle(&mut text, self.part);
+            }
             let layout = set_text(&text, place.rect, self.fonts)?;
             // A body with no text draws nothing, and is kept for the caret.
             let letters = self.part != TargetPart::Background
                 && !shapes::plain_text(doc, body).trim().is_empty();
             if letters {
                 let shown = reveal(&layout, &run_starts(&text), self.part);
-                steps.extend(text_steps(&text, &shown, self.fonts, &place, &around)?);
+                let mut drawn = text_steps(&text, &shown, self.fonts, &place, &around)?;
+                if let Some(emphasis) = emphasis {
+                    let marked = text.looks.iter().flatten().any(|l| l.highlight.is_some());
+                    emphasis.recolour(emphasis::LETTERS, &mut drawn, marked);
+                }
+                steps.extend(drawn);
             }
             texts.push(LocalText {
                 layout,

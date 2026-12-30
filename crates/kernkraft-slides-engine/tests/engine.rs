@@ -50,6 +50,7 @@ fn render(handle: i64, layer: u64, revision: u64) -> RenderRequest {
         scale: 2.0,
         area: None,
         part: None,
+        emphasis: None,
         job: None,
     }
 }
@@ -867,4 +868,29 @@ fn a_deck_opens_with_its_sections() {
         again["sections"],
         json!([{ "name": "Start", "slides": [256] }])
     );
+}
+
+#[test]
+fn a_layer_is_rendered_with_the_emphasis_a_frame_gives() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let layer = layers(&engine, handle)["layers"][0].clone();
+    let shot = |emphasis: Value| {
+        let mut request = render(
+            handle,
+            layer["id"].as_u64().unwrap(),
+            layer["revision"].as_u64().unwrap(),
+        );
+        request.emphasis = serde_json::from_value(emphasis).unwrap();
+        let (_, pixels) = engine.render(request).unwrap();
+        pixels[pixels.len() / 2..][..4].to_vec()
+    };
+    assert_eq!(shot(Value::Null), [255, 0, 0, 255]);
+    // As a frame's piece carries them.
+    let blue = json!({
+        "tints": [{ "attribute": "fillcolor", "from": null, "to": [0, 0, 255, 255],
+            "shift": [0.0, 0.0, 0.0], "progress": 1.0 }],
+        "styles": {},
+    });
+    assert_eq!(shot(blue), [0, 0, 255, 255]);
 }

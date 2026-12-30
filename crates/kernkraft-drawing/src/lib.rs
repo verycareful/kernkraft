@@ -25,7 +25,7 @@ mod text;
 mod theme;
 mod xml;
 
-pub use colour::{Change, Colour, LinearRgba, Palette};
+pub use colour::{hsl_shifted, Change, Colour, LinearRgba, Palette};
 pub use effect::{read_effects, shape_effects, with_effects, EffectSpec, Reshape};
 pub use error::DrawingError;
 pub use fill::{

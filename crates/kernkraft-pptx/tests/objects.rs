@@ -8,13 +8,15 @@
 
 mod common;
 
-use common::{xfrm, Builder, Slide, RED};
+use common::{shape, xfrm, Builder, Slide, RED};
+use kernkraft_drawing::LinearRgba;
 use kernkraft_pptx::{
-    Cells, Changed, ColourChoice, Depth, Edge, EditSession, End, List, MergeKind, NewEffects,
-    NewFill, NewGeometry, NewLine, ObjectOp, Op, Paint, PictureChange, Shadow, ShapeKind, Sides,
-    SlideId, SlideOp, State, StyleOptions, TableOp, TextAnchor, TextBoxChange, TextDirection,
-    TextFit, TextPosition, TextRange, TextTarget, Tone,
+    Cells, Changed, ColourChoice, Depth, Edge, EditSession, Emphasis, End, List, MergeKind,
+    NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, Paint, PictureChange, Shadow,
+    ShapeKind, Sides, SlideId, SlideOp, State, StyleOptions, TableOp, TargetPart, TextAnchor,
+    TextBoxChange, TextDirection, TextFit, TextPosition, TextRange, TextTarget, Tint, Tone,
 };
+use kernkraft_scene::Rgba;
 
 const SLIDE: SlideId = SlideId(256);
 
@@ -1992,4 +1994,93 @@ fn vector_pictures_are_inserted_and_drawn() {
             },
         })
         .is_err());
+}
+
+/// Each drawing step's colour, the glyphs' with where their letters stand.
+fn painted(steps: &[kernkraft_scene::Step], out: &mut Vec<(&'static str, [u8; 3], Vec<f64>)>) {
+    use kernkraft_scene::{Paint, Step};
+    let colour = |paint: &Paint| match paint {
+        Paint::Solid(c) => [c.r, c.g, c.b],
+        _ => [1, 2, 3],
+    };
+    for step in steps {
+        match step {
+            Step::Fill { paint, .. } => out.push(("fill", colour(paint), Vec::new())),
+            Step::Stroke { paint, .. } => out.push(("line", colour(paint), Vec::new())),
+            Step::Glyphs { paint, glyphs, .. } => {
+                out.push(("text", colour(paint), glyphs.iter().map(|g| g.x).collect()))
+            }
+            Step::Group { steps, .. } => painted(steps, out),
+            Step::Image { .. } => {}
+        }
+    }
+}
+
+#[test]
+fn an_emphasis_recolours_and_restyles_a_shape_as_the_show_has_it() {
+    let line = "<a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></a:ln>";
+    let words = shape(
+        2,
+        "",
+        &format!("{}{RED}{line}", xfrm(10, 10, 300, 80)),
+        "Wide words",
+    );
+    let mut edit = session(&words);
+    let drawn = |edit: &mut EditSession, emphasis: &Emphasis| {
+        let layer = edit
+            .deck_mut()
+            .emphasised_layer(SLIDE, 2, TargetPart::Shape, emphasis)
+            .unwrap();
+        let mut out = Vec::new();
+        painted(&layer.steps, &mut out);
+        out
+    };
+    let of = |all: &[(&str, [u8; 3], Vec<f64>)], kind: &str| {
+        let found = all.iter().find(|s| s.0 == kind).unwrap();
+        (found.1, found.2.clone())
+    };
+    let plain = drawn(&mut edit, &Emphasis::default());
+    assert_eq!(of(&plain, "fill").0, [255, 0, 0]);
+    let tint = |attribute: &str, progress: f64| Tint {
+        attribute: attribute.to_owned(),
+        from: None,
+        to: Some(LinearRgba::from_rgba(Rgba::opaque(0, 0, 255))),
+        shift: [0.0; 3],
+        progress,
+    };
+    let half = drawn(
+        &mut edit,
+        &Emphasis {
+            tints: vec![tint("fillcolor", 0.5)],
+            ..Emphasis::default()
+        },
+    );
+    assert_eq!(of(&half, "fill").0, [128, 0, 128]);
+    assert_eq!(of(&half, "line").0, [0, 255, 0]);
+    assert_eq!(of(&half, "text"), of(&plain, "text"));
+    let others = drawn(
+        &mut edit,
+        &Emphasis {
+            tints: vec![tint("stroke.color", 1.0), tint("style.color", 1.0)],
+            styles: [("style.fontWeight".to_owned(), "bold".to_owned())].into(),
+        },
+    );
+    assert_eq!(of(&others, "fill").0, [255, 0, 0]);
+    assert_eq!(of(&others, "line").0, [0, 0, 255]);
+    assert_eq!(of(&others, "text").0, [0, 0, 255]);
+    // Bold letters stand further apart.
+    assert!(of(&others, "text").1.last() > of(&plain, "text").1.last());
+    // A hue turned half way round from the shape's own.
+    let turned = drawn(
+        &mut edit,
+        &Emphasis {
+            tints: vec![Tint {
+                to: None,
+                shift: [180.0, 0.0, 0.0],
+                ..tint("fillcolor", 1.0)
+            }],
+            ..Emphasis::default()
+        },
+    );
+    assert_eq!(of(&turned, "fill").0, [0, 255, 255]);
 }

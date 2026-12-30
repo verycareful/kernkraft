@@ -14,19 +14,19 @@ mod painting;
 mod showing;
 mod spelling;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-use kernkraft_drawing::{turn_of, turned, Frame};
+use kernkraft_drawing::{turn_of, turned, Frame, LinearRgba};
 use kernkraft_font::FontList;
 use kernkraft_fs::Progress;
 use kernkraft_pdf_engine::jobs::{Jobs, Running};
 use kernkraft_pdf_engine::registry::Registry;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest, WireError};
 use kernkraft_pptx::{
-    CopiedStyle, Deck, EditSession, Kind, Layer, OpcError, OpenOptions, Origin, Password,
-    PptxError, SlideDrawing, SlideId,
+    CopiedStyle, Deck, EditSession, Emphasis, Kind, Layer, OpcError, OpenOptions, Origin, Password,
+    PptxError, SlideDrawing, SlideId, TargetPart, Tint,
 };
 use kernkraft_scene::{FillRule, LayerId, Paint, Path, Pixels, Rect, Rgba, Step};
 use kernkraft_vba::Control;
@@ -166,7 +166,50 @@ pub struct RenderRequest {
     /// The part of the shape an animation moves on its own, the whole where
     /// `None`.
     pub part: Option<PartRequest>,
+    /// The `tints` and `styles` of a piece of the show's frame, to draw the
+    /// shape with.
+    #[serde(default)]
+    pub emphasis: Option<EmphasisRequest>,
     pub job: Option<JobId>,
+}
+
+/// What an emphasis effect changes of a shape, as a frame's piece has it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EmphasisRequest {
+    pub tints: Vec<TintRequest>,
+    pub styles: BTreeMap<String, String>,
+}
+
+/// A colour change under way; colours are red, green, blue and opacity.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TintRequest {
+    pub attribute: String,
+    pub from: Option<[u8; 4]>,
+    pub to: Option<[u8; 4]>,
+    pub shift: [f64; 3],
+    pub progress: f64,
+}
+
+impl From<EmphasisRequest> for Emphasis {
+    fn from(request: EmphasisRequest) -> Emphasis {
+        let colour = |[r, g, b, a]: [u8; 4]| LinearRgba::from_rgba(Rgba { r, g, b, a });
+        Emphasis {
+            tints: request
+                .tints
+                .into_iter()
+                .map(|t| Tint {
+                    attribute: t.attribute,
+                    from: t.from.map(colour),
+                    to: t.to.map(colour),
+                    shift: t.shift,
+                    progress: t.progress,
+                })
+                .collect(),
+            styles: request.styles,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -502,19 +545,23 @@ impl Engine {
                 .iter()
                 .find(|l| l.scene.id == LayerId(request.layer))
                 .ok_or_else(|| WireError::bad_request("the slide has no such layer"))?;
-            let Some(part) = request.part else {
+            if request.part.is_none() && request.emphasis.is_none() {
                 return Ok(found.scene.clone());
-            };
+            }
             if found.origin != Origin::Slide {
                 return Err(WireError::bad_request(
-                    "only a shape of the slide is drawn in parts",
+                    "only a shape of the slide is drawn in parts or with emphasis",
                 ));
             }
-            session
-                .edit
-                .deck_mut()
-                .layer_part(SlideId(request.slide), found.shape, part.into())
-                .map_err(|e| wire(&e))
+            let shape = found.shape;
+            let slide = SlideId(request.slide);
+            let part = request.part.map_or(TargetPart::Shape, Into::into);
+            let deck = session.edit.deck_mut();
+            match request.emphasis {
+                Some(emphasis) => deck.emphasised_layer(slide, shape, part, &emphasis.into()),
+                None => deck.layer_part(slide, shape, part),
+            }
+            .map_err(|e| wire(&e))
         })?;
         let area = request.area.map(|[x, y, width, height]| Rect {
             x,

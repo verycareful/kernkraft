@@ -20,9 +20,9 @@ use kernkraft_fs::BaseDirs;
 use kernkraft_pdf_engine::{Fields, JobId, JobRequest};
 use kernkraft_slides_engine::{
     AddCaptionRequest, CaptionRequest, CaretRequest, ComposeRequest, CopyRequest,
-    DiagramPictureRequest, EditRequest, Engine, ExportPdfRequest, ExportPictureRequest,
-    FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
-    HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
+    DiagramPictureRequest, EditRequest, EmphasisRequest, Engine, ExportPdfRequest,
+    ExportPictureRequest, FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest,
+    HitLayerRequest, HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
     PartRequest, PasswordRequest, PictureBulletRequest, PictureFillRequest, PictureRequest,
     PosterRequest, Question, Range, RangeRequest, RenderRequest, RunMacroRequest,
@@ -118,6 +118,7 @@ impl<R: Runtime> Kernkraft<R> {
         scale: f64,
         area: Option<[f64; 4]>,
         part: Option<PartRequest>,
+        emphasis: Option<EmphasisRequest>,
         job: Option<JobId>,
     ) -> Result<Vec<u8>, WireError> {
         let (answer, picture) = self.slides().render(RenderRequest {
@@ -128,6 +129,7 @@ impl<R: Runtime> Kernkraft<R> {
             scale,
             area,
             part,
+            emphasis,
             job,
         })?;
         render_frame(&answer, &picture)

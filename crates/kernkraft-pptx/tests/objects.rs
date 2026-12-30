@@ -1887,3 +1887,26 @@ fn a_light_rig_turned_by_its_direction_lights_from_that_side() {
     assert_ne!(lit("l"), lit("r"));
     assert_ne!(lit("tl"), lit("t"));
 }
+
+#[test]
+fn connection_sites_are_told_and_a_preset_becomes_a_freeform() {
+    let shape = boxed(2, 10, 10, 100, 60, RED);
+    let mut edit = session(&shape);
+    let details = |edit: &mut EditSession| edit.deck_mut().object_details(SLIDE, 2).unwrap();
+    // A rectangle joins at the middle of each side, numbered anticlockwise
+    // from the top.
+    assert_eq!(
+        details(&mut edit).connections,
+        [[50.0, 0.0], [0.0, 30.0], [50.0, 60.0], [100.0, 30.0]]
+    );
+    assert!(details(&mut edit).points.is_empty());
+    apply(&mut edit, ObjectOp::MakeFreeform { shape: 2 });
+    let slide = xml(&edit);
+    assert!(slide.contains("<a:custGeom>"), "{slide}");
+    assert!(!slide.contains("prstGeom"), "{slide}");
+    let corners: Vec<[f64; 2]> = details(&mut edit).points.iter().map(|p| p.at).collect();
+    assert_eq!(
+        corners,
+        [[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]
+    );
+}

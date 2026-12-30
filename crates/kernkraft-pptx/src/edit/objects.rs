@@ -16,8 +16,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader};
 use kernkraft_drawing::{
-    carry, drag_handle, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, PathFill,
-    Size,
+    carry, drag_handle, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, Outline,
+    PathFill, Size,
 };
 use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
 use kernkraft_scene::{combine, extent, pieces, Path, PathOp, Point, Rect, Segment};
@@ -452,6 +452,11 @@ pub enum ObjectOp {
         point: usize,
         to: (f64, f64),
     },
+    /// Writes a preset's outline as a custom one, whose points can then be
+    /// edited.
+    MakeFreeform {
+        shape: u32,
+    },
     /// Halves the segment that the command numbered `command` draws, the
     /// closing one included, without changing the outline.
     AddPoint {
@@ -507,6 +512,7 @@ impl ObjectOp {
             ObjectOp::SetAlt { .. } => "altText",
             ObjectOp::SetAdjust { .. } | ObjectOp::DragHandle { .. } => "adjust",
             ObjectOp::SetGeometry { .. } => "shapeOutline",
+            ObjectOp::MakeFreeform { .. } => "editPoints",
             ObjectOp::MovePoint { .. }
             | ObjectOp::AddPoint { .. }
             | ObjectOp::RemovePoint { .. } => "editPoints",
@@ -1251,25 +1257,15 @@ impl Tree<'_> {
 
     /// Where the connection site `site` of an object is on the slide, by its
     /// outline; an object without one has the sites of a rectangle.
-    pub fn site(&self, id: u32, site: usize) -> Result<(f64, f64), PptxError> {
+    pub fn site(&mut self, id: u32, site: usize) -> Result<(f64, f64), PptxError> {
         let found = self.find(id)?;
-        let frame = self.placed(&found)?;
-        let size = Size {
-            width: frame.rect.width,
-            height: frame.rect.height,
-        };
-        let own = match xml::child(self.doc, found.shape.node, "spPr") {
-            Some(properties) => Geometry::read(self.doc, properties)?,
-            None => None,
-        };
-        let (geometry, adjust) =
-            own.unwrap_or_else(|| (Geometry::Preset("rect".to_owned()), Default::default()));
-        let at = outline(&geometry, size, &adjust)?
+        let at = self
+            .outline_at(&found)?
             .connections
             .get(site)
             .ok_or_else(|| PptxError::BadValue(format!("connection site {site}")))?
             .at;
-        Ok(apply(frame, at))
+        Ok(apply(self.placed(&found)?, at))
     }
 
     /// The two ends of a connector on the slide.
@@ -1471,6 +1467,44 @@ impl Tree<'_> {
         }
         let at = usize::from(xml::a_child(self.doc, properties, "xfrm").is_some());
         Ok(self.doc.insert(properties, at, node)?)
+    }
+
+    fn make_freeform(&mut self, found: &Found) -> Result<(), PptxError> {
+        if found.shape.kind != ShapeKind::Shape {
+            return Err(PptxError::Unsupported(
+                "a freeform of an object that is not a shape".to_owned(),
+            ));
+        }
+        let worked = self.outline_at(found)?;
+        // A preset may fill and line its shape with paths of their own; the
+        // filled ones are its outline, and a shape with none has only lines.
+        let filled = worked.paths.iter().any(|p| p.fill != PathFill::None);
+        let path = Path {
+            segments: worked
+                .paths
+                .iter()
+                .filter(|p| !filled || p.fill != PathFill::None)
+                .flat_map(|p| p.path.segments.iter().copied())
+                .collect(),
+        };
+        self.set_geometry(found, &NewGeometry::Custom(path))
+    }
+
+    /// The outline of a shape as it is drawn, in points from its box's top
+    /// left corner.
+    fn outline_at(&mut self, found: &Found) -> Result<Outline, PptxError> {
+        let frame = self.placed(found)?;
+        let size = Size {
+            width: frame.rect.width,
+            height: frame.rect.height,
+        };
+        let own = match xml::child(self.doc, found.shape.node, "spPr") {
+            Some(properties) => Geometry::read(self.doc, properties)?,
+            None => None,
+        };
+        let (geometry, adjust) =
+            own.unwrap_or_else(|| (Geometry::Preset("rect".to_owned()), Default::default()));
+        Ok(outline(&geometry, size, &adjust)?)
     }
 
     fn adjust(&mut self, found: &Found, guide: &str, value: i64) -> Result<(), PptxError> {
@@ -2479,6 +2513,11 @@ fn object(
         ObjectOp::SetGeometry { shape, geometry } => {
             let found = tree.find(*shape)?;
             tree.set_geometry(&found, geometry)?;
+            moved.push(found);
+        }
+        ObjectOp::MakeFreeform { shape } => {
+            let found = tree.find(*shape)?;
+            tree.make_freeform(&found)?;
             moved.push(found);
         }
         ObjectOp::MovePoint {

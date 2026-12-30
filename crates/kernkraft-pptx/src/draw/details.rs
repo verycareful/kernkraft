@@ -67,6 +67,10 @@ pub struct ObjectDetails {
     /// The yellow handles of a preset or a custom outline, in points from the
     /// box's top left corner, before the box is turned.
     pub handles: Vec<HandleDetails>,
+    /// Where a connector can attach, numbered as [`crate::End::Site`] counts
+    /// them, in points from the box's top left corner, before the box is
+    /// turned.
+    pub connections: Vec<[f64; 2]>,
     /// The points of a custom outline that can be moved.
     pub points: Vec<PointDetails>,
     pub table: Option<TableDetails>,
@@ -428,6 +432,7 @@ impl<'c> Canvas<'c> {
             text_box: None,
             adjustments: Vec::new(),
             handles: Vec::new(),
+            connections: Vec::new(),
             points: Vec::new(),
             table: None,
         };
@@ -496,6 +501,11 @@ impl<'c> Canvas<'c> {
                 .map(|(name, value)| Adjustment { name, value })
                 .collect();
             let worked = outline(&geometry, size, &set)?;
+            details.connections = worked
+                .connections
+                .iter()
+                .map(|c| [c.at.0, c.at.1])
+                .collect();
             details.handles = worked
                 .handles
                 .into_iter()

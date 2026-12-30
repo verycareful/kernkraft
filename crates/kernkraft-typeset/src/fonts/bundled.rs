@@ -79,7 +79,7 @@ pub(super) fn same_widths(family: &str, bold: bool, italic: bool) -> Option<&'st
 /// The bundled face closest to `Cambria Math` or to a variant of one of
 /// those families, such as `Calibri Light`: its widths are near, not the same. A light family has no
 /// bold face; PowerPoint thickens its letters and keeps their widths, so its
-/// bold takes the regular face.
+/// bold takes the regular face. A heavy one is bold to begin with.
 pub(super) fn related(family: &str, bold: bool, italic: bool) -> Option<&'static [u8]> {
     if family.eq_ignore_ascii_case(CAMBRIA_MATH) {
         return face(MATHS_FAMILY, bold, italic);
@@ -92,7 +92,17 @@ pub(super) fn related(family: &str, bold: bool, italic: bool) -> Option<&'static
                 .strip_prefix(&of.to_lowercase())
                 .is_some_and(|rest| rest.starts_with(' '))
         })
-        .and_then(|(_, by)| face(by, bold && !lower.ends_with(" light"), italic))
+        .and_then(|(_, by)| {
+            let bold = (bold && !lower.ends_with(" light")) || heavy(family);
+            face(by, bold, italic)
+        })
+}
+
+/// Whether the family's name says it is heavier than bold, as `Arial Black`
+/// does: its stand-in is then a bold face, whatever the text asks.
+pub(super) fn heavy(family: &str) -> bool {
+    let lower = family.to_lowercase();
+    lower.ends_with(" black") || lower.ends_with(" heavy")
 }
 
 /// Every bundled face of a style.

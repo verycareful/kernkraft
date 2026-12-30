@@ -266,7 +266,7 @@ impl FontSet {
                 },
             ));
         }
-        if let Some(data) = bundled::face(FALLBACK, bold, italic) {
+        if let Some(data) = bundled::face(FALLBACK, bold || bundled::heavy(family), italic) {
             links.push((
                 state.faces.bundled(data)?,
                 FontSource::Closest { instead_of },

@@ -334,6 +334,26 @@ fn a_light_family_in_bold_keeps_the_widths_of_the_regular() {
 }
 
 #[test]
+fn a_heavy_family_is_stood_in_for_by_a_bold_face() {
+    let set = FontSet::new(Vec::new(), Arc::default());
+    let chosen = |family: &str, bold: bool| {
+        let request = FontRequest {
+            bold,
+            ..request(family, "a")
+        };
+        let choices = set.choose(&request).unwrap();
+        choices[0].1
+    };
+    // Its weight is in its name, so a run that asks for no bold still gets it.
+    assert_eq!(chosen("Arial Black", false), chosen("Arial", true));
+    assert_eq!(chosen("Segoe UI Black", false), chosen("Aptos", true));
+    assert_eq!(
+        chosen("Franklin Gothic Heavy", false),
+        chosen("Aptos", true)
+    );
+}
+
+#[test]
 fn cambria_math_falls_to_the_bundled_maths_font() {
     let set = FontSet::new(Vec::new(), Arc::new(FontList::default()));
     let choices = set.choose(&request("Cambria Math", "𝑥∑")).unwrap();

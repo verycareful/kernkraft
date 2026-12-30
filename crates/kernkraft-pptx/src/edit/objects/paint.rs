@@ -135,6 +135,9 @@ pub fn effects(effects: &NewEffects) -> Result<String, PptxError> {
         }
     };
     let mut list = String::new();
+    if let Some(radius) = effects.blur {
+        list += &format!("<a:blur rad=\"{}\" grow=\"1\"/>", length(radius)?);
+    }
     if let Some((choice, radius)) = &effects.glow {
         list += &format!(
             "<a:glow rad=\"{}\">{}</a:glow>",

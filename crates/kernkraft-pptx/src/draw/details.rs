@@ -231,6 +231,7 @@ pub struct EffectDetails {
     pub glow: Option<GlowDetails>,
     pub soft_edge: Option<f64>,
     pub reflection: bool,
+    pub blur: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -650,6 +651,7 @@ fn effect_details(
         glow: None,
         soft_edge: None,
         reflection: false,
+        blur: None,
     };
     for effect in effects {
         match effect {
@@ -675,7 +677,8 @@ fn effect_details(
             }
             EffectSpec::SoftEdge { radius } => out.soft_edge = Some(*radius),
             EffectSpec::Reflection { .. } => out.reflection = true,
-            EffectSpec::Blur { .. } | EffectSpec::InnerShadow { .. } => {}
+            EffectSpec::Blur { radius } => out.blur = Some(*radius),
+            EffectSpec::InnerShadow { .. } => {}
         }
     }
     Ok(out)

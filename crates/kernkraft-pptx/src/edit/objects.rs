@@ -169,6 +169,8 @@ pub struct NewEffects {
     /// Radius in points.
     pub soft_edge: Option<f64>,
     pub reflection: bool,
+    /// The radius of a blur, in points.
+    pub blur: Option<f64>,
 }
 
 /// How a picture's colours are changed.

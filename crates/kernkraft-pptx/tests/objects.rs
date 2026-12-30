@@ -1696,3 +1696,38 @@ fn a_text_box_is_warped_as_word_art_and_straightened_again() {
         .is_err());
     assert_eq!(xml(&edit), before);
 }
+
+#[test]
+fn an_object_is_blurred_and_says_so() {
+    let mut edit = session(&boxed(2, 100, 100, 200, 100, RED));
+    apply(
+        &mut edit,
+        ObjectOp::SetEffects {
+            shapes: vec![2],
+            effects: NewEffects {
+                blur: Some(5.0),
+                soft_edge: Some(1.0),
+                ..NewEffects::default()
+            },
+        },
+    );
+    let slide = xml(&edit);
+    assert!(
+        slide.contains("<a:effectLst><a:blur rad=\"63500\" grow=\"1\"/><a:softEdge"),
+        "{slide}"
+    );
+    let found = edit.deck_mut().object_details(SLIDE, 2).unwrap();
+    assert_eq!(found.effects.unwrap().blur, Some(5.0));
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: ObjectOp::SetEffects {
+                shapes: vec![2],
+                effects: NewEffects {
+                    blur: Some(-1.0),
+                    ..NewEffects::default()
+                },
+            },
+        })
+        .is_err());
+}

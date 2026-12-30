@@ -447,15 +447,20 @@ impl<R: Runtime> Kernkraft<R> {
     }
 
     /// Writes the deck as a PDF: the slides, handouts, notes or outline.
-    pub fn slides_export_pdf(&self, request: ExportPdfRequest) -> Result<Fields, WireError> {
+    pub fn slides_export_pdf(
+        &self,
+        request: ExportPdfRequest<WirePath>,
+    ) -> Result<Fields, WireError> {
+        let request = request.try_map_path(PathBuf::try_from)?;
         Ok(self.slides().export_pdf(request)?)
     }
 
     /// Writes one slide as a PNG or JPEG.
     pub fn slides_export_picture(
         &self,
-        request: ExportPictureRequest,
+        request: ExportPictureRequest<WirePath>,
     ) -> Result<Fields, WireError> {
+        let request = request.try_map_path(PathBuf::try_from)?;
         Ok(self.slides().export_picture(request)?)
     }
 

@@ -35,12 +35,13 @@ pub enum PaperName {
     Letter,
 }
 
+/// `P` is the path as the adapter's wire carries it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExportPdfRequest {
+pub struct ExportPdfRequest<P = PathBuf> {
     pub handle: i64,
     /// A path ending in `.pdf`.
-    pub path: PathBuf,
+    pub path: P,
     /// Whether a file already there may be replaced: the user said so.
     #[serde(default)]
     pub replace: bool,
@@ -61,13 +62,14 @@ pub struct ExportPdfRequest {
     pub job: Option<JobId>,
 }
 
+/// `P` is the path as the adapter's wire carries it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExportPictureRequest {
+pub struct ExportPictureRequest<P = PathBuf> {
     pub handle: i64,
     pub slide: u32,
     /// A path ending in `.png`, `.jpg` or `.jpeg`, which says the kind.
-    pub path: PathBuf,
+    pub path: P,
     #[serde(default)]
     pub replace: bool,
     /// Pixels across.
@@ -75,6 +77,46 @@ pub struct ExportPictureRequest {
     /// Of a JPEG, from 1 to 100.
     pub quality: Option<u8>,
     pub job: Option<JobId>,
+}
+
+impl<P> ExportPdfRequest<P> {
+    /// The same request with its path turned into another form.
+    pub fn try_map_path<Q, E>(
+        self,
+        turn: impl FnOnce(P) -> Result<Q, E>,
+    ) -> Result<ExportPdfRequest<Q>, E> {
+        Ok(ExportPdfRequest {
+            handle: self.handle,
+            path: turn(self.path)?,
+            replace: self.replace,
+            layout: self.layout,
+            per_page: self.per_page,
+            slides: self.slides,
+            hidden: self.hidden,
+            frames: self.frames,
+            grey: self.grey,
+            paper: self.paper,
+            job: self.job,
+        })
+    }
+}
+
+impl<P> ExportPictureRequest<P> {
+    /// The same request with its path turned into another form.
+    pub fn try_map_path<Q, E>(
+        self,
+        turn: impl FnOnce(P) -> Result<Q, E>,
+    ) -> Result<ExportPictureRequest<Q>, E> {
+        Ok(ExportPictureRequest {
+            handle: self.handle,
+            slide: self.slide,
+            path: turn(self.path)?,
+            replace: self.replace,
+            width: self.width,
+            quality: self.quality,
+            job: self.job,
+        })
+    }
 }
 
 impl ExportPdfRequest {

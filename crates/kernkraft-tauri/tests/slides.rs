@@ -10,6 +10,9 @@ mod common;
 #[path = "../../kernkraft-pptx/tests/common/mod.rs"]
 mod deck;
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+
 use common::{env, invoke};
 use deck::{shape, xfrm, Builder, Slide, RED};
 use serde_json::{json, Value};
@@ -215,6 +218,39 @@ fn a_password_is_set_and_asked_for_over_the_commands() {
         invoke(&window, "slides_open", args).unwrap()["protected"],
         true
     );
+}
+
+#[test]
+fn a_deck_is_exported_to_names_that_are_not_utf_8() {
+    let e = env();
+    let window = e.webview("main");
+    let opened = invoke(&window, "slides_open", json!({ "path": square_deck() })).unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    // 0xFF is no byte of any UTF-8 text.
+    let pdf = folder
+        .path()
+        .join(OsString::from_vec(b"deck \xff.pdf".to_vec()));
+    let request = json!({ "request": {
+        "handle": handle, "path": kernkraft_tauri::WirePath::from(&pdf)
+    } });
+    invoke(&window, "slides_export_pdf", request).unwrap();
+    assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    let png = folder
+        .path()
+        .join(OsString::from_vec(b"slide \xff.png".to_vec()));
+    let request = json!({ "request": {
+        "handle": handle, "slide": 256, "width": 64,
+        "path": kernkraft_tauri::WirePath::from(&png)
+    } });
+    invoke(&window, "slides_export_picture", request).unwrap();
+    assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+    // A relative path is refused, as every other path on the wire is.
+    let request = json!({ "request": {
+        "handle": handle, "path": { "k": "Utf8", "v": "deck.pdf" }
+    } });
+    let refused = invoke(&window, "slides_export_pdf", request).unwrap_err();
+    assert_eq!(refused["kind"], "NotAbsolute");
 }
 
 #[path = "../../kernkraft-vba/tests/support/project_file.rs"]

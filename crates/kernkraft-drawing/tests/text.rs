@@ -515,6 +515,20 @@ fn an_equation_is_one_character_of_its_paragraph() {
 }
 
 #[test]
+fn a_run_of_an_equation_keeps_its_baseline() {
+    let glyph = |properties: &str| {
+        let run = format!("<m:r><a:rPr sz=\"3200\"{properties}/><m:t>2</m:t></m:r>");
+        let doc = body("", "", &format!("<a:p>{}</a:p>", equation(&run)));
+        let text = read(&doc, &[], &StyleText::default());
+        let set = text.looks[0][0].equation.as_ref().expect("an equation");
+        set.parts[0].glyphs[0]
+    };
+    let raised = glyph(" baseline=\"30000\"");
+    assert!((raised.y + 0.3 * 32.0).abs() < 1e-9, "{raised:?}");
+    assert!(raised.size < glyph("").size);
+}
+
+#[test]
 fn newer_content_is_taken_for_an_equation_and_not_otherwise() {
     let wrapped = |inside: &str| {
         body(

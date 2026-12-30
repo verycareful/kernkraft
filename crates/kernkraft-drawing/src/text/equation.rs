@@ -83,6 +83,7 @@ impl<'a> Reader<'a, '_> {
             let bold = self.boolean(&chain, "b")?;
             let italic = self.boolean(&chain, "i")?;
             let language = self.language(&chain)?;
+            let baseline = self.baseline(&chain)?;
             let family = self.latin(&chain, language.as_deref())?;
             styles.push(TextStyle {
                 size,
@@ -90,6 +91,7 @@ impl<'a> Reader<'a, '_> {
                 bold,
                 italic,
                 language,
+                baseline,
             });
             let look = self.look(&chain, node, None, None)?;
             kept.push(EquationLook {

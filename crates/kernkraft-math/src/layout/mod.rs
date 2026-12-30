@@ -34,6 +34,9 @@ pub struct TextStyle {
     pub bold: bool,
     pub italic: bool,
     pub language: Option<String>,
+    /// How far above the baseline the run stands, as a percentage of its
+    /// size (`baseline`): positive for superscript.
+    pub baseline: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

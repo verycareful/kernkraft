@@ -9,6 +9,8 @@
 mod common;
 
 use common::*;
+use kernkraft_math::{layout, MathBox};
+use kernkraft_typeset::paragraph::RAISED_SIZE;
 use skrifa::raw::tables::math::MathConstant;
 
 const NEAR: f64 = 1e-6;
@@ -278,4 +280,31 @@ fn a_line_may_break_inside_brackets_and_what_a_sum_takes() {
     let glyphs: usize = parts.iter().map(|c| c.boxed.glyphs.len()).sum();
     assert_eq!(glyphs, 6);
     assert_eq!(parts[1].boxed.glyphs.len(), 3);
+}
+
+/// One run of one letter, set with its run properties' `baseline`.
+fn raised(baseline: f64) -> MathBox {
+    let mut styles = styles();
+    styles[0].baseline = baseline;
+    let para = para(&format!("<m:oMath>{}</m:oMath>", run("2")));
+    let mut chunks = layout(&para.equations[0], false, &styles, &fonts()).unwrap();
+    chunks.remove(0).boxed
+}
+
+#[test]
+fn a_run_raised_or_lowered_is_set_so_as_text_is() {
+    let plain = raised(0.0);
+    for baseline in [30.0, -25.0] {
+        let moved = raised(baseline);
+        let glyph = moved.glyphs[0];
+        // `baseline` is a percentage of the run's own size (21.1.2.3.9), and
+        // text that leaves the baseline is set smaller.
+        assert!(
+            (glyph.y + baseline / 100.0 * SIZE).abs() < NEAR,
+            "{glyph:?}"
+        );
+        assert!((glyph.size - SIZE * RAISED_SIZE).abs() < NEAR, "{glyph:?}");
+        assert!(moved.width < plain.width);
+    }
+    assert!(raised(30.0).ascent > plain.ascent * RAISED_SIZE);
 }

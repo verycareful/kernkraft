@@ -43,6 +43,7 @@ pub fn styles() -> Vec<TextStyle> {
         bold: false,
         italic: false,
         language: None,
+        baseline: 0.0,
     }]
 }
 

@@ -15,14 +15,11 @@ use crate::cjk::has_cjk;
 use crate::fonts::{Face, FaceId, FontRequest, FontSet};
 use crate::frame::Upright;
 use crate::line_break::{HARD_BREAKS, SOFT_HYPHEN};
-use crate::paragraph::{Caps, Inline, Run, OBJECT, SINGLE_LINE};
+use crate::paragraph::{Caps, Inline, Run, OBJECT, RAISED_SIZE, SINGLE_LINE};
 use crate::script::{self, is_cursive};
 use crate::shape::Features;
 use crate::TypesetError;
 
-/// The size superscript and subscript glyphs are drawn at, as a part of the
-/// run's size, as PowerPoint's PDF export shows it.
-const RAISED_SIZE: f64 = 2.0 / 3.0;
 /// The size the capitals that stand for small letters are drawn at, as a
 /// part of the run's size, as PowerPoint's PDF export shows small capitals.
 const SMALL_CAPITAL: f64 = 0.8;

@@ -57,6 +57,10 @@ pub struct Run {
     pub inline: Option<Inline>,
 }
 
+/// The size superscript and subscript glyphs are drawn at, as a part of the
+/// run's size, as PowerPoint's PDF export shows it.
+pub const RAISED_SIZE: f64 = 2.0 / 3.0;
+
 /// The character a run that stands for a box holds (Unicode's object
 /// replacement character, whose line breaking class is `CB`).
 pub const OBJECT: char = '\u{fffc}';

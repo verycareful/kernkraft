@@ -6,6 +6,7 @@
 
 use kernkraft_font::GlyphId;
 use kernkraft_typeset::fonts::FontRequest;
+use kernkraft_typeset::paragraph::RAISED_SIZE;
 use kernkraft_typeset::shape::Features;
 use unicode_script::Script;
 
@@ -74,8 +75,17 @@ impl Layouter<'_> {
         style: Style,
         ordinary: bool,
     ) -> Result<Atom, MathError> {
-        let size = self.size(properties, style);
         let run = self.text_style(properties);
+        let full = self.size(properties, style);
+        // A run PowerPoint raises or lowers by its own `baseline` is set as
+        // the same text outside an equation would be.
+        let baseline = run.map_or(0.0, |run| run.baseline);
+        let size = if baseline == 0.0 {
+            full
+        } else {
+            full * RAISED_SIZE
+        };
+        let raise = baseline / 100.0 * full;
         let request = match run.filter(|_| ordinary) {
             Some(run) => FontRequest {
                 family: &run.family,
@@ -113,7 +123,7 @@ impl Layouter<'_> {
             for glyph in glyphs {
                 let ink = face_ink(&face, glyph.glyph);
                 let x = pen + glyph.x_offset * size / GLYPH_UNITS;
-                let y = -glyph.y_offset * size / GLYPH_UNITS;
+                let y = -glyph.y_offset * size / GLYPH_UNITS - raise;
                 boxed.ascent = boxed.ascent.max(ink.up * size - y);
                 boxed.descent = boxed.descent.max(ink.down * size + y);
                 boxed.glyphs.push(MathGlyph {

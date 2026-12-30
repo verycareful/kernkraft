@@ -430,9 +430,7 @@ impl<'a> Reader<'a, '_> {
         let spacing = chain
             .attribute("spc", hundredths, none)?
             .unwrap_or_default();
-        let baseline = chain
-            .attribute("baseline", xml::percent, |_| None)?
-            .map_or(0.0, |v| v * 100.0);
+        let baseline = self.baseline(chain)?;
         let link = self.link(chain)?;
         let look = self.look(chain, node, field, link)?;
         let theme = &self.context.theme.fonts;
@@ -472,6 +470,13 @@ impl<'a> Reader<'a, '_> {
             looks.push(look.clone());
         }
         Ok(())
+    }
+
+    /// `baseline` as a percentage of the run's size.
+    pub(super) fn baseline(&self, chain: &RunChain<'a>) -> Result<f64, DrawingError> {
+        Ok(chain
+            .attribute("baseline", xml::percent, |_| None)?
+            .map_or(0.0, |v| v * 100.0))
     }
 
     pub(super) fn size(&self, chain: &RunChain<'a>) -> Result<f64, DrawingError> {

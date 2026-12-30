@@ -174,6 +174,9 @@ pub struct SlideDrawing {
 
 /// Where PowerPoint keeps pictures.
 const MEDIA: &str = "/ppt/media/";
+/// How the relationship from the presentation to its VBA project ends
+/// (MS-OFFMACRO2).
+const MACROS: &str = "/vbaProject";
 
 pub struct Deck {
     package: Package,
@@ -825,11 +828,18 @@ impl Deck {
         self.store = Store::new(bytes);
     }
 
+    /// Whether the deck holds a VBA project, so that only a kind with macros
+    /// keeps all of it.
+    pub fn has_macros(&self) -> Result<bool, PptxError> {
+        let presentation = self.part(&self.presentation.part.name)?;
+        Ok(presentation.of_kind(MACROS).is_some())
+    }
+
     /// The deck's VBA project (`vbaProject.bin`) as it is stored, or `None`
     /// for a deck with no macros.
     pub fn macro_project(&self) -> Result<Option<Vec<u8>>, PptxError> {
         let presentation = self.part(&self.presentation.part.name)?;
-        match presentation.of_kind("/vbaProject") {
+        match presentation.of_kind(MACROS) {
             Some(name) => Ok(Some(self.package.part(name)?.into_owned())),
             None => Ok(None),
         }

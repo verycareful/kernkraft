@@ -410,6 +410,7 @@ impl Engine {
             "height": height,
             "readOnly": deck.read_only(),
             "protected": deck.protected(),
+            "macros": deck.has_macros().map_err(|e| wire(&e))?,
             "replacedFonts": replaced(&deck),
             "problems": problems(&deck),
             "converted": opened.original.is_some(),

@@ -14,6 +14,7 @@ use kernkraft_opc::{Package, PartName, Password, Relationship, Target};
 use crate::deck;
 use crate::xml;
 use crate::PptxError;
+use crate::MACROS;
 
 use super::equation;
 use super::ink;
@@ -36,7 +37,6 @@ const NAMED_BY_MARKUP: [&str; 11] = [
     "/diagramColors",
 ];
 const SIGNATURE: &str = "/digital-signature/origin";
-const MACROS: &str = "/vbaProject";
 
 /// The kinds of file a deck is saved as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,8 +198,7 @@ impl EditSession {
             .relationships(None)?
             .iter()
             .any(|r| r.kind.ends_with(SIGNATURE));
-        let presentation = self.deck.part(&main)?;
-        let has_macros = presentation.of_kind(MACROS).is_some();
+        let has_macros = self.deck.has_macros()?;
         // A deck saved as it was read keeps its signature.
         let changed = self.history.state() != 0
             || self.deck.package.content_type(&main) != Some(kind.content_type());

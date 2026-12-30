@@ -19,7 +19,7 @@ use kernkraft_slides_engine::{
     SlideRequest,
 };
 use project_file::file;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const SOURCE: &str = "Attribute VB_Name = \"Module1\"\r\n\
     Sub Ask()\r\n\
@@ -47,6 +47,11 @@ fn engine() -> Engine {
 /// A deck of two slides with a box on the first and, unless `plain`, the
 /// macros above.
 fn opened(engine: &Engine, plain: bool) -> i64 {
+    open_answer(engine, plain)["handle"].as_i64().unwrap()
+}
+
+/// What opening that deck answers.
+fn open_answer(engine: &Engine, plain: bool) -> Map<String, Value> {
     let words = shape(2, "", &xfrm(100, 100, 300, 50), "before");
     let mut builder = Builder::new(vec![Slide::with(&words), Slide::with("")]);
     if !plain {
@@ -60,15 +65,14 @@ fn opened(engine: &Engine, plain: bool) -> i64 {
             "vbaProject.bin".to_owned(),
         ));
     }
-    let fields = engine
+    engine
         .open(OpenRequest {
             path: builder.file(),
             job: None,
             date_format: None,
             password: None,
         })
-        .unwrap();
-    fields["handle"].as_i64().unwrap()
+        .unwrap()
 }
 
 fn request(handle: i64, name: &str) -> RunMacroRequest {
@@ -87,6 +91,13 @@ fn text(engine: &Engine, handle: i64) -> String {
 
 fn types(events: &[Value]) -> Vec<&str> {
     events.iter().map(|e| e["type"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn the_open_answer_says_whether_a_deck_holds_macros() {
+    let engine = engine();
+    assert_eq!(open_answer(&engine, false)["macros"], true);
+    assert_eq!(open_answer(&engine, true)["macros"], false);
 }
 
 #[test]

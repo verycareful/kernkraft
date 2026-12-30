@@ -7,8 +7,6 @@
 
 mod common;
 
-use std::io::Write;
-
 use common::*;
 use kernkraft_fs::NoProgress;
 use kernkraft_opc::{Limits, Package, PartName};
@@ -18,20 +16,9 @@ use kernkraft_pptx::{DeckKind, EditSession, Question, Saved, SlideId};
 /// The persist id of the macro project.
 const PROJECT: u32 = 9;
 
-/// A compressed OLE storage record (MS-PPT section 2.10.36).
-fn storage(bytes: &[u8]) -> Vec<u8> {
-    let mut data = words(&[u32::try_from(bytes.len()).unwrap()]);
-    let mut pack = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    pack.write_all(bytes).unwrap();
-    data.extend(pack.finish().unwrap());
-    atom(0, 1, 0x1011, &data)
-}
-
 #[test]
 fn macros_and_what_is_lost_are_listed() {
     let project = b"a macro project, byte for byte".repeat(4);
-    // A VBAInfoContainer in the document information list, naming the project.
-    let info = container(0, 0x03FF, &[atom(2, 0, 0x0400, &words(&[PROJECT, 1, 2]))]);
     // A transition effect PresentationML has no name for, and a shape with
     // animation.
     let mut show = [0_u8; 16];
@@ -46,7 +33,7 @@ fn macros_and_what_is_lost_are_listed() {
     });
     let mut parts = Parts::default();
     parts.slides.push((3, 256, Vec::new()));
-    parts.extra.push(container(0, 0x07D0, &[info]));
+    parts.extra.push(macro_info(PROJECT));
     let mut made = Made::default();
     made.add(DOCUMENT, document(&parts));
     made.add(MASTER, main_master(&[], &[]));

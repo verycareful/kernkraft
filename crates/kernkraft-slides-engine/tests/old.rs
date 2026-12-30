@@ -13,7 +13,10 @@ use std::path::PathBuf;
 
 use kernkraft_opc::cfb::{self, Item};
 use kernkraft_slides_engine::{Engine, Memory, OpenRequest, SaveRequest, SlideRequest};
-use old::{presentation, shape, slide, text_chars, text_header, ShapeSpec};
+use old::{
+    document, macro_info, main_master, presentation, shape, slide, storage, text_chars,
+    text_header, Made, Parts, ShapeSpec, DOCUMENT, MASTER,
+};
 use serde_json::{json, Value};
 
 fn engine() -> Engine {
@@ -93,6 +96,29 @@ fn the_old_presentation_is_never_written() {
     let new = folder.path().join("converted.pptx");
     assert_eq!(engine.save(save(handle, Some(new))).unwrap()["saved"], true);
     assert_eq!(engine.save(save(handle, None)).unwrap()["saved"], true);
+}
+
+/// The persist id of the macro project.
+const PROJECT: u32 = 9;
+
+#[test]
+fn an_old_presentation_says_whether_it_holds_macros() {
+    let engine = engine();
+    let (_folder, plain) = file("lecture.ppt");
+    assert_eq!(engine.open(open(plain)).unwrap()["macros"], false);
+
+    let mut parts = Parts::default();
+    parts.slides.push((3, 256, Vec::new()));
+    parts.extra.push(macro_info(PROJECT));
+    let mut made = Made::default();
+    made.add(DOCUMENT, document(&parts));
+    made.add(MASTER, main_master(&[], &[]));
+    made.add(3, slide(&[], &[]));
+    made.add(PROJECT, storage(b"a macro project"));
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("quiz.ppt");
+    fs::write(&path, made.bytes()).unwrap();
+    assert_eq!(engine.open(open(path)).unwrap()["macros"], true);
 }
 
 #[test]

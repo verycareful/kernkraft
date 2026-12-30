@@ -5,6 +5,7 @@
 
 #![allow(dead_code, clippy::unwrap_used)]
 
+use std::io::Write;
 use std::path::PathBuf;
 
 use kernkraft_fs::NoProgress;
@@ -447,6 +448,22 @@ pub fn textbox(id: u32, anchor: [i16; 4], text: &str) -> Vec<u8> {
         textbox: vec![text_header(4), text_chars(text)],
         ..ShapeSpec::default()
     })
+}
+
+/// A compressed OLE storage record (MS-PPT section 2.10.36).
+pub fn storage(bytes: &[u8]) -> Vec<u8> {
+    let mut data = words(&[u32::try_from(bytes.len()).unwrap()]);
+    let mut pack = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    pack.write_all(bytes).unwrap();
+    data.extend(pack.finish().unwrap());
+    atom(0, 1, 0x1011, &data)
+}
+
+/// A document information list holding a VBAInfoContainer, which names the
+/// macro project by its persist id.
+pub fn macro_info(project: u32) -> Vec<u8> {
+    let info = container(0, 0x03FF, &[atom(2, 0, 0x0400, &words(&[project, 1, 2]))]);
+    container(0, 0x07D0, &[info])
 }
 
 /// A document of one master and the given slide containers.

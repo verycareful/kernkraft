@@ -452,6 +452,20 @@ pub enum ObjectOp {
         point: usize,
         to: (f64, f64),
     },
+    /// Halves the segment that the command numbered `command` draws, the
+    /// closing one included, without changing the outline.
+    AddPoint {
+        shape: u32,
+        path: usize,
+        command: usize,
+    },
+    /// Takes the command numbered `command` and the point it ends at out of a
+    /// custom outline.
+    RemovePoint {
+        shape: u32,
+        path: usize,
+        command: usize,
+    },
 }
 
 impl ObjectOp {
@@ -493,7 +507,9 @@ impl ObjectOp {
             ObjectOp::SetAlt { .. } => "altText",
             ObjectOp::SetAdjust { .. } | ObjectOp::DragHandle { .. } => "adjust",
             ObjectOp::SetGeometry { .. } => "shapeOutline",
-            ObjectOp::MovePoint { .. } => "editPoints",
+            ObjectOp::MovePoint { .. }
+            | ObjectOp::AddPoint { .. }
+            | ObjectOp::RemovePoint { .. } => "editPoints",
             ObjectOp::SetTextBox { .. } => "textBox",
             ObjectOp::SetHidden { hidden: true, .. } => "hide",
             ObjectOp::SetHidden { hidden: false, .. } => "show",
@@ -1519,11 +1535,7 @@ impl Tree<'_> {
         to: (f64, f64),
     ) -> Result<(), PptxError> {
         let size = self.placed(found)?.rect;
-        let properties = self.geometry_holder(found)?;
-        let outline = xml::a_child(self.doc, properties, "custGeom")
-            .and_then(|g| xml::a_child(self.doc, g, "pathLst"))
-            .and_then(|l| self.doc.children(l).nth(path))
-            .ok_or(PptxError::BadPosition)?;
+        let outline = self.outline_of(found, path)?;
         let target = self
             .doc
             .children(outline)
@@ -1543,6 +1555,125 @@ impl Tree<'_> {
             };
             self.set(target, name, value)?;
         }
+        Ok(())
+    }
+
+    /// The path numbered `path` of a shape's custom outline.
+    fn outline_of(&mut self, found: &Found, path: usize) -> Result<NodeId, PptxError> {
+        let properties = self.geometry_holder(found)?;
+        xml::a_child(self.doc, properties, "custGeom")
+            .and_then(|g| xml::a_child(self.doc, g, "pathLst"))
+            .and_then(|l| self.doc.children(l).nth(path))
+            .ok_or(PptxError::BadPosition)
+    }
+
+    /// The points a command names, in the path's own units.
+    fn named_points(&self, command: NodeId) -> Result<Vec<(f64, f64)>, PptxError> {
+        self.doc
+            .children(command)
+            .map(|p| {
+                let x = xml::number::<f64>(self.doc, p, "x");
+                let y = xml::number::<f64>(self.doc, p, "y");
+                x.zip(y).ok_or_else(|| {
+                    PptxError::Unsupported("a point that a formula places".to_owned())
+                })
+            })
+            .collect()
+    }
+
+    /// A command of one kind through `points`.
+    fn command(&mut self, kind: &str, points: &[(f64, f64)]) -> Result<NodeId, PptxError> {
+        let points: String = points
+            .iter()
+            .map(|&(x, y)| {
+                format!(
+                    "<a:pt x=\"{}\" y=\"{}\"/>",
+                    x.round() as i64,
+                    y.round() as i64
+                )
+            })
+            .collect();
+        self.build_one(&format!("<a:{kind}>{points}</a:{kind}>"))
+    }
+
+    fn add_point(&mut self, found: &Found, path: usize, at: usize) -> Result<(), PptxError> {
+        let outline = self.outline_of(found, path)?;
+        let commands: Vec<NodeId> = self.doc.children(outline).collect();
+        let command = *commands.get(at).ok_or(PptxError::BadPosition)?;
+        // Where the pen stands before the command, and where its subpath
+        // started.
+        let (mut pen, mut start) = (None, None);
+        for &earlier in &commands[..at] {
+            let end = self.named_points(earlier)?.last().copied();
+            match xml::local(self.doc, earlier) {
+                "moveTo" => (pen, start) = (end, end),
+                "close" => pen = start,
+                _ => pen = end,
+            }
+        }
+        let pen = pen.ok_or(PptxError::BadPosition)?;
+        let half = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let points = self.named_points(command)?;
+        let kind = xml::local(self.doc, command).to_owned();
+        // De Casteljau at the middle: the two halves trace the segment.
+        let (first, second) = match (kind.as_str(), points.as_slice()) {
+            ("lnTo", &[end]) => (self.command("lnTo", &[half(pen, end)])?, None),
+            ("close", _) => {
+                let start = start.ok_or(PptxError::BadPosition)?;
+                (self.command("lnTo", &[half(pen, start)])?, None)
+            }
+            ("quadBezTo", &[control, end]) => {
+                let (a, b) = (half(pen, control), half(control, end));
+                let first = self.command("quadBezTo", &[a, half(a, b)])?;
+                (first, Some(self.command("quadBezTo", &[b, end])?))
+            }
+            ("cubicBezTo", &[one, two, end]) => {
+                let (a, b, c) = (half(pen, one), half(one, two), half(two, end));
+                let (d, e) = (half(a, b), half(b, c));
+                let first = self.command("cubicBezTo", &[a, d, half(d, e)])?;
+                (first, Some(self.command("cubicBezTo", &[e, c, end])?))
+            }
+            _ => {
+                return Err(PptxError::Unsupported(
+                    "a point on this kind of segment".to_owned(),
+                ))
+            }
+        };
+        self.doc.insert(outline, at, first)?;
+        if let Some(second) = second {
+            self.doc.remove(command)?;
+            self.doc.insert(outline, at + 1, second)?;
+        }
+        Ok(())
+    }
+
+    fn remove_point(&mut self, found: &Found, path: usize, at: usize) -> Result<(), PptxError> {
+        let outline = self.outline_of(found, path)?;
+        let commands: Vec<NodeId> = self.doc.children(outline).collect();
+        let command = *commands.get(at).ok_or(PptxError::BadPosition)?;
+        let ends = |name: &str| matches!(name, "moveTo" | "lnTo" | "cubicBezTo" | "quadBezTo");
+        let points = commands
+            .iter()
+            .filter(|&&c| ends(xml::local(self.doc, c)))
+            .count();
+        let kind = xml::local(self.doc, command).to_owned();
+        if !ends(&kind) || points <= 2 {
+            return Err(PptxError::BadValue(
+                "no point there that can be taken away".to_owned(),
+            ));
+        }
+        if kind == "moveTo" {
+            // The next point starts the outline in its place.
+            let next = *commands.get(at + 1).ok_or(PptxError::BadPosition)?;
+            let end = *self
+                .named_points(next)?
+                .last()
+                .ok_or(PptxError::BadPosition)?;
+            let start = self.command("moveTo", &[end])?;
+            self.doc.remove(next)?;
+            self.doc.insert(outline, at + 1, start)?;
+        }
+        self.doc.remove(command)?;
         Ok(())
     }
 }
@@ -2359,6 +2490,24 @@ fn object(
         } => {
             let found = tree.find(*shape)?;
             tree.move_point(&found, (*path, *command, *point), *to)?;
+            moved.push(found);
+        }
+        ObjectOp::AddPoint {
+            shape,
+            path,
+            command,
+        } => {
+            let found = tree.find(*shape)?;
+            tree.add_point(&found, *path, *command)?;
+            moved.push(found);
+        }
+        ObjectOp::RemovePoint {
+            shape,
+            path,
+            command,
+        } => {
+            let found = tree.find(*shape)?;
+            tree.remove_point(&found, *path, *command)?;
             moved.push(found);
         }
     }

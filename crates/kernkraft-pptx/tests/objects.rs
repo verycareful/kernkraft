@@ -1758,3 +1758,73 @@ fn table_cells_take_margins_an_anchor_and_a_direction() {
         .is_err());
     assert_eq!(xml(&edit), before);
 }
+
+#[test]
+fn points_are_added_to_and_taken_from_a_custom_outline() {
+    use kernkraft_scene::{Path, Segment};
+    let mut edit = session(&boxed(2, 10, 10, 40, 20, ""));
+    let path = Path {
+        segments: vec![
+            Segment::MoveTo((0.0, 0.0)),
+            Segment::LineTo((40.0, 0.0)),
+            Segment::CubicTo((40.0, 8.0), (40.0, 16.0), (40.0, 20.0)),
+            Segment::Close,
+        ],
+    };
+    apply(
+        &mut edit,
+        ObjectOp::SetGeometry {
+            shape: 2,
+            geometry: NewGeometry::Custom(path),
+        },
+    );
+    let points = |edit: &mut EditSession| {
+        edit.deck_mut()
+            .object_details(SLIDE, 2)
+            .unwrap()
+            .points
+            .into_iter()
+            .map(|p| (p.command, p.point, p.at))
+            .collect::<Vec<_>>()
+    };
+    let add = |command| ObjectOp::AddPoint {
+        shape: 2,
+        path: 0,
+        command,
+    };
+    // The straight side is halved, and so is the closing one.
+    apply(&mut edit, add(1));
+    assert_eq!(points(&mut edit)[1], (1, 0, [20.0, 0.0]));
+    apply(&mut edit, add(4));
+    assert_eq!(*points(&mut edit).last().unwrap(), (4, 0, [20.0, 10.0]));
+    // The curve becomes two that trace it: from (40,0) through (40,8),
+    // (40,16) to (40,20), its middle is at y = 11.5.
+    apply(&mut edit, add(3));
+    let found = points(&mut edit);
+    assert!(found.contains(&(3, 2, [40.0, 11.5])), "{found:?}");
+    assert!(found.contains(&(4, 2, [40.0, 20.0])), "{found:?}");
+    let remove = |command| ObjectOp::RemovePoint {
+        shape: 2,
+        path: 0,
+        command,
+    };
+    apply(&mut edit, remove(1));
+    assert_eq!(points(&mut edit)[1], (1, 0, [40.0, 0.0]));
+    // Without its start the outline starts at the next point.
+    apply(&mut edit, remove(0));
+    assert_eq!(points(&mut edit)[0], (0, 0, [40.0, 0.0]));
+    assert!(xml(&edit).contains("<a:moveTo><a:pt x=\"508000\" y=\"0\"/>"));
+    // Two points are the least an outline keeps.
+    for _ in 0..4 {
+        let _ = edit.apply(Op::Object {
+            slide: SLIDE,
+            op: remove(1),
+        });
+    }
+    assert_eq!(
+        points(&mut edit).iter().filter(|p| p.1 == 0).count(),
+        2,
+        "{}",
+        xml(&edit)
+    );
+}

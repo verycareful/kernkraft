@@ -244,6 +244,8 @@ pub struct TextBoxDetails {
     pub columns: u16,
     pub column_spacing: f64,
     pub fit: TextFit,
+    /// The preset WordArt warp, such as `textArchUp`.
+    pub warp: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -782,6 +784,7 @@ fn text_box(levels: &super::shape::Levels<'_>) -> Result<TextBoxDetails, PptxErr
             Autofit::Shrink { .. } => TextFit::Shrink,
             Autofit::Grow => TextFit::Grow,
         },
+        warp: body.warp.as_ref().map(|(name, _)| name.clone()),
     })
 }
 

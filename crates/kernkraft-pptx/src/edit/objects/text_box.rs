@@ -61,7 +61,13 @@ pub struct TextBoxChange {
     /// The space between columns, in points.
     pub column_spacing: Option<f64>,
     pub fit: Option<TextFit>,
+    /// The preset WordArt warp, such as `textArchUp`; `textNoShape` takes it
+    /// away.
+    pub warp: Option<String>,
 }
+
+/// The name `prstTxWarp` gives text that is not warped (20.1.10.76).
+const NO_WARP: &str = "textNoShape";
 
 /// The attributes of `bodyPr` this change writes.
 fn attributes(change: &TextBoxChange) -> Result<Vec<(&'static str, String)>, PptxError> {
@@ -125,6 +131,11 @@ impl Tree<'_> {
             ));
         }
         let attributes = attributes(change)?;
+        if let Some(name) = &change.warp {
+            if name != NO_WARP && !kernkraft_drawing::warp_names().any(|known| known == name) {
+                return Err(PptxError::BadValue(format!("text warp {name}")));
+            }
+        }
         let body = self.body_properties(found.shape.node)?;
         for (name, value) in attributes {
             self.set(body, name, value)?;
@@ -149,6 +160,17 @@ impl Tree<'_> {
                 .position(|c| xml::local(self.doc, c) == "prstTxWarp")
                 .map_or(0, |at| at + 1);
             self.doc.insert(body, after_warp, node)?;
+        }
+        if let Some(name) = &change.warp {
+            if let Some(old) = xml::a_child(self.doc, body, "prstTxWarp") {
+                self.doc.remove(old)?;
+            }
+            if name != NO_WARP {
+                let node = self.build_one(&format!(
+                    "<a:prstTxWarp prst=\"{name}\"><a:avLst/></a:prstTxWarp>"
+                ))?;
+                self.doc.insert(body, 0, node)?;
+            }
         }
         Ok(())
     }

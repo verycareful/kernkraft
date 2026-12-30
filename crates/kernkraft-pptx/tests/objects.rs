@@ -1236,6 +1236,7 @@ fn text_box_settings_are_written_to_the_body() {
                 columns: Some(3),
                 column_spacing: Some(6.0),
                 fit: Some(TextFit::Grow),
+                warp: None,
             },
         },
     );
@@ -1655,4 +1656,45 @@ fn shapes_slides_and_bullets_take_a_picture() {
         })
         .is_err());
     assert_eq!(written(&edit), before);
+}
+
+#[test]
+fn a_text_box_is_warped_as_word_art_and_straightened_again() {
+    let mut edit = session(&boxed(2, 100, 100, 200, 100, RED));
+    let warp = |name: &str| ObjectOp::SetTextBox {
+        shapes: vec![2],
+        change: TextBoxChange {
+            warp: Some(name.to_owned()),
+            fit: Some(TextFit::None),
+            ..TextBoxChange::default()
+        },
+    };
+    let warped = |edit: &mut EditSession| {
+        edit.deck_mut()
+            .object_details(SLIDE, 2)
+            .unwrap()
+            .text_box
+            .unwrap()
+            .warp
+    };
+    apply(&mut edit, warp("textArchUp"));
+    let slide = xml(&edit);
+    let at = slide
+        .find("<a:prstTxWarp prst=\"textArchUp\"")
+        .expect("a warp");
+    assert!(at < slide.find("<a:noAutofit").unwrap(), "{slide}");
+    assert_eq!(warped(&mut edit).as_deref(), Some("textArchUp"));
+    apply(&mut edit, warp("textWave1"));
+    assert_eq!(xml(&edit).matches("prstTxWarp ").count(), 1);
+    apply(&mut edit, warp("textNoShape"));
+    assert!(!xml(&edit).contains("prstTxWarp"));
+    assert_eq!(warped(&mut edit), None);
+    let before = xml(&edit);
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: warp("textSideways"),
+        })
+        .is_err());
+    assert_eq!(xml(&edit), before);
 }

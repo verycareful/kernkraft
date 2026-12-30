@@ -296,3 +296,40 @@ fn macros_are_dropped_only_when_accepted() {
     );
     assert!(!parts(&plain).contains_key("ppt/vbaProject.bin"));
 }
+
+#[test]
+fn shows_and_templates_are_saved_as_their_kinds() {
+    let mut builder = builder();
+    builder.slides[0].rels = Vec::new();
+    let path = builder.file();
+    let mut edit = open(&path);
+    for (kind, ending, main) in [
+        (DeckKind::Ppsx, "ppsx", "presentationml.slideshow.main+xml"),
+        (
+            DeckKind::Ppsm,
+            "ppsm",
+            "powerpoint.slideshow.macroEnabled.main+xml",
+        ),
+        (DeckKind::Potx, "potx", "presentationml.template.main+xml"),
+        (
+            DeckKind::Potm,
+            "potm",
+            "powerpoint.template.macroEnabled.main+xml",
+        ),
+        (
+            DeckKind::Pptx,
+            "pptx",
+            "presentationml.presentation.main+xml",
+        ),
+    ] {
+        let saved = path.with_file_name(format!("kind.{ending}"));
+        assert_eq!(
+            edit.save_as(&saved, kind, false, &[]).unwrap(),
+            Saved::Written
+        );
+        let types = String::from_utf8(parts(&saved)["[Content_Types].xml"].clone()).unwrap();
+        assert!(types.contains(main), "{ending}: {types}");
+        let again = open(&saved);
+        assert_eq!(again.deck().slides().len(), 2, "{ending}");
+    }
+}

@@ -1390,6 +1390,26 @@ pub(crate) async fn slides_export_picture<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_embedded_file<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    shape: u32,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_embedded_file(handle, slide, shape)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_save_embedded<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::SaveEmbeddedRequest<WirePath>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_save_embedded(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_diagram_picture<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,

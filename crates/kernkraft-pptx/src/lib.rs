@@ -8,6 +8,7 @@ mod clips;
 mod deck;
 mod draw;
 mod edit;
+mod embedded;
 mod error;
 mod export;
 mod fields;
@@ -72,6 +73,7 @@ pub use edit::{
     TabAlignment, TabStop, TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit,
     TextOutline, TextPosition, TextQuad, TextRange, TextTarget, ThreeDChange, Tone,
 };
+pub use embedded::EmbeddedFile;
 pub use error::PptxError;
 pub use export::{ExportOptions, Paper, PerPage, PrintLayout};
 pub use frames::{PieceFrame, ShapeFrame};

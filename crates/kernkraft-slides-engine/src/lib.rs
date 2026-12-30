@@ -41,7 +41,9 @@ pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
     MoveRequest, PictureBulletRequest, Range, RangeRequest, TargetRequest,
 };
-pub use exporting::{ExportPdfRequest, ExportPictureRequest, LayoutName, PaperName};
+pub use exporting::{
+    ExportPdfRequest, ExportPictureRequest, LayoutName, PaperName, SaveEmbeddedRequest,
+};
 pub use kernkraft_pptx::Question;
 pub use macros::{MacroScreen, MacroShape, RunMacroRequest};
 pub use models::{ModelFileRequest, ModelPictureRequest};

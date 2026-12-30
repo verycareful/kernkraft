@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-embedded-file"
+description = "Enables the slides_embedded_file command without any pre-configured scope."
+commands.allow = ["slides_embedded_file"]
+
+[[permission]]
+identifier = "deny-slides-embedded-file"
+description = "Denies the slides_embedded_file command without any pre-configured scope."
+commands.deny = ["slides_embedded_file"]

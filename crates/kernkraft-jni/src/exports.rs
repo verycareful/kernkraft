@@ -561,6 +561,14 @@ export!(
     |r| with_slides(|s| s.picture_bullet(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeEmbeddedFile,
+    |r| with_slides(|s| s.embedded_file(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeSaveEmbedded,
+    |r| with_slides(|s| s.save_embedded(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeInsertModel,
     |r| with_slides(|s| s.insert_model(r))
 );

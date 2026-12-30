@@ -752,3 +752,46 @@ fn shapes_slides_and_bullets_take_a_picture_file() {
     })));
     assert!(missing.is_err());
 }
+
+#[test]
+fn an_embedded_file_is_described_and_saved_out() {
+    let engine = engine();
+    let mut slide = Slide::with(
+        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Object\"/><p:cNvGraphicFramePr/><p:nvPr/>\
+         </p:nvGraphicFramePr><p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"1270000\"/></p:xfrm>\
+         <a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/presentationml/2006/ole\">\
+         <p:oleObj progId=\"Excel.Sheet.12\" r:id=\"rId2\"><p:embed/></p:oleObj></a:graphicData></a:graphic>\
+         </p:graphicFrame>",
+    );
+    slide.rels.push((
+        "rId2".to_owned(),
+        "package".to_owned(),
+        "../embeddings/sheet.xlsx".to_owned(),
+    ));
+    let mut builder = Builder::new(vec![slide]);
+    builder.parts = vec![("ppt/embeddings/sheet.xlsx".to_owned(), b"PK sheet".to_vec())];
+    let fields = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+            date_format: None,
+            password: None,
+        })
+        .unwrap();
+    let handle = fields["handle"].as_i64().unwrap();
+    let found = engine
+        .embedded_file(request(
+            json!({ "handle": handle, "slide": 256, "shape": 2 }),
+        ))
+        .unwrap();
+    assert_eq!(found["name"], "sheet.xlsx");
+    assert_eq!(found["program"], "Excel.Sheet.12");
+    assert_eq!(found["size"], 8);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("out.xlsx");
+    let ask = json!({ "handle": handle, "slide": 256, "shape": 2, "path": path });
+    engine.save_embedded(request(ask.clone())).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"PK sheet");
+    let again = engine.save_embedded(request(ask)).unwrap_err();
+    assert_eq!(again.kind, "Exists");
+}

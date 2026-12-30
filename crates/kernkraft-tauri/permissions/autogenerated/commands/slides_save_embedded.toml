@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-save-embedded"
+description = "Enables the slides_save_embedded command without any pre-configured scope."
+commands.allow = ["slides_save_embedded"]
+
+[[permission]]
+identifier = "deny-slides-save-embedded"
+description = "Denies the slides_save_embedded command without any pre-configured scope."
+commands.deny = ["slides_save_embedded"]

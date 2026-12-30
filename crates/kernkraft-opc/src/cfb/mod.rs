@@ -13,7 +13,7 @@ pub use write::write;
 use crate::OpcError;
 
 /// The identification every compound file starts with (MS-CFB section 2.2).
-pub(crate) const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+pub const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// The header's length, and where its fields lie (MS-CFB section 2.2).
 const HEADER_LEN: usize = 512;

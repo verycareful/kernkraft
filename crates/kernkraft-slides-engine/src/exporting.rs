@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 
 use kernkraft_fs::{write_bytes_atomic, Expect, FsError};
 use kernkraft_pdf_engine::{Fields, JobId, WireError};
+use kernkraft_pptx::EmbeddedFile;
 use kernkraft_pptx::{ExportOptions, Paper, PerPage, PictureFormat, PrintLayout, SlideId};
 use serde::Deserialize;
+use serde_json::json;
 
-use crate::{wire, Engine};
+use crate::{object, wire, Engine, ObjectRequest};
 
 /// The quality of a JPEG where none is asked: near enough to the slide that
 /// its text stays clean.
@@ -77,6 +79,34 @@ pub struct ExportPictureRequest<P = PathBuf> {
     /// Of a JPEG, from 1 to 100.
     pub quality: Option<u8>,
     pub job: Option<JobId>,
+}
+
+/// `P` is the path as the adapter's wire carries it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveEmbeddedRequest<P = PathBuf> {
+    pub handle: i64,
+    pub slide: u32,
+    pub shape: u32,
+    pub path: P,
+    #[serde(default)]
+    pub replace: bool,
+}
+
+impl<P> SaveEmbeddedRequest<P> {
+    /// The same request with its path turned into another form.
+    pub fn try_map_path<Q, E>(
+        self,
+        turn: impl FnOnce(P) -> Result<Q, E>,
+    ) -> Result<SaveEmbeddedRequest<Q>, E> {
+        Ok(SaveEmbeddedRequest {
+            handle: self.handle,
+            slide: self.slide,
+            shape: self.shape,
+            path: turn(self.path)?,
+            replace: self.replace,
+        })
+    }
 }
 
 impl<P> ExportPdfRequest<P> {
@@ -203,6 +233,34 @@ impl Engine {
                 .map_err(|e| wire(&e))
         })?;
         put(&request.path, request.replace, &bytes)
+    }
+
+    /// The file an object embeds: the name to offer for it, the program that
+    /// made it and its length in bytes.
+    pub fn embedded_file(&self, request: ObjectRequest) -> Result<Fields, WireError> {
+        let file = self.embedded(request.handle, request.slide, request.shape)?;
+        Ok(object(json!({
+            "name": file.name,
+            "program": file.program,
+            "size": file.bytes.len(),
+        })))
+    }
+
+    /// Writes the file an object embeds where the user chose. Nothing of it
+    /// is opened or run.
+    pub fn save_embedded(&self, request: SaveEmbeddedRequest) -> Result<Fields, WireError> {
+        let file = self.embedded(request.handle, request.slide, request.shape)?;
+        put(&request.path, request.replace, &file.bytes)
+    }
+
+    fn embedded(&self, handle: i64, slide: u32, shape: u32) -> Result<EmbeddedFile, WireError> {
+        self.sessions.with(handle, |session| {
+            session
+                .edit
+                .deck()
+                .embedded_file(SlideId(slide), shape)
+                .map_err(|e| wire(&e))
+        })
     }
 
     /// Writes one slide as a picture.

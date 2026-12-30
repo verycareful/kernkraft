@@ -149,6 +149,8 @@ Allows every kernkraft command
 - `allow-slides-save`
 - `allow-slides-export-pdf`
 - `allow-slides-export-picture`
+- `allow-slides-embedded-file`
+- `allow-slides-save-embedded`
 - `allow-slides-set-password`
 - `allow-slides-copy`
 - `allow-slides-guides`
@@ -2386,6 +2388,32 @@ Denies the slides_edit command without any pre-configured scope.
 <tr>
 <td>
 
+`kernkraft-tauri:allow-slides-embedded-file`
+
+</td>
+<td>
+
+Enables the slides_embedded_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-embedded-file`
+
+</td>
+<td>
+
+Denies the slides_embedded_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kernkraft-tauri:allow-slides-export-pdf`
 
 </td>
@@ -3159,6 +3187,32 @@ Enables the slides_save command without any pre-configured scope.
 <td>
 
 Denies the slides_save command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-save-embedded`
+
+</td>
+<td>
+
+Enables the slides_save_embedded command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-save-embedded`
+
+</td>
+<td>
+
+Denies the slides_save_embedded command without any pre-configured scope.
 
 </td>
 </tr>

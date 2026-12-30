@@ -23,8 +23,8 @@ use kernkraft_slides_engine::{
     HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
     PasswordRequest, PictureBulletRequest, PictureFillRequest, PictureRequest, PosterRequest,
-    RangeRequest, RenderRequest, RunMacroRequest, SaveRequest, SearchRequest, ShowRequest,
-    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
+    RangeRequest, RenderRequest, RunMacroRequest, SaveEmbeddedRequest, SaveRequest, SearchRequest,
+    ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
     TransitionRequest,
 };
 use serde::Deserialize;
@@ -148,6 +148,8 @@ impl Slides {
     operation!(add_caption, AddCaptionRequest);
     operation!(export_pdf, ExportPdfRequest);
     operation!(export_picture, ExportPictureRequest);
+    operation!(embedded_file, ObjectRequest);
+    operation!(save_embedded, SaveEmbeddedRequest);
     operation!(animations, SlideRequest);
     operation!(show, ShowRequest);
     operation!(frame, FrameRequest);

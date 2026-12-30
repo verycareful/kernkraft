@@ -25,9 +25,9 @@ use kernkraft_slides_engine::{
     HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
     PartRequest, PasswordRequest, PictureBulletRequest, PictureFillRequest, PictureRequest,
-    PosterRequest, Question, Range, RangeRequest, RenderRequest, RunMacroRequest, SaveRequest,
-    SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
-    TargetRequest, ThumbnailRequest, TransitionRequest,
+    PosterRequest, Question, Range, RangeRequest, RenderRequest, RunMacroRequest,
+    SaveEmbeddedRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest,
+    SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde_json::{json, Value};
 use tauri::Runtime;
@@ -462,6 +462,29 @@ impl<R: Runtime> Kernkraft<R> {
     ) -> Result<Fields, WireError> {
         let request = request.try_map_path(PathBuf::try_from)?;
         Ok(self.slides().export_picture(request)?)
+    }
+
+    /// The name, program and length of the file an object embeds.
+    pub fn slides_embedded_file(
+        &self,
+        handle: i64,
+        slide: u32,
+        shape: u32,
+    ) -> Result<Fields, WireError> {
+        Ok(self.slides().embedded_file(ObjectRequest {
+            handle,
+            slide,
+            shape,
+        })?)
+    }
+
+    /// Writes the file an object embeds.
+    pub fn slides_save_embedded(
+        &self,
+        request: SaveEmbeddedRequest<WirePath>,
+    ) -> Result<Fields, WireError> {
+        let request = request.try_map_path(PathBuf::try_from)?;
+        Ok(self.slides().save_embedded(request)?)
     }
 
     /// Keeps objects or slides to paste into this deck or another.

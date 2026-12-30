@@ -149,6 +149,8 @@ permissions = [
     "allow-slides-save",
     "allow-slides-export-pdf",
     "allow-slides-export-picture",
+    "allow-slides-embedded-file",
+    "allow-slides-save-embedded",
     "allow-slides-set-password",
     "allow-slides-copy",
     "allow-slides-guides",

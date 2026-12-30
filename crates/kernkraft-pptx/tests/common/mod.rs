@@ -160,6 +160,7 @@ impl Builder {
              <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
              <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
              <Default Extension=\"png\" ContentType=\"image/png\"/>\
+             <Default Extension=\"bin\" ContentType=\"application/vnd.openxmlformats-officedocument.oleObject\"/>\
              <Default Extension=\"mp4\" ContentType=\"video/mp4\"/>\
              <Default Extension=\"vtt\" ContentType=\"text/vtt\"/>\
              <Override PartName=\"/ppt/presentation.xml\" ContentType=\"{KINDS}.presentation.main+xml\"/>"

@@ -1679,9 +1679,7 @@ fn a_text_box_is_warped_as_word_art_and_straightened_again() {
     };
     apply(&mut edit, warp("textArchUp"));
     let slide = xml(&edit);
-    let at = slide
-        .find("<a:prstTxWarp prst=\"textArchUp\"")
-        .expect("a warp");
+    let at = slide.find("<a:prstTxWarp prst=\"textArchUp\"").unwrap();
     assert!(at < slide.find("<a:noAutofit").unwrap(), "{slide}");
     assert_eq!(warped(&mut edit).as_deref(), Some("textArchUp"));
     apply(&mut edit, warp("textWave1"));

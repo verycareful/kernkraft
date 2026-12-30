@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::workbook::{cell_name, column_name, unquoted, Cell, Workbook};
 use crate::ChartError;
 
+mod newer;
+
 /// More series than a chart can show apart.
 const MOST_SERIES: usize = 255;
 /// `ST_Style`'s range (21.2.3.38).
@@ -1113,7 +1115,7 @@ fn open(doc: &mut XmlDoc) -> Result<Chart<'_>, ChartError> {
         .namespace
         .filter(|n| n.ends_with("/chart"))
         .ok_or(ChartError::Unsupported(
-            "the newer chart kinds are not changed yet",
+            "a part that is not a chart Kern changes",
         ))?
         .to_owned();
     let drawing = if namespace.contains("purl.oclc.org") {
@@ -1141,6 +1143,13 @@ pub fn edit(
     workbook: Option<&mut Workbook>,
     op: &ChartOp,
 ) -> Result<bool, ChartError> {
+    if doc
+        .name(doc.root())
+        .namespace
+        .is_some_and(|n| n.ends_with("/chartex"))
+    {
+        return newer::edit(doc, workbook, op);
+    }
     let mut chart = open(doc)?;
     let needs_book = ChartError::Unsupported("its workbook is missing or cannot be read");
     match op {

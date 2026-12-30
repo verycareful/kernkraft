@@ -91,6 +91,25 @@ fn title(canvas: &mut Canvas<'_>, model: &ChartEx, room: &mut Rect) -> Result<()
     Ok(())
 }
 
+/// An axis title's words, look and height.
+fn axis_title(
+    canvas: &Canvas<'_>,
+    model: &ChartEx,
+    axis: Option<&Axis>,
+) -> Result<Option<(String, TextLook, f64)>, ChartError> {
+    let Some(title) = axis.filter(|a| !a.hidden).and_then(|a| a.title.as_ref()) else {
+        return Ok(None);
+    };
+    let words = if title.words.is_empty() {
+        "Axis Title".to_owned()
+    } else {
+        title.words.clone()
+    };
+    let look = title.look.over(&model.look);
+    let height = canvas.measure(&words, &look)?.1;
+    Ok(Some((words, look, height)))
+}
+
 /// The legend's words and colours: what a waterfall's colours stand for, a
 /// treemap's branches, or the series.
 fn entries(canvas: &Canvas<'_>, model: &ChartEx) -> Vec<(String, Rgba)> {
@@ -205,8 +224,12 @@ fn axes(
         Some(_) => canvas.measure("100%", &look)?.0 + TICK_ROOM,
         None => 0.0,
     };
+    let value_title = axis_title(canvas, model, Some(value))?;
+    let category_title = axis_title(canvas, model, category)?;
+    let beside = value_title.as_ref().map_or(0.0, |t| t.2 + PAD);
+    let beneath = category_title.as_ref().map_or(0.0, |t| t.2 + PAD);
     // Labels wider than their bands are turned.
-    let across = (room.width - left - TICK_ROOM - right) / categories.len().max(1) as f64;
+    let across = (room.width - beside - left - TICK_ROOM - right) / categories.len().max(1) as f64;
     let category_look = category.map_or_else(|| model.look.clone(), |a| a.look.over(&model.look));
     let mut widest: f64 = 0.0;
     for words in categories {
@@ -220,11 +243,19 @@ fn axes(
             high
         };
     let plot = Rect {
-        x: room.x + left + TICK_ROOM,
+        x: room.x + beside + left + TICK_ROOM,
         y: room.y + high / 2.0,
-        width: (room.width - left - TICK_ROOM - right).max(1.0),
-        height: (room.height - below - high / 2.0).max(1.0),
+        width: (room.width - beside - left - TICK_ROOM - right).max(1.0),
+        height: (room.height - beneath - below - high / 2.0).max(1.0),
     };
+    if let Some((words, look, height)) = &value_title {
+        let middle = (room.x + height / 2.0, plot.y + plot.height / 2.0);
+        canvas.write(words, look, middle, CENTRE, -90.0)?;
+    }
+    if let Some((words, look, _)) = &category_title {
+        let under = (plot.x + plot.width / 2.0, plot.y + plot.height + below);
+        canvas.write(words, look, under, TOP, 0.0)?;
+    }
     let frame = Frame { plot, scale };
     for &mark in &marks {
         let y = frame.y(mark);

@@ -94,6 +94,7 @@ pub struct Axis {
     pub gridlines: bool,
     pub number_format: Option<String>,
     pub look: TextLook,
+    pub title: Option<Title>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -375,7 +376,20 @@ impl Reader<'_> {
                 .and_then(|f| self.attr(f, "formatCode"))
                 .map(|code| self.code(code)),
             look: self.look(node)?,
+            title: self.ex_title(node)?,
         })
+    }
+
+    /// The `title` of the chart or of an axis.
+    fn ex_title(&self, node: NodeId) -> Result<Option<Title>, ChartError> {
+        let Some(title) = self.child(node, "title") else {
+            return Ok(None);
+        };
+        let (words, look) = self.ex_words(title)?.unwrap_or_default();
+        Ok(Some(Title {
+            words,
+            look: look.over(&self.look(title)?),
+        }))
     }
 
     fn chartex(&self) -> Result<ChartEx, ChartError> {
@@ -390,16 +404,7 @@ impl Reader<'_> {
         let region = self
             .child(area, "plotAreaRegion")
             .ok_or(ChartError::NotAChart)?;
-        let title = match self.child(chart, "title") {
-            Some(title) => {
-                let (words, look) = self.ex_words(title)?.unwrap_or_default();
-                Some(Title {
-                    words,
-                    look: look.over(&self.look(title)?),
-                })
-            }
-            None => None,
-        };
+        let title = self.ex_title(chart)?;
         let mut model = ChartEx {
             title,
             legend: self

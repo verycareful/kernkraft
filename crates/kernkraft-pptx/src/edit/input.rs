@@ -6,7 +6,7 @@
 //! selected text. Points are in the layer's space: slide points, before the
 //! top level object is turned.
 
-use kernkraft_drawing::{Link, Strike, Underline};
+use kernkraft_drawing::{Link, Strike, Underline, UnderlinePattern};
 use kernkraft_opc::Target;
 use kernkraft_scene::Transform;
 use kernkraft_typeset::bullet::BulletKind;
@@ -20,6 +20,7 @@ use crate::shapes::{self, ShapeKind};
 use crate::xml;
 use crate::PptxError;
 
+use super::style::StrikeChoice;
 use super::{
     body, body_at, locate, Affinity, Alignment, Changed, CopiedStyle, EditSession, LinkTarget,
     Move, Op, RunStyle, TabAlignment, TabStop, TextPosition, TextRange, TextTarget,
@@ -58,6 +59,10 @@ pub struct SelectionStyle {
     pub italic: State,
     pub underline: State,
     pub strike: State,
+    /// The underline's `ST_TextUnderlineType` and the kind of strikeout, where
+    /// all of the text has the same.
+    pub underline_style: Option<String>,
+    pub strike_style: Option<StrikeChoice>,
     pub size: Option<f64>,
     pub typeface: Option<String>,
     pub align: Option<Alignment>,
@@ -532,6 +537,13 @@ impl EditSession {
             italic: state(runs.iter().map(|(r, _)| r.font.italic)),
             underline: state(runs.iter().map(|(_, l)| l.underline != Underline::None)),
             strike: state(runs.iter().map(|(_, l)| l.strike != Strike::None)),
+            underline_style: same(runs.iter().map(|(_, l)| (l.underline, l.underline_pattern)))
+                .and_then(underline_name),
+            strike_style: same(runs.iter().map(|(_, l)| l.strike)).map(|strike| match strike {
+                Strike::None => StrikeChoice::None,
+                Strike::Single => StrikeChoice::Single,
+                Strike::Double => StrikeChoice::Double,
+            }),
             size: same(runs.iter().map(|(r, _)| r.size)),
             typeface: same(runs.iter().map(|(r, _)| r.font.family.as_str())).map(str::to_owned),
             align: same(paragraphs.iter().map(|p| p.align)).map(|align| match align {
@@ -623,4 +635,12 @@ impl EditSession {
             paragraph,
         })
     }
+}
+
+/// The `ST_TextUnderlineType` name of a line and its pattern.
+fn underline_name((line, pattern): (Underline, UnderlinePattern)) -> Option<String> {
+    kernkraft_drawing::UNDERLINES
+        .iter()
+        .find(|(_, l, p)| (*l, *p) == (line, pattern))
+        .map(|(name, ..)| (*name).to_owned())
 }

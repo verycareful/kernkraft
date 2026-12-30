@@ -46,6 +46,7 @@ pub use style::{ShapeStyle, StyleRef, ThemeFont};
 pub use table::{table_steps, table_style, CellText, DrawnTable, TableSource};
 pub use text::{
     read_text, set_text, text_steps, text_steps_of, BodyProperties, BulletLook, Inherited, Link,
-    Look, Strike, StyleText, Text, TextContext, TextPlace, TextSource, Underline,
+    Look, Strike, StyleText, Text, TextContext, TextPlace, TextSource, Underline, UnderlinePattern,
+    UNDERLINES,
 };
 pub use theme::{ColourMap, ColourScheme, FontCollection, FontScheme, FormatScheme, Slot, Theme};

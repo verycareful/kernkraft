@@ -14,13 +14,14 @@ use kernkraft_typeset::paragraph::{
 use kernkraft_typeset::tabs::{Tab, TabAlign};
 
 use crate::colour::Colour;
+use crate::effect::read_effects;
 use crate::fill::Fill;
 use crate::line::Line;
 use crate::mc::alternate_children;
 use crate::text::equation;
 use crate::text::{
     BodyProperties, BulletLook, Link, Look, Strike, StyleText, Text, TextContext, TextSource,
-    Underline,
+    Underline, UnderlinePattern, UNDERLINES,
 };
 use crate::xml;
 use crate::DrawingError;
@@ -157,6 +158,14 @@ impl<'a> RunChain<'a> {
         })
     }
 
+    /// The nearest run properties holding a child named `name`.
+    fn holder(&self, name: &str) -> Option<(&'a XmlDoc, NodeId)> {
+        self.levels.iter().find_map(|level| match *level {
+            Level::Element(doc, node) => xml::child(doc, node, name).map(|_| (doc, node)),
+            Level::Style(_) => None,
+        })
+    }
+
     fn fill(&self) -> Result<Option<Fill>, DrawingError> {
         for level in &self.levels {
             let found = match *level {
@@ -273,17 +282,11 @@ fn hundredths(text: &str) -> Option<f64> {
         .map(|v| v / HUNDREDTHS)
 }
 
-fn underline(text: &str) -> Option<Underline> {
-    Some(match text {
-        "none" => Underline::None,
-        "dbl" | "wavyDbl" => Underline::Double,
-        "heavy" | "dottedHeavy" | "dashHeavy" | "dashLongHeavy" | "dotDashHeavy"
-        | "dotDotDashHeavy" | "wavyHeavy" => Underline::Heavy,
-        "words" | "sng" | "dotted" | "dash" | "dashLong" | "dotDash" | "dotDotDash" | "wavy" => {
-            Underline::Single
-        }
-        _ => return None,
-    })
+fn underline(text: &str) -> Option<(Underline, UnderlinePattern)> {
+    UNDERLINES
+        .iter()
+        .find(|(name, _, _)| *name == text)
+        .map(|&(_, line, pattern)| (line, pattern))
 }
 
 fn strike(text: &str) -> Option<Strike> {
@@ -551,8 +554,13 @@ impl<'a> Reader<'a, '_> {
         // PowerPoint shows a link in the theme's link colour and underlined.
         if link.is_some() {
             fill = Fill::Solid(Colour::themed("hlink")?);
-            underline = underline.or(Some(Underline::Single));
+            underline = underline.or(Some((Underline::Single, UnderlinePattern::Solid)));
         }
+        let (underline, underline_pattern) = underline.unwrap_or_default();
+        let effects = match chain.holder("effectLst") {
+            Some((doc, properties)) => read_effects(doc, properties)?.unwrap_or_default(),
+            None => Vec::new(),
+        };
         Ok(Look {
             node: Some(node),
             fill,
@@ -560,7 +568,13 @@ impl<'a> Reader<'a, '_> {
                 Some((doc, ln)) => Some(Line::read(doc, ln)?),
                 None => None,
             },
-            underline: underline.unwrap_or_default(),
+            underline,
+            underline_pattern,
+            underline_fill: match chain.child("uFill") {
+                Some((doc, fill)) => Fill::inside(doc, fill)?,
+                None => None,
+            },
+            effects,
             strike: chain
                 .attribute("strike", strike, |_| None)?
                 .unwrap_or_default(),

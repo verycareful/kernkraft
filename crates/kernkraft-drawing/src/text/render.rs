@@ -19,13 +19,14 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::{FontRef, MetadataProvider};
 
 use crate::colour::Colour;
+use crate::effect::{shape_effects, with_effects};
 use crate::fill::{fill_step, paint, Fill};
 use crate::frame::{Frame, Surroundings};
 use crate::group::composed;
 use crate::line::line_step;
 use crate::line::Line;
 use crate::text::warp::warped;
-use crate::text::{Look, SetEquation, Strike, Text, Underline};
+use crate::text::{Look, SetEquation, Strike, Text, Underline, UnderlinePattern};
 use crate::DrawingError;
 
 /// How far a highlight reaches above and below the baseline, in ems: the
@@ -332,9 +333,14 @@ pub fn text_steps_of(
                     rule: FillRule::NonZero,
                 });
             }
-            for (top, bottom) in decorate(layout, line, look, run, written.size, (x0, x1), fonts)? {
-                let path = band(&map, x0, x1, top, bottom);
-                under.extend(fill_step(&look.fill, path, FillRule::NonZero, &around)?);
+            for mark in decorate(layout, line, look, run, written.size, (x0, x1), fonts)? {
+                let fill = match &look.underline_fill {
+                    Some(own) if mark.pattern.is_some() => own,
+                    _ => &look.fill,
+                };
+                for path in mark.paths(&map, (x0, x1)) {
+                    under.extend(fill_step(fill, path, FillRule::NonZero, &around)?);
+                }
             }
         }
     }
@@ -368,7 +374,17 @@ pub fn text_steps_of(
     }
     let mut steps = marks;
     for batch in letters {
-        letters_of(text, &batch, fonts, &map, &whole, &around, &mut steps)?;
+        let (paragraph, run) = batch.look;
+        let effects = text
+            .looks
+            .get(paragraph)
+            .and_then(|l| l.get(run))
+            .filter(|_| !batch.bullet)
+            .map_or(&[][..], |look| &look.effects);
+        let mut drawn = Vec::new();
+        letters_of(text, &batch, fonts, &map, &whole, &around, &mut drawn)?;
+        let effects = shape_effects(effects, place.rect, &around.palette)?;
+        steps.extend(with_effects(drawn, effects));
     }
     for object in &layout.objects {
         let equation = text
@@ -434,7 +450,74 @@ pub fn text_steps_of(
     }])
 }
 
-/// The top and bottom of each line under or through a stretch of a run.
+/// One line under or through a stretch of a run.
+struct Mark {
+    middle: f64,
+    thickness: f64,
+    /// An underline's pattern; `None` is a strikeout.
+    pattern: Option<UnderlinePattern>,
+}
+
+impl Mark {
+    /// The shapes that make the line from `x0` to `x1`.
+    fn paths(&self, map: &Transform, (x0, x1): (f64, f64)) -> Vec<Path> {
+        let (top, bottom) = (
+            self.middle - self.thickness / 2.0,
+            self.middle + self.thickness / 2.0,
+        );
+        // Lengths drawn and left out in turn, in thicknesses.
+        let dashes: &[f64] = match self.pattern {
+            Some(UnderlinePattern::Wavy) => return vec![wave(map, x0, x1, top, self.thickness)],
+            Some(UnderlinePattern::Dotted) => &[1.0, 1.0],
+            Some(UnderlinePattern::Dash) => &[3.0, 2.0],
+            Some(UnderlinePattern::LongDash) => &[6.0, 2.0],
+            Some(UnderlinePattern::DotDash) => &[3.0, 2.0, 1.0, 2.0],
+            Some(UnderlinePattern::DotDotDash) => &[3.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+            Some(UnderlinePattern::Solid | UnderlinePattern::Words) | None => {
+                return vec![band(map, x0, x1, top, bottom)]
+            }
+        };
+        let mut paths = Vec::new();
+        let mut at = x0;
+        for (index, length) in dashes.iter().cycle().enumerate() {
+            let end = (at + length * self.thickness).min(x1);
+            if index % 2 == 0 {
+                paths.push(band(map, at, end, top, bottom));
+            }
+            at = end;
+            if at >= x1 || self.thickness <= 0.0 {
+                break;
+            }
+        }
+        paths
+    }
+}
+
+/// A zigzag from `x0` to `x1` as thick as the line, rising and falling by its
+/// thickness.
+fn wave(map: &Transform, x0: f64, x1: f64, top: f64, thickness: f64) -> Path {
+    let step = 2.0 * thickness;
+    let mut points = vec![(x0, top)];
+    let mut x = x0;
+    let mut low = true;
+    while x < x1 && step > 0.0 {
+        x = (x + step).min(x1);
+        points.push((x, if low { top + thickness } else { top }));
+        low = !low;
+    }
+    let mut path = Path::new();
+    path.move_to(map.apply(points[0]));
+    for &point in &points[1..] {
+        path.line_to(map.apply(point));
+    }
+    for &(x, y) in points.iter().rev() {
+        path.line_to(map.apply((x, y + thickness)));
+    }
+    path.close();
+    path
+}
+
+/// The lines under and through a stretch of a run.
 fn decorate(
     layout: &TextLayout,
     line: &SetLine,
@@ -443,7 +526,7 @@ fn decorate(
     size: f64,
     (x0, x1): (f64, f64),
     fonts: &FontSet,
-) -> Result<Vec<(f64, f64)>, DrawingError> {
+) -> Result<Vec<Mark>, DrawingError> {
     if look.underline == Underline::None && look.strike == Strike::None || x1 <= x0 {
         return Ok(Vec::new());
     }
@@ -458,30 +541,36 @@ fn decorate(
     };
     let face = fonts.face(glyph.face)?;
     let (underline, strike) = lines_of(&face, size);
-    let mut bands = Vec::new();
-    let mut band = |middle: f64, thickness: f64| {
-        bands.push((middle - thickness / 2.0, middle + thickness / 2.0));
+    let mut marks = Vec::new();
+    let mut mark = |middle: f64, thickness: f64, pattern: Option<UnderlinePattern>| {
+        marks.push(Mark {
+            middle,
+            thickness,
+            pattern,
+        });
     };
     let under = line.baseline + underline.down;
+    let pattern = Some(look.underline_pattern);
     match look.underline {
         Underline::None => {}
-        Underline::Single => band(under, underline.thickness),
-        Underline::Heavy => band(under, underline.thickness * HEAVY),
+        Underline::Single => mark(under, underline.thickness, pattern),
+        Underline::Heavy => mark(under, underline.thickness * HEAVY, pattern),
         Underline::Double => {
-            band(under, underline.thickness);
-            band(under + 2.0 * underline.thickness, underline.thickness);
+            mark(under, underline.thickness, pattern);
+            let lower = under + 2.0 * underline.thickness;
+            mark(lower, underline.thickness, pattern);
         }
     }
     let through = line.baseline + strike.down;
     match look.strike {
         Strike::None => {}
-        Strike::Single => band(through, strike.thickness),
+        Strike::Single => mark(through, strike.thickness, None),
         Strike::Double => {
-            band(through - strike.thickness, strike.thickness);
-            band(through + strike.thickness, strike.thickness);
+            mark(through - strike.thickness, strike.thickness, None);
+            mark(through + strike.thickness, strike.thickness, None);
         }
     }
-    Ok(bands)
+    Ok(marks)
 }
 
 fn letters_of(

@@ -552,3 +552,37 @@ fn newer_content_is_taken_for_an_equation_and_not_otherwise() {
     let without = wrapped("<a:br/>");
     assert_eq!(shown(&without), ["bodyPr", "lstStyle", "p"]);
 }
+
+#[test]
+fn an_underline_takes_its_kind_and_colour_and_a_run_its_shadow() {
+    let run = |kind: &str| {
+        format!(
+            "<a:p><a:r><a:rPr sz=\"2000\" u=\"{kind}\"><a:uFill><a:solidFill><a:srgbClr val=\"00FF00\"/>\
+             </a:solidFill></a:uFill></a:rPr><a:t>Underlined words</a:t></a:r></a:p>"
+        )
+    };
+    let green = Paint::Solid(Rgba::opaque(0, 255, 0));
+    let lines = |kind: &str| {
+        let doc = body("", "", &run(kind));
+        steps(&read(&doc, &[], &StyleText::default()))
+            .iter()
+            .filter(|s| matches!(s, Step::Fill { paint, .. } if *paint == green))
+            .count()
+    };
+    assert_eq!(lines("sng"), 1);
+    assert_eq!(lines("dbl"), 2);
+    assert_eq!(lines("wavy"), 1);
+    assert!(lines("dotted") > lines("dash"));
+    assert!(lines("dash") > lines("dashLong"));
+    assert!(lines("dashLong") > 1);
+    assert!(lines("dotDash") > lines("dashLong"));
+
+    let doc = body(
+        "",
+        "",
+        "<a:p><a:r><a:rPr><a:effectLst><a:outerShdw blurRad=\"12700\" dist=\"12700\">\
+         <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></a:rPr><a:t>A</a:t></a:r></a:p>",
+    );
+    let drawn = steps(&read(&doc, &[], &StyleText::default()));
+    assert!(matches!(&drawn[0], Step::Group { effects, .. } if effects.len() == 1));
+}

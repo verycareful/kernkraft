@@ -18,6 +18,7 @@ use kernkraft_typeset::fonts::FontSet;
 use kernkraft_typeset::paragraph::Paragraph;
 
 use crate::colour::Colour;
+use crate::effect::EffectSpec;
 use crate::fill::Fill;
 use crate::frame::Picture;
 use crate::line::Line;
@@ -93,6 +94,56 @@ pub enum Underline {
     Heavy,
 }
 
+/// How an underline's line is broken up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnderlinePattern {
+    #[default]
+    Solid,
+    /// Under the words alone, drawn as a solid line.
+    Words,
+    Dotted,
+    Dash,
+    LongDash,
+    DotDash,
+    DotDotDash,
+    Wavy,
+}
+
+/// Each `ST_TextUnderlineType` name (ECMA-376 Part 1, 20.1.10.82) with the
+/// line and the pattern it stands for.
+pub const UNDERLINES: [(&str, Underline, UnderlinePattern); 18] = [
+    ("none", Underline::None, UnderlinePattern::Solid),
+    ("words", Underline::Single, UnderlinePattern::Words),
+    ("sng", Underline::Single, UnderlinePattern::Solid),
+    ("dbl", Underline::Double, UnderlinePattern::Solid),
+    ("heavy", Underline::Heavy, UnderlinePattern::Solid),
+    ("dotted", Underline::Single, UnderlinePattern::Dotted),
+    ("dottedHeavy", Underline::Heavy, UnderlinePattern::Dotted),
+    ("dash", Underline::Single, UnderlinePattern::Dash),
+    ("dashHeavy", Underline::Heavy, UnderlinePattern::Dash),
+    ("dashLong", Underline::Single, UnderlinePattern::LongDash),
+    (
+        "dashLongHeavy",
+        Underline::Heavy,
+        UnderlinePattern::LongDash,
+    ),
+    ("dotDash", Underline::Single, UnderlinePattern::DotDash),
+    ("dotDashHeavy", Underline::Heavy, UnderlinePattern::DotDash),
+    (
+        "dotDotDash",
+        Underline::Single,
+        UnderlinePattern::DotDotDash,
+    ),
+    (
+        "dotDotDashHeavy",
+        Underline::Heavy,
+        UnderlinePattern::DotDotDash,
+    ),
+    ("wavy", Underline::Single, UnderlinePattern::Wavy),
+    ("wavyHeavy", Underline::Heavy, UnderlinePattern::Wavy),
+    ("wavyDbl", Underline::Double, UnderlinePattern::Wavy),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Strike {
     #[default]
@@ -110,6 +161,9 @@ pub struct Look {
     pub fill: Fill,
     pub line: Option<Line>,
     pub underline: Underline,
+    pub underline_pattern: UnderlinePattern,
+    /// The underline's own fill; `None` takes the text's.
+    pub underline_fill: Option<Fill>,
     pub strike: Strike,
     pub highlight: Option<Colour>,
     pub link: Option<Link>,
@@ -117,6 +171,8 @@ pub struct Look {
     pub field: Option<String>,
     /// The equation the run stands for.
     pub equation: Option<Arc<SetEquation>>,
+    /// The shadows, glows and reflection of the run's letters.
+    pub effects: Vec<EffectSpec>,
 }
 
 /// The colour and picture of a paragraph's bullet or number.

@@ -11,6 +11,7 @@ use crate::xml::{self, EMU_PER_POINT};
 use crate::PptxError;
 
 use super::body::{self, Body, PARAGRAPH_ORDER};
+use super::objects::{paint, NewEffects};
 
 /// `ST_TextFontSize` runs from 1 to 4000 points (20.1.10.72), written in
 /// hundredths.
@@ -66,7 +67,49 @@ pub struct RunStyle {
     pub highlight: Option<Option<ColourChoice>>,
     pub typeface: Option<String>,
     pub language: Option<String>,
+    /// An `ST_TextUnderlineType` such as `dashHeavy`, in place of `underline`.
+    pub underline_style: Option<String>,
+    /// `Some(None)` gives the underline the text's colour.
+    pub underline_colour: Option<Option<ColourChoice>>,
+    /// In place of `strike`.
+    pub strike_style: Option<StrikeChoice>,
+    /// `Some(None)` takes the letters' own outline away.
+    pub outline: Option<Option<TextOutline>>,
+    /// The letters' own shadow, glow and reflection.
+    pub effects: Option<NewEffects>,
 }
+
+/// How text is struck through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StrikeChoice {
+    None,
+    Single,
+    Double,
+}
+
+impl StrikeChoice {
+    /// The `ST_TextStrikeType` name (20.1.10.79).
+    fn written(self) -> &'static str {
+        match self {
+            StrikeChoice::None => "noStrike",
+            StrikeChoice::Single => "sngStrike",
+            StrikeChoice::Double => "dblStrike",
+        }
+    }
+}
+
+/// A line around each letter.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextOutline {
+    pub colour: ColourChoice,
+    /// In points.
+    pub width: f64,
+}
+
+/// `ST_LineWidth` runs to 1584 points (20.1.10.35).
+const OUTLINE_WIDTHS: std::ops::RangeInclusive<f64> = 0.0..=1584.0;
 
 impl RunStyle {
     pub fn is_empty(&self) -> bool {
@@ -170,6 +213,15 @@ impl Body<'_> {
         Ok(node)
     }
 
+    /// The one element `text` writes, not yet anywhere.
+    fn written(&mut self, text: &str) -> Result<NodeId, PptxError> {
+        let holder = self.create("rPr")?;
+        let made = super::slides::graft(self.doc, holder, 0, text)?;
+        let first = *made.first().ok_or(PptxError::BadPosition)?;
+        self.doc.remove(first)?;
+        Ok(first)
+    }
+
     /// Writes `style` into an `rPr` or one of its likes.
     pub(super) fn write_run(
         &mut self,
@@ -191,6 +243,18 @@ impl Body<'_> {
                 "strike",
                 if on { "sngStrike" } else { "noStrike" },
             )?;
+        }
+        if let Some(name) = &style.underline_style {
+            if !kernkraft_drawing::UNDERLINES
+                .iter()
+                .any(|(known, ..)| known == name)
+            {
+                return Err(PptxError::BadValue(format!("underline {name}")));
+            }
+            self.set(properties, "u", name)?;
+        }
+        if let Some(strike) = style.strike_style {
+            self.set(properties, "strike", strike.written())?;
         }
         if let Some(size) = style.size {
             let size = within(size, SIZES, "font size")?;
@@ -222,6 +286,36 @@ impl Body<'_> {
             let colour = self.colour(colour)?;
             let fill = self.holding("solidFill", colour)?;
             self.place(properties, &order, "solidFill", Some(fill))?;
+        }
+        if let Some(outline) = &style.outline {
+            let node = match outline {
+                Some(outline) => {
+                    let width = within(outline.width, OUTLINE_WIDTHS, "outline width")?;
+                    let colour = paint::colour(&outline.colour, 0.0)?;
+                    Some(self.written(&format!(
+                        "<a:ln w=\"{}\"><a:solidFill>{colour}</a:solidFill></a:ln>",
+                        emu(width)
+                    ))?)
+                }
+                None => None,
+            };
+            self.place(properties, &order, "ln", node)?;
+        }
+        if let Some(effects) = &style.effects {
+            let list = self.written(&paint::effects(effects)?)?;
+            self.place(properties, &order, "effectLst", Some(list))?;
+        }
+        if let Some(underline) = &style.underline_colour {
+            let node = match underline {
+                Some(choice) => {
+                    let colour = paint::colour(choice, 0.0)?;
+                    Some(self.written(&format!(
+                        "<a:uFill><a:solidFill>{colour}</a:solidFill></a:uFill>"
+                    ))?)
+                }
+                None => None,
+            };
+            self.place(properties, &order, "uFill", node)?;
         }
         if let Some(highlight) = &style.highlight {
             let node = match highlight {

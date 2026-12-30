@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use kernkraft_drawing::{
     line_step, paint, text_steps, BodyProperties, BulletLook, ColourMap, Fill, Frame, Line, Look,
-    Palette, Slot, Strike, Surroundings, Text, TextPlace, Theme, Underline,
+    Palette, Slot, Strike, Surroundings, Text, TextPlace, Theme, Underline, UnderlinePattern,
 };
 use kernkraft_scene::{FillRule, Paint, Path, Rect, Rgba, Step, Stroke, Transform};
 use kernkraft_typeset::fonts::FontSet;
@@ -296,6 +296,9 @@ impl<'a> Canvas<'a> {
                     fill: colour,
                     line: None,
                     underline: Underline::None,
+                    underline_pattern: UnderlinePattern::Solid,
+                    underline_fill: None,
+                    effects: Vec::new(),
                     strike: Strike::None,
                     highlight: None,
                     link: None,

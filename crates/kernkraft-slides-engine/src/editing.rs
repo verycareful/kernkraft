@@ -12,8 +12,8 @@ use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CommentOp, CopiedStyle,
     CustomShowOp, DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List,
-    Look, Move, ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State,
-    TabStop, TextPosition, TextRange, TextTarget, TimingOp,
+    Look, Move, NewEffects, ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp,
+    State, StrikeChoice, TabStop, TextOutline, TextPosition, TextRange, TextTarget, TimingOp,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -64,7 +64,7 @@ pub enum Caps {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub struct Style {
     pub bold: Option<bool>,
     pub italic: Option<bool>,
@@ -78,6 +78,23 @@ pub struct Style {
     pub highlight: Option<Colour>,
     pub typeface: Option<String>,
     pub language: Option<String>,
+    /// An `ST_TextUnderlineType`, in place of `underline`.
+    pub underline_style: Option<String>,
+    /// `none` follows the text's colour.
+    pub underline_colour: Option<Colour>,
+    /// In place of `strike`.
+    pub strike_style: Option<StrikeChoice>,
+    /// A line around each letter; the colour `none` takes it away.
+    pub outline: Option<Outline>,
+    pub effects: Option<NewEffects>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Outline {
+    pub colour: Colour,
+    /// In points.
+    pub width: f64,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -493,6 +510,20 @@ fn style(style: &Style) -> Result<RunStyle, WireError> {
         highlight: style.highlight.as_ref().map(colour).transpose()?,
         typeface: style.typeface.clone(),
         language: style.language.clone(),
+        underline_style: style.underline_style.clone(),
+        underline_colour: style.underline_colour.as_ref().map(colour).transpose()?,
+        strike_style: style.strike_style,
+        outline: style
+            .outline
+            .as_ref()
+            .map(|outline| {
+                Ok::<_, WireError>(colour(&outline.colour)?.map(|colour| TextOutline {
+                    colour,
+                    width: outline.width,
+                }))
+            })
+            .transpose()?,
+        effects: style.effects.clone(),
     })
 }
 
@@ -1023,6 +1054,8 @@ impl Engine {
                 "italic": state(style.italic),
                 "underline": state(style.underline),
                 "strike": state(style.strike),
+                "underlineStyle": style.underline_style,
+                "strikeStyle": style.strike_style,
                 "size": style.size,
                 "typeface": style.typeface,
                 "align": align,

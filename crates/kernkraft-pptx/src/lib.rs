@@ -68,9 +68,9 @@ pub use edit::{
     CopiedStyle, DeckKind, Depth, DepthColour, Edge, EditSession, End, FindOptions, Guide,
     LanguageText, LineSpacing, LinkTarget, List, Look, MergeKind, Move, NewEffects, NewFill,
     NewGeometry, NewLine, ObjectOp, Op, ParagraphChange, PictureChange, Question, RunStyle, Saved,
-    SelectionStyle, Shadow, Sides, SlideOp, State, StepMark, StyleOptions, TabAlignment, TabStop,
-    TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit, TextPosition, TextQuad,
-    TextRange, TextTarget, ThreeDChange, Tone,
+    SelectionStyle, Shadow, Sides, SlideOp, State, StepMark, StrikeChoice, StyleOptions,
+    TabAlignment, TabStop, TableOp, TextAnchor, TextBoxChange, TextCaret, TextDirection, TextFit,
+    TextOutline, TextPosition, TextQuad, TextRange, TextTarget, ThreeDChange, Tone,
 };
 pub use error::PptxError;
 pub use export::{ExportOptions, Paper, PerPage, PrintLayout};

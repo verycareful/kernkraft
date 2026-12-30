@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use common::{xfrm, Builder, Slide};
 use kernkraft_pptx::{
-    Affinity, Changed, CopiedStyle, EditSession, FindOptions, LinkTarget, List, Move, Op,
-    OpenOptions, ParagraphChange, RunStyle, SlideId, State, TabAlignment, TabStop, TextPosition,
-    TextRange, TextTarget,
+    Affinity, Changed, ColourChoice, CopiedStyle, EditSession, FindOptions, LinkTarget, List, Move,
+    NewEffects, Op, OpenOptions, ParagraphChange, RunStyle, Shadow, SlideId, State, StrikeChoice,
+    TabAlignment, TabStop, TextOutline, TextPosition, TextRange, TextTarget,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -713,4 +713,81 @@ fn tab_stops_are_written_in_order_read_back_and_taken_away() {
         assert!(set(&mut edit, vec![stop(wrong, TabAlignment::Left)]).is_err());
     }
     assert_eq!(tabs(&mut edit), Some(Vec::new()));
+}
+
+#[test]
+fn underline_kinds_double_strike_outline_and_shadow_are_written() {
+    let mut edit = simple("abcd");
+    let whole = range(2, at(0, 0), at(0, 4));
+    let styled = RunStyle {
+        underline_style: Some("dashHeavy".to_owned()),
+        underline_colour: Some(Some(ColourChoice::Rgb(0x00FF00))),
+        strike_style: Some(StrikeChoice::Double),
+        outline: Some(Some(TextOutline {
+            colour: ColourChoice::Theme("accent1".to_owned()),
+            width: 1.0,
+        })),
+        effects: Some(NewEffects {
+            shadow: Some(Shadow {
+                colour: ColourChoice::Rgb(0),
+                transparency: 0.5,
+                blur: 4.0,
+                distance: 3.0,
+                direction: 45.0,
+            }),
+            ..NewEffects::default()
+        }),
+        ..RunStyle::default()
+    };
+    edit.apply(Op::SetRunStyle {
+        range: whole,
+        style: styled,
+    })
+    .unwrap();
+    let written = xml(&edit);
+    for part in [
+        "u=\"dashHeavy\"",
+        "strike=\"dblStrike\"",
+        "<a:ln w=\"12700\"",
+        "<a:effectLst",
+        "<a:outerShdw",
+        "<a:uFill",
+        "val=\"00FF00\"",
+    ] {
+        assert!(written.contains(part), "{part}: {written}");
+    }
+    // The schema's order: the outline, then effects, then the underline's fill.
+    let place = |name: &str| written.find(name).unwrap();
+    assert!(place("<a:ln ") < place("<a:effectLst"), "{written}");
+    assert!(place("<a:effectLst") < place("<a:uFill"), "{written}");
+    let style = edit.selection_style(whole).unwrap();
+    assert_eq!(style.underline_style.as_deref(), Some("dashHeavy"));
+    assert_eq!(style.strike_style, Some(StrikeChoice::Double));
+    edit.apply(Op::SetRunStyle {
+        range: whole,
+        style: RunStyle {
+            underline_colour: Some(None),
+            outline: Some(None),
+            effects: Some(NewEffects::default()),
+            ..RunStyle::default()
+        },
+    })
+    .unwrap();
+    let written = xml(&edit);
+    assert!(
+        !written.contains("<a:ln ") && !written.contains("<a:uFill"),
+        "{written}"
+    );
+    assert!(!written.contains("outerShdw"), "{written}");
+    let before = written;
+    assert!(edit
+        .apply(Op::SetRunStyle {
+            range: whole,
+            style: RunStyle {
+                underline_style: Some("zigzag".to_owned()),
+                ..RunStyle::default()
+            },
+        })
+        .is_err());
+    assert_eq!(xml(&edit), before);
 }

@@ -63,6 +63,16 @@ pub enum TimingOp {
         effect: String,
         option: Option<String>,
         start: EffectStart,
+        /// One effect for each paragraph of the shape's text, each after
+        /// the first on a click of its own.
+        #[serde(default, rename = "byParagraph")]
+        by_paragraph: bool,
+    },
+    /// Runs the effect on a click of the shape `trigger`, or with the slide's
+    /// other effects where `None`.
+    SetTrigger {
+        effect: usize,
+        trigger: Option<u32>,
     },
     /// `effect` counts the effects as they are listed.
     RemoveEffect {
@@ -116,7 +126,8 @@ impl TimingOp {
             | TimingOp::SetDuration { .. }
             | TimingOp::SetDelay { .. }
             | TimingOp::SetOption { .. }
-            | TimingOp::SetPath { .. } => "changeEffect",
+            | TimingOp::SetPath { .. }
+            | TimingOp::SetTrigger { .. } => "changeEffect",
             TimingOp::SetTransition { .. } | TimingOp::ApplyToAll => "transition",
             TimingOp::Paint { .. } => "paintAnimation",
         }

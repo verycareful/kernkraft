@@ -122,6 +122,7 @@ fn rich() -> Vec<(String, Vec<u8>)> {
                 effect: "flyIn".to_owned(),
                 option: None,
                 start: EffectStart::OnClick,
+                by_paragraph: false,
             },
         },
     ];

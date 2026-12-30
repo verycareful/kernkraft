@@ -10,8 +10,8 @@ mod common;
 
 use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    CustomShowOp, Deck, EditSession, EffectClass, EffectStart, ObjectOp, Op, Show, ShowStart,
-    ShowState, SlideId, TimingOp, TransitionChange, TransitionKind,
+    CustomShowOp, Deck, EditSession, EffectClass, EffectStart, Fired, ObjectOp, Op, Show,
+    ShowStart, ShowState, SlideId, TimingOp, TransitionChange, TransitionKind,
 };
 
 const FIRST: SlideId = SlideId(256);
@@ -45,6 +45,7 @@ fn add(session: &mut EditSession, shape: u32, effect: &str, start: EffectStart) 
             effect: effect.to_owned(),
             option: None,
             start,
+            by_paragraph: false,
         },
     );
 }
@@ -180,6 +181,7 @@ fn an_option_and_a_path_are_written() {
             effect: "custom".to_owned(),
             option: None,
             start: OnClick,
+            by_paragraph: false,
         },
     );
     let path = "M 0 0 L 0.5 0 E".to_owned();
@@ -363,4 +365,179 @@ fn undoing_timing_edits_saves_the_first_slide_as_it_was() {
     .unwrap();
     while s.undo().is_some() {}
     assert_eq!(read(&mut s, "after.pptx"), first);
+}
+
+fn written(session: &EditSession) -> String {
+    session
+        .changed_parts()
+        .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_other_filter_effects_are_written_and_read_back() {
+    let mut s = session();
+    let effects = [
+        ("blinds", Some("vertical"), "blinds(vertical)"),
+        ("box", None, "box(in)"),
+        ("checkerboard", None, "checkerboard(across)"),
+        ("diamond", Some("out"), "diamond(out)"),
+        ("dissolve", None, "dissolve"),
+        ("plus", None, "plus(in)"),
+        ("strips", Some("rightUp"), "strips(upRight)"),
+        ("wedge", None, "wedge"),
+    ];
+    for (name, option, _) in effects {
+        timing(
+            &mut s,
+            TimingOp::AddEffect {
+                shape: 2,
+                class: EffectClass::Entrance,
+                effect: name.to_owned(),
+                option: option.map(str::to_owned),
+                start: OnClick,
+                by_paragraph: false,
+            },
+        );
+    }
+    add(&mut s, 3, "floatUp", OnClick);
+    add(&mut s, 4, "floatDown", OnClick);
+    let xml = written(&s);
+    for (name, _, filter) in effects {
+        assert!(
+            xml.contains(&format!("filter=\"{filter}\"")),
+            "{name}: {xml}"
+        );
+    }
+    let listed: Vec<Option<String>> = s
+        .deck()
+        .effects(FIRST)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.effect)
+        .collect();
+    let names: Vec<&str> = effects
+        .iter()
+        .map(|e| e.0)
+        .chain(["floatUp", "floatDown"])
+        .collect();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|n| n.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        names
+    );
+    assert!(!visible(&mut s, 3, 0));
+    assert!(visible(&mut s, 3, 9));
+}
+
+#[test]
+fn an_effect_is_given_a_trigger_and_taken_back() {
+    let mut s = session();
+    add(&mut s, 2, "appear", OnClick);
+    add(&mut s, 3, "appear", OnClick);
+    timing(
+        &mut s,
+        TimingOp::SetTrigger {
+            effect: 1,
+            trigger: Some(4),
+        },
+    );
+    let effects = s.deck().effects(FIRST).unwrap();
+    assert_eq!(
+        effects
+            .iter()
+            .map(|e| (e.shape, e.trigger))
+            .collect::<Vec<_>>(),
+        [(2, None), (3, Some(4))]
+    );
+    let xml = written(&s);
+    assert!(xml.contains("nodeType=\"interactiveSeq\""), "{xml}");
+    assert!(!xml.contains("<p:childTnLst/>"), "{xml}");
+    assert_eq!(clicks(&mut s), 1);
+    // Clicking through the slide leaves it hidden; clicking shape 4 shows it.
+    assert!(!visible(&mut s, 3, 1));
+    let timeline = s.deck_mut().timeline(FIRST).unwrap();
+    let fired = ShowState {
+        step: 0,
+        fired: vec![Fired {
+            sequence: 0,
+            clicks: 1,
+            ms: f64::MAX,
+        }],
+    };
+    let shown = timeline.at(&fired, f64::MAX);
+    assert!(shown
+        .layers
+        .iter()
+        .filter(|l| l.target.shape == 3)
+        .all(|l| l.visible));
+
+    timing(
+        &mut s,
+        TimingOp::SetTrigger {
+            effect: 1,
+            trigger: None,
+        },
+    );
+    assert_eq!(listed(s.deck()), [(2, OnClick), (3, OnClick)]);
+    let xml = written(&s);
+    assert!(!xml.contains("interactiveSeq"), "{xml}");
+    assert!(!xml.contains("<p:childTnLst/>"), "{xml}");
+    assert!(s
+        .apply(Op::Timing {
+            slide: FIRST,
+            op: TimingOp::SetTrigger {
+                effect: 0,
+                trigger: Some(99),
+            },
+        })
+        .is_err());
+}
+
+#[test]
+fn removing_one_of_two_effects_leaves_no_empty_group() {
+    let mut s = session();
+    add(&mut s, 2, "appear", OnClick);
+    add(&mut s, 3, "appear", OnClick);
+    timing(&mut s, TimingOp::RemoveEffect { effect: 0 });
+    let xml = written(&s);
+    assert!(!xml.contains("<p:childTnLst/>"), "{xml}");
+    assert_eq!(clicks(&mut s), 1);
+}
+
+#[test]
+fn text_is_animated_by_paragraph() {
+    let text = "<p:txBody><a:bodyPr/><a:p><a:r><a:t>one</a:t></a:r></a:p><a:p/>\
+                <a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp>";
+    let words = boxed(2).replace("</p:spPr></p:sp>", &format!("</p:spPr>{text}"));
+    let mut s = EditSession::new(Builder::new(vec![Slide::with(&words)]).open());
+    timing(
+        &mut s,
+        TimingOp::AddEffect {
+            shape: 2,
+            class: EffectClass::Entrance,
+            effect: "fade".to_owned(),
+            option: None,
+            start: OnClick,
+            by_paragraph: true,
+        },
+    );
+    let effects = s.deck().effects(FIRST).unwrap();
+    assert_eq!(
+        effects.iter().map(|e| e.paragraphs).collect::<Vec<_>>(),
+        [Some((0, 0)), Some((2, 2))]
+    );
+    assert_eq!(clicks(&mut s), 2);
+    let xml = written(&s);
+    assert!(xml.contains("build=\"p\""), "{xml}");
+    timing(
+        &mut s,
+        TimingOp::SetOption {
+            effect: 0,
+            option: String::new(),
+        },
+    );
+    assert_eq!(s.deck().effects(FIRST).unwrap()[0].paragraphs, Some((0, 0)));
 }

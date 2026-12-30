@@ -80,6 +80,13 @@ const ZOOMS: &[(&str, u32)] = &[("in", 16)];
 const TURNS: &[(&str, u32)] = &[("clockwise", 0), ("counterclockwise", 1)];
 const SIZES: &[(&str, u32)] = &[("larger", 0), ("smaller", 1)];
 const SHARES: &[(&str, u32)] = &[("50", 0), ("25", 1), ("75", 2)];
+const BOARDS: &[(&str, u32)] = &[("across", 10), ("down", 5)];
+const STRIPS: &[(&str, u32)] = &[
+    ("leftDown", 12),
+    ("leftUp", 9),
+    ("rightDown", 6),
+    ("rightUp", 3),
+];
 
 const fn both(name: &'static str, id: u32, options: &'static [(&'static str, u32)]) -> [Preset; 2] {
     [
@@ -94,6 +101,14 @@ fn presets() -> Vec<Preset> {
     for pair in [
         both("appear", 1, NONE),
         both("flyIn", 2, SIDES),
+        both("blinds", 3, BARS),
+        both("box", 4, CIRCLES),
+        both("checkerboard", 5, BOARDS),
+        both("diamond", 8, CIRCLES),
+        both("dissolve", 9, NONE),
+        both("plus", 13, CIRCLES),
+        both("strips", 18, STRIPS),
+        both("wedge", 20, NONE),
         both("circle", 6, CIRCLES),
         both("fade", 10, NONE),
         both("randomBars", 14, BARS),
@@ -105,6 +120,11 @@ fn presets() -> Vec<Preset> {
         all.extend(pair);
     }
     all.extend([
+        // Float up and down take each other's number on the way out.
+        preset(EffectClass::Entrance, "floatUp", 42, NONE, 1000),
+        preset(EffectClass::Entrance, "floatDown", 47, NONE, 1000),
+        preset(EffectClass::Exit, "floatDown", 42, NONE, 1000),
+        preset(EffectClass::Exit, "floatUp", 47, NONE, 1000),
         preset(EffectClass::Emphasis, "growShrink", 6, SIZES, 2000),
         preset(EffectClass::Emphasis, "spin", 8, TURNS, 2000),
         preset(EffectClass::Emphasis, "transparency", 9, SHARES, 500),
@@ -131,9 +151,19 @@ fn node_type(start: EffectStart) -> &'static str {
     }
 }
 
-/// The behaviours of a preset over `duration` milliseconds on the shape.
-fn behaviours(found: &Preset, option: &str, shape: u32, duration: f64) -> String {
-    let target = format!("<p:tgtEl><p:spTgt spid=\"{shape}\"/></p:tgtEl>");
+/// The behaviours of a preset over `duration` milliseconds on the shape, or
+/// on one paragraph of its text.
+fn behaviours(
+    found: &Preset,
+    option: &str,
+    shape: u32,
+    paragraph: Option<u32>,
+    duration: f64,
+) -> String {
+    let text = paragraph.map_or_else(String::new, |p| {
+        format!("<p:txEl><p:pRg st=\"{p}\" end=\"{p}\"/></p:txEl>")
+    });
+    let target = format!("<p:tgtEl><p:spTgt spid=\"{shape}\">{text}</p:spTgt></p:tgtEl>");
     let names = |attributes: &[&str]| {
         let names: String = attributes
             .iter()
@@ -198,7 +228,29 @@ fn behaviours(found: &Preset, option: &str, shape: u32, duration: f64) -> String
                 _ => "barn(inVertical)",
             },
         )),
-        "circle" => wrap(filter(way, &format!("circle({option})"))),
+        "circle" | "box" | "diamond" | "plus" | "blinds" | "checkerboard" => {
+            wrap(filter(way, &format!("{}({option})", found.name)))
+        }
+        "dissolve" | "wedge" => wrap(filter(way, found.name)),
+        "strips" => wrap(filter(
+            way,
+            match option {
+                "leftUp" => "strips(upLeft)",
+                "rightDown" => "strips(downRight)",
+                "rightUp" => "strips(upRight)",
+                _ => "strips(downLeft)",
+            },
+        )),
+        "floatUp" | "floatDown" => {
+            // Where it floats from, or to on the way out.
+            let beside = if (found.name == "floatUp") != out {
+                "#ppt_y+.1"
+            } else {
+                "#ppt_y-.1"
+            };
+            let (y0, y1) = order(beside, "#ppt_y");
+            wrap(filter(way, "fade") + &anim("ppt_x", "#ppt_x", "#ppt_x") + &anim("ppt_y", &y0, &y1))
+        }
         "wheel" => wrap(filter(way, &format!("wheel({option})"))),
         "randomBars" => wrap(filter(way, &format!("randombar({option})"))),
         "flyIn" => {
@@ -682,7 +734,7 @@ fn tidy(doc: &mut XmlDoc) -> Result<(), PptxError> {
 
 /// Lists a shape with text in the build list, which PowerPoint needs to animate
 /// it (19.5.14).
-fn built(doc: &mut XmlDoc, shape: u32) -> Result<(), PptxError> {
+fn built(doc: &mut XmlDoc, shape: u32, by_paragraph: bool) -> Result<(), PptxError> {
     let has_text = shapes::tree(doc).is_some_and(|tree| {
         under(doc, tree).into_iter().any(|n| {
             xml::local(doc, n) == "sp"
@@ -707,14 +759,76 @@ fn built(doc: &mut XmlDoc, shape: u32) -> Result<(), PptxError> {
             new
         }
     };
-    if !doc
+    let listed = doc
         .children(builds)
-        .any(|b| xml::number(doc, b, "spid") == Some(shape))
-    {
-        let entry = build(doc, &format!("<p:bldP spid=\"{shape}\" grpId=\"0\"/>"))?;
-        append(doc, builds, entry)?;
+        .find(|&b| xml::number(doc, b, "spid") == Some(shape));
+    let entry = match listed {
+        Some(found) => found,
+        None => {
+            let new = build(doc, &format!("<p:bldP spid=\"{shape}\" grpId=\"0\"/>"))?;
+            append(doc, builds, new)?;
+            new
+        }
+    };
+    if by_paragraph {
+        set(doc, entry, "build", "p")?;
     }
     Ok(())
+}
+
+/// The paragraphs of the shape that hold text, by their places.
+fn written_paragraphs(doc: &XmlDoc, shape: u32) -> Vec<u32> {
+    let Some(body) = shapes::tree(doc)
+        .and_then(|tree| shapes::find(doc, tree, shape))
+        .and_then(|(found, _)| xml::child(doc, found.node, "txBody"))
+    else {
+        return Vec::new();
+    };
+    doc.children(body)
+        .filter(|&c| xml::local(doc, c) == "p")
+        .zip(0..)
+        .filter(|&(p, _)| {
+            under(doc, p)
+                .into_iter()
+                .any(|n| xml::local(doc, n) == "t" && !doc.text(n).is_empty())
+        })
+        .map(|(_, place)| place)
+        .collect()
+}
+
+/// The place in the timing's root list after its sequences and before its
+/// media nodes.
+fn after_sequences(doc: &XmlDoc, list: NodeId) -> usize {
+    doc.children(list)
+        .position(|c| xml::local(doc, c) != "seq")
+        .unwrap_or_else(|| doc.children(list).count())
+}
+
+/// The main sequence, or the one a click of `trigger` runs, made where there
+/// is none.
+fn sequence_of(doc: &mut XmlDoc, trigger: Option<u32>) -> Result<NodeId, PptxError> {
+    let Some(shape) = trigger else {
+        return main_sequence(doc);
+    };
+    if let Some((seq, _)) = sequences(doc).into_iter().find(|s| s.1 == Some(shape)) {
+        return Ok(seq);
+    }
+    let click = format!(
+        "<p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"{shape}\"/></p:tgtEl></p:cond>"
+    );
+    let seq = build(
+        doc,
+        &format!(
+            "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"0\" restart=\"whenNotActive\" fill=\"hold\" evtFilter=\"cancelBubble\" nodeType=\"interactiveSeq\">\
+             <p:stCondLst>{click}</p:stCondLst><p:endSync evt=\"end\" delay=\"0\"><p:rtn val=\"all\"/></p:endSync><p:childTnLst/></p:cTn>\
+             <p:nextCondLst>{click}</p:nextCondLst></p:seq>"
+        ),
+    )?;
+    let list = root_list(doc).ok_or(PptxError::BadPosition)?;
+    doc.insert(list, after_sequences(doc, list), seq)?;
+    let mut next = last_id(doc);
+    number_ids(doc, seq, false, &mut next)?;
+    Ok(seq)
 }
 
 fn effect_count(found: usize, asked: usize) -> Result<(), PptxError> {
@@ -754,7 +868,7 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
         }
     };
     let seq = main_sequence(doc)?;
-    let (mut was, mut order) = main_order(doc, seq);
+    let (was, mut order) = main_order(doc, seq);
     match op {
         TimingOp::AddEffect {
             shape,
@@ -762,6 +876,7 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
             effect,
             option,
             start,
+            by_paragraph,
         } => {
             known(*shape)?;
             let preset = presets()
@@ -775,27 +890,73 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                 .find(|o| o.0 == option)
                 .ok_or_else(|| PptxError::BadValue(format!("{effect} has no option {option}")))?
                 .1;
-            let text = format!(
-                "<p:par><p:cTn id=\"0\" presetID=\"{}\" presetClass=\"{}\" presetSubtype=\"{subtype}\" fill=\"hold\" grpId=\"0\" nodeType=\"{}\">\
-                 <p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>{}</p:childTnLst></p:cTn></p:par>",
-                preset.id,
-                class_name(*class),
-                node_type(*start),
-                behaviours(&preset, option, *shape, f64::from(preset.duration)),
-            );
-            let node = build(doc, &text)?;
+            let targets: Vec<Option<u32>> = if *by_paragraph {
+                written_paragraphs(doc, *shape)
+                    .into_iter()
+                    .map(Some)
+                    .collect()
+            } else {
+                vec![None]
+            };
+            if targets.is_empty() {
+                return Err(PptxError::BadValue("the shape has no text".to_owned()));
+            }
             let mut next = last_id(doc);
-            number_ids(doc, node, false, &mut next)?;
-            // It waits in the sequence until it is put in its group.
-            append(doc, list_of(doc, seq).ok_or(PptxError::BadPosition)?, node)?;
-            order.push((node, *start));
+            for (index, paragraph) in targets.into_iter().enumerate() {
+                let start = if index == 0 {
+                    *start
+                } else {
+                    EffectStart::OnClick
+                };
+                let text = format!(
+                    "<p:par><p:cTn id=\"0\" presetID=\"{}\" presetClass=\"{}\" presetSubtype=\"{subtype}\" fill=\"hold\" grpId=\"0\" nodeType=\"{}\">\
+                     <p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>{}</p:childTnLst></p:cTn></p:par>",
+                    preset.id,
+                    class_name(*class),
+                    node_type(start),
+                    behaviours(&preset, option, *shape, paragraph, f64::from(preset.duration)),
+                );
+                let node = build(doc, &text)?;
+                number_ids(doc, node, false, &mut next)?;
+                // It waits in the sequence until it is put in its group.
+                append(doc, list_of(doc, seq).ok_or(PptxError::BadPosition)?, node)?;
+                order.push((node, start));
+            }
             regroup(doc, seq, &was, &order)?;
-            built(doc, *shape)?;
+            built(doc, *shape, *by_paragraph)?;
+        }
+        TimingOp::SetTrigger { effect, trigger } => {
+            let (found, from, _) = at(*effect)?;
+            if let Some(trigger) = trigger {
+                known(*trigger)?;
+            }
+            if from == *trigger {
+                return Ok(());
+            }
+            let source = sequence_of(doc, from)?;
+            let (was, mut order) = main_order(doc, source);
+            order.retain(|e| e.0 != found.node);
+            doc.remove(found.node)?;
+            regroup(doc, source, &was, &order)?;
+            let target = sequence_of(doc, *trigger)?;
+            let (was, mut order) = main_order(doc, target);
+            // What a shape's click runs first waits for that click.
+            let start = match trigger {
+                Some(_) if order.is_empty() => EffectStart::OnClick,
+                _ => found.start,
+            };
+            append(
+                doc,
+                list_of(doc, target).ok_or(PptxError::BadPosition)?,
+                found.node,
+            )?;
+            order.push((found.node, start));
+            regroup(doc, target, &was, &order)?;
         }
         TimingOp::RemoveEffect { effect } => {
             let (found, _, _) = at(*effect)?;
             doc.remove(found.node)?;
-            was.retain(|e| e.node != found.node);
+            // It stays in `was`, so that a wrapper it leaves empty is removed.
             order.retain(|e| e.0 != found.node);
             regroup(doc, seq, &was, &order)?;
         }
@@ -877,7 +1038,13 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                 doc,
                 &format!(
                     "<p:childTnLst>{}</p:childTnLst>",
-                    behaviours(&preset, option, info.shape, duration)
+                    behaviours(
+                        &preset,
+                        option,
+                        info.shape,
+                        info.paragraphs.map(|(first, _)| first),
+                        duration
+                    )
                 ),
             )?;
             let mut next = last_id(doc);
@@ -921,7 +1088,6 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                 for node in &own {
                     doc.remove(*node)?;
                 }
-                was.retain(|e| !own.contains(&e.node));
                 order.retain(|e| !own.contains(&e.0));
                 for &(node, start) in &copied {
                     let copy = doc.import(&source, node);
@@ -934,7 +1100,7 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                     append(doc, list_of(doc, seq).ok_or(PptxError::BadPosition)?, copy)?;
                     order.push((copy, start));
                 }
-                built(doc, shape)?;
+                built(doc, shape, false)?;
             }
             regroup(doc, seq, &was, &order)?;
         }
@@ -997,11 +1163,10 @@ fn start_media(doc: &mut XmlDoc, shape: u32, start: ClipStart) -> Result<(), Ppt
         .map(|e| e.0.node)
         .collect();
     let seq = main_sequence(doc)?;
-    let (mut was, mut order) = main_order(doc, seq);
+    let (was, mut order) = main_order(doc, seq);
     for node in &old {
         doc.remove(*node)?;
     }
-    was.retain(|e| !old.contains(&e.node));
     order.retain(|e| !old.contains(&e.0));
     let mut next = last_id(doc);
     match start {
@@ -1019,11 +1184,7 @@ fn start_media(doc: &mut XmlDoc, shape: u32, start: ClipStart) -> Result<(), Ppt
             let node = build(doc, &text)?;
             number_ids(doc, node, false, &mut next)?;
             let list = root_list(doc).ok_or(PptxError::BadPosition)?;
-            // After the other sequences and before the media nodes.
-            let at = doc
-                .children(list)
-                .position(|c| xml::local(doc, c) != "seq")
-                .unwrap_or_else(|| doc.children(list).count());
+            let at = after_sequences(doc, list);
             doc.insert(list, at, node)?;
             regroup(doc, seq, &was, &order)?;
         }

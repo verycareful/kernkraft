@@ -138,7 +138,9 @@ fn theme() -> String {
          <a:fontScheme name=\"t\"><a:majorFont>{fonts}</a:majorFont><a:minorFont>{fonts}</a:minorFont></a:fontScheme>\
          <a:fmtScheme name=\"t\"><a:fillStyleLst>{solid}{solid}{solid}</a:fillStyleLst>\
          <a:lnStyleLst><a:ln w=\"12700\"/><a:ln w=\"25400\"/><a:ln w=\"38100\"/></a:lnStyleLst>\
-         <a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>\
+         <a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/>\
+         <a:scene3d><a:camera prst=\"orthographicFront\"/><a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d>\
+         <a:sp3d><a:bevelT w=\"127000\" h=\"63500\"/></a:sp3d></a:effectStyle></a:effectStyleLst>\
          <a:bgFillStyleLst>{solid}{solid}{solid}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"
     )
 }

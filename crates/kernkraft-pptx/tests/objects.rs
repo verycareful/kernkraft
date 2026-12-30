@@ -1828,3 +1828,32 @@ fn points_are_added_to_and_taken_from_a_custom_outline() {
         xml(&edit)
     );
 }
+
+#[test]
+fn a_bevel_from_the_theme_s_effect_style_is_drawn_and_reported() {
+    // The test theme's second effect style holds a bevel.
+    let styled = |index: u32| {
+        let style = format!(
+            "<p:style><a:lnRef idx=\"0\"/><a:fillRef idx=\"0\"/><a:effectRef idx=\"{index}\"/>\
+             <a:fontRef idx=\"minor\"/></p:style></p:sp>"
+        );
+        let shape = boxed(2, 100, 100, 200, 100, RED)
+            .replace("</p:spPr></p:sp>", &format!("</p:spPr>{style}"));
+        let mut edit = session(&shape);
+        let bevel = edit
+            .deck_mut()
+            .object_details(SLIDE, 2)
+            .unwrap()
+            .three_d
+            .and_then(|t| t.bevel)
+            .map(|b| (b.width, b.height));
+        let drawn = edit.deck_mut().layers(SLIDE).unwrap();
+        let steps: usize = drawn.layers.iter().map(|l| l.scene.steps.len()).sum();
+        (bevel, steps)
+    };
+    let (none, flat) = styled(1);
+    let (some, raised) = styled(2);
+    assert_eq!(none, None);
+    assert_eq!(some, Some((10.0, 5.0)));
+    assert!(raised > flat, "{raised} against {flat}");
+}

@@ -8,7 +8,9 @@
 //! affine map at its own spot. The walls behind and the bands of a bevel are
 //! flat polygons.
 
-use kernkraft_drawing::{turned, Colour, DrawingError, Frame, Outline, Palette, PathFill};
+use kernkraft_drawing::{
+    turned, Colour, DrawingError, Frame, Outline, Palette, PathFill, ShapeStyle,
+};
 use kernkraft_model3d::{
     bevel_width, camera_rotation, eye_distance, lit, offset, Bevel, LightRig, Material,
     OutlinePoint, PresetCamera, Rig, Rotation, Vec3,
@@ -164,6 +166,18 @@ pub(super) fn stance(doc: &XmlDoc, camera: NodeId) -> Stance {
 }
 
 impl Canvas<'_> {
+    /// The theme's effect style a shape's `effectRef` names, which may hold
+    /// 3-D settings of its own; they stand below the shape's.
+    pub(super) fn styled_three_d(&self, style: Option<&ShapeStyle>) -> Option<(&XmlDoc, NodeId)> {
+        let index = style?.effect.as_ref()?.index.checked_sub(1)?;
+        let doc = &self.layout.master.theme_part.doc;
+        let list = ["themeElements", "fmtScheme", "effectStyleLst"]
+            .iter()
+            .try_fold(doc.root(), |at, name| xml::a_child(doc, at, name))?;
+        let found = doc.children(list).nth(usize::try_from(index).ok()?)?;
+        Some((doc, found))
+    }
+
     /// What the nearest of `levels` that says so asks in three dimensions, if
     /// it changes the picture. What of it is not drawn is reported.
     pub(super) fn depth(

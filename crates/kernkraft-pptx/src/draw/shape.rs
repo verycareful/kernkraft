@@ -333,6 +333,7 @@ impl<'c> Canvas<'c> {
         pictures: &dyn Fn(&str) -> Option<Picture>,
     ) -> Result<Local, PptxError> {
         let (fill, fill_palette) = &looks.fill;
+        let themed = self.styled_three_d(style.as_ref());
         let around = Surroundings {
             palette: *fill_palette,
             frame: size,
@@ -430,7 +431,7 @@ impl<'c> Canvas<'c> {
                 size: (place.rect.width, place.rect.height),
             });
         }
-        let levels: Vec<_> = levels.properties().collect();
+        let levels: Vec<_> = levels.properties().chain(themed).collect();
         if let Some(depth) = self.depth(&levels, *fill_palette)? {
             let on_face = depth.face(&size);
             for text in &mut texts {
@@ -565,7 +566,12 @@ impl<'c> Canvas<'c> {
                 steps.extend(line_step(line, one.path.clone(), &around)?);
             }
         }
-        if let Some(depth) = self.depth(&properties, looks.fill.1)? {
+        let solid: Vec<_> = properties
+            .iter()
+            .copied()
+            .chain(self.styled_three_d(style.as_ref()))
+            .collect();
+        if let Some(depth) = self.depth(&solid, looks.fill.1)? {
             // A picture is placed as a whole, so a perspective does not narrow
             // its far side.
             let mut left_out = depth.in_perspective();

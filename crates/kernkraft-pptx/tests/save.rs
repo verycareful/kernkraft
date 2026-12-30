@@ -322,7 +322,9 @@ fn shows_and_templates_are_saved_as_their_kinds() {
             "presentationml.presentation.main+xml",
         ),
     ] {
-        let saved = path.with_file_name(format!("kind.{ending}"));
+        // Beside the deck under its own name, which no other run shares.
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let saved = path.with_file_name(format!("{stem}-kind.{ending}"));
         assert_eq!(
             edit.save_as(&saved, kind, false, &[]).unwrap(),
             Saved::Written

@@ -375,18 +375,24 @@ impl<'c> Canvas<'c> {
             part,
             origin: Origin::Slide,
         };
-        // A picture takes nothing after a placeholder's shape properties.
-        let placeholders = shapes::children(&part.doc, tree)
+        // A picture takes nothing after its own shape properties.
+        let shaped = shapes::children(&part.doc, tree)
             .into_iter()
-            .filter(|s| s.placeholder.is_some() && s.kind != ShapeKind::Picture);
-        for shape in placeholders {
+            .filter(|s| s.kind != ShapeKind::Picture);
+        for shape in shaped {
             let levels = self.levels(source, &shape);
+            // A style that does not read is reported where the shape is drawn.
+            let style = Canvas::style(part, shape.node).ok().flatten();
+            let themed = self.styled_three_d(style.as_ref());
             let first = |name: &str| {
-                levels.all().skip(1).find_map(|(part, node)| {
-                    let properties = xml::child(&part.doc, node, "spPr")?;
-                    let found = xml::a_child(&part.doc, properties, name)?;
-                    Some((part.doc.clone(), found))
-                })
+                levels
+                    .all()
+                    .skip(1)
+                    .filter_map(|(part, node)| {
+                        Some((&part.doc, xml::child(&part.doc, node, "spPr")?))
+                    })
+                    .chain(themed)
+                    .find_map(|(doc, node)| Some((doc.clone(), xml::a_child(doc, node, name)?)))
             };
             let inherited = InheritedThreeD {
                 scene: first("scene3d"),
@@ -461,11 +467,13 @@ impl<'c> Canvas<'c> {
         if let Some((effects, palette)) = &looks.effects {
             details.effects = Some(effect_details(effects, palette, is_own("effectLst"))?);
         }
-        details.three_d = three_d_details(
-            &properties,
-            &looks.fill.1,
-            is_own("scene3d") || is_own("sp3d"),
-        )?;
+        let solid: Vec<_> = properties
+            .iter()
+            .copied()
+            .chain(self.styled_three_d(style.as_ref()))
+            .collect();
+        details.three_d =
+            three_d_details(&solid, &looks.fill.1, is_own("scene3d") || is_own("sp3d"))?;
         if shape.kind == ShapeKind::Shape {
             details.text_box = Some(text_box(&levels)?);
         }

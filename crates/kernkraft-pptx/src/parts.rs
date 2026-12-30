@@ -18,6 +18,9 @@ use crate::PptxError;
 pub struct Master {
     pub part: Part,
     pub theme: Theme,
+    /// The theme as written, for what of its effect styles `theme` does not
+    /// hold.
+    pub theme_part: Part,
     pub map: ColourMap,
 }
 
@@ -136,12 +139,14 @@ impl Parts {
         let theme_name = part
             .of_kind("/theme")
             .ok_or_else(|| missing(&part, "theme"))?;
-        let theme = Theme::read(&current(package, edited, theme_name, limits)?.doc)?;
+        let theme_part = current(package, edited, theme_name, limits)?;
+        let theme = Theme::read(&theme_part.doc)?;
         let map = xml::child(&part.doc, part.doc.root(), "clrMap")
             .ok_or_else(|| missing(&part, "clrMap"))?;
         let master = Arc::new(Master {
             map: ColourMap::read(&part.doc, map)?,
             theme,
+            theme_part,
             part,
         });
         self.masters.insert(name.clone(), master.clone());

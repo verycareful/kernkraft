@@ -439,6 +439,18 @@ fn layers_carets_and_styles_say_where_they_belong() {
         .unwrap();
     assert_eq!(style["link"], link);
     assert_eq!(style["baseline"], serde_json::json!(0.0));
+    let stops = json!([{ "position": 72.0, "align": "decimal" }]);
+    edit(
+        &engine,
+        handle,
+        json!({ "type": "setParagraphStyle", "range": range(handle, 1, 1)["range"], "change": { "tabs": stops } }),
+    );
+    let style = engine
+        .selection_style(request(serde_json::json!({
+            "handle": handle, "range": range(handle, 1, 1)["range"],
+        })))
+        .unwrap();
+    assert_eq!(style["tabs"], stops);
 }
 
 #[test]

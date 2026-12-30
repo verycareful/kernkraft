@@ -20,6 +20,9 @@ const SPACINGS: std::ops::RangeInclusive<f64> = -4000.0..=4000.0;
 /// Percentages are written in thousandths of a percent (20.1.10.40).
 const PERCENT: f64 = 1000.0;
 const HUNDREDTHS: f64 = 100.0;
+/// Where a tab stop may stand, in points: from the box's edge to as far as
+/// `ST_Coordinate32` reaches in EMU (20.1.10.19).
+const TAB_PLACES: std::ops::RangeInclusive<f64> = 0.0..=(i32::MAX as f64 / EMU_PER_POINT);
 /// The list levels of `ST_TextIndentLevelType` (20.1.10.72).
 const LEVELS: u8 = 8;
 /// The hanging indent PowerPoint 365 gives a bullet and a number it turns on
@@ -87,6 +90,24 @@ pub enum LineSpacing {
     Points(f64),
 }
 
+/// How text stands at a tab stop (`ST_TextTabAlignType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TabAlignment {
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+/// A tab stop, `position` in points from the box's inner left edge.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TabStop {
+    pub position: f64,
+    pub align: TabAlignment,
+}
+
 /// Changes to how paragraphs are set. `None` leaves a property as it is.
 /// Lengths are in points.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -99,6 +120,8 @@ pub struct ParagraphChange {
     pub line: Option<LineSpacing>,
     pub before: Option<LineSpacing>,
     pub after: Option<LineSpacing>,
+    /// The paragraph's tab stops, in place of the ones it has or inherits.
+    pub tabs: Option<Vec<TabStop>>,
 }
 
 /// What stands before each paragraph.
@@ -299,7 +322,33 @@ impl Body<'_> {
                 self.place(properties, &PARAGRAPH_ORDER, name, Some(node))?;
             }
         }
+        if let Some(tabs) = &change.tabs {
+            let list = self.tab_list(tabs)?;
+            self.place(properties, &PARAGRAPH_ORDER, "tabLst", Some(list))?;
+        }
         Ok(())
+    }
+
+    fn tab_list(&mut self, tabs: &[TabStop]) -> Result<NodeId, PptxError> {
+        let mut ordered = tabs.to_vec();
+        for tab in &ordered {
+            within(tab.position, TAB_PLACES, "tab stop")?;
+        }
+        ordered.sort_by(|a, b| a.position.total_cmp(&b.position));
+        let list = self.create("tabLst")?;
+        for tab in ordered {
+            let node = self.create("tab")?;
+            self.set(node, "pos", &emu(tab.position))?;
+            let align = match tab.align {
+                TabAlignment::Left => "l",
+                TabAlignment::Center => "ctr",
+                TabAlignment::Right => "r",
+                TabAlignment::Decimal => "dec",
+            };
+            self.set(node, "algn", align)?;
+            self.append(list, node)?;
+        }
+        Ok(list)
     }
 
     /// Makes the paragraph a list item, or none. `hangs` says whether what it

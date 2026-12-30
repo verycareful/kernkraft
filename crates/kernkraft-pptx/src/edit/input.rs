@@ -11,6 +11,7 @@ use kernkraft_opc::Target;
 use kernkraft_scene::Transform;
 use kernkraft_typeset::bullet::BulletKind;
 use kernkraft_typeset::paragraph::Align;
+use kernkraft_typeset::tabs::{Tab, TabAlign};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::deck::{Part, SlideId};
@@ -21,7 +22,7 @@ use crate::PptxError;
 
 use super::{
     body, body_at, locate, Affinity, Alignment, Changed, CopiedStyle, EditSession, LinkTarget,
-    Move, Op, RunStyle, TextPosition, TextRange, TextTarget,
+    Move, Op, RunStyle, TabAlignment, TabStop, TextPosition, TextRange, TextTarget,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,6 +37,18 @@ pub enum State {
     Off,
     On,
     Mixed,
+}
+
+fn tab_stop(tab: Tab) -> TabStop {
+    TabStop {
+        position: tab.position,
+        align: match tab.align {
+            TabAlign::Left => TabAlignment::Left,
+            TabAlign::Center => TabAlignment::Center,
+            TabAlign::Right => TabAlignment::Right,
+            TabAlign::Decimal => TabAlignment::Decimal,
+        },
+    }
 }
 
 /// The look of the selected text. `None` where it differs within it.
@@ -55,6 +68,8 @@ pub struct SelectionStyle {
     /// How far above the baseline the text stands, as a percentage of its
     /// size, where all of it stands alike.
     pub baseline: Option<f64>,
+    /// The tab stops, where every paragraph has the same ones.
+    pub tabs: Option<Vec<TabStop>>,
     /// Where the selection leads: the link all of it has, or at a caret the
     /// link the caret stands in or beside.
     pub link: Option<LinkTarget>,
@@ -529,6 +544,8 @@ impl EditSession {
             level: same(paragraphs.iter().map(|p| p.level)),
             bullet: bullet(false),
             numbered: bullet(true),
+            tabs: same(paragraphs.iter().map(|p| &p.tabs))
+                .map(|tabs| tabs.iter().copied().map(tab_stop).collect()),
         })
     }
 

@@ -13,7 +13,8 @@ use std::time::Duration;
 use common::{xfrm, Builder, Slide};
 use kernkraft_pptx::{
     Affinity, Changed, CopiedStyle, EditSession, FindOptions, LinkTarget, List, Move, Op,
-    OpenOptions, ParagraphChange, RunStyle, SlideId, State, TextPosition, TextRange, TextTarget,
+    OpenOptions, ParagraphChange, RunStyle, SlideId, State, TabAlignment, TabStop, TextPosition,
+    TextRange, TextTarget,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -676,4 +677,40 @@ fn a_decks_macro_project_is_given_as_it_is_stored() {
     ));
     let stored = builder.open().macro_project().unwrap();
     assert_eq!(stored, Some(vec![0xD0, 0xCF, 1, 2, 3]));
+}
+
+#[test]
+fn tab_stops_are_written_in_order_read_back_and_taken_away() {
+    let mut edit = simple("a\tb");
+    let whole = range(2, at(0, 0), at(0, 3));
+    let stop = |position, align| TabStop { position, align };
+    let tabs = |edit: &mut EditSession| edit.selection_style(whole).unwrap().tabs;
+    assert_eq!(tabs(&mut edit), Some(Vec::new()));
+    let set = |edit: &mut EditSession, stops: Vec<TabStop>| {
+        edit.apply(Op::SetParagraphStyle {
+            range: whole,
+            change: ParagraphChange {
+                tabs: Some(stops),
+                ..ParagraphChange::default()
+            },
+        })
+    };
+    let right = stop(144.0, TabAlignment::Right);
+    let decimal = stop(36.0, TabAlignment::Decimal);
+    set(&mut edit, vec![right, decimal]).unwrap();
+    // A point is 12700 EMU (20.1.10.16), and the stops stand in their order.
+    let written = xml(&edit);
+    let first = written.find("<a:tab pos=\"457200\" algn=\"dec\"").unwrap();
+    let second = written.find("<a:tab pos=\"1828800\" algn=\"r\"").unwrap();
+    assert!(first < second, "{written}");
+    assert_eq!(tabs(&mut edit), Some(vec![decimal, right]));
+    // None of its own: an empty list, so that no inherited stop comes back.
+    set(&mut edit, Vec::new()).unwrap();
+    assert!(!xml(&edit).contains("<a:tab "), "{}", xml(&edit));
+    assert!(xml(&edit).contains("<a:tabLst"), "{}", xml(&edit));
+    assert_eq!(tabs(&mut edit), Some(Vec::new()));
+    for wrong in [-1.0, f64::NAN, 1e9] {
+        assert!(set(&mut edit, vec![stop(wrong, TabAlignment::Left)]).is_err());
+    }
+    assert_eq!(tabs(&mut edit), Some(Vec::new()));
 }

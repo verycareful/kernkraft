@@ -12,7 +12,7 @@ use kernkraft_pptx::{
     Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CommentOp, CopiedStyle,
     CustomShowOp, DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List,
     Look, Move, ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp, State,
-    TextPosition, TextRange, TextTarget, TimingOp,
+    TabStop, TextPosition, TextRange, TextTarget, TimingOp,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -107,6 +107,9 @@ pub struct Paragraph {
     pub line: Option<Spacing>,
     pub before: Option<Spacing>,
     pub after: Option<Spacing>,
+    /// Tab stops in place of the paragraph's: `position` in points, `align`
+    /// left, center, right or decimal.
+    pub tabs: Option<Vec<TabStop>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -504,6 +507,7 @@ fn paragraph(change: &Paragraph) -> ParagraphChange {
         line: change.line.map(spacing),
         before: change.before.map(spacing),
         after: change.after.map(spacing),
+        tabs: change.tabs.clone(),
     }
 }
 
@@ -1002,6 +1006,7 @@ impl Engine {
                 "bullet": state(style.bullet),
                 "numbered": state(style.numbered),
                 "baseline": style.baseline,
+                "tabs": style.tabs,
                 "link": style.link.map(link_wire),
             })))
         })

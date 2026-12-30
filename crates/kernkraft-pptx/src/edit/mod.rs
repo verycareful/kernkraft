@@ -58,6 +58,7 @@ pub use save::{DeckKind, Question, Saved};
 pub use slides::{Look, SlideOp};
 pub use style::{
     Alignment, CapsChoice, ColourChoice, LineSpacing, List, ParagraphChange, RunStyle,
+    TabAlignment, TabStop,
 };
 
 /// The action of a jump within the show (MS-OE376, `ppaction`).

@@ -49,6 +49,9 @@ pub(super) struct Depth {
     wall: Option<Rgba>,
     material: Material,
     rig: Rig,
+    /// How far the rig is turned about the view from where `dir="t"` has it,
+    /// clockwise, in degrees.
+    turn: f64,
     bevel: Option<TopBevel>,
     /// A perspective camera's distance from the shape, in points.
     eye: Option<f64>,
@@ -59,6 +62,22 @@ struct TopBevel {
     profile: Bevel,
     width: f64,
     height: f64,
+}
+
+/// The degrees clockwise from the top of each `ST_LightRigDirection` (ECMA-376
+/// Part 1, 20.1.10.33).
+fn turn_of(direction: &str) -> Option<f64> {
+    ["t", "tr", "r", "br", "b", "bl", "l", "tl"]
+        .iter()
+        .position(|&d| d == direction)
+        .map(|at| at as f64 * 45.0)
+}
+
+/// `v` turned `degrees` anticlockwise about the view, on a canvas whose y
+/// runs down.
+fn unturned(v: Vec3, degrees: f64) -> Vec3 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    Vec3::new(v.x * cos + v.y * sin, v.y * cos - v.x * sin, v.z)
 }
 
 pub(crate) fn rig(name: &str) -> Option<LightRig> {
@@ -199,6 +218,7 @@ impl Canvas<'_> {
             wall: None,
             material: Material::WarmMatte,
             rig: LightRig::ThreePoint.rig(),
+            turn: 0.0,
             bevel: None,
             eye: None,
         };
@@ -227,9 +247,12 @@ impl Canvas<'_> {
                     Some(found) => depth.rig = found.rig(),
                     None => left_out = true,
                 }
-                // Only the rig as it stands has been measured.
-                left_out |= xml::attr(doc, light, "dir") != Some("t")
-                    || xml::a_child(doc, light, "rot").is_some();
+                match xml::attr(doc, light, "dir").and_then(turn_of) {
+                    Some(turn) => depth.turn = turn,
+                    None => left_out = true,
+                }
+                // Which way a rig's own angle turns it has not been measured.
+                left_out |= xml::a_child(doc, light, "rot").is_some();
             }
         }
         if let Some((doc, solid)) = solid {
@@ -581,8 +604,9 @@ impl Depth {
             [colour.r, colour.g, colour.b],
             self.material,
             &self.rig,
-            normal,
-            self.towards_eye(),
+            // Turning the lights one way lights as turning the rest the other.
+            unturned(normal, self.turn),
+            unturned(self.towards_eye(), self.turn),
         );
         Rgba {
             r,

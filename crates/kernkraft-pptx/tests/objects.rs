@@ -1857,3 +1857,33 @@ fn a_bevel_from_the_theme_s_effect_style_is_drawn_and_reported() {
     assert_eq!(some, Some((10.0, 5.0)));
     assert!(raised > flat, "{raised} against {flat}");
 }
+
+#[test]
+fn a_light_rig_turned_by_its_direction_lights_from_that_side() {
+    // A raised square seen head on: its bevel's left and right sides take
+    // their light from where the rig says it comes from.
+    let lit = |direction: &str| {
+        let three_d = format!(
+            "<a:scene3d><a:camera prst=\"orthographicFront\"/><a:lightRig rig=\"threePt\" dir=\"{direction}\"/></a:scene3d>\
+             <a:sp3d><a:bevelT w=\"254000\" h=\"127000\"/></a:sp3d>"
+        );
+        let shape = boxed(2, 100, 100, 100, 100, RED)
+            .replace("</p:spPr></p:sp>", &format!("{three_d}</p:spPr></p:sp>"));
+        let mut edit = session(&shape);
+        let drawn = edit.deck_mut().layers(SLIDE).unwrap();
+        let mut shades = Vec::new();
+        for step in &drawn.layers.last().unwrap().scene.steps {
+            if let kernkraft_scene::Step::Fill {
+                paint: kernkraft_scene::Paint::Solid(colour),
+                ..
+            } = step
+            {
+                shades.push((colour.r, colour.g, colour.b));
+            }
+        }
+        shades
+    };
+    assert_ne!(lit("t"), lit("l"));
+    assert_ne!(lit("l"), lit("r"));
+    assert_ne!(lit("tl"), lit("t"));
+}

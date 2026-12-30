@@ -328,3 +328,53 @@ fn a_perspective_surface_stands_where_powerpoint_draws_it() {
     // and highest values.
     near(&corners, &[(92., 645.), (1634., 66.)], 1686.0, 2.5);
 }
+
+#[test]
+fn a_chart_style_colours_its_series() {
+    let plot = format!(
+        "<c:barChart><c:barDir val=\"col\"/>{}{}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>{AXES}",
+        series(0, &[4.0]),
+        series(1, &[2.0])
+    );
+    // The colours of the two columns under the style numbered `style`.
+    let columns = |style: u32| {
+        let xml =
+            chart(&plot, "").replace("<c:chart>", &format!("<c:style val=\"{style}\"/><c:chart>"));
+        let model = read(&parse(&xml), None, None).unwrap();
+        let theme = Theme::read(&parse(&theme())).unwrap();
+        let fonts = FontSet::new(Vec::new(), Arc::new(FontList::default()));
+        let surface = Surface {
+            theme: &theme,
+            map: ColourMap::default(),
+            fonts: &fonts,
+        };
+        let (drawn, _) = steps(&model, SIZE, surface).unwrap();
+        let mut found: Vec<(u8, u8, u8)> = drawn
+            .iter()
+            .filter_map(|step| match step {
+                Step::Fill {
+                    paint: Paint::Solid(c),
+                    ..
+                } if *c != Rgba::opaque(255, 255, 255) => Some((c.r, c.g, c.b)),
+                _ => None,
+            })
+            .collect();
+        found.dedup();
+        found
+    };
+    let colourful = columns(2);
+    let one_accent = columns(3);
+    let greys = columns(1);
+    assert_eq!(colourful.len(), 2, "{colourful:?}");
+    assert_eq!(one_accent.len(), 2, "{one_accent:?}");
+    assert_ne!(one_accent, colourful);
+    // Shades of the first accent: the first darker than the second.
+    let light = |c: (u8, u8, u8)| u32::from(c.0) + u32::from(c.1) + u32::from(c.2);
+    assert!(
+        light(one_accent[0]) < light(one_accent[1]),
+        "{one_accent:?}"
+    );
+    assert!(greys.iter().all(|c| c.0 == c.1 && c.1 == c.2), "{greys:?}");
+    // A later row of styles takes the same colours as the first.
+    assert_eq!(columns(11), one_accent);
+}

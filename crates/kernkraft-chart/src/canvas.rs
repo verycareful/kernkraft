@@ -54,7 +54,30 @@ pub struct Canvas<'a> {
     pub steps: Vec<Step>,
     pub size: (f64, f64),
     problems: RefCell<Vec<String>>,
+    /// The one colour the chart's style shades its series from, and how many
+    /// it shades; `None` takes the accents in turn.
+    shaded: Option<(Slot, u32)>,
 }
+
+/// The colour a chart style shades from (ECMA-376 Part 1, 21.2.2.168): the
+/// styles come in rows of eight, the first of each in greys, the second in
+/// every accent and the other six in one accent each.
+fn shaded_from(style: u32) -> Option<Slot> {
+    match style.wrapping_sub(1) % 8 {
+        0 => Some(Slot::Dark1),
+        2 => Some(Slot::Accent1),
+        3 => Some(Slot::Accent2),
+        4 => Some(Slot::Accent3),
+        5 => Some(Slot::Accent4),
+        6 => Some(Slot::Accent5),
+        7 => Some(Slot::Accent6),
+        _ => None,
+    }
+}
+
+/// How far the first and last shade stand from the colour itself, as Excel
+/// spreads them.
+const SPREAD: f64 = 0.7;
 
 impl<'a> Canvas<'a> {
     pub fn new(surface: Surface<'a>, size: (f64, f64)) -> Canvas<'a> {
@@ -63,7 +86,13 @@ impl<'a> Canvas<'a> {
             steps: Vec::new(),
             size,
             problems: RefCell::default(),
+            shaded: None,
         }
+    }
+
+    /// Colours `count` series as the style numbered `style` does.
+    pub fn take_style(&mut self, style: u32, count: u32) {
+        self.shaded = shaded_from(style).map(|slot| (slot, count.max(1)));
     }
 
     pub fn report(&self, what: &str) {
@@ -110,15 +139,27 @@ impl<'a> Canvas<'a> {
             Slot::Accent5,
             Slot::Accent6,
         ];
+        let resolved = |slot| {
+            self.surface
+                .theme
+                .colours
+                .get(slot)
+                .resolve(&self.palette())
+                .map_or(TEXT_GREY, |c| c.to_rgba())
+        };
+        if let Some((slot, count)) = self.shaded {
+            let base = resolved(slot);
+            // Greys start half way to white, so both ends have room.
+            let base = if slot == Slot::Dark1 {
+                shade(base, 0.5)
+            } else {
+                base
+            };
+            let place = f64::from(index % count + 1) / f64::from(count + 1);
+            return shade(base, place * 2.0 * SPREAD - SPREAD);
+        }
         // Below six.
-        let slot = ACCENTS[(index % 6) as usize];
-        let base = self
-            .surface
-            .theme
-            .colours
-            .get(slot)
-            .resolve(&self.palette())
-            .map_or(TEXT_GREY, |c| c.to_rgba());
+        let base = resolved(ACCENTS[(index % 6) as usize]);
         match (index / 6) % 3 {
             0 => base,
             1 => shade(base, -0.4),

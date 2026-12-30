@@ -39,6 +39,9 @@ pub(crate) struct Reader<'a> {
     pub(crate) dates: Option<&'a ShortDate>,
 }
 
+/// The style a chart that names none takes (21.2.2.168).
+const STYLE: u32 = 2;
+
 impl<'a> Reader<'a> {
     /// A number format code as it is shown on this system.
     pub(crate) fn code(&self, code: &str) -> String {
@@ -712,6 +715,17 @@ impl<'a> Reader<'a> {
         }))
     }
 
+    /// `c:style`, or the one written for readers that do not know a newer
+    /// style in its place.
+    fn style(&self, root: NodeId) -> u32 {
+        self.integer(root, "style")
+            .or_else(|| {
+                let choices = self.child(root, "AlternateContent")?;
+                self.integer(self.child(choices, "Fallback")?, "style")
+            })
+            .unwrap_or(STYLE)
+    }
+
     fn model(&self) -> Result<Model, ChartError> {
         let root = self.doc.root();
         let is_chart = self.name(root) == "chartSpace"
@@ -743,6 +757,7 @@ impl<'a> Reader<'a> {
             space: self.format(root)?,
             plot: self.format(area)?,
             look: self.look(root)?,
+            style: self.style(root),
             ..Model::default()
         };
         if let Some(floor) = self.child(chart, "floor") {

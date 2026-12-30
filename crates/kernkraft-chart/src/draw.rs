@@ -553,6 +553,17 @@ fn placed(manual: Option<Manual>, size: (f64, f64)) -> Option<(Rect, bool)> {
     ))
 }
 
+/// How many colours the chart's series take: one for each series, or for
+/// each point of a lone series whose points are coloured apart.
+fn coloured(model: &Model) -> u32 {
+    let mut series = model.groups.iter().flat_map(|g| &g.series);
+    let count = match (series.next(), series.next()) {
+        (Some(only), None) if model.groups.iter().any(|g| g.vary_colours) => only.values.len(),
+        _ => model.groups.iter().map(|g| g.series.len()).sum(),
+    };
+    u32::try_from(count).unwrap_or(u32::MAX - 1)
+}
+
 /// The steps that draw `model` in a box of `size` points, and what of it was
 /// not drawn.
 pub fn steps(
@@ -561,6 +572,7 @@ pub fn steps(
     surface: Surface<'_>,
 ) -> Result<(Vec<Step>, Vec<String>), ChartError> {
     let mut canvas = Canvas::new(surface, size);
+    canvas.take_style(model.style, coloured(model));
     let outer = Rect {
         x: 0.0,
         y: 0.0,

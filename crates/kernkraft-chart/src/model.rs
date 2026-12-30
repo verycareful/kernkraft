@@ -405,6 +405,8 @@ pub struct Model {
     /// The text every part of the chart takes unless it says otherwise.
     pub look: TextLook,
     pub view: Option<View>,
+    /// `c:style`, 1 to 48, which says the colours series take.
+    pub style: u32,
 }
 
 impl Model {

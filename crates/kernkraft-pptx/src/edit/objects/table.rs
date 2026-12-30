@@ -8,6 +8,7 @@
 use kernkraft_opc::NodeId;
 
 use super::paint;
+use super::text_box::{length, TextAnchor, TextDirection};
 use super::{emu, Found, NewFill, NewLine, Tree, MOST_COLUMNS, MOST_ROWS};
 use crate::edit::typed;
 use crate::{xml, PptxError};
@@ -87,6 +88,18 @@ pub enum TableOp {
     SetCellFill {
         cells: Cells,
         fill: NewFill,
+    },
+    /// How the text of the cells stands in them. `None` leaves a setting as
+    /// it is.
+    SetCellText {
+        cells: Cells,
+        /// Left, top, right and bottom, in points.
+        #[serde(default)]
+        margins: Option<[f64; 4]>,
+        #[serde(default)]
+        anchor: Option<TextAnchor>,
+        #[serde(default)]
+        direction: Option<TextDirection>,
     },
     /// `id` is a style's GUID, or `None` for no style.
     SetStyle {
@@ -751,6 +764,35 @@ impl Tree<'_> {
                             None => None,
                         };
                         self.put(properties, CELL_ORDER, "noFill", node)?;
+                    }
+                }
+            }
+            TableOp::SetCellText {
+                cells,
+                margins,
+                anchor,
+                direction,
+            } => {
+                let mut attributes = Vec::new();
+                if let Some(margins) = margins {
+                    for (name, points) in ["marL", "marT", "marR", "marB"].into_iter().zip(margins)
+                    {
+                        attributes.push((name, length(*points)?));
+                    }
+                }
+                if let Some(anchor) = anchor {
+                    attributes.push(("anchor", anchor.written().to_owned()));
+                }
+                if let Some(direction) = direction {
+                    attributes.push(("vert", direction.written().to_owned()));
+                }
+                let block = inside(*cells)?;
+                for row in &grid.cells[block.row..block.row + block.rows] {
+                    for &cell in &row[block.column..block.column + block.columns] {
+                        let properties = self.cell_properties(cell)?;
+                        for (name, value) in &attributes {
+                            self.set(properties, name, value.clone())?;
+                        }
                     }
                 }
             }

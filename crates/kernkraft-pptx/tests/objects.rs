@@ -1731,3 +1731,30 @@ fn an_object_is_blurred_and_says_so() {
         })
         .is_err());
 }
+
+#[test]
+fn table_cells_take_margins_an_anchor_and_a_direction() {
+    let (mut edit, shape) = tabled();
+    let set = |margins| TableOp::SetCellText {
+        cells: region(0, 0, 1, 2),
+        margins,
+        anchor: Some(TextAnchor::Middle),
+        direction: Some(TextDirection::Vertical270),
+    };
+    table(&mut edit, shape, set(Some([1.0, 2.0, 3.0, 4.0])));
+    let slide = xml(&edit);
+    let written = "<a:tcPr marL=\"12700\" marT=\"25400\" marR=\"38100\" marB=\"50800\" \
+                   anchor=\"ctr\" vert=\"vert270\"";
+    assert_eq!(slide.matches(written).count(), 2, "{slide}");
+    let before = slide;
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: ObjectOp::Table {
+                shape,
+                op: set(Some([0.0, -1.0, 0.0, 0.0])),
+            },
+        })
+        .is_err());
+    assert_eq!(xml(&edit), before);
+}

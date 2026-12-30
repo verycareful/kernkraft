@@ -36,6 +36,39 @@ pub enum TextDirection {
     Stacked,
 }
 
+impl TextAnchor {
+    /// The `ST_TextAnchoringType` name (20.1.10.59).
+    pub(super) fn written(self) -> &'static str {
+        match self {
+            TextAnchor::Top => "t",
+            TextAnchor::Middle => "ctr",
+            TextAnchor::Bottom => "b",
+        }
+    }
+}
+
+impl TextDirection {
+    /// The `ST_TextVerticalType` name (20.1.10.83).
+    pub(super) fn written(self) -> &'static str {
+        match self {
+            TextDirection::Horizontal => "horz",
+            TextDirection::Vertical => "vert",
+            TextDirection::Vertical270 => "vert270",
+            TextDirection::Stacked => "wordArtVert",
+        }
+    }
+}
+
+/// A length of `points` as an inset or a margin is written.
+pub(super) fn length(points: f64) -> Result<String, PptxError> {
+    let value = emu(points);
+    if points >= 0.0 && i32::try_from(value).is_ok() {
+        Ok(value.to_string())
+    } else {
+        Err(PptxError::BadValue(format!("a length of {points}")))
+    }
+}
+
 /// How the box and its text are fitted to each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,14 +104,6 @@ const NO_WARP: &str = "textNoShape";
 
 /// The attributes of `bodyPr` this change writes.
 fn attributes(change: &TextBoxChange) -> Result<Vec<(&'static str, String)>, PptxError> {
-    let length = |points: f64| {
-        let value = emu(points);
-        if points >= 0.0 && i32::try_from(value).is_ok() {
-            Ok(value.to_string())
-        } else {
-            Err(PptxError::BadValue(format!("a length of {points}")))
-        }
-    };
     let mut out = Vec::new();
     if let Some(insets) = change.insets {
         for (name, points) in ["lIns", "tIns", "rIns", "bIns"].into_iter().zip(insets) {
@@ -86,24 +111,13 @@ fn attributes(change: &TextBoxChange) -> Result<Vec<(&'static str, String)>, Ppt
         }
     }
     if let Some(anchor) = change.anchor {
-        let anchor = match anchor {
-            TextAnchor::Top => "t",
-            TextAnchor::Middle => "ctr",
-            TextAnchor::Bottom => "b",
-        };
-        out.push(("anchor", anchor.to_owned()));
+        out.push(("anchor", anchor.written().to_owned()));
     }
     if let Some(wrap) = change.wrap {
         out.push(("wrap", if wrap { "square" } else { "none" }.to_owned()));
     }
     if let Some(direction) = change.direction {
-        let direction = match direction {
-            TextDirection::Horizontal => "horz",
-            TextDirection::Vertical => "vert",
-            TextDirection::Vertical270 => "vert270",
-            TextDirection::Stacked => "wordArtVert",
-        };
-        out.push(("vert", direction.to_owned()));
+        out.push(("vert", direction.written().to_owned()));
     }
     if let Some(columns) = change.columns {
         if !(1..=MOST_COLUMNS).contains(&columns) {

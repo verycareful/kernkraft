@@ -129,6 +129,8 @@ pub struct ParagraphChange {
 pub enum List {
     None,
     Bullet(char),
+    /// The bytes of a picture file.
+    Picture(std::sync::Arc<[u8]>),
     /// A scheme of `ST_TextAutonumberScheme`, such as `arabicPeriod`.
     Numbered {
         scheme: String,
@@ -352,16 +354,25 @@ impl Body<'_> {
     }
 
     /// Makes the paragraph a list item, or none. `hangs` says whether what it
-    /// inherits already hangs its first line for a bullet.
+    /// inherits already hangs its first line for a bullet. `picture` is the
+    /// relationship to the picture of a picture bullet.
     pub(super) fn write_list(
         &mut self,
         paragraph: NodeId,
         list: &List,
         hangs: bool,
+        picture: Option<&str>,
     ) -> Result<(), PptxError> {
         let properties = self.paragraph_properties(paragraph)?;
         let level = xml::number::<i64>(self.doc, properties, "lvl").unwrap_or(0);
         let (mark, hang) = match list {
+            List::Picture(_) => {
+                let embed = picture.ok_or(PptxError::BadPosition)?;
+                let mark = self.create("buBlip")?;
+                let blip = format!("<a:blip r:embed=\"{embed}\"/>");
+                super::slides::graft(self.doc, mark, 0, &blip)?;
+                (mark, Some(BULLET_HANG))
+            }
             List::None => {
                 self.set(properties, "marL", "0")?;
                 self.set(properties, "indent", "0")?;

@@ -553,6 +553,14 @@ export!(
     |r| with_slides(|s| s.insert_picture(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativePictureFill,
+    |r| with_slides(|s| s.picture_fill(r))
+);
+export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativePictureBullet,
+    |r| with_slides(|s| s.picture_bullet(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeInsertModel,
     |r| with_slides(|s| s.insert_model(r))
 );

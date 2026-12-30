@@ -10,9 +10,10 @@ mod common;
 
 use common::{xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    Cells, Changed, ColourChoice, Depth, Edge, EditSession, End, MergeKind, NewEffects, NewFill,
-    NewGeometry, NewLine, ObjectOp, Op, Paint, PictureChange, Shadow, ShapeKind, Sides, SlideId,
-    StyleOptions, TableOp, TextAnchor, TextBoxChange, TextDirection, TextFit, TextTarget, Tone,
+    Cells, Changed, ColourChoice, Depth, Edge, EditSession, End, List, MergeKind, NewEffects,
+    NewFill, NewGeometry, NewLine, ObjectOp, Op, Paint, PictureChange, Shadow, ShapeKind, Sides,
+    SlideId, SlideOp, State, StyleOptions, TableOp, TextAnchor, TextBoxChange, TextDirection,
+    TextFit, TextPosition, TextRange, TextTarget, Tone,
 };
 
 const SLIDE: SlideId = SlideId(256);
@@ -1581,4 +1582,77 @@ fn a_custom_shape_keeps_its_own_values_when_dragged() {
         },
     );
     assert!(xml(&edit).contains("name=\"a\" fmla=\"val 25000\""));
+}
+
+#[test]
+fn shapes_slides_and_bullets_take_a_picture() {
+    let words = boxed(2, 10, 10, 200, 100, RED).replace(
+        "</p:spPr></p:sp>",
+        "</p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>a</a:t></a:r></a:p></p:txBody></p:sp>",
+    );
+    let mut edit = session(&words);
+    let written = |edit: &EditSession| -> String {
+        edit.changed_parts()
+            .filter(|(name, _)| name.as_str().starts_with("/ppt/slides/"))
+            .map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned())
+            .collect()
+    };
+    apply(
+        &mut edit,
+        ObjectOp::SetPictureFill {
+            shapes: vec![2],
+            data: png(),
+            tile: false,
+        },
+    );
+    let slide = written(&edit);
+    assert!(slide.contains("<a:blipFill"), "{slide}");
+    assert!(slide.contains("<a:stretch"), "{slide}");
+    assert!(
+        !slide.contains("<a:solidFill"),
+        "the old fill is gone: {slide}"
+    );
+    edit.apply(Op::Slides(SlideOp::SetPictureBackground {
+        slides: vec![SLIDE],
+        data: png(),
+        tile: true,
+    }))
+    .unwrap();
+    let slide = written(&edit);
+    assert!(slide.contains("<p:bg><p:bgPr"), "{slide}");
+    assert!(slide.contains("<a:tile"), "{slide}");
+    let caret = TextPosition {
+        paragraph: 0,
+        offset: 0,
+    };
+    let range = TextRange::caret(
+        TextTarget {
+            slide: SLIDE,
+            shape: 2,
+            cell: None,
+        },
+        caret,
+    );
+    edit.apply(Op::SetList {
+        range,
+        list: List::Picture(png()),
+    })
+    .unwrap();
+    assert!(written(&edit).contains("<a:buBlip"), "{}", written(&edit));
+    assert_eq!(edit.selection_style(range).unwrap().bullet, State::On);
+    assert!(edit.deck_mut().layers(SLIDE).is_ok());
+    assert!(edit.deck().problems().is_empty());
+    // Not a picture: refused, and nothing is changed.
+    let before = written(&edit);
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: ObjectOp::SetPictureFill {
+                shapes: vec![2],
+                data: vec![0; 8].into(),
+                tile: false,
+            },
+        })
+        .is_err());
+    assert_eq!(written(&edit), before);
 }

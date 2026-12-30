@@ -153,6 +153,8 @@ Allows every kernkraft command
 - `allow-slides-copy`
 - `allow-slides-guides`
 - `allow-slides-insert-picture`
+- `allow-slides-picture-fill`
+- `allow-slides-picture-bullet`
 - `allow-slides-insert-model`
 - `allow-slides-model-info`
 - `allow-slides-model-picture`
@@ -3001,6 +3003,58 @@ Enables the slides_paragraphs command without any pre-configured scope.
 <td>
 
 Denies the slides_paragraphs command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-picture-bullet`
+
+</td>
+<td>
+
+Enables the slides_picture_bullet command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-picture-bullet`
+
+</td>
+<td>
+
+Denies the slides_picture_bullet command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-picture-fill`
+
+</td>
+<td>
+
+Enables the slides_picture_fill command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-picture-fill`
+
+</td>
+<td>
+
+Denies the slides_picture_fill command without any pre-configured scope.
 
 </td>
 </tr>

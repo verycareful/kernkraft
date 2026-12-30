@@ -260,6 +260,8 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_copy,
             commands::slides_guides,
             commands::slides_insert_picture,
+            commands::slides_picture_fill,
+            commands::slides_picture_bullet,
             commands::slides_insert_model,
             commands::slides_model_info,
             commands::slides_model_picture,

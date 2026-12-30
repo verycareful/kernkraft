@@ -35,11 +35,11 @@ use serde_json::{json, Value};
 
 pub use deck::{
     AddCaptionRequest, CopyRequest, DiagramPictureRequest, GuidesRequest, InsertMediaRequest,
-    NewRequest, PasswordRequest, PictureRequest, PosterRequest, SaveRequest,
+    NewRequest, PasswordRequest, PictureFillRequest, PictureRequest, PosterRequest, SaveRequest,
 };
 pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,
-    MoveRequest, RangeRequest, TargetRequest,
+    MoveRequest, PictureBulletRequest, Range, RangeRequest, TargetRequest,
 };
 pub use exporting::{ExportPdfRequest, ExportPictureRequest, LayoutName, PaperName};
 pub use kernkraft_pptx::Question;

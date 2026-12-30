@@ -6,6 +6,7 @@
 //! before the object is turned.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
@@ -17,7 +18,7 @@ use kernkraft_pptx::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::deck::Clipboard;
+use crate::deck::{file_bytes, Clipboard};
 use crate::{object, wire, Engine, Session};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -282,6 +283,14 @@ pub struct ComposeRequest {
 pub struct RangeRequest {
     pub handle: i64,
     pub range: Range,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureBulletRequest {
+    pub handle: i64,
+    pub range: Range,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -983,6 +992,21 @@ impl Engine {
     }
 
     /// The look of the selected text, for the toolbar.
+    /// Gives each paragraph of the range a bullet drawn from a picture file.
+    pub fn picture_bullet(&self, request: PictureBulletRequest) -> Result<Fields, WireError> {
+        let data = file_bytes(&request.path, "a picture")?;
+        self.idle(request.handle)?;
+        self.sessions.with(request.handle, |session| {
+            let range = Texts::default().range(&session.edit, request.range)?;
+            let op = Op::SetList {
+                range,
+                list: List::Picture(data),
+            };
+            let made = session.edit.apply(op).map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
     pub fn selection_style(&self, request: RangeRequest) -> Result<Fields, WireError> {
         self.sessions.with(request.handle, |session| {
             let range = Texts::default().range(&session.edit, request.range)?;

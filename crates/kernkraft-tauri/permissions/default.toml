@@ -153,6 +153,8 @@ permissions = [
     "allow-slides-copy",
     "allow-slides-guides",
     "allow-slides-insert-picture",
+    "allow-slides-picture-fill",
+    "allow-slides-picture-bullet",
     "allow-slides-insert-model",
     "allow-slides-model-info",
     "allow-slides-model-picture",

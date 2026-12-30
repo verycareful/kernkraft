@@ -1415,6 +1415,30 @@ pub(crate) async fn slides_insert_picture<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_picture_fill<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    slide: u32,
+    shapes: Vec<u32>,
+    path: WirePath,
+    tile: bool,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_picture_fill(handle, slide, shapes, path, tile)).await
+}
+
+#[tauri::command]
+pub(crate) async fn slides_picture_bullet<R: Runtime>(
+    app: AppHandle<R>,
+    handle: i64,
+    range: kernkraft_slides_engine::Range,
+    path: WirePath,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_picture_bullet(handle, range, path)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_insert_model<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,

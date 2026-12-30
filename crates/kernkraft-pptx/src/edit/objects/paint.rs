@@ -70,6 +70,17 @@ pub fn colour(choice: &ColourChoice, transparency: f64) -> Result<String, PptxEr
     })
 }
 
+/// A fill of the picture that `embed` relates to, stretched over the shape or
+/// tiled at its own size.
+pub(in crate::edit) fn picture_fill(embed: &str, tile: bool) -> String {
+    let laid = if tile {
+        "<a:tile tx=\"0\" ty=\"0\" sx=\"100000\" sy=\"100000\" flip=\"none\" algn=\"tl\"/>"
+    } else {
+        "<a:stretch><a:fillRect/></a:stretch>"
+    };
+    format!("<a:blipFill rotWithShape=\"1\"><a:blip r:embed=\"{embed}\"/>{laid}</a:blipFill>")
+}
+
 /// The element of a fill, or none where the object is to say nothing.
 pub fn fill(fill: &NewFill) -> Result<Option<String>, PptxError> {
     Ok(Some(match fill {

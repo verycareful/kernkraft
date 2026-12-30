@@ -707,3 +707,48 @@ fn an_export_is_written_beside_the_deck_and_replaces_nothing_unasked() {
         .unwrap();
     assert_eq!(&std::fs::read(&picture).unwrap()[..3], [0xFF, 0xD8, 0xFF]);
 }
+
+#[test]
+fn shapes_slides_and_bullets_take_a_picture_file() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let folder = tempfile::tempdir().unwrap();
+    let picture = folder.path().join("dot.png");
+    image::RgbaImage::new(2, 2).save(&picture).unwrap();
+    let filled = engine
+        .picture_fill(request(
+            json!({ "handle": handle, "slide": 256, "shapes": [2], "path": picture }),
+        ))
+        .unwrap();
+    assert_eq!(filled["modified"], true);
+    let found = engine
+        .object_details(request(
+            json!({ "handle": handle, "slide": 256, "shape": 2 }),
+        ))
+        .unwrap();
+    assert_eq!(found["fill"]["paint"]["kind"], "picture", "{found:?}");
+    let behind = engine
+        .picture_fill(request(
+            json!({ "handle": handle, "slide": 256, "shapes": [], "path": picture, "tile": true }),
+        ))
+        .unwrap();
+    assert_eq!(behind["modified"], true);
+    let range = json!({
+        "target": { "slide": 256, "shape": 3 },
+        "from": { "paragraph": 0, "offset": 0 },
+        "to": { "paragraph": 0, "offset": 0 },
+    });
+    engine
+        .picture_bullet(request(
+            json!({ "handle": handle, "range": range, "path": picture }),
+        ))
+        .unwrap();
+    let style = engine
+        .selection_style(request(json!({ "handle": handle, "range": range })))
+        .unwrap();
+    assert_eq!(style["bullet"], "on", "{style:?}");
+    let missing = engine.picture_fill(request(json!({
+        "handle": handle, "slide": 256, "shapes": [2], "path": folder.path().join("none.png"),
+    })));
+    assert!(missing.is_err());
+}

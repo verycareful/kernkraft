@@ -311,6 +311,13 @@ pub enum ObjectOp {
         shapes: Vec<u32>,
         line: NewLine,
     },
+    /// Fills the objects with a picture, stretched over each or tiled.
+    #[serde(skip)]
+    SetPictureFill {
+        shapes: Vec<u32>,
+        data: Arc<[u8]>,
+        tile: bool,
+    },
     /// Replaces the objects' own effects.
     SetEffects {
         shapes: Vec<u32>,
@@ -461,7 +468,7 @@ impl ObjectOp {
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
             ObjectOp::Merge { .. } => "mergeShapes",
-            ObjectOp::SetFill { .. } => "fill",
+            ObjectOp::SetFill { .. } | ObjectOp::SetPictureFill { .. } => "fill",
             ObjectOp::SetLine { .. } => "line",
             ObjectOp::SetEffects { .. } => "effects",
             ObjectOp::SetThreeD { .. } => "threeD",
@@ -737,6 +744,23 @@ impl Tree<'_> {
     pub fn append(&mut self, parent: NodeId, node: NodeId) -> Result<(), PptxError> {
         let at = self.doc.children(parent).count();
         Ok(self.doc.insert(parent, at, node)?)
+    }
+
+    /// Gives each of the objects the fill written in `element`, or takes
+    /// their own away, and gives the top level objects to draw again.
+    fn fill(&mut self, shapes: &[u32], element: Option<&str>) -> Result<Vec<u32>, PptxError> {
+        let mut tops = Vec::new();
+        for found in self.drawn(shapes)? {
+            if let Ok(properties) = self.geometry_holder(&found) {
+                let node = match element {
+                    Some(element) => Some(self.build_one(element)?),
+                    None => None,
+                };
+                self.put(properties, paint::SHAPE_ORDER, "noFill", node)?;
+                tops.push(found.top);
+            }
+        }
+        Ok(tops)
     }
 
     /// The box of an object in its own parent's space.
@@ -1776,7 +1800,7 @@ impl EditSession {
     }
 
     /// Keeps the picture and relates the slide's draft to it.
-    fn picture(
+    pub(super) fn picture(
         &mut self,
         drafts: &mut Drafts,
         slide: SlideId,
@@ -1898,7 +1922,9 @@ impl EditSession {
             _ => None,
         };
         let picture = match op {
-            ObjectOp::InsertPicture { data, .. } => Some(self.picture(drafts, slide, data)?),
+            ObjectOp::InsertPicture { data, .. } | ObjectOp::SetPictureFill { data, .. } => {
+                Some(self.picture(drafts, slide, data)?)
+            }
             _ => None,
         };
         let mut resized = Vec::new();
@@ -2060,17 +2086,16 @@ fn object(
             made.extend(merged);
         }
         ObjectOp::SetFill { shapes, fill } => {
-            let element = paint::fill(fill)?;
-            for found in tree.drawn(shapes)? {
-                if let Ok(properties) = tree.geometry_holder(&found) {
-                    let node = match &element {
-                        Some(element) => Some(tree.build_one(element)?),
-                        None => None,
-                    };
-                    tree.put(properties, paint::SHAPE_ORDER, "noFill", node)?;
-                    tops.push(found.top);
-                }
-            }
+            tops.extend(tree.fill(shapes, paint::fill(fill)?.as_deref())?);
+        }
+        ObjectOp::SetPictureFill {
+            shapes,
+            tile: tiled,
+            ..
+        } => {
+            let embed = picture.ok_or(PptxError::BadPosition)?;
+            let element = paint::picture_fill(embed, *tiled);
+            tops.extend(tree.fill(shapes, Some(&element))?);
         }
         ObjectOp::SetLine { shapes, line } => {
             for found in tree.drawn(shapes)? {

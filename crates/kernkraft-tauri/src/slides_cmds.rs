@@ -24,10 +24,10 @@ use kernkraft_slides_engine::{
     FindRequest, FontsRequest, FrameRequest, GuidesRequest, HandleRequest, HitLayerRequest,
     HitRequest, InsertMediaRequest, MediaBytesRequest, Memory, ModelFileRequest,
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
-    PartRequest, PasswordRequest, PictureRequest, PosterRequest, Question, RangeRequest,
-    RenderRequest, RunMacroRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest,
-    SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
-    TransitionRequest,
+    PartRequest, PasswordRequest, PictureBulletRequest, PictureFillRequest, PictureRequest,
+    PosterRequest, Question, Range, RangeRequest, RenderRequest, RunMacroRequest, SaveRequest,
+    SearchOptions, SearchRequest, ShowRequest, SlideRequest, SpellingRequest, StillRequest,
+    TargetRequest, ThumbnailRequest, TransitionRequest,
 };
 use serde_json::{json, Value};
 use tauri::Runtime;
@@ -507,6 +507,41 @@ impl<R: Runtime> Kernkraft<R> {
             slide,
             path,
             at,
+        })?)
+    }
+
+    /// Fills shapes, or the slide's background where none are named, with a
+    /// picture file.
+    pub fn slides_picture_fill(
+        &self,
+        handle: i64,
+        slide: u32,
+        shapes: Vec<u32>,
+        path: WirePath,
+        tile: bool,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().picture_fill(PictureFillRequest {
+            handle,
+            slide,
+            shapes,
+            path,
+            tile,
+        })?)
+    }
+
+    /// Gives paragraphs a bullet drawn from a picture file.
+    pub fn slides_picture_bullet(
+        &self,
+        handle: i64,
+        range: Range,
+        path: WirePath,
+    ) -> Result<Fields, WireError> {
+        let path = PathBuf::try_from(path)?;
+        Ok(self.slides().picture_bullet(PictureBulletRequest {
+            handle,
+            range,
+            path,
         })?)
     }
 

@@ -157,6 +157,8 @@ pub const COMMANDS: &[&str] = &[
     "slides_copy",
     "slides_guides",
     "slides_insert_picture",
+    "slides_picture_fill",
+    "slides_picture_bullet",
     "slides_insert_model",
     "slides_model_info",
     "slides_model_picture",

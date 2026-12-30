@@ -11,7 +11,7 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     new_deck, themes, DeckKind, DiagramOp, MediaChange, NewCaption, ObjectOp, Op, OpenOptions,
-    Password, Question, Saved, SlideId,
+    Password, Question, Saved, SlideId, SlideOp,
 };
 use kernkraft_scene::Rect;
 use serde::Deserialize;
@@ -139,6 +139,19 @@ pub struct PictureRequest {
     pub path: PathBuf,
     /// Left, top, width and height in slide points.
     pub at: [f64; 4],
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureFillRequest {
+    pub handle: i64,
+    pub slide: u32,
+    /// The shapes to fill, or none to put the picture behind the slide.
+    pub shapes: Vec<u32>,
+    pub path: PathBuf,
+    /// Tiled at its own size instead of stretched.
+    #[serde(default)]
+    pub tile: bool,
 }
 
 fn question(question: Question) -> &'static str {
@@ -407,6 +420,32 @@ impl Engine {
                     op: ObjectOp::InsertPicture { data, at },
                 })
                 .map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
+    /// Fills shapes, or the slide's background, with a picture file.
+    pub fn picture_fill(&self, request: PictureFillRequest) -> Result<Fields, WireError> {
+        let data = file_bytes(&request.path, "a picture")?;
+        let slide = SlideId(request.slide);
+        let op = if request.shapes.is_empty() {
+            Op::Slides(SlideOp::SetPictureBackground {
+                slides: vec![slide],
+                data,
+                tile: request.tile,
+            })
+        } else {
+            Op::Object {
+                slide,
+                op: ObjectOp::SetPictureFill {
+                    shapes: request.shapes,
+                    data,
+                    tile: request.tile,
+                },
+            }
+        };
+        self.sessions.with(request.handle, |session| {
+            let made = session.edit.apply(op).map_err(|e| wire(&e))?;
             changed(session, &made)
         })
     }

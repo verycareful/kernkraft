@@ -93,6 +93,13 @@ pub enum SlideOp {
         slides: Vec<SlideId>,
         fill: Option<NewFill>,
     },
+    /// A picture behind each of the slides, stretched over it or tiled.
+    #[serde(skip)]
+    SetPictureBackground {
+        slides: Vec<SlideId>,
+        data: std::sync::Arc<[u8]>,
+        tile: bool,
+    },
     /// The notes as plain text, a line for each paragraph.
     SetNotes {
         slide: SlideId,
@@ -147,7 +154,7 @@ impl SlideOp {
             SlideOp::ChangeLayout { .. } => "layout",
             SlideOp::Reset { .. } => "resetSlide",
             SlideOp::SetSize { .. } => "slideSize",
-            SlideOp::SetBackground { .. } => "background",
+            SlideOp::SetBackground { .. } | SlideOp::SetPictureBackground { .. } => "background",
             SlideOp::SetNotes { .. } => "notes",
             SlideOp::SetSection { .. } => "section",
             SlideOp::Paste { .. } => "pasteSlides",
@@ -166,6 +173,7 @@ impl SlideOp {
             | SlideOp::ChangeLayout { slides, .. }
             | SlideOp::Reset { slides }
             | SlideOp::SetBackground { slides, .. }
+            | SlideOp::SetPictureBackground { slides, .. }
             | SlideOp::SetHeaderFooter { slides, .. } => slides,
             SlideOp::SetNotes { slide, .. } => std::slice::from_ref(slide),
             SlideOp::SetSection { at, .. } => std::slice::from_ref(at),
@@ -1075,16 +1083,14 @@ impl EditSession {
         Ok(())
     }
 
+    /// Writes the fill in `written` behind the slide, or takes its own
+    /// background away.
     fn set_background(
         &mut self,
         drafts: &mut Drafts,
         slide: SlideId,
-        fill: Option<&NewFill>,
+        written: Option<&str>,
     ) -> Result<(), PptxError> {
-        let written = match fill {
-            Some(fill) => paint::fill(fill)?,
-            None => None,
-        };
         let part = self.drafted(drafts, slide)?;
         let doc = &mut part.doc;
         let Some(content) = xml::child(doc, doc.root(), "cSld") else {
@@ -1484,8 +1490,22 @@ impl EditSession {
             }
             SlideOp::SetBackground { slides, fill } => {
                 self.check_slides(slides)?;
+                let written = match fill {
+                    Some(fill) => paint::fill(fill)?,
+                    None => None,
+                };
                 for &slide in slides {
-                    self.set_background(drafts, slide, fill.as_ref())?;
+                    self.set_background(drafts, slide, written.as_deref())?;
+                }
+                changed.structure = false;
+                changed.slides.clone_from(slides);
+            }
+            SlideOp::SetPictureBackground { slides, data, tile } => {
+                self.check_slides(slides)?;
+                for &slide in slides {
+                    let embed = self.picture(drafts, slide, data)?;
+                    let written = paint::picture_fill(&embed, *tile);
+                    self.set_background(drafts, slide, Some(&written))?;
                 }
                 changed.structure = false;
                 changed.slides.clone_from(slides);

@@ -744,10 +744,15 @@ impl EditSession {
             Op::SetList { range, list } => {
                 let range = range.ordered();
                 let hanging = self.hanging(range.target)?;
+                let picture = match list {
+                    List::Picture(data) => Some(self.picture(drafts, range.target.slide, data)?),
+                    _ => None,
+                };
                 self.on_body(drafts, range.target, |b| {
                     for index in range.from.paragraph..=range.to.paragraph {
                         let paragraph = b.paragraph(index)?;
-                        b.write_list(paragraph, list, hanging.get(index) == Some(&true))?;
+                        let hangs = hanging.get(index) == Some(&true);
+                        b.write_list(paragraph, list, hangs, picture.as_deref())?;
                     }
                     Ok(())
                 })?;

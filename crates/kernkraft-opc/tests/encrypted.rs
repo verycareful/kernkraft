@@ -448,3 +448,61 @@ fn powerpoints_protected_deck_opens() {
         .count();
     assert_eq!(slides, 2);
 }
+
+/// A compound file holding just the two streams decryption reads.
+fn rebuilt(info: &[u8], package: &[u8]) -> Vec<u8> {
+    let item = |name: &str, data: &[u8]| Item::Stream {
+        name: name.to_owned(),
+        data: data.to_vec(),
+    };
+    cfb::write(&[
+        item("EncryptionInfo", info),
+        item("EncryptedPackage", package),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn damaged_protected_packages_never_panic() {
+    let (_dir, path) = protected();
+    let file = std::fs::read(path).unwrap();
+    let info = stream(&file, &["EncryptionInfo"]);
+    let body = stream(&file, &["EncryptedPackage"]);
+    let try_open = |bytes: Vec<u8>| {
+        let _ = opened(bytes, Some(&password()));
+    };
+    assert!(opened(rebuilt(&info, &body), Some(&password())).is_ok());
+    // Every try that reaches the key costs the whole spin count, so the
+    // places damaged are a few dozen, not every byte.
+    for at in (0..info.len()).step_by(info.len() / 40) {
+        try_open(rebuilt(&info[..at], &body));
+        let mut altered = info.clone();
+        altered[at] ^= 0x1f;
+        try_open(rebuilt(&altered, &body));
+    }
+    for at in [0, 1, 7, 8, 9, 4103, body.len() - 1] {
+        try_open(rebuilt(&info, &body[..at]));
+    }
+    // The stream says how long the package is before encryption.
+    for length in [u64::MAX, body.len() as u64 * 1000] {
+        let mut altered = body.clone();
+        altered[..8].copy_from_slice(&length.to_le_bytes());
+        try_open(rebuilt(&info, &altered));
+    }
+    // A spin count past the specification's limit is refused, not spun.
+    let text = String::from_utf8_lossy(&info[8..]).into_owned();
+    let spun = text.replace("spinCount=\"100000\"", "spinCount=\"4294967295\"");
+    assert_ne!(spun, text);
+    let spun = [&info[..8], spun.as_bytes()].concat();
+    assert!(opened(rebuilt(&spun, &body), Some(&password())).is_err());
+    // The compound file's own header and sector tables.
+    for at in (0..512)
+        .step_by(16)
+        .chain((512..file.len()).step_by(file.len() / 40))
+    {
+        try_open(file[..at].to_vec());
+        let mut altered = file.clone();
+        altered[at] ^= 0xff;
+        try_open(altered);
+    }
+}

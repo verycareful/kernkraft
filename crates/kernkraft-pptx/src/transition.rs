@@ -21,7 +21,7 @@ pub use frames::{Piece, Side, TransitionFrame, Vertex};
 /// PowerPoint plays it.
 const SLOW: f64 = 1000.0;
 const MEDIUM: f64 = 750.0;
-const FAST: f64 = 500.0;
+pub(crate) const FAST: f64 = 500.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TransitionKind {

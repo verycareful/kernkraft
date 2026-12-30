@@ -261,6 +261,25 @@ fn the_painter_copies_a_shapes_effects() {
 }
 
 #[test]
+fn a_new_transition_with_no_duration_named_still_plays() {
+    let mut s = session();
+    let change = TransitionChange {
+        kind: Some("fade".to_owned()),
+        ..TransitionChange::default()
+    };
+    timing(&mut s, TimingOp::SetTransition { change });
+    // `spd` is `fast` where it is not written (19.3.1.50), 500 ms here.
+    assert_eq!(s.deck().transition(FIRST).unwrap().duration, 500.0);
+    // A duration the user asks for is kept, none at all among them.
+    let change = TransitionChange {
+        duration: Some(0.0),
+        ..TransitionChange::default()
+    };
+    timing(&mut s, TimingOp::SetTransition { change });
+    assert_eq!(s.deck().transition(FIRST).unwrap().duration, 0.0);
+}
+
+#[test]
 fn a_transition_is_set_and_applied_to_all() {
     let mut s = session();
     let change = TransitionChange {

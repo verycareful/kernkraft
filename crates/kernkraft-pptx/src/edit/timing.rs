@@ -16,6 +16,7 @@ use super::timing_types::{
 use super::{Changed, Drafts, EditSession};
 use crate::clips::{self, ClipKind};
 use crate::deck::Part;
+use crate::transition::FAST;
 use crate::ClipStart;
 use crate::{shapes, xml, Deck, PptxError, SlideId, Transition, TransitionKind};
 
@@ -1248,7 +1249,14 @@ fn write_transition(
             String::new()
         }
     });
-    let duration = time_value(change.duration.unwrap_or(was.duration))?;
+    // A slide with no transition has no duration to keep, and one of no
+    // length never plays: a new one takes what `spd` defaults to.
+    let kept = if was.kind == TransitionKind::None && kind != TransitionKind::None {
+        FAST
+    } else {
+        was.duration
+    };
+    let duration = time_value(change.duration.unwrap_or(kept))?;
     let on_click = change.on_click.unwrap_or(was.on_click);
     let after = match change.after {
         Some(Some(ms)) => Some(time_value(ms)?),

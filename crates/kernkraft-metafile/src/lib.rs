@@ -23,7 +23,7 @@ pub use error::MetafileError;
 
 use std::io::Read;
 
-use kernkraft_scene::Step;
+use kernkraft_scene::{Bitmap, Step};
 use kernkraft_typeset::fonts::FontSet;
 
 /// The most a picture may ask for. The numbers bound memory and time for a
@@ -81,15 +81,44 @@ pub fn read(bytes: &[u8], fonts: &FontSet, limits: &Limits) -> Result<Picture, M
     if bytes.len() > limits.bytes {
         return Err(MetafileError::TooLarge("bytes"));
     }
-    if bytes.starts_with(&wmf::PLACEABLE.to_le_bytes()) || wmf::is_header(bytes) {
-        wmf::play(bytes, fonts, limits)
-    } else if emf::is_header(bytes) {
-        emf::play(bytes, fonts, limits)
-    } else if svg::is_markup(bytes) {
-        svg::draw(bytes, limits)
-    } else {
-        Err(MetafileError::Unknown)
+    match kind(bytes) {
+        Some(Kind::Wmf) => wmf::play(bytes, fonts, limits),
+        Some(Kind::Emf) => emf::play(bytes, fonts, limits),
+        Some(Kind::Svg) => svg::draw(bytes, limits),
+        None => Err(MetafileError::Unknown),
     }
+}
+
+/// What [`read`] takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Wmf,
+    Emf,
+    /// Markup, which [`svg_bitmap`] tells to be SVG or not.
+    Svg,
+}
+
+/// The kind of an uncompressed picture, told from its first bytes.
+pub fn kind(bytes: &[u8]) -> Option<Kind> {
+    if bytes.starts_with(&wmf::PLACEABLE.to_le_bytes()) || wmf::is_header(bytes) {
+        Some(Kind::Wmf)
+    } else if emf::is_header(bytes) {
+        Some(Kind::Emf)
+    } else if svg::is_markup(bytes) {
+        Some(Kind::Svg)
+    } else {
+        None
+    }
+}
+
+/// An SVG picture as pixels, clear where it paints nothing.
+pub fn svg_bitmap(bytes: &[u8], limits: &Limits) -> Result<Bitmap, MetafileError> {
+    let drawn = kernkraft_thumb::draw_svg_bytes(bytes, limits.svg_side)?;
+    Ok(Bitmap {
+        width: drawn.image_width,
+        height: drawn.image_height,
+        rgba: drawn.rgba,
+    })
 }
 
 /// The first bytes of a gzip stream (RFC 1952, 2.3.1).

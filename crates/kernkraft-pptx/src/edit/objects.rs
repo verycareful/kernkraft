@@ -19,6 +19,7 @@ use kernkraft_drawing::{
     carry, drag_handle, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, Outline,
     PathFill, Size,
 };
+use kernkraft_metafile::Kind as VectorKind;
 use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
 use kernkraft_scene::{combine, extent, pieces, Path, PathOp, Point, Rect, Segment};
 
@@ -45,6 +46,10 @@ const POINTS_PER_INCH: f64 = 72.0;
 /// What a stored picture is written again at: PowerPoint's own default for
 /// JPEG.
 const JPEG_QUALITY: u8 = 90;
+/// Where Office keeps a picture's SVG (MS-ODRAWXML, `svgBlip`).
+const SVG_EXTENSION: &str = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
+const SVG_NAMESPACE: &str = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+
 /// The most dots a picture is taken apart for, as when it is drawn.
 const MOST_PIXELS: u64 = 1 << 26;
 /// The widest line `ST_LineWidth` allows, in points (20.1.10.35).
@@ -1966,6 +1971,52 @@ impl EditSession {
         self.deck.add_media(data, extension, content_type)
     }
 
+    /// Keeps the picture of a picture object, which may be a vector one, and
+    /// relates the slide's draft to it.
+    fn inserted(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        data: &[u8],
+    ) -> Result<Inserted, PptxError> {
+        let (name, vector) = match kernkraft_metafile::kind(data) {
+            Some(VectorKind::Wmf) => (self.deck.add_media(data, "wmf", "image/x-wmf")?, None),
+            Some(VectorKind::Emf) => (self.deck.add_media(data, "emf", "image/x-emf")?, None),
+            // PowerPoint keeps the SVG beside a PNG of it, for what reads no
+            // SVG.
+            Some(VectorKind::Svg) => {
+                let drawn = kernkraft_metafile::svg_bitmap(data, &Default::default())
+                    .map_err(|e| PptxError::BadValue(format!("a picture: {e}")))?;
+                let png = png(&drawn)?;
+                let fallback = self.deck.add_media(&png, "png", "image/png")?;
+                let svg = self.deck.add_media(data, "svg", "image/svg+xml")?;
+                (fallback, Some(svg))
+            }
+            None => (self.keep_picture(data)?, None),
+        };
+        Ok(Inserted {
+            embed: self.relate_picture(drafts, slide, name)?,
+            svg: vector
+                .map(|svg| self.relate_picture(drafts, slide, svg))
+                .transpose()?,
+        })
+    }
+
+    fn relate_picture(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        name: PartName,
+    ) -> Result<String, PptxError> {
+        let part = self.drafted(drafts, slide)?;
+        let base = super::RELATIONSHIPS[usize::from(xml::is_strict(&part.doc))];
+        Ok(super::relate(
+            part,
+            format!("{base}/image"),
+            Target::Part(name),
+        ))
+    }
+
     /// Keeps the picture and relates the slide's draft to it.
     pub(super) fn picture(
         &mut self,
@@ -1974,13 +2025,7 @@ impl EditSession {
         data: &[u8],
     ) -> Result<String, PptxError> {
         let name = self.keep_picture(data)?;
-        let part = self.drafted(drafts, slide)?;
-        let base = super::RELATIONSHIPS[usize::from(xml::is_strict(&part.doc))];
-        Ok(super::relate(
-            part,
-            format!("{base}/image"),
-            Target::Part(name),
-        ))
+        self.relate_picture(drafts, slide, name)
     }
 
     pub(super) fn draft_object(
@@ -2089,9 +2134,11 @@ impl EditSession {
             _ => None,
         };
         let picture = match op {
-            ObjectOp::InsertPicture { data, .. } | ObjectOp::SetPictureFill { data, .. } => {
-                Some(self.picture(drafts, slide, data)?)
-            }
+            ObjectOp::InsertPicture { data, .. } => Some(self.inserted(drafts, slide, data)?),
+            ObjectOp::SetPictureFill { data, .. } => Some(Inserted {
+                embed: self.picture(drafts, slide, data)?,
+                svg: None,
+            }),
             _ => None,
         };
         let mut resized = Vec::new();
@@ -2104,7 +2151,7 @@ impl EditSession {
                 (width, height),
                 &mut resized,
                 &mut made,
-                picture.as_deref(),
+                picture.as_ref(),
                 Frames {
                     chart: chart.as_ref(),
                     diagram: diagram.as_ref(),
@@ -2144,7 +2191,7 @@ fn object(
     slide: (f64, f64),
     resized: &mut Vec<(u32, u32)>,
     made: &mut Vec<u32>,
-    picture: Option<&str>,
+    picture: Option<&Inserted>,
     frames: Frames<'_>,
 ) -> Result<Vec<u32>, PptxError> {
     let mut tops = Vec::new();
@@ -2183,11 +2230,12 @@ fn object(
         // The picture's part and relationship are made before the tree is.
         ObjectOp::InsertPicture { at, .. } => {
             let (id, name) = tree.next("Picture");
-            let embed = picture.ok_or(PptxError::BadPosition)?;
+            let picture = picture.ok_or(PptxError::BadPosition)?;
+            let blip = picture.blip();
             let node = tree.build_one(&format!(
                 "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"{name}\"/>\
                  <p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
-                 <p:blipFill><a:blip r:embed=\"{embed}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+                 <p:blipFill>{blip}<a:stretch><a:fillRect/></a:stretch></p:blipFill>\
                  <p:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
             ))?;
             tree.add(node, ShapeKind::Picture, plain_frame(*at))?;
@@ -2261,7 +2309,7 @@ fn object(
             ..
         } => {
             let embed = picture.ok_or(PptxError::BadPosition)?;
-            let element = paint::picture_fill(embed, *tiled);
+            let element = paint::picture_fill(&embed.embed, *tiled);
             tops.extend(tree.fill(shapes, Some(&element))?);
         }
         ObjectOp::SetLine { shapes, line } => {
@@ -2554,6 +2602,43 @@ fn object(
     let ids = tree.within(&moved);
     tops.extend(tree.follow(&ids)?);
     Ok(tops)
+}
+
+/// The picture parts a slide has been related to for one operation.
+struct Inserted {
+    embed: String,
+    /// The vector picture that `embed` is the pixels of.
+    svg: Option<String>,
+}
+
+impl Inserted {
+    fn blip(&self) -> String {
+        let embed = &self.embed;
+        match &self.svg {
+            None => format!("<a:blip r:embed=\"{embed}\"/>"),
+            Some(svg) => format!(
+                "<a:blip r:embed=\"{embed}\"><a:extLst><a:ext uri=\"{SVG_EXTENSION}\">\
+                 <asvg:svgBlip xmlns:asvg=\"{SVG_NAMESPACE}\" r:embed=\"{svg}\"/>\
+                 </a:ext></a:extLst></a:blip>"
+            ),
+        }
+    }
+}
+
+/// A bitmap as the bytes of a PNG.
+fn png(bitmap: &kernkraft_scene::Bitmap) -> Result<Vec<u8>, PptxError> {
+    let bad = |why: image::ImageError| PptxError::BadValue(format!("a picture: {why}"));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut out,
+        &bitmap.rgba,
+        bitmap.width,
+        bitmap.height,
+        image::ExtendedColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .map_err(bad)?;
+    Ok(out.into_inner())
 }
 
 /// The `blip` of a picture object (19.3.1.4).

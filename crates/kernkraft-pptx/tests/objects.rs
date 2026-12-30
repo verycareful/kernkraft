@@ -1910,3 +1910,65 @@ fn connection_sites_are_told_and_a_preset_becomes_a_freeform() {
         [[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]
     );
 }
+
+#[test]
+fn vector_pictures_are_inserted_and_drawn() {
+    let svg: std::sync::Arc<[u8]> =
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\">\
+        <rect width=\"40\" height=\"20\" fill=\"#0000ff\"/></svg>"
+            .to_vec()
+            .into();
+    // A placeable header, a standard header and the record that ends it.
+    let mut wmf = vec![
+        0xD7, 0xCD, 0xC6, 0x9A, 0, 0, 0, 0, 0, 0, 100, 0, 50, 0, 0xA0, 5, 0, 0, 0, 0,
+    ];
+    wmf.extend(
+        wmf.chunks(2)
+            .fold(0u16, |sum, w| sum ^ u16::from_le_bytes([w[0], w[1]]))
+            .to_le_bytes(),
+    );
+    wmf.extend([1, 0, 9, 0, 0, 3, 12, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0]);
+    wmf.extend([3, 0, 0, 0, 0, 0]);
+    let mut edit = session("");
+    let insert = |edit: &mut EditSession, data: std::sync::Arc<[u8]>| {
+        apply(
+            edit,
+            ObjectOp::InsertPicture {
+                data,
+                at: rect(10.0, 10.0, 80.0, 40.0),
+            },
+        );
+    };
+    insert(&mut edit, svg);
+    let slide = xml(&edit);
+    assert!(slide.contains("svgBlip"), "{slide}");
+    // The picture drawn is the PNG made of the SVG, which is blue all over.
+    let drawn = edit
+        .deck_mut()
+        .export_picture(
+            SLIDE,
+            960,
+            kernkraft_scene::PictureFormat::Png,
+            &kernkraft_fs::NoProgress,
+        )
+        .unwrap();
+    let drawn = image::load_from_memory(&drawn).unwrap().to_rgba8();
+    let scale = 960.0 / edit.deck().size().0;
+    let middle = |at: f64| (at * scale) as u32;
+    assert_eq!(
+        drawn.get_pixel(middle(50.0), middle(30.0)).0,
+        [0, 0, 255, 255]
+    );
+    insert(&mut edit, wmf.into());
+    assert!(edit.deck().problems().is_empty());
+    assert_eq!(edit.deck_mut().layers(SLIDE).unwrap().layers.len(), 2);
+    assert!(edit
+        .apply(Op::Object {
+            slide: SLIDE,
+            op: ObjectOp::InsertPicture {
+                data: b"<html></html>".to_vec().into(),
+                at: rect(0.0, 0.0, 10.0, 10.0),
+            },
+        })
+        .is_err());
+}

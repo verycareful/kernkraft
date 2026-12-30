@@ -132,8 +132,8 @@ pub fn parse_glyph(data: &[u8]) -> Glyph {
         return g;
     }
     g.contours = be16(data, 0) as i16;
-    for i in 0..4 {
-        g.bbox[i] = be16(data, 2 + 2 * i) as i16;
+    for (i, side) in g.bbox.iter_mut().enumerate() {
+        *side = be16(data, 2 + 2 * i) as i16;
     }
     let mut at = 10;
     if g.contours < 0 {

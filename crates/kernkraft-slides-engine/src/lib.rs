@@ -409,6 +409,7 @@ impl Engine {
             .collect();
         let fields = json!({
             "slides": slides,
+            "sections": editing::sections(&deck),
             "width": width,
             "height": height,
             "readOnly": deck.read_only(),

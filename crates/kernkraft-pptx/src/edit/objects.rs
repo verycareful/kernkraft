@@ -16,8 +16,8 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader};
 use kernkraft_drawing::{
-    carry, drag_handle, outline, preset_names, turn_of, Frame, Geometry, GroupTransform, Outline,
-    PathFill, Size,
+    carry, drag_handle, outline, preset_names, turn_of, Connection, Frame, Geometry,
+    GroupTransform, Outline, PathFill, Size,
 };
 use kernkraft_metafile::Kind as VectorKind;
 use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
@@ -1448,7 +1448,6 @@ impl Tree<'_> {
     }
 
     pub fn set_geometry(&mut self, found: &Found, new: &NewGeometry) -> Result<(), PptxError> {
-        let properties = self.geometry_holder(found)?;
         let element = match new {
             NewGeometry::Preset(name) => {
                 if !preset_names().any(|n| n == name) {
@@ -1458,10 +1457,16 @@ impl Tree<'_> {
             }
             NewGeometry::Custom(path) => {
                 let size = self.placed(found)?.rect;
-                custom(path, size.width, size.height)
+                custom(path, size.width, size.height, &[])
             }
         };
-        let node = self.build_one(&element)?;
+        self.put_geometry(found, &element)
+    }
+
+    /// Puts `element`, a geometry, in place of the object's own.
+    fn put_geometry(&mut self, found: &Found, element: &str) -> Result<(), PptxError> {
+        let properties = self.geometry_holder(found)?;
+        let node = self.build_one(element)?;
         let old: Vec<NodeId> = self
             .doc
             .children(properties)
@@ -1492,7 +1497,13 @@ impl Tree<'_> {
                 .flat_map(|p| p.path.segments.iter().copied())
                 .collect(),
         };
-        self.set_geometry(found, &NewGeometry::Custom(path))
+        // The preset's connection sites stay, numbered as they were, for the
+        // connectors joined to them.
+        let size = self.placed(found)?.rect;
+        self.put_geometry(
+            found,
+            &custom(&path, size.width, size.height, &worked.connections),
+        )
     }
 
     /// The outline of a shape as it is drawn, in points from its box's top
@@ -1803,7 +1814,7 @@ pub(super) fn between(start: (f64, f64), end: (f64, f64)) -> Frame {
 }
 
 /// A `custGeom` of one path over a box of `width` by `height` points.
-pub(super) fn custom(path: &Path, width: f64, height: f64) -> String {
+pub(super) fn custom(path: &Path, width: f64, height: f64, sites: &[Connection]) -> String {
     let point = |p: &Point| format!("<a:pt x=\"{}\" y=\"{}\"/>", emu(p.0), emu(p.1));
     let mut commands = String::new();
     for segment in &path.segments {
@@ -1824,8 +1835,19 @@ pub(super) fn custom(path: &Path, width: f64, height: f64) -> String {
             Segment::Close => "<a:close/>".to_owned(),
         };
     }
+    let sites: String = sites
+        .iter()
+        .map(|site| {
+            format!(
+                "<a:cxn ang=\"{}\"><a:pos x=\"{}\" y=\"{}\"/></a:cxn>",
+                (site.angle * ANGLE_UNITS).round() as i64,
+                emu(site.at.0),
+                emu(site.at.1)
+            )
+        })
+        .collect();
     format!(
-        "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/>\
+        "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst>{sites}</a:cxnLst><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/>\
          <a:pathLst><a:path w=\"{}\" h=\"{}\">{commands}</a:path></a:pathLst></a:custGeom>",
         emu(width),
         emu(height)

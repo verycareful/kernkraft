@@ -11,9 +11,10 @@ use std::path::PathBuf;
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
     Affinity, Alignment, CapsChoice, Changed, ChartOp, ColourChoice, CommentOp, CopiedStyle,
-    CustomShowOp, DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget, List,
-    Look, Move, NewEffects, ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId, SlideOp,
-    State, StrikeChoice, TabStop, TextOutline, TextPosition, TextRange, TextTarget, TimingOp,
+    CustomShowOp, Deck, DesignOp, DiagramOp, EditSession, FindOptions, LineSpacing, LinkTarget,
+    List, Look, Move, NewEffects, ObjectOp, Op, ParagraphChange, PptxError, RunStyle, SlideId,
+    SlideOp, State, StrikeChoice, TabStop, TextOutline, TextPosition, TextRange, TextTarget,
+    TimingOp,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -715,6 +716,17 @@ fn op(
     })
 }
 
+/// The deck's sections, each with its slides.
+pub(crate) fn sections(deck: &Deck) -> Vec<Value> {
+    deck.sections()
+        .iter()
+        .map(|s| {
+            let slides: Vec<u32> = s.slides.iter().map(|id| id.0).collect();
+            json!({ "name": s.name, "slides": slides })
+        })
+        .collect()
+}
+
 /// What a change answers: the layers to render again with their new
 /// revisions, and where the deck and the caret stand.
 pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields, WireError> {
@@ -756,21 +768,13 @@ pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields
     });
     let deck = session.edit.deck();
     let (width, height) = deck.size();
-    let sections: Vec<Value> = deck
-        .sections()
-        .iter()
-        .map(|s| {
-            let slides: Vec<u32> = s.slides.iter().map(|id| id.0).collect();
-            json!({ "name": s.name, "slides": slides })
-        })
-        .collect();
     Ok(object(json!({
         "redrawn": whole,
         "design": changed.design,
         "comments": changed.comments.iter().map(|s| s.0).collect::<Vec<_>>(),
         "width": width,
         "height": height,
-        "sections": sections,
+        "sections": sections(deck),
         "shapes": changed.shapes,
         "layers": layers,
         "slides": slides,

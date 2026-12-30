@@ -1891,8 +1891,10 @@ fn a_light_rig_turned_by_its_direction_lights_from_that_side() {
 #[test]
 fn connection_sites_are_told_and_a_preset_becomes_a_freeform() {
     let shape = boxed(2, 10, 10, 100, 60, RED);
-    let mut edit = session(&shape);
+    let other = boxed(3, 300, 200, 100, 60, RED);
+    let mut edit = session(&format!("{shape}{other}{}", connector(4, (2, 3), (3, 1))));
     let details = |edit: &mut EditSession| edit.deck_mut().object_details(SLIDE, 2).unwrap();
+    let sites = details(&mut edit).connections;
     // A rectangle joins at the middle of each side, numbered anticlockwise
     // from the top.
     assert_eq!(
@@ -1903,11 +1905,24 @@ fn connection_sites_are_told_and_a_preset_becomes_a_freeform() {
     apply(&mut edit, ObjectOp::MakeFreeform { shape: 2 });
     let slide = xml(&edit);
     assert!(slide.contains("<a:custGeom>"), "{slide}");
-    assert!(!slide.contains("prstGeom"), "{slide}");
+    // Only the other shape and the line are presets now.
+    assert_eq!(slide.matches("<a:prstGeom").count(), 2, "{slide}");
     let corners: Vec<[f64; 2]> = details(&mut edit).points.iter().map(|p| p.at).collect();
     assert_eq!(
         corners,
         [[0.0, 0.0], [100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]
+    );
+    // The sites stay, so a connector joined to one still has where to go.
+    assert_eq!(details(&mut edit).connections, sites);
+    apply(
+        &mut edit,
+        ObjectOp::MovePoint {
+            shape: 2,
+            path: 0,
+            command: 1,
+            point: 0,
+            to: (130.0, 10.0),
+        },
     );
 }
 

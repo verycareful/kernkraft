@@ -818,3 +818,25 @@ fn a_master_takes_the_theme_of_a_file_named_as_a_path() {
     let design = engine.design(HandleRequest { handle }).unwrap();
     assert_eq!(design["masters"][0]["name"], theme);
 }
+
+#[test]
+fn a_deck_opens_with_its_sections() {
+    let engine = engine();
+    let (handle, fields) = opened(&engine);
+    assert_eq!(fields["sections"], json!([]));
+    edit(
+        &engine,
+        handle,
+        json!({ "type": "slides", "op": { "type": "setSection", "at": 256, "name": "Start" } }),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let saved = folder.path().join("sections.pptx");
+    engine
+        .save(request(json!({ "handle": handle, "path": saved })))
+        .unwrap();
+    let again = engine.open(request(json!({ "path": saved }))).unwrap();
+    assert_eq!(
+        again["sections"],
+        json!([{ "name": "Start", "slides": [256] }])
+    );
+}

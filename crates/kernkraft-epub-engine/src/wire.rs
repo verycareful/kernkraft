@@ -249,11 +249,14 @@ pub(crate) fn block(block: &Block) -> Value {
         "text": block.text,
         "runs": runs,
         "rtl": block.rtl,
-        "list": block.list.map(|l| json!({ "level": l.level, "ordered": l.ordered })),
+        "list": block.list.map(|l| json!({
+            "level": l.level, "ordered": l.ordered, "item": l.item,
+        })),
         "quote": block.quote,
         "cell": block.cell.map(|c| json!({
             "table": c.table, "row": c.row, "column": c.column, "header": c.header,
         })),
         "picture": block.picture.as_ref().map(|p| json!({ "entry": p.entry, "alt": p.alt })),
+        "anchors": block.anchors,
     })
 }

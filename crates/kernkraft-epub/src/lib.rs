@@ -18,7 +18,7 @@ mod package;
 
 pub use kernkraft_opc::Limits;
 
-pub use book::{Book, ChapterInfo, Question, Saved};
+pub use book::{Book, ChapterInfo, ContentsEntry, Question, Saved};
 pub use chapter::{Block, BlockKind, CellPlace, ListPlace, Looks, Picture, Run};
 pub use edit::{BookOp, Caret, Changed, FindOptions, Match, Style};
 pub use error::EpubError;

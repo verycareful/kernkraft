@@ -8,7 +8,7 @@
 mod common;
 
 use common::*;
-use kernkraft_epub::{BlockKind, Book, CellPlace, EpubError, Limits, ListPlace};
+use kernkraft_epub::{Block, BlockKind, Book, CellPlace, EpubError, Limits};
 use kernkraft_fs::NoProgress;
 
 fn refused(entries: &[(String, Vec<u8>)]) -> EpubError {
@@ -196,21 +196,10 @@ fn lists_tables_quotes_and_preformatted_text_are_read() {
             "End"
         ]
     );
+    let place = |block: &Block| block.list.map(|l| (l.level, l.ordered));
     assert_eq!(all[0].kind, BlockKind::ListItem);
-    assert_eq!(
-        all[0].list,
-        Some(ListPlace {
-            level: 0,
-            ordered: false
-        })
-    );
-    assert_eq!(
-        all[1].list,
-        Some(ListPlace {
-            level: 1,
-            ordered: true
-        })
-    );
+    assert_eq!(place(&all[0]), Some((0, false)));
+    assert_eq!(place(&all[1]), Some((1, true)));
     assert_eq!(all[2].kind, BlockKind::Paragraph);
     assert!(all[2].quote);
     let cell = |row, column, header| {
@@ -337,4 +326,61 @@ fn every_block_of_the_sample_book_takes_a_letter_and_nothing_else_changes() {
         }
     }
     assert!(edited > 10);
+}
+
+#[test]
+fn a_block_holds_the_ids_a_link_can_name() {
+    let (_fixture, book) = one("<section id=\"part\"><h1 id=\"top\">One</h1></section>\
+         <a id=\"before\"></a><p>Text <span id=\"inside\">here</span>.</p>\
+         <ul><li><p>First</p><p>still first</p></li><li>Second</li></ul>\
+         <div id=\"empty\"></div>");
+    let found = blocks(&book, 0);
+    assert_eq!(found[0].anchors, ["part", "top"]);
+    assert_eq!(found[1].anchors, ["before", "inside"]);
+    // An id after the last text lands on the last block.
+    assert_eq!(found.last().unwrap().anchors, ["empty"]);
+    let item = |at: usize| found[at].list.unwrap().item;
+    assert_eq!(item(2), item(3));
+    assert_ne!(item(3), item(4));
+}
+
+#[test]
+fn the_contents_keep_their_nesting_and_anchors() {
+    let mut all = entries(&[("ch1.xhtml", "<p>a</p>"), ("ch2.xhtml", "<p>b</p>")]);
+    let opf = String::from_utf8(all[2].1.clone()).unwrap().replace(
+        "<manifest>",
+        "<manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>",
+    );
+    all[2].1 = opf.into_bytes();
+    all.push((
+        "OEBPS/nav.xhtml".to_owned(),
+        xhtml(
+            "<nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">One</a><ol>\
+             <li><a href=\"ch1.xhtml#part%202\">Within</a></li></ol></li>\
+             <li><span>Unlinked</span><ol><li><a href=\"ch2.xhtml\">Two</a></li></ol></li></ol></nav>",
+        )
+        .into_bytes(),
+    ));
+    let fixture = written(&all);
+    let contents = open(&fixture.path).table_of_contents().unwrap();
+    let shown: Vec<_> = contents
+        .iter()
+        .map(|e| {
+            (
+                e.level,
+                e.title.as_str(),
+                e.path.as_deref(),
+                e.anchor.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (0, "One", Some("OEBPS/ch1.xhtml"), None),
+            (1, "Within", Some("OEBPS/ch1.xhtml"), Some("part 2")),
+            (0, "Unlinked", None, None),
+            (1, "Two", Some("OEBPS/ch2.xhtml"), None),
+        ]
+    );
 }

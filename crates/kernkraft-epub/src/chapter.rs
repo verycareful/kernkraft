@@ -118,6 +118,8 @@ pub struct Run {
 pub struct ListPlace {
     pub level: u8,
     pub ordered: bool,
+    /// The same for the blocks of one item, and no other in the chapter.
+    pub item: usize,
 }
 
 /// Where a block stands in a table; tables count from 0 in the chapter.
@@ -150,6 +152,8 @@ pub struct Block {
     pub quote: bool,
     pub cell: Option<CellPlace>,
     pub picture: Option<Picture>,
+    /// The ids in the source that a link leading to this block can name.
+    pub anchors: Vec<String>,
 }
 
 /// Part of the source inside the element `parent`.
@@ -517,7 +521,59 @@ impl Chapter {
 
     /// The blocks, with no picture entries resolved.
     pub fn blocks(&self) -> Vec<Block> {
-        self.segments.iter().map(|s| self.block(s)).collect()
+        let mut blocks: Vec<Block> = self.segments.iter().map(|s| self.block(s)).collect();
+        for (at, id) in self.anchors() {
+            if let Some(block) = blocks.get_mut(at) {
+                block.anchors.push(id);
+            }
+        }
+        blocks
+    }
+
+    /// Every id shown, with the block it leads to: the first that lies in the
+    /// element, else the first after it, else the last.
+    fn anchors(&self) -> Vec<(usize, String)> {
+        let markup = &self.markup;
+        let mut holds: HashMap<Id, usize> = HashMap::new();
+        let mut starts = Vec::with_capacity(self.segments.len());
+        for (at, segment) in self.segments.iter().enumerate() {
+            let pieces = segment.tokens.iter().filter_map(|t| t.pieces.first());
+            let start = pieces
+                .clone()
+                .next()
+                .map_or(markup.node(segment.owner).span.start, |p| p.from);
+            starts.push(start);
+            for inside in std::iter::once(segment.owner).chain(pieces.map(|p| p.parent)) {
+                for element in markup.ancestors(inside) {
+                    // What is held already has its ancestors held too.
+                    if holds.contains_key(&element) {
+                        break;
+                    }
+                    holds.insert(element, at);
+                }
+            }
+        }
+        let Some(last) = starts.len().checked_sub(1) else {
+            return Vec::new();
+        };
+        markup
+            .elements()
+            .filter(|&e| {
+                !markup
+                    .ancestors(e)
+                    .any(|a| HIDDEN.contains(&markup.name(a).as_str()))
+            })
+            .filter_map(|e| {
+                let id = markup
+                    .attr(e, "id")
+                    .or_else(|| markup.attr(e, "name").filter(|_| markup.name(e) == "a"))?;
+                let at = holds.get(&e).copied().unwrap_or_else(|| {
+                    let from = markup.node(e).span.start;
+                    starts.partition_point(|&start| start < from).min(last)
+                });
+                Some((at, id.to_owned()))
+            })
+            .collect()
     }
 
     fn block(&self, segment: &Segment) -> Block {
@@ -546,6 +602,7 @@ impl Chapter {
                 ListPlace {
                     level: u8::try_from(lists.len().saturating_sub(1)).unwrap_or(u8::MAX),
                     ordered: lists.first().is_some_and(|n| n == "ol"),
+                    item: li,
                 }
             });
         let picture = (segment.kind == BlockKind::Picture).then(|| Picture {
@@ -578,6 +635,7 @@ impl Chapter {
                 .any(|a| markup.name(a) == "blockquote"),
             cell: self.cell(owner),
             picture,
+            anchors: Vec::new(),
         }
     }
 

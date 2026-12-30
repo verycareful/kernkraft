@@ -5,6 +5,8 @@
 //! (EPUB 3.3 section 7) and EPUB 2's NCX. Both are kept in step when
 //! chapters are added, renamed, moved and deleted.
 
+use percent_encoding::percent_decode_str;
+
 use crate::charset::{self, Decoded};
 use crate::container::{folder, relative, resolve};
 use crate::markup::{self, escape, Change, Dialect, Id, Markup};
@@ -30,6 +32,8 @@ pub(crate) struct Point {
     pub node: Id,
     /// The entry it leads to.
     pub target: Option<String>,
+    /// The place within the target, as the link's fragment names it.
+    pub anchor: Option<String>,
     pub label: String,
 }
 
@@ -99,7 +103,9 @@ impl Toc {
                 let link = markup.children_named(node, "a").next();
                 (
                     link.and_then(|a| markup.attr(a, "href")),
-                    link.map(|a| plain(&markup.text(a))),
+                    // A heading that leads nowhere is a `span`.
+                    link.or_else(|| markup.children_named(node, "span").next())
+                        .map(|a| plain(&markup.text(a))),
                 )
             }
             TocKind::Ncx => (
@@ -113,11 +119,18 @@ impl Toc {
                     .map(|l| plain(&markup.text(l))),
             ),
         };
+        let link = link.filter(|href| !href.contains(':') && !href.starts_with('#'));
         Point {
             node,
-            target: link
-                .filter(|href| !href.contains(':') && !href.starts_with('#'))
-                .map(|href| resolve(base, href)),
+            anchor: link
+                .and_then(|href| href.split_once('#'))
+                .map(|(_, fragment)| {
+                    percent_decode_str(fragment)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                })
+                .filter(|fragment| !fragment.is_empty()),
+            target: link.map(|href| resolve(base, href)),
             label: label.unwrap_or_default(),
         }
     }
@@ -136,6 +149,15 @@ impl Toc {
         self.contents()
             .map(|c| self.points_under(c))
             .unwrap_or_default()
+    }
+
+    /// How many entries an entry lies inside.
+    pub(crate) fn level(&self, node: Id) -> usize {
+        self.markup
+            .ancestors(node)
+            .skip(1)
+            .filter(|&a| self.is_point(a))
+            .count()
     }
 
     /// Every entry of every list, the page list and landmarks too.

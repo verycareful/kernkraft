@@ -44,6 +44,18 @@ pub struct ChapterInfo {
     pub linear: bool,
 }
 
+/// An entry of the book's table of contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentsEntry {
+    pub title: String,
+    /// The entry it leads to; `None` for a heading that leads nowhere.
+    pub path: Option<String>,
+    /// The id within it.
+    pub anchor: Option<String>,
+    /// How many entries it lies inside.
+    pub level: usize,
+}
+
 /// What the user has to agree to before a save goes ahead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Question {
@@ -167,6 +179,30 @@ impl Book {
 
     pub fn chapters(&self) -> &[ChapterInfo] {
         &self.chapters
+    }
+
+    /// The table of contents in order: the navigation document's, else the
+    /// NCX's where that has none.
+    pub fn table_of_contents(&self) -> Result<Vec<ContentsEntry>, EpubError> {
+        for kind in [TocKind::Nav, TocKind::Ncx] {
+            let Some(toc) = self.toc(kind)? else {
+                continue;
+            };
+            let entries: Vec<ContentsEntry> = toc
+                .points()
+                .into_iter()
+                .map(|p| ContentsEntry {
+                    level: toc.level(p.node),
+                    title: p.label,
+                    path: p.target,
+                    anchor: p.anchor,
+                })
+                .collect();
+            if !entries.is_empty() {
+                return Ok(entries);
+            }
+        }
+        Ok(Vec::new())
     }
 
     pub(crate) fn info(&self, chapter: &str) -> Result<&ChapterInfo, EpubError> {

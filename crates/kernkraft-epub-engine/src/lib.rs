@@ -132,7 +132,28 @@ fn object(value: Value) -> Fields {
 fn chapter_list(book: &Book) -> Value {
     book.chapters()
         .iter()
-        .map(|c| json!({ "id": c.id, "title": c.title, "linear": c.linear }))
+        .map(|c| json!({ "id": c.id, "path": c.path, "title": c.title, "linear": c.linear }))
+        .collect()
+}
+
+/// The book's table of contents, each entry with the chapter it leads to. A
+/// book whose contents cannot be read has none.
+fn contents(book: &Book) -> Value {
+    book.table_of_contents()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| {
+            let chapter = entry
+                .path
+                .and_then(|path| book.chapters().iter().find(|c| c.path == path))
+                .map(|c| &c.id);
+            json!({
+                "title": entry.title,
+                "chapter": chapter,
+                "anchor": entry.anchor,
+                "level": entry.level,
+            })
+        })
         .collect()
 }
 
@@ -170,6 +191,7 @@ fn changed(book: &Book, changed: &Changed) -> Result<Fields, WireError> {
     }
     if changed.structure {
         fields.insert("chapterList".to_owned(), chapter_list(book));
+        fields.insert("contents".to_owned(), contents(book));
     }
     if changed.metadata {
         details(book, &mut fields);
@@ -208,6 +230,7 @@ impl Engine {
         details(&book, &mut fields);
         standing(&book, &mut fields);
         fields.insert("chapters".to_owned(), chapter_list(&book));
+        fields.insert("contents".to_owned(), contents(&book));
         fields.insert("handle".to_owned(), json!(self.sessions.insert(book)));
         fields
     }

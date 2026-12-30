@@ -130,6 +130,39 @@ pub(crate) fn preset(name: &str) -> Option<PresetCamera> {
     })
 }
 
+/// Where an `a:camera` stands, in degrees.
+pub(super) struct Stance {
+    /// Latitude, longitude and revolution: its `rot`'s, else its preset's.
+    pub(super) rotation: Option<[f64; 3]>,
+    /// Of a perspective camera: its own field of view, else its preset's.
+    pub(super) field_of_view: Option<f64>,
+}
+
+pub(super) fn stance(doc: &XmlDoc, camera: NodeId) -> Stance {
+    let name = xml::attr(doc, camera, "prst").unwrap_or_default();
+    let view = preset(name).map(PresetCamera::view);
+    let turned = xml::a_child(doc, camera, "rot").map(|rot| {
+        ["lat", "lon", "rev"].map(|angle| {
+            xml::attr(doc, rot, angle)
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(0.0, |v| v / ANGLE_UNITS)
+        })
+    });
+    let field_of_view = view
+        .filter(|_| name.starts_with("perspective"))
+        .and_then(|view| {
+            xml::attr(doc, camera, "fov")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|v| v / ANGLE_UNITS)
+                .filter(|&v| v > 0.0 && v < HALF_TURN)
+                .or(view.fov)
+        });
+    Stance {
+        rotation: turned.or_else(|| view.map(|v| [v.lat, v.lon, v.rev])),
+        field_of_view,
+    }
+}
+
 impl Canvas<'_> {
     /// What the nearest of `levels` that says so asks in three dimensions, if
     /// it changes the picture. What of it is not drawn is reported.
@@ -160,34 +193,19 @@ impl Canvas<'_> {
         if let Some((doc, scene)) = scene {
             if let Some(camera) = xml::a_child(doc, scene, "camera") {
                 let name = xml::attr(doc, camera, "prst").unwrap_or_default();
-                let view = preset(name).map(PresetCamera::view);
-                let rot = xml::a_child(doc, camera, "rot");
                 // The legacy perspective presets have not been measured.
-                if view.is_none() {
+                let Some(view) = preset(name).map(PresetCamera::view) else {
                     self.report(NOT_DRAWN.to_owned());
                     return Ok(None);
-                }
+                };
+                let stance = stance(doc, camera);
                 if name.starts_with("perspective") {
-                    // The camera's own field of view comes before the preset's.
-                    let fov = xml::attr(doc, camera, "fov")
-                        .and_then(|v| v.parse::<f64>().ok())
-                        .map(|v| v / ANGLE_UNITS)
-                        .filter(|&v| v > 0.0 && v < HALF_TURN)
-                        .or_else(|| view.and_then(|v| v.fov));
-                    depth.eye = fov.map(eye_distance);
-                    unsized_perspective = fov.is_none();
+                    depth.eye = stance.field_of_view.map(eye_distance);
+                    unsized_perspective = stance.field_of_view.is_none();
                 }
-                if let Some(view) = view {
-                    depth.shift = view.shift;
-                    depth.rotation = camera_rotation(view.lat, view.lon, view.rev);
-                }
-                if let Some(rot) = rot {
-                    let angle = |name: &str| {
-                        xml::attr(doc, rot, name)
-                            .and_then(|v| v.parse::<f64>().ok())
-                            .map_or(0.0, |v| v / ANGLE_UNITS)
-                    };
-                    depth.rotation = camera_rotation(angle("lat"), angle("lon"), angle("rev"));
+                depth.shift = view.shift;
+                if let Some([lat, lon, rev]) = stance.rotation {
+                    depth.rotation = camera_rotation(lat, lon, rev);
                 }
             }
             if let Some(light) = xml::a_child(doc, scene, "lightRig") {

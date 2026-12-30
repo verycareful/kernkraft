@@ -20,7 +20,7 @@ use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml::{self, EMU_PER_POINT};
 use crate::{Origin, PptxError, TextAnchor, TextDirection, TextFit, TextPosition, TextTarget};
 
-use super::depth::{ANGLE_UNITS, BEVEL_SIZE};
+use super::depth::{stance, ANGLE_UNITS, BEVEL_SIZE};
 use super::{Canvas, Source};
 use crate::edit::InheritedThreeD;
 
@@ -105,6 +105,11 @@ pub struct CameraDetails {
     pub rotation: Option<[f64; 3]>,
     /// Degrees.
     pub field_of_view: Option<f64>,
+    /// The turn the camera stands at, its own or its preset's: what a panel's
+    /// controls start from. `None` for a preset that is not measured.
+    pub effective_rotation: Option<[f64; 3]>,
+    /// The field of view of a perspective camera, its own or its preset's.
+    pub effective_field_of_view: Option<f64>,
 }
 
 /// The size of a table and its merged cells.
@@ -720,6 +725,7 @@ fn three_d_details(
     if let Some((doc, scene)) = scene {
         if let Some(camera) = xml::a_child(doc, scene, "camera") {
             let degrees = |node, name| number(doc, node, name).map_or(0.0, |v| v / ANGLE_UNITS);
+            let stance = stance(doc, camera);
             out.camera = Some(CameraDetails {
                 preset: xml::attr(doc, camera, "prst")
                     .unwrap_or_default()
@@ -727,6 +733,8 @@ fn three_d_details(
                 rotation: xml::a_child(doc, camera, "rot")
                     .map(|r| [degrees(r, "lat"), degrees(r, "lon"), degrees(r, "rev")]),
                 field_of_view: number(doc, camera, "fov").map(|v| v / ANGLE_UNITS),
+                effective_rotation: stance.rotation,
+                effective_field_of_view: stance.field_of_view,
             });
         }
         out.light = xml::a_child(doc, scene, "lightRig")

@@ -338,6 +338,44 @@ fn the_panel_is_told_what_the_shape_says() {
     assert_eq!(camera.field_of_view, Some(45.0));
 }
 
+/// The turn and field of view the panel is told the camera stands at.
+fn stands(camera: &str) -> (Option<[f64; 3]>, Option<f64>) {
+    let mut edit = session(&format!(
+        "<a:scene3d>{camera}<a:lightRig rig=\"threePt\" dir=\"t\"/></a:scene3d>"
+    ));
+    let details = edit.deck_mut().object_details(SLIDE, 2).unwrap();
+    let camera = details.three_d.unwrap().camera.unwrap();
+    (camera.effective_rotation, camera.effective_field_of_view)
+}
+
+#[test]
+fn a_preset_view_is_reported_with_the_angles_it_stands_for() {
+    // The preset values are those measured from PowerPoint's own export
+    // (`kernkraft-model3d/src/preset.rs`); a parallel preset has no field of
+    // view, whatever the file says.
+    assert_eq!(
+        stands("<a:camera prst=\"isometricTopUp\" fov=\"2700000\"/>"),
+        (Some([324.6, 314.7, 60.2]), None)
+    );
+    assert_eq!(
+        stands("<a:camera prst=\"perspectiveAbove\"/>"),
+        (Some([339.6, 0.0, 0.0]), Some(44.7))
+    );
+    // The camera's own field of view and turn come before the preset's.
+    assert_eq!(
+        stands(
+            "<a:camera prst=\"perspectiveAbove\" fov=\"2700000\">\
+             <a:rot lat=\"600000\" lon=\"1200000\" rev=\"0\"/></a:camera>"
+        ),
+        (Some([10.0, 20.0, 0.0]), Some(45.0))
+    );
+    // Not measured, so nothing is claimed for it.
+    assert_eq!(
+        stands("<a:camera prst=\"legacyPerspectiveFront\"/>"),
+        (None, None)
+    );
+}
+
 #[test]
 fn a_flat_shape_reports_no_3_d() {
     assert_eq!(

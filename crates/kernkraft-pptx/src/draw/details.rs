@@ -123,6 +123,10 @@ pub struct TableDetails {
     pub rows: usize,
     pub columns: usize,
     pub merged: Vec<MergedCell>,
+    /// In points.
+    pub column_widths: Vec<f64>,
+    /// In points, each the least its row stands: text can make it taller.
+    pub row_heights: Vec<f64>,
 }
 
 /// A cell that stands over others: the first of them, and how far it reaches.
@@ -813,11 +817,18 @@ fn text_box(levels: &super::shape::Levels<'_>) -> Result<TextBoxDetails, PptxErr
 fn table(doc: &XmlDoc, frame: NodeId) -> Option<TableDetails> {
     let graphic = xml::a_child(doc, frame, "graphic")?;
     let table = xml::a_child(doc, xml::a_child(doc, graphic, "graphicData")?, "tbl")?;
-    let columns = xml::a_child(doc, table, "tblGrid").map_or(0, |grid| {
-        doc.children(grid)
-            .filter(|&c| xml::local(doc, c) == "gridCol")
-            .count()
-    });
+    let points = |node, name| {
+        xml::number::<i64>(doc, node, name).map_or(0.0, |emu| emu as f64 / EMU_PER_POINT)
+    };
+    let column_widths: Vec<f64> =
+        xml::a_child(doc, table, "tblGrid").map_or_else(Vec::new, |grid| {
+            doc.children(grid)
+                .filter(|&c| xml::local(doc, c) == "gridCol")
+                .map(|c| points(c, "w"))
+                .collect()
+        });
+    let columns = column_widths.len();
+    let mut row_heights = Vec::new();
     let span = |cell, name| xml::number::<usize>(doc, cell, name).unwrap_or(1).max(1);
     let mut rows = 0;
     let mut merged = Vec::new();
@@ -839,11 +850,14 @@ fn table(doc: &XmlDoc, frame: NodeId) -> Option<TableDetails> {
             }
         }
         rows += 1;
+        row_heights.push(points(row, "h"));
     }
     Some(TableDetails {
         rows,
         columns,
         merged,
+        column_widths,
+        row_heights,
     })
 }
 

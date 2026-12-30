@@ -451,6 +451,34 @@ fn layers_carets_and_styles_say_where_they_belong() {
         })))
         .unwrap();
     assert_eq!(style["tabs"], stops);
+    assert_eq!(
+        (&style["highlight"], &style["caps"], &style["rtl"]),
+        (&json!("none"), &json!("none"), &json!("off"))
+    );
+    edit(
+        &engine,
+        handle,
+        json!({ "type": "setRunStyle", "range": range(handle, 0, 2)["range"],
+            "style": { "highlight": { "rgb": "FFFF00" }, "caps": "small", "spacing": 2.0 } }),
+    );
+    edit(
+        &engine,
+        handle,
+        json!({ "type": "setParagraphStyle", "range": range(handle, 1, 1)["range"],
+            "change": { "rtl": true, "line": { "percent": 150.0 }, "before": { "points": 6.0 } } }),
+    );
+    let style = engine
+        .selection_style(request(json!({
+            "handle": handle, "range": range(handle, 0, 2)["range"],
+        })))
+        .unwrap();
+    assert_eq!(style["highlight"], json!({ "rgb": "FFFF00" }));
+    assert_eq!(style["caps"], "small");
+    assert_eq!(style["spacing"], 2.0);
+    assert_eq!(style["rtl"], "on");
+    assert_eq!(style["line"], json!({ "percent": 150.0 }));
+    assert_eq!(style["before"], json!({ "points": 6.0 }));
+    assert_eq!(style["after"], json!({ "points": 0.0 }));
 }
 
 #[test]

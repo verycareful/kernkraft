@@ -439,6 +439,14 @@ impl Colour {
         Colour::inside(doc, node)?.ok_or_else(|| xml::missing(doc, node, "colour"))
     }
 
+    /// The red, green and blue of an sRGB colour with nothing done to it.
+    pub fn plain_rgb(&self) -> Option<[u8; 3]> {
+        match self.base {
+            Base::Srgb(rgb) if self.changes.is_empty() => Some(rgb),
+            _ => None,
+        }
+    }
+
     /// The name `schemeClr` gives a theme colour that is changed by nothing
     /// but its opacity, such as `accent1`; `None` for any other colour.
     pub fn theme_name(&self) -> Option<&'static str> {

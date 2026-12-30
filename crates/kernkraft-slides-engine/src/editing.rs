@@ -716,6 +716,13 @@ fn op(
     })
 }
 
+fn spacing_wire(spacing: LineSpacing) -> Value {
+    match spacing {
+        LineSpacing::Percent(percent) => json!({ "percent": percent }),
+        LineSpacing::Points(points) => json!({ "points": points }),
+    }
+}
+
 /// The deck's sections, each with its slides.
 pub(crate) fn sections(deck: &Deck) -> Vec<Value> {
     deck.sections()
@@ -1068,6 +1075,21 @@ impl Engine {
                 "numbered": state(style.numbered),
                 "baseline": style.baseline,
                 "tabs": style.tabs,
+                "highlight": style.highlight.map(|colour| match colour {
+                    None => json!("none"),
+                    Some(ColourChoice::Rgb(rgb)) => json!({ "rgb": format!("{rgb:06X}") }),
+                    Some(ColourChoice::Theme(name)) => json!({ "theme": name }),
+                }),
+                "caps": style.caps.map(|caps| match caps {
+                    CapsChoice::None => "none",
+                    CapsChoice::Small => "small",
+                    CapsChoice::All => "all",
+                }),
+                "spacing": style.spacing,
+                "rtl": state(style.rtl),
+                "line": style.line.map(spacing_wire),
+                "before": style.before.map(spacing_wire),
+                "after": style.after.map(spacing_wire),
                 "link": style.link.map(link_wire),
             })))
         })

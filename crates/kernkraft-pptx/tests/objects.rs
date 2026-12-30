@@ -1523,6 +1523,8 @@ fn a_table_says_its_size_and_merged_cells() {
         .map(|m| (m.row, m.column, m.rows, m.columns))
         .collect();
     assert_eq!(merged, [(0, 1, 2, 2)]);
+    assert_eq!(table.column_widths, [100.0; 4]);
+    assert_eq!(table.row_heights, [40.0; 3]);
 }
 
 #[test]

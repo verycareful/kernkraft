@@ -6,11 +6,11 @@
 //! selected text. Points are in the layer's space: slide points, before the
 //! top level object is turned.
 
-use kernkraft_drawing::{Link, Strike, Underline, UnderlinePattern};
+use kernkraft_drawing::{Colour, Link, Strike, Underline, UnderlinePattern};
 use kernkraft_opc::Target;
 use kernkraft_scene::Transform;
 use kernkraft_typeset::bullet::BulletKind;
-use kernkraft_typeset::paragraph::Align;
+use kernkraft_typeset::paragraph::{Align, Caps, Spacing};
 use kernkraft_typeset::tabs::{Tab, TabAlign};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -22,8 +22,9 @@ use crate::PptxError;
 
 use super::style::StrikeChoice;
 use super::{
-    body, body_at, locate, Affinity, Alignment, Changed, CopiedStyle, EditSession, LinkTarget,
-    Move, Op, RunStyle, TabAlignment, TabStop, TextPosition, TextRange, TextTarget,
+    body, body_at, locate, Affinity, Alignment, CapsChoice, Changed, ColourChoice, CopiedStyle,
+    EditSession, LineSpacing, LinkTarget, Move, Op, RunStyle, TabAlignment, TabStop, TextPosition,
+    TextRange, TextTarget,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -75,6 +76,17 @@ pub struct SelectionStyle {
     pub baseline: Option<f64>,
     /// The tab stops, where every paragraph has the same ones.
     pub tabs: Option<Vec<TabStop>>,
+    /// The highlight, the inner `None` for none. A colour that is neither a
+    /// plain sRGB nor a plain theme colour is not told.
+    pub highlight: Option<Option<ColourChoice>>,
+    pub caps: Option<CapsChoice>,
+    /// Between characters, in points.
+    pub spacing: Option<f64>,
+    pub rtl: State,
+    /// Between lines, and before and after a paragraph.
+    pub line: Option<LineSpacing>,
+    pub before: Option<LineSpacing>,
+    pub after: Option<LineSpacing>,
     /// Where the selection leads: the link all of it has, or at a caret the
     /// link the caret stands in or beside.
     pub link: Option<LinkTarget>,
@@ -90,6 +102,24 @@ pub struct TextCaret {
 /// A box of a selection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextQuad(pub [(f64, f64); 4]);
+
+fn highlight(colour: Option<&Colour>) -> Option<Option<ColourChoice>> {
+    let Some(colour) = colour else {
+        return Some(None);
+    };
+    if let Some(name) = colour.theme_name() {
+        return Some(Some(ColourChoice::Theme(name.to_owned())));
+    }
+    let [r, g, b] = colour.plain_rgb()?;
+    Some(Some(ColourChoice::Rgb(u32::from_be_bytes([0, r, g, b]))))
+}
+
+fn line_spacing(spacing: Spacing) -> LineSpacing {
+    match spacing {
+        Spacing::Percent(percent) => LineSpacing::Percent(percent),
+        Spacing::Points(points) => LineSpacing::Points(points),
+    }
+}
 
 fn state(values: impl Iterator<Item = bool>) -> State {
     let mut seen = [false; 2];
@@ -558,6 +588,17 @@ impl EditSession {
             numbered: bullet(true),
             tabs: same(paragraphs.iter().map(|p| &p.tabs))
                 .map(|tabs| tabs.iter().copied().map(tab_stop).collect()),
+            highlight: same(runs.iter().map(|(_, l)| highlight(l.highlight.as_ref()))).flatten(),
+            caps: same(runs.iter().map(|(r, _)| r.caps)).map(|caps| match caps {
+                Caps::None => CapsChoice::None,
+                Caps::Small => CapsChoice::Small,
+                Caps::All => CapsChoice::All,
+            }),
+            spacing: same(runs.iter().map(|(r, _)| r.spacing)),
+            rtl: state(paragraphs.iter().map(|p| p.rtl)),
+            line: same(paragraphs.iter().map(|p| p.line)).map(line_spacing),
+            before: same(paragraphs.iter().map(|p| p.before)).map(line_spacing),
+            after: same(paragraphs.iter().map(|p| p.after)).map(line_spacing),
         })
     }
 

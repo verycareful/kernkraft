@@ -155,6 +155,7 @@ pub const COMMANDS: &[&str] = &[
     "slides_export_picture",
     "slides_embedded_file",
     "slides_save_embedded",
+    "slides_apply_theme_file",
     "slides_set_password",
     "slides_copy",
     "slides_guides",

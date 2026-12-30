@@ -259,6 +259,7 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::slides_export_picture,
             commands::slides_embedded_file,
             commands::slides_save_embedded,
+            commands::slides_apply_theme_file,
             commands::slides_copy,
             commands::slides_guides,
             commands::slides_insert_picture,

@@ -27,7 +27,8 @@ use kernkraft_slides_engine::{
     PartRequest, PasswordRequest, PictureBulletRequest, PictureFillRequest, PictureRequest,
     PosterRequest, Question, Range, RangeRequest, RenderRequest, RunMacroRequest,
     SaveEmbeddedRequest, SaveRequest, SearchOptions, SearchRequest, ShowRequest, SlideRequest,
-    SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest, TransitionRequest,
+    SpellingRequest, StillRequest, TargetRequest, ThemeFileRequest, ThumbnailRequest,
+    TransitionRequest,
 };
 use serde_json::{json, Value};
 use tauri::Runtime;
@@ -485,6 +486,15 @@ impl<R: Runtime> Kernkraft<R> {
     ) -> Result<Fields, WireError> {
         let request = request.try_map_path(PathBuf::try_from)?;
         Ok(self.slides().save_embedded(request)?)
+    }
+
+    /// Gives a master the theme of a file.
+    pub fn slides_apply_theme_file(
+        &self,
+        request: ThemeFileRequest<WirePath>,
+    ) -> Result<Fields, WireError> {
+        let request = request.try_map_path(PathBuf::try_from)?;
+        Ok(self.slides().apply_theme_file(request)?)
     }
 
     /// Keeps objects or slides to paste into this deck or another.

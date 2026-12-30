@@ -151,6 +151,7 @@ Allows every kernkraft command
 - `allow-slides-export-picture`
 - `allow-slides-embedded-file`
 - `allow-slides-save-embedded`
+- `allow-slides-apply-theme-file`
 - `allow-slides-set-password`
 - `allow-slides-copy`
 - `allow-slides-guides`
@@ -1991,6 +1992,32 @@ Enables the slides_answer_macro command without any pre-configured scope.
 <td>
 
 Denies the slides_answer_macro command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:allow-slides-apply-theme-file`
+
+</td>
+<td>
+
+Enables the slides_apply_theme_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kernkraft-tauri:deny-slides-apply-theme-file`
+
+</td>
+<td>
+
+Denies the slides_apply_theme_file command without any pre-configured scope.
 
 </td>
 </tr>

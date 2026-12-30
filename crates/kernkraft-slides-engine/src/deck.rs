@@ -10,8 +10,8 @@ use std::sync::{Arc, MutexGuard, PoisonError};
 
 use kernkraft_pdf_engine::{Fields, WireError};
 use kernkraft_pptx::{
-    new_deck, themes, DeckKind, DiagramOp, MediaChange, NewCaption, ObjectOp, Op, OpenOptions,
-    Password, Question, Saved, SlideId, SlideOp,
+    new_deck, themes, DeckKind, DesignOp, DiagramOp, MediaChange, NewCaption, ObjectOp, Op,
+    OpenOptions, Password, Question, Saved, SlideId, SlideOp,
 };
 use kernkraft_scene::Rect;
 use serde::Deserialize;
@@ -152,6 +152,30 @@ pub struct PictureFillRequest {
     /// Tiled at its own size instead of stretched.
     #[serde(default)]
     pub tile: bool,
+}
+
+/// `P` is the path as the adapter's wire carries it, which need not be text.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeFileRequest<P = PathBuf> {
+    pub handle: i64,
+    pub master: u32,
+    /// A presentation, template or theme file.
+    pub path: P,
+}
+
+impl<P> ThemeFileRequest<P> {
+    /// The same request with its path turned into another form.
+    pub fn try_map_path<Q, E>(
+        self,
+        turn: impl FnOnce(P) -> Result<Q, E>,
+    ) -> Result<ThemeFileRequest<Q>, E> {
+        Ok(ThemeFileRequest {
+            handle: self.handle,
+            master: self.master,
+            path: turn(self.path)?,
+        })
+    }
 }
 
 fn question(question: Question) -> &'static str {
@@ -444,6 +468,21 @@ impl Engine {
                 },
             }
         };
+        self.sessions.with(request.handle, |session| {
+            let made = session.edit.apply(op).map_err(|e| wire(&e))?;
+            changed(session, &made)
+        })
+    }
+
+    /// Gives a master the theme of a file.
+    pub fn apply_theme_file(&self, request: ThemeFileRequest) -> Result<Fields, WireError> {
+        let op = Op::Design {
+            op: DesignOp::ApplyThemeFile {
+                master: request.master,
+                path: request.path,
+            },
+        };
+        self.idle(request.handle)?;
         self.sessions.with(request.handle, |session| {
             let made = session.edit.apply(op).map_err(|e| wire(&e))?;
             changed(session, &made)

@@ -795,3 +795,26 @@ fn an_embedded_file_is_described_and_saved_out() {
     let again = engine.save_embedded(request(ask)).unwrap_err();
     assert_eq!(again.kind, "Exists");
 }
+
+#[test]
+fn a_master_takes_the_theme_of_a_file_named_as_a_path() {
+    let engine = engine();
+    let (handle, _) = opened(&engine);
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("theme.pptx");
+    let theme = engine.themes()["themes"][1]["name"].clone();
+    engine
+        .new_deck(request(
+            json!({ "theme": theme, "width": 960.0, "height": 540.0, "path": source }),
+        ))
+        .unwrap();
+    let master = engine.design(HandleRequest { handle }).unwrap()["masters"][0]["page"].clone();
+    let applied = engine
+        .apply_theme_file(request(
+            json!({ "handle": handle, "master": master, "path": source }),
+        ))
+        .unwrap();
+    assert_eq!(applied["modified"], true);
+    let design = engine.design(HandleRequest { handle }).unwrap();
+    assert_eq!(design["masters"][0]["name"], theme);
+}

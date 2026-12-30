@@ -24,8 +24,8 @@ use kernkraft_slides_engine::{
     ModelPictureRequest, MorphPictureRequest, MoveRequest, NewRequest, ObjectRequest, OpenRequest,
     PasswordRequest, PictureBulletRequest, PictureFillRequest, PictureRequest, PosterRequest,
     RangeRequest, RenderRequest, RunMacroRequest, SaveEmbeddedRequest, SaveRequest, SearchRequest,
-    ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThumbnailRequest,
-    TransitionRequest,
+    ShowRequest, SlideRequest, SpellingRequest, StillRequest, TargetRequest, ThemeFileRequest,
+    ThumbnailRequest, TransitionRequest,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -150,6 +150,7 @@ impl Slides {
     operation!(export_picture, ExportPictureRequest);
     operation!(embedded_file, ObjectRequest);
     operation!(save_embedded, SaveEmbeddedRequest);
+    operation!(apply_theme_file, ThemeFileRequest);
     operation!(animations, SlideRequest);
     operation!(show, ShowRequest);
     operation!(frame, FrameRequest);

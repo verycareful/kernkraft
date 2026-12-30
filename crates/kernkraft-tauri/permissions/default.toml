@@ -151,6 +151,7 @@ permissions = [
     "allow-slides-export-picture",
     "allow-slides-embedded-file",
     "allow-slides-save-embedded",
+    "allow-slides-apply-theme-file",
     "allow-slides-set-password",
     "allow-slides-copy",
     "allow-slides-guides",

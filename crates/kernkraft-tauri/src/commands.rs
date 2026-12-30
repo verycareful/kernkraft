@@ -1410,6 +1410,15 @@ pub(crate) async fn slides_save_embedded<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn slides_apply_theme_file<R: Runtime>(
+    app: AppHandle<R>,
+    request: kernkraft_slides_engine::ThemeFileRequest<WirePath>,
+) -> Result<Fields, WireError> {
+    let kk = app.kernkraft();
+    blocking(move || kk.slides_apply_theme_file(request)).await
+}
+
+#[tauri::command]
 pub(crate) async fn slides_diagram_picture<R: Runtime>(
     app: AppHandle<R>,
     handle: i64,

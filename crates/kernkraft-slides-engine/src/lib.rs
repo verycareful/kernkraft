@@ -36,6 +36,7 @@ use serde_json::{json, Value};
 pub use deck::{
     AddCaptionRequest, CopyRequest, DiagramPictureRequest, GuidesRequest, InsertMediaRequest,
     NewRequest, PasswordRequest, PictureFillRequest, PictureRequest, PosterRequest, SaveRequest,
+    ThemeFileRequest,
 };
 pub use editing::{
     CaretRequest, ComposeRequest, EditRequest, FindRequest, HitLayerRequest, HitRequest,

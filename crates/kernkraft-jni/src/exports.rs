@@ -569,6 +569,10 @@ export!(
     |r| with_slides(|s| s.save_embedded(r))
 );
 export!(
+    Java_dev_kern_slidesbridge_KernkraftSlides_nativeApplyThemeFile,
+    |r| with_slides(|s| s.apply_theme_file(r))
+);
+export!(
     Java_dev_kern_slidesbridge_KernkraftSlides_nativeInsertModel,
     |r| with_slides(|s| s.insert_model(r))
 );

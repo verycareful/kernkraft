@@ -1959,9 +1959,13 @@ fn vector_pictures_are_inserted_and_drawn() {
         drawn.get_pixel(middle(50.0), middle(30.0)).0,
         [0, 0, 255, 255]
     );
+    let before = edit.deck_mut().layers(SLIDE).unwrap().layers.len();
     insert(&mut edit, wmf.into());
     assert!(edit.deck().problems().is_empty());
-    assert_eq!(edit.deck_mut().layers(SLIDE).unwrap().layers.len(), 2);
+    assert_eq!(
+        edit.deck_mut().layers(SLIDE).unwrap().layers.len(),
+        before + 1
+    );
     assert!(edit
         .apply(Op::Object {
             slide: SLIDE,

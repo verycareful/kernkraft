@@ -81,6 +81,8 @@ struct Shape {
     /// `[x, y, width, height]`.
     place: [f64; 4],
     geometry: String,
+    /// The values of the geometry's adjustments.
+    guides: Vec<i64>,
     /// The size of each run of text, in points.
     sizes: Vec<f64>,
     /// The level of each paragraph, from 0.
@@ -146,6 +148,15 @@ fn draw(data: XmlDoc, root: &str, width: f64, height: f64) -> Vec<Shape> {
                     number(ext, "cy"),
                 ],
                 geometry,
+                guides: every(&doc, shape, "gd")
+                    .into_iter()
+                    .filter_map(|g| {
+                        attribute(&doc, g, "fmla")?
+                            .strip_prefix("val ")?
+                            .parse()
+                            .ok()
+                    })
+                    .collect(),
                 sizes: every(&doc, shape, "rPr")
                     .into_iter()
                     .filter_map(|r| attribute(&doc, r, "sz")?.parse::<f64>().ok())
@@ -618,6 +629,51 @@ fn a_cycle_stands_its_nodes_round_a_circle() {
             ("box", at(0.0, radius)),
             ("box", at(-radius, 0.0)),
         ],
+    );
+}
+
+#[test]
+fn a_cycle_of_nodes_and_gaps_curves_its_arrows_round_the_circle() {
+    // Two nodes and two gaps half their size, a quarter turn apart: the
+    // radius is three quarters of a node, and the whole is two nodes tall.
+    let gap = "<dgm:layoutNode name=\"space\"><dgm:alg type=\"sp\"/><dgm:shape/></dgm:layoutNode>";
+    let arrow = "<dgm:forEach name=\"arrows\" axis=\"followSib\" ptType=\"sibTrans\" cnt=\"1\" \
+                 hideLastTrans=\"0\"><dgm:layoutNode name=\"arrow\"><dgm:alg type=\"conn\">\
+                 <dgm:param type=\"connRout\" val=\"curve\"/><dgm:param type=\"begPts\" val=\"radial\"/>\
+                 <dgm:param type=\"endPts\" val=\"radial\"/></dgm:alg><dgm:shape type=\"conn\"/>\
+                 </dgm:layoutNode></dgm:forEach>";
+    let root = format!(
+        "<dgm:alg type=\"cycle\"><dgm:param type=\"stAng\" val=\"0\"/>\
+         <dgm:param type=\"spanAng\" val=\"360\"/></dgm:alg><dgm:constrLst>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"node\" refType=\"w\"/>\
+         <dgm:constr type=\"h\" for=\"ch\" forName=\"node\" refType=\"w\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"space\" refType=\"w\" fact=\"0.5\"/>\
+         <dgm:constr type=\"h\" for=\"ch\" forName=\"space\" refType=\"w\" fact=\"0.5\"/>\
+         <dgm:constr type=\"h\" for=\"ch\" ptType=\"sibTrans\" refType=\"w\" fact=\"0.075\"/>\
+         </dgm:constrLst><dgm:forEach name=\"nodes\" axis=\"ch\" ptType=\"node\">{gap}\
+         <dgm:layoutNode name=\"node\"><dgm:alg type=\"tx\"/><dgm:shape type=\"rect\"/>\
+         <dgm:presOf axis=\"desOrSelf\" ptType=\"node\"/></dgm:layoutNode>{arrow}</dgm:forEach>"
+    );
+    let two = data(&[("1", None), ("2", None)]);
+    let shapes = draw(two, &root, 400.0, 200.0);
+    let side = 159.75;
+    let ring = [200.0 - side / 2.0, 100.0 - side / 2.0, side, side];
+    assert_places(
+        &shapes,
+        &[
+            ("node", [225.0, 50.0, 100.0, 100.0]),
+            ("arrow", ring),
+            ("node", [75.0, 50.0, 100.0, 100.0]),
+            ("arrow", ring),
+        ],
+    );
+    // Band, head angle, end, start and head width: each arrow leaves its
+    // node where the circle does, at asin(2/3), and stops a head short of
+    // the next.
+    assert_eq!(shapes[1].geometry, "circularArrow");
+    assert_eq!(
+        shapes[1].guides,
+        [2817, 171_887, 8_119_494, 2_508_619, 3286]
     );
 }
 

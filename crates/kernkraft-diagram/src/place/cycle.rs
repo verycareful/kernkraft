@@ -5,7 +5,38 @@
 //! top, the first in the middle where `ctrShpMap` says so. Neighbours stand
 //! `sibSp` apart, and the whole is shrunk to fit.
 
-use super::Placer;
+use super::{Circle, Placer};
+
+/// How far the middles of two boxes stand apart, at least, along the unit
+/// direction `way` for the boxes not to cover each other.
+fn clearance(a: (f64, f64), b: (f64, f64), way: (f64, f64)) -> f64 {
+    let along = |half: f64, part: f64| half / part.abs().max(f64::MIN_POSITIVE);
+    along((a.0 + b.0) / 2.0, way.0).min(along((a.1 + b.1) / 2.0, way.1))
+}
+
+/// The radius that keeps every two neighbours `gap` apart, for boxes of
+/// differing sizes at angles `start` + n * `step`, in degrees.
+fn mixed_radius(sizes: &[(f64, f64)], start: f64, step: f64, full: bool, gap: f64) -> f64 {
+    let at = |n: usize| {
+        let angle = (start + n as f64 * step).to_radians();
+        (angle.sin(), -angle.cos())
+    };
+    let pairs = if full {
+        sizes.len()
+    } else {
+        sizes.len().saturating_sub(1)
+    };
+    (0..pairs)
+        .filter_map(|n| {
+            let (from, to) = (at(n), at(n + 1));
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let chord = dx.hypot(dy);
+            let way = (dx / chord, dy / chord);
+            let apart = clearance(sizes[n], sizes[(n + 1) % sizes.len()], way) + gap;
+            (chord > 0.0).then(|| apart / chord)
+        })
+        .fold(0.0, f64::max)
+}
 
 impl Placer<'_> {
     pub(super) fn cycle(
@@ -45,6 +76,10 @@ impl Placer<'_> {
         } else {
             0.0
         };
+        let sizes: Vec<(f64, f64)> = ring.iter().map(|&c| size(self, c)).collect();
+        if count > 1 && sizes.iter().any(|&s| s != item) {
+            radius = mixed_radius(&sizes, start, step, full, gap);
+        }
         if let Some(centre) = centre {
             radius = radius.max((size(self, centre).0 + item.0) / 2.0 + gap);
         }
@@ -83,6 +118,14 @@ impl Placer<'_> {
         let scale = (width / wide.max(f64::MIN_POSITIVE))
             .min(height / tall.max(f64::MIN_POSITIVE))
             .min(1.0);
+        if span > 0.0 {
+            let circle = Circle {
+                x: (width - wide * scale) / 2.0 - low.0 * scale,
+                y: (height - tall * scale) / 2.0 - low.1 * scale,
+                radius: radius * scale,
+            };
+            self.circles.insert(node, circle);
+        }
         let mut before = (0.0, 0.0);
         for &child in &all {
             self.scale(child, scale, scale);

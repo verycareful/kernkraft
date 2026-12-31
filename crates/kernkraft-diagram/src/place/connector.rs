@@ -4,13 +4,29 @@
 //! `conn`: a line or a block arrow from one node's shape to another's, drawn
 //! once every shape has its place.
 
-use super::{Frame, Placer};
+use super::{Arc, Circle, Frame, Placer};
 use crate::data::PointKind;
 
 /// The share of the distance between two shapes that an arrow leaves clear at
 /// each end where the layout sets no padding: PowerPoint's arrows in a cycle
 /// are 0.53 of the distance.
 const PADDING: f64 = 0.235;
+
+/// A circular arrow's parts, as shares of the connector's height: the band
+/// (where the layout gives no `stemThick`), the head's half width, the head's
+/// length along the circle, and how far the arrow's box reaches past the
+/// circle. Measured on PowerPoint's drawing of its text cycle.
+const ARC_BAND: f64 = 0.6;
+const ARC_HEAD_WIDTH: f64 = 0.7;
+const ARC_HEAD_LENGTH: f64 = 0.5;
+const ARC_REACH: f64 = 0.65;
+
+/// Halvings enough to find an angle to a millionth of a degree.
+const HALVINGS: usize = 28;
+
+/// A circular arrow's units: a share of its box's shorter side, and a degree.
+const ARC_SHARE: f64 = 100_000.0;
+const ARC_DEGREE: f64 = 60_000.0;
 
 /// A line in its node's box.
 #[derive(Debug, Clone)]
@@ -163,6 +179,29 @@ impl Placer<'_> {
             let origin = nodes[connector]
                 .parent
                 .map_or((0.0, 0.0), |p| (placed[p].x, placed[p].y));
+            // A curve between shapes on a cycle's circle follows it.
+            let circle = nodes[connector]
+                .parent
+                .and_then(|p| self.circles.get(&p))
+                .copied()
+                .filter(|c| c.radius > 0.0)
+                .filter(|_| algorithm.parameter("connRout") == Some("curve"))
+                .filter(|_| algorithm.parameter("begPts") == Some("radial"));
+            if let Some(circle) = circle {
+                let within = |f: &Frame| Frame {
+                    x: f.x - origin.0,
+                    y: f.y - origin.1,
+                    ..f.clone()
+                };
+                let height = self.frames[connector].height;
+                let band = self.values[connector]
+                    .get("stemThick")
+                    .unwrap_or(ARC_BAND * height);
+                let (mut frame, adjustments) = arc(circle, &within(a), &within(b), height, band);
+                frame.arc = Some(adjustments);
+                self.frames[connector] = frame;
+                continue;
+            }
             let ending = algorithm.parameter("endSty").unwrap_or("arr");
             let beginning = algorithm.parameter("begSty").unwrap_or("noArr");
             let frame = if algorithm.parameter("dim") == Some("1D") {
@@ -240,6 +279,58 @@ impl Placer<'_> {
             self.frames[connector] = frame;
         }
     }
+}
+
+/// The angle, in degrees clockwise from the right, at which `circle` leaves
+/// `frame`, going from its middle clockwise, or with `back` the other way.
+fn crossing(circle: Circle, frame: &Frame, back: bool) -> f64 {
+    let (x, y) = frame.middle();
+    let turn = if back { -1.0 } else { 1.0 };
+    let start = (y - circle.y).atan2(x - circle.x).to_degrees();
+    let inside = |angle: f64| {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let (px, py) = (
+            circle.x + circle.radius * cos,
+            circle.y + circle.radius * sin,
+        );
+        (px - x).abs() <= frame.width / 2.0 && (py - y).abs() <= frame.height / 2.0
+    };
+    let (mut low, mut high) = (0.0, 180.0);
+    for _ in 0..HALVINGS {
+        let middle = (low + high) / 2.0;
+        if inside(start + turn * middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    start + turn * low
+}
+
+/// The arrow round `circle` from one shape to the next, and its box. `height`
+/// is the connector's and `band` how thick it is drawn.
+fn arc(circle: Circle, from: &Frame, to: &Frame, height: f64, band: f64) -> (Frame, Arc) {
+    let head = (ARC_HEAD_LENGTH * height / circle.radius).to_degrees();
+    let begins = crossing(circle, from, false);
+    let ends = crossing(circle, to, true) - head;
+    let side = 2.0 * (circle.radius + ARC_REACH * height);
+    let share = |length: f64| (length / side * ARC_SHARE).round() as i64;
+    let angle = |degrees: f64| (degrees.rem_euclid(360.0) * ARC_DEGREE).round() as i64;
+    let adjustments = [
+        share(band),
+        angle(head),
+        angle(ends),
+        angle(begins),
+        share(ARC_HEAD_WIDTH * height),
+    ];
+    let frame = Frame {
+        x: circle.x - side / 2.0,
+        y: circle.y - side / 2.0,
+        width: side,
+        height: side,
+        ..Frame::default()
+    };
+    (frame, adjustments)
 }
 
 /// The corners of a line from `start` to `end`.

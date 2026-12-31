@@ -37,6 +37,19 @@ pub(crate) struct Frame {
     pub line: Option<Line>,
     /// An adjustment the algorithm sets, in place of the layout's.
     pub adjustment: Option<f64>,
+    /// The adjustments of a connector drawn as a circular arrow.
+    pub arc: Option<Arc>,
+}
+
+/// A circular arrow's adjustments, in the preset's units.
+pub(crate) type Arc = [i64; 5];
+
+/// The circle a cycle's nodes stand on, in the cycle node's box.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Circle {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
 }
 
 impl Frame {
@@ -75,6 +88,8 @@ pub(crate) struct Placer<'a> {
     pub frames: Vec<Frame>,
     /// The next text size group.
     pub groups: usize,
+    /// The circles of the cycles that run clockwise, by their nodes.
+    pub circles: HashMap<usize, Circle>,
 }
 
 impl<'a> Placer<'a> {
@@ -85,6 +100,7 @@ impl<'a> Placer<'a> {
             values: vec![Values::default(); tree.nodes.len()],
             frames: vec![Frame::default(); tree.nodes.len()],
             groups: 0,
+            circles: HashMap::new(),
         }
     }
 

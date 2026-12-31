@@ -102,6 +102,7 @@ fn drawn(tree: &Tree, placed: Vec<Frame>) -> Vec<Drawn> {
         // A node with no shape only holds others, and a connector's text is
         // drawn by the connector's own shape.
         let preset = match shape.preset.as_deref() {
+            Some("conn") if frame.arc.is_some() => "circularArrow".to_owned(),
             Some("conn") if node.algorithm.kind == "conn" => arrow(tree, at).to_owned(),
             Some("conn") | None => continue,
             Some(other) => other.to_owned(),
@@ -218,6 +219,13 @@ fn geometry_xml(tree: &Tree, one: &Drawn) -> String {
 /// The adjustments the shape's preset takes: the algorithm's, or else the
 /// layout's.
 fn guides(tree: &Tree, one: &Drawn) -> Vec<(String, i64)> {
+    if let Some(arc) = one.frame.arc {
+        return arc
+            .iter()
+            .enumerate()
+            .map(|(n, &value)| (format!("adj{}", n + 1), value))
+            .collect();
+    }
     if let Some(value) = one.frame.adjustment {
         return vec![("adj".to_owned(), value.round() as i64)];
     }

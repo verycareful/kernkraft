@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kernkraft_drawing::{composed, turn_of, turned, Frame as Box2d};
 use kernkraft_scene::{BlendMode, Path, Rect, Step, Transform};
 
+use crate::draw::Member;
 use crate::{
     AnimationTarget, Deck, Frame, Layer, LayerFrame, Origin, PptxError, SlideDrawing, SlideId,
     TargetPart, Tint,
@@ -114,11 +115,12 @@ fn areas(frame: &LayerFrame, of: Rect) -> Option<Vec<Vec<(f64, f64)>>> {
 }
 
 /// A picture of a shape resting at `layer`'s box, moved as its own target
-/// `part` and the whole shape's `whole` say.
+/// `part` and the whole shape's `whole` say. `resting` is the box `own`
+/// moves from.
 fn piece(
     layer: &Layer,
     part: Option<TargetPart>,
-    bounds: Rect,
+    (bounds, resting): (Rect, Rect),
     whole: Option<&LayerFrame>,
     own: Option<&LayerFrame>,
     slide: (f64, f64),
@@ -126,7 +128,7 @@ fn piece(
     let rest = layer.rect;
     let (whole_change, own_change) = (
         whole.map(|f| change(f, rest, slide)),
-        own.map(|f| change(f, rest, slide)),
+        own.map(|f| change(f, resting, slide)),
     );
     let mut transform = Transform::default();
     let mut shift = (0.0, 0.0);
@@ -189,6 +191,24 @@ fn outline(areas: &[Vec<(f64, f64)>], transform: &Transform) -> Path {
     path
 }
 
+/// The members the group `top` is drawn in so that those `targeted` move on
+/// their own, back to front: a group is opened only where one of them stands
+/// inside it and it is not itself one.
+fn cut_group<'a>(top: u32, targeted: &BTreeSet<u32>, members: &'a [Member]) -> Vec<&'a Member> {
+    let opened: BTreeSet<u32> = members
+        .iter()
+        .filter(|m| targeted.contains(&m.id))
+        .flat_map(|m| m.above.iter().copied())
+        .filter(|id| !targeted.contains(id))
+        .collect();
+    members
+        .iter()
+        .filter(|m| m.above.first() == Some(&top))
+        .filter(|m| m.above.iter().all(|id| opened.contains(id)))
+        .filter(|m| !(m.group && opened.contains(&m.id)))
+        .collect()
+}
+
 impl Deck {
     /// The pictures of each shape `frame` moves, shows or hides. A shape not
     /// listed is as the slide draws it.
@@ -209,38 +229,83 @@ impl Deck {
     ) -> Result<Vec<ShapeFrame>, PptxError> {
         let slide = self.size();
         let shapes: BTreeSet<u32> = frame.layers.iter().map(|l| l.target.shape).collect();
-        let mut found = Vec::new();
-        for shape in shapes {
-            let layer = drawing
+        let top = |shape: u32| {
+            drawing
                 .layers
                 .iter()
-                .find(|l| l.origin == Origin::Slide && l.shape == shape);
-            let Some(layer) = layer else {
-                self.report(
-                    id,
-                    "an animation of a shape inside a group is not played".to_owned(),
-                );
+                .find(|l| l.origin == Origin::Slide && l.shape == shape)
+        };
+        // A shape inside a group is drawn by the group's layer, cut into the
+        // group's members.
+        let inner: BTreeSet<u32> = shapes
+            .iter()
+            .copied()
+            .filter(|&s| top(s).is_none())
+            .collect();
+        let members = if inner.is_empty() {
+            Vec::new()
+        } else {
+            self.members(id)?
+        };
+        let mut animated: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for shape in shapes {
+            match members.iter().find(|m| m.id == shape) {
+                Some(member) if inner.contains(&shape) => {
+                    animated.entry(member.above[0]).or_default().insert(shape);
+                }
+                _ => {
+                    animated.entry(shape).or_default();
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for (shape, targeted) in animated {
+            let Some(layer) = top(shape) else {
+                self.report(id, "an animation of a shape the slide lacks".to_owned());
                 continue;
             };
-            let of = |part: TargetPart| {
+            let of = |shape: u32, part: TargetPart| {
                 let target = AnimationTarget { shape, part };
                 frame.layers.iter().find(|l| l.target == target)
             };
-            let parts: Vec<TargetPart> = frame
-                .layers
-                .iter()
-                .filter(|l| l.target.shape == shape)
-                .map(|l| l.target.part)
-                .collect();
-            let whole = of(TargetPart::Shape);
-            let cuts = self.animation_pieces(id, shape, &parts)?;
-            let pieces = if cuts.is_empty() {
-                vec![piece(layer, None, layer.scene.bounds, whole, None, slide)]
+            let whole = of(shape, TargetPart::Shape);
+            let pieces = if targeted.is_empty() {
+                let parts: Vec<TargetPart> = frame
+                    .layers
+                    .iter()
+                    .filter(|l| l.target.shape == shape)
+                    .map(|l| l.target.part)
+                    .collect();
+                let cuts = self.animation_pieces(id, shape, &parts)?;
+                let rest = layer.rect;
+                if cuts.is_empty() {
+                    let boxes = (layer.scene.bounds, rest);
+                    vec![piece(layer, None, boxes, whole, None, slide)]
+                } else {
+                    cuts.into_iter()
+                        .map(|cut| {
+                            let own = cut.follows.and_then(|part| of(shape, part));
+                            let boxes = (cut.bounds, rest);
+                            piece(layer, Some(cut.draw), boxes, whole, own, slide)
+                        })
+                        .collect()
+                }
             } else {
-                cuts.into_iter()
-                    .map(|cut| {
-                        let own = cut.follows.and_then(of);
-                        piece(layer, Some(cut.draw), cut.bounds, whole, own, slide)
+                if frame.layers.iter().any(|l| {
+                    targeted.contains(&l.target.shape) && l.target.part != TargetPart::Shape
+                }) {
+                    self.report(
+                        id,
+                        "an animation of text inside a group is not played".to_owned(),
+                    );
+                }
+                cut_group(shape, &targeted, &members)
+                    .into_iter()
+                    .map(|member| {
+                        let own = of(member.id, TargetPart::Shape);
+                        let part = Some(TargetPart::Member(member.id));
+                        let boxes = (member.rect, member.rect);
+                        piece(layer, part, boxes, whole, own, slide)
                     })
                     .collect()
             };

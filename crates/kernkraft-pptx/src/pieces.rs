@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use kernkraft_scene::{Rect, Transform};
 use kernkraft_typeset::line::TextLayout;
 
-use crate::draw::{BodyText, Canvas};
+use crate::draw::{BodyText, Canvas, Member};
 use crate::{Deck, Emphasis, Origin, PptxError, SlideId, TargetPart, TextTarget};
 
 /// One part of a shape, drawn by [`Deck::layer_part`].
@@ -69,7 +69,7 @@ impl Text {
 /// Whether `part` takes the character `number` of paragraph `paragraph`.
 fn takes(part: TargetPart, paragraph: u32, number: u32) -> bool {
     match part {
-        TargetPart::Shape => true,
+        TargetPart::Shape | TargetPart::Member(_) => true,
         TargetPart::Background => false,
         TargetPart::Paragraphs(first, last) => (first..=last).contains(&paragraph),
         TargetPart::Characters(first, last) => (first..=last).contains(&number),
@@ -96,7 +96,7 @@ pub(crate) fn run_starts(text: &kernkraft_drawing::Text) -> Vec<Vec<usize>> {
 
 /// `layout` with only the letters, bullets and equations `part` takes.
 pub(crate) fn reveal(layout: &TextLayout, runs: &[Vec<usize>], part: TargetPart) -> TextLayout {
-    if matches!(part, TargetPart::Shape) {
+    if matches!(part, TargetPart::Shape | TargetPart::Member(_)) {
         return layout.clone();
     }
     let text = Text::read(layout);
@@ -286,6 +286,13 @@ impl Deck {
             canvas.part_layer(slide, shape, part)
         })?
         .ok_or(PptxError::NoShape(shape))
+    }
+
+    /// Every shape inside the slide's groups.
+    pub(crate) fn members(&mut self, id: SlideId) -> Result<Vec<Member>, PptxError> {
+        // What cannot be drawn is told when the slide is drawn.
+        let problems = RefCell::new(Vec::new());
+        self.with_canvas(id, &problems, |canvas, slide| canvas.members(slide))
     }
 
     /// The parts `shape` is drawn in so that those `animated` move on their

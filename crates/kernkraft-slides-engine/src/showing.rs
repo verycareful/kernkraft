@@ -42,6 +42,8 @@ pub enum PartRequest {
     Paragraphs { from: u32, to: u32 },
     /// The characters `from` to `to`, counted through the whole text.
     Characters { from: u32, to: u32 },
+    /// The shape of this id inside a group, drawn alone.
+    Member { shape: u32 },
 }
 
 impl From<PartRequest> for TargetPart {
@@ -50,6 +52,7 @@ impl From<PartRequest> for TargetPart {
             PartRequest::Background => TargetPart::Background,
             PartRequest::Paragraphs { from, to } => TargetPart::Paragraphs(from, to),
             PartRequest::Characters { from, to } => TargetPart::Characters(from, to),
+            PartRequest::Member { shape } => TargetPart::Member(shape),
         }
     }
 }
@@ -410,6 +413,7 @@ fn part_fields(part: TargetPart) -> Value {
         TargetPart::Characters(from, to) => {
             json!({ "type": "characters", "from": from, "to": to })
         }
+        TargetPart::Member(shape) => json!({ "type": "member", "shape": shape }),
     }
 }
 

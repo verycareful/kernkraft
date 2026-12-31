@@ -196,3 +196,68 @@ fn a_paragraph_build_moves_only_its_paragraph() {
     count(&steps, &mut letters);
     assert_eq!(letters, 3);
 }
+
+/// Boxes 2 and 3 in group 4, where the group's inner points are the slide's
+/// halved: box 2 shows at (50, 50) and box 3 at (200, 50), each 50 by 25.
+fn grouped() -> String {
+    let inner = |id, x| shape(id, "", &format!("{}{RED}", xfrm(x, 100, 100, 50)), "");
+    let emu = |points: i64| points * 12_700;
+    format!(
+        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"4\" name=\"Group 4\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+         <p:grpSpPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/>\
+         <a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm></p:grpSpPr>{}{}</p:grpSp>",
+        emu(50),
+        emu(50),
+        emu(200),
+        emu(25),
+        emu(100),
+        emu(100),
+        emu(400),
+        emu(50),
+        inner(2, 100),
+        inner(3, 400)
+    )
+}
+
+#[test]
+fn a_shape_inside_a_group_arrives_on_its_own() {
+    let mut deck = deck(&grouped(), &appear(""));
+    let before = at(&mut deck, 0);
+    let found = deck.shape_frames(SLIDE, &before).unwrap();
+    assert_eq!((found.len(), found[0].shape), (1, 4));
+    let pieces: Vec<(Option<TargetPart>, bool)> = found[0]
+        .pieces
+        .iter()
+        .map(|p| (p.part, p.visible))
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            (Some(TargetPart::Member(2)), false),
+            (Some(TargetPart::Member(3)), true)
+        ]
+    );
+    assert_eq!(fills(&deck.still(SLIDE, &before).unwrap()), 1);
+    let after = at(&mut deck, 1);
+    assert_eq!(fills(&deck.still(SLIDE, &after).unwrap()), 2);
+    let alone = deck.layer_part(SLIDE, 4, TargetPart::Member(3)).unwrap();
+    let b = alone.bounds;
+    close((b.x, b.y), (200.0, 50.0));
+    close((b.width, b.height), (50.0, 25.0));
+}
+
+#[test]
+fn a_moved_member_is_carried_from_its_own_place() {
+    let mut deck = deck(&grouped(), "");
+    // Box 2 centred on the slide, at its own size.
+    let frame = moved((0.5, 0.5), (50.0 / 720.0, 25.0 / 540.0), 0.0, 1.0);
+    let found = deck.shape_frames(SLIDE, &frame).unwrap();
+    close(
+        mapped(&found[0].pieces[0].transform, (75.0, 62.5)),
+        (360.0, 270.0),
+    );
+    close(
+        mapped(&found[0].pieces[1].transform, (225.0, 62.5)),
+        (225.0, 62.5),
+    );
+}

@@ -112,7 +112,7 @@ impl Emphasis {
             let letters: usize = paragraph.runs.iter().map(|r| r.text.chars().count()).sum();
             let end = start + letters;
             let drawn = match part {
-                TargetPart::Shape | TargetPart::Background => true,
+                TargetPart::Shape | TargetPart::Background | TargetPart::Member(_) => true,
                 TargetPart::Paragraphs(from, to) => (from as usize..=to as usize).contains(&at),
                 TargetPart::Characters(from, to) => start <= to as usize && end > from as usize,
             };

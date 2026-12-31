@@ -29,6 +29,9 @@ pub enum TargetPart {
     Paragraphs(u32, u32),
     /// First and last character, both counted from 0 and included.
     Characters(u32, u32),
+    /// The shape of this id inside a group: what a picture of the group is
+    /// cut into. No effect names it.
+    Member(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -129,12 +132,14 @@ impl Deck {
     pub fn timeline(&mut self, id: SlideId) -> Result<Timeline, PptxError> {
         let drawing = self.layers(id)?;
         let (width, height) = self.size();
+        let inner = self.members(id)?;
         let geometry = drawing
             .layers
             .iter()
             .filter(|l| l.origin == Origin::Slide)
-            .map(|l| {
-                let r = l.rect;
+            .map(|l| (l.shape, l.rect))
+            .chain(inner.iter().map(|m| (m.id, m.rect)))
+            .map(|(shape, r)| {
                 let centre = (r.x + r.width / 2.0, r.y + r.height / 2.0);
                 let place = [
                     centre.0 / width,
@@ -142,7 +147,7 @@ impl Deck {
                     r.width / width,
                     r.height / height,
                 ];
-                (l.shape, place)
+                (shape, place)
             })
             .collect();
         let problems = RefCell::new(Vec::new());

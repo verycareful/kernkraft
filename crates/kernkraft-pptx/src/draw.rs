@@ -45,6 +45,18 @@ use crate::shapes::{self, Shape, ShapeKind};
 use crate::xml;
 use crate::{Kind, Layer, Origin, PptxError, ShapeText, SlideDrawing, TargetPart, TextLine};
 
+/// A shape inside one of the slide's groups.
+#[derive(Debug, Clone)]
+pub(crate) struct Member {
+    pub id: u32,
+    /// The groups that hold it, the slide's own first.
+    pub above: Vec<u32>,
+    /// Where it stands on the slide, not turned.
+    pub rect: Rect,
+    /// Whether it is a group itself.
+    pub group: bool,
+}
+
 /// What every part of one slide is drawn with.
 pub struct Canvas<'a> {
     pub package: &'a Package,
@@ -371,8 +383,22 @@ impl Canvas<'_> {
             if shape.hidden {
                 continue;
             }
+            // Drawing one member of the group leaves the others out; a member
+            // that is itself a group is drawn whole.
+            let wanted = match self.part {
+                TargetPart::Member(member) => Some(member == shape.id),
+                _ => None,
+            };
             if shape.kind == ShapeKind::Group {
-                self.group(source, shape.node, outer, look, steps, texts)?;
+                let whole = Canvas {
+                    part: TargetPart::Shape,
+                    ..*self
+                };
+                let canvas = if wanted == Some(true) { &whole } else { self };
+                canvas.group(source, shape.node, outer, look, steps, texts)?;
+                continue;
+            }
+            if wanted == Some(false) {
                 continue;
             }
             let Some(own) = self.frame_of(source, &shape)? else {
@@ -499,7 +525,8 @@ impl Canvas<'_> {
             return Ok(None);
         };
         let has_text = shape.kind == ShapeKind::Shape || shape.kind == ShapeKind::Connector;
-        if part != TargetPart::Shape && !has_text {
+        let member = matches!(part, TargetPart::Member(_)) && shape.kind == ShapeKind::Group;
+        if part != TargetPart::Shape && !has_text && !member {
             return Err(PptxError::Unsupported(
                 "only a shape's text animates on its own".to_owned(),
             ));
@@ -507,6 +534,72 @@ impl Canvas<'_> {
         let canvas = Canvas { part, ..*self };
         let layer = canvas.object(source, &shape, &mut Vec::new())?;
         Ok(layer.map(|l| l.scene))
+    }
+
+    /// Every shape inside the slide's groups, in drawing order, each with
+    /// the box it stands in on the slide.
+    pub fn members(&self, slide: &Part) -> Result<Vec<Member>, PptxError> {
+        let source = Source {
+            part: slide,
+            origin: Origin::Slide,
+        };
+        let mut found = Vec::new();
+        let Some(tree) = shapes::tree(&slide.doc) else {
+            return Ok(found);
+        };
+        for shape in shapes::children(&slide.doc, tree) {
+            if shape.kind == ShapeKind::Group && !shape.hidden {
+                self.members_of(source, &shape, &mut Vec::new(), &mut Vec::new(), &mut found)?;
+            }
+        }
+        Ok(found)
+    }
+
+    /// Adds what stands inside `group` to `found`: `above` holds the ids of
+    /// the groups down to it, and `outer` their places.
+    fn members_of(
+        &self,
+        source: Source<'_>,
+        group: &Shape,
+        above: &mut Vec<u32>,
+        outer: &mut Vec<GroupTransform>,
+        found: &mut Vec<Member>,
+    ) -> Result<(), PptxError> {
+        let doc = &source.part.doc;
+        let properties = xml::child(doc, group.node, "grpSpPr");
+        let Some(xfrm) = properties.and_then(|p| xml::a_child(doc, p, "xfrm")) else {
+            return Ok(());
+        };
+        outer.push(GroupTransform::read(doc, xfrm)?);
+        above.push(group.id);
+        for shape in shapes::children(doc, group.node) {
+            if shape.hidden {
+                continue;
+            }
+            let own = if shape.kind == ShapeKind::Group {
+                xml::child(doc, shape.node, "grpSpPr")
+                    .and_then(|p| xml::a_child(doc, p, "xfrm"))
+                    .map(|x| GroupTransform::read(doc, x).map(|t| t.frame))
+                    .transpose()?
+            } else {
+                self.frame_of(source, &shape)?
+            };
+            let Some(own) = own else {
+                continue;
+            };
+            found.push(Member {
+                id: shape.id,
+                above: above.clone(),
+                rect: outer.iter().rev().fold(own, carry).rect,
+                group: shape.kind == ShapeKind::Group,
+            });
+            if shape.kind == ShapeKind::Group {
+                self.members_of(source, &shape, above, outer, found)?;
+            }
+        }
+        above.pop();
+        outer.pop();
+        Ok(())
     }
 
     /// Every text of the slide's top level object whose layer is `layer`,

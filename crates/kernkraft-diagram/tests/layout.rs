@@ -469,6 +469,65 @@ fn an_edge_nothing_names_is_read_from_the_middle_and_size() {
 }
 
 #[test]
+fn edges_and_sizes_nothing_names_come_from_the_ones_named() {
+    let set = |name: &str, kind: &str, from: &str, fact: f64| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"ch\" forName=\"{name}\" refType=\"{from}\" fact=\"{fact}\"/>"
+        )
+    };
+    let of = |name: &str, kind: &str, edge: &str, other: &str| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"ch\" forName=\"{name}\" refType=\"{edge}\" refFor=\"ch\" refForName=\"{other}\"/>"
+        )
+    };
+    // A dot set by its far edge, a line down to its near one, and a bar as
+    // wide as the line's far edge is from its near one.
+    let constraints = [
+        set("dot", "w", "w", 0.1),
+        set("dot", "h", "w", 0.1),
+        set("dot", "b", "h", 0.9),
+        set("line", "l", "w", 0.1),
+        set("line", "r", "w", 0.5),
+        set("line", "t", "h", 0.0),
+        of("line", "b", "t", "dot"),
+        set("bar", "h", "h", 0.1),
+        set("bar", "t", "h", 0.9),
+        of("bar", "w", "w", "line"),
+    ]
+    .concat();
+    let rect = |name: &str| {
+        format!("<dgm:layoutNode name=\"{name}\"><dgm:shape type=\"rect\"/></dgm:layoutNode>")
+    };
+    let root = format!(
+        "<dgm:alg type=\"composite\"/><dgm:constrLst>{constraints}</dgm:constrLst>{}{}{}",
+        rect("dot"),
+        rect("line"),
+        rect("bar")
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    // What they cover is 200 across, so it is moved 100 to the middle.
+    assert_places(
+        &shapes,
+        &[
+            ("dot", [100.0, 140.0, 40.0, 40.0]),
+            ("line", [140.0, 0.0, 160.0, 140.0]),
+            ("bar", [100.0, 180.0, 160.0, 20.0]),
+        ],
+    );
+}
+
+#[test]
+fn a_square_too_tall_for_its_holder_takes_the_holders_height() {
+    let root = "<dgm:alg type=\"composite\"/><dgm:constrLst>\
+        <dgm:constr type=\"w\" for=\"ch\" forName=\"dot\" refType=\"w\"/>\
+        <dgm:constr type=\"h\" for=\"ch\" forName=\"dot\" refType=\"w\" refFor=\"ch\" refForName=\"dot\" op=\"equ\"/>\
+        </dgm:constrLst>\
+        <dgm:layoutNode name=\"dot\"><dgm:shape type=\"ellipse\"/></dgm:layoutNode>";
+    let shapes = draw(three(), root, 400.0, 200.0);
+    assert_places(&shapes, &[("dot", [100.0, 0.0, 200.0, 200.0])]);
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

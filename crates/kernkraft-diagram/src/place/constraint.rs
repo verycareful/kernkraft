@@ -103,13 +103,25 @@ impl Placer<'_> {
         if is_font(kind) {
             return values.font;
         }
-        // An edge nothing names is that of a box set by its middle.
+        // An edge nothing names comes from the middle or the far edge and the
+        // size, each moved by what is named after it with `Off`.
+        let moved =
+            |name: &str| Some(values.get(name)? + values.get(&format!("{name}Off")).unwrap_or(0.0));
         let from_middle = |middle: &str, size: &str, side: f64| {
-            Some(values.get(middle)? + side * values.get(size)? / 2.0)
+            Some(values.get(middle)? + side * moved(size)? / 2.0)
         };
         let held = match kind {
-            "l" => values.get("l").or_else(|| from_middle("ctrX", "w", -1.0)),
-            "t" => values.get("t").or_else(|| from_middle("ctrY", "h", -1.0)),
+            // And a size nothing names from the two edges.
+            "w" => values.get("w").or_else(|| Some(moved("r")? - moved("l")?)),
+            "h" => values.get("h").or_else(|| Some(moved("b")? - moved("t")?)),
+            "l" => values
+                .get("l")
+                .or_else(|| from_middle("ctrX", "w", -1.0))
+                .or_else(|| Some(moved("r")? - moved("w")?)),
+            "t" => values
+                .get("t")
+                .or_else(|| from_middle("ctrY", "h", -1.0))
+                .or_else(|| Some(moved("b")? - moved("h")?)),
             "r" => values
                 .get("r")
                 .or_else(|| from_middle("ctrX", "w", 1.0))
@@ -260,8 +272,21 @@ impl Placer<'_> {
                     (kind, constraint.from_kind.as_deref()),
                     ("h", Some("w")) | ("w", Some("h"))
                 );
+            // A child said to be as tall as it is wide, and too tall for what
+            // holds it, is made square at that height.
+            let square = follows
+                && kind == "h"
+                && constraint.operator == Operator::Equal
+                && constraint.relation == Relation::Child;
+            let room = self.values[node]
+                .get("h")
+                .filter(|&room| square && value > room);
             for target in targets {
                 let values = &mut self.values[target];
+                if let Some(room) = room {
+                    values.lengths.insert("w".to_owned(), room);
+                }
+                let value = room.unwrap_or(value);
                 let present = values.get(kind);
                 values
                     .lengths

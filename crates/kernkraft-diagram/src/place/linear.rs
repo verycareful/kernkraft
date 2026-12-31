@@ -125,7 +125,14 @@ impl Placer<'_> {
             linked |= self.values[child].linked && !self.is_transition(child);
         }
         let (length, breadth) = turned((width, height));
-        let gap = self.values[node].get("sp").unwrap_or(0.0);
+        // A row whose transitions are its spaces takes no other.
+        let spaced = children
+            .iter()
+            .any(|&c| self.is_transition(c) && nodes[c].algorithm.kind == "sp");
+        let gap = self.values[node]
+            .get("sp")
+            .filter(|_| !spaced)
+            .unwrap_or(0.0);
         let gaps = gap * children.len().saturating_sub(1) as f64;
         let total: f64 = sizes.iter().map(|s| s.0).sum::<f64>() + gaps;
         let widest = sizes.iter().map(|s| s.1).fold(0.0, f64::max);

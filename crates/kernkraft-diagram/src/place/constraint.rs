@@ -231,6 +231,13 @@ impl Placer<'_> {
                 (None, Some(v)) => Some(v * POINTS_PER_MILLIMETRE),
                 // The algorithm works out a connector's length.
                 (None, None) if kind == "connDist" => None,
+                // Several made equal, with no length named for them.
+                (None, None)
+                    if constraint.operator == Operator::Equal
+                        && constraint.relation != Relation::Itself =>
+                {
+                    None
+                }
                 (None, None) => Some(0.0),
             };
             let Some(value) = value.filter(|v| v.is_finite()) else {

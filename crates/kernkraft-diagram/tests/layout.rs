@@ -337,6 +337,31 @@ fn a_hierarchy_centres_over_a_child_made_of_shapes_by_its_whole() {
 }
 
 #[test]
+fn heights_made_equal_with_no_length_named_stay_as_they_are() {
+    // The same row, its heights then said to be equal.
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>{}\
+         <dgm:constr type=\"h\" for=\"ch\" ptType=\"node\" op=\"equ\"/></dgm:constrLst>{}",
+        sized(1.0, 0.5, 0.25),
+        boxes_and(
+            "box",
+            "<dgm:layoutNode name=\"gap\"><dgm:alg type=\"sp\"/></dgm:layoutNode>"
+        )
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    let (wide, tall, step) = (800.0 / 7.0, 400.0 / 7.0, 1000.0 / 7.0);
+    let top = (200.0 - tall) / 2.0;
+    assert_places(
+        &shapes,
+        &[
+            ("box", [0.0, top, wide, tall]),
+            ("box", [step, top, wide, tall]),
+            ("box", [2.0 * step, top, wide, tall]),
+        ],
+    );
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

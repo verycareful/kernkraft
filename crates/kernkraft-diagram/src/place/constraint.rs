@@ -141,7 +141,8 @@ impl Placer<'_> {
     }
 
     /// What the node says of its own width and height (`h refType="w"`), and
-    /// a composite's aspect ratio, applied to a size it was given.
+    /// a composite's aspect ratio, applied to a size it was given. A plain
+    /// length of its own stands only where what holds it names none.
     pub(super) fn own(&self, node: usize, mut size: (f64, f64)) -> (f64, f64) {
         for constraint in &self.nodes[node].constraints {
             if constraint.relation != Relation::Itself
@@ -152,7 +153,12 @@ impl Placer<'_> {
             let value = match (constraint.from_kind.as_deref(), constraint.value) {
                 (Some("w"), _) => size.0 * constraint.factor,
                 (Some("h"), _) => size.1 * constraint.factor,
-                (None, Some(v)) => v * POINTS_PER_MILLIMETRE,
+                (None, Some(v))
+                    if matches!(constraint.operator, Operator::AtMost | Operator::AtLeast)
+                        || self.values[node].get(&constraint.kind).is_none() =>
+                {
+                    v * POINTS_PER_MILLIMETRE
+                }
                 _ => continue,
             };
             let target = match constraint.kind.as_str() {

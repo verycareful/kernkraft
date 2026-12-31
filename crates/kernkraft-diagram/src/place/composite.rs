@@ -36,24 +36,25 @@ impl Placer<'_> {
         for &child in &nodes[node].children {
             let (wide, tall) = self.wanted(child, (width, height));
             let values = &self.values[child];
+            // An edge or a size is moved by what is named after it with `Off`.
+            let offset = |name: &str| values.get(&format!("{name}Off")).unwrap_or(0.0);
+            let edge = |name: &str| values.get(name).map(|v| v + offset(name));
             // Two edges, or an edge and the middle, give a size too.
             let size = |own: &str, low: &str, high: &str, middle: &str, else_: f64| {
-                if values.get(own).is_some() {
-                    return else_;
-                }
-                match (values.get(low), values.get(high), values.get(middle)) {
+                let given = match (edge(low), edge(high), values.get(middle)) {
+                    _ if values.get(own).is_some() => else_,
                     (Some(l), Some(r), _) => r - l,
                     (Some(l), None, Some(c)) => (c - l) * 2.0,
                     (None, Some(r), Some(c)) => (r - c) * 2.0,
                     _ => else_,
-                }
+                };
+                given + offset(own)
             };
             let wide = size("w", "l", "r", "ctrX", wide);
             let tall = size("h", "t", "b", "ctrY", tall);
             let start = |low: &str, high: &str, middle: &str, offset: &str, size: f64| {
-                let at = values
-                    .get(low)
-                    .or_else(|| values.get(high).map(|r| r - size))
+                let at = edge(low)
+                    .or_else(|| edge(high).map(|r| r - size))
                     .or_else(|| values.get(middle).map(|c| c - size / 2.0))
                     .unwrap_or(0.0);
                 at + values.get(offset).unwrap_or(0.0)

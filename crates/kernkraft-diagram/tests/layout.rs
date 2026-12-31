@@ -231,6 +231,56 @@ fn a_row_shrinks_to_fit_and_a_gap_draws_nothing() {
 }
 
 #[test]
+fn a_length_from_what_holds_a_node_stands_over_its_own() {
+    // The row of the test above: the gap says it is 100 mm wide, and the row
+    // that holds it says 100 points.
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>{}</dgm:constrLst>{}",
+        sized(1.0, 0.5, 0.25),
+        boxes_and(
+            "box",
+            "<dgm:layoutNode name=\"gap\"><dgm:alg type=\"sp\"/><dgm:constrLst>\
+             <dgm:constr type=\"w\" val=\"100\"/></dgm:constrLst></dgm:layoutNode>"
+        )
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    let (wide, tall, step) = (800.0 / 7.0, 400.0 / 7.0, 1000.0 / 7.0);
+    let top = (200.0 - tall) / 2.0;
+    assert_places(
+        &shapes,
+        &[
+            ("box", [0.0, top, wide, tall]),
+            ("box", [step, top, wide, tall]),
+            ("box", [2.0 * step, top, wide, tall]),
+        ],
+    );
+}
+
+#[test]
+fn a_composite_moves_edges_and_sizes_by_their_offsets() {
+    let set = |kind: &str, from: &str, fact: f64| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"ch\" forName=\"a\" refType=\"{from}\" fact=\"{fact}\"/>"
+        )
+    };
+    // 400 wide less 200, and from the top to 200 less 50 at the bottom.
+    let constraints = [
+        set("w", "w", 1.0),
+        set("wOff", "w", -0.5),
+        set("t", "h", 0.0),
+        set("b", "h", 1.0),
+        set("bOff", "h", -0.25),
+    ]
+    .concat();
+    let root = format!(
+        "<dgm:alg type=\"composite\"/><dgm:constrLst>{constraints}</dgm:constrLst>\
+         <dgm:layoutNode name=\"a\"><dgm:shape type=\"rect\"/></dgm:layoutNode>"
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    assert_places(&shapes, &[("a", [100.0, 25.0, 200.0, 150.0])]);
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

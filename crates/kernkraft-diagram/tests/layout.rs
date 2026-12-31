@@ -362,6 +362,29 @@ fn heights_made_equal_with_no_length_named_stay_as_they_are() {
 }
 
 #[test]
+fn a_line_without_arrows_is_as_thick_as_its_stem() {
+    let line = "<dgm:layoutNode name=\"line\"><dgm:alg type=\"conn\">\
+         <dgm:param type=\"endSty\" val=\"noArr\"/></dgm:alg><dgm:shape type=\"conn\"/>\
+         <dgm:constrLst><dgm:constr type=\"stemThick\" refType=\"h\" fact=\"0.1\"/></dgm:constrLst>\
+         </dgm:layoutNode>";
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>{}\
+         <dgm:constr type=\"h\" for=\"ch\" ptType=\"sibTrans\" refType=\"h\" fact=\"0.5\"/>\
+         </dgm:constrLst>{}",
+        sized(1.0, 0.5, 0.25),
+        boxes_and("box", line)
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    // The row shrinks by 2/7, and the line's 100 with it: a tenth of that.
+    let stem = shapes.iter().find(|s| s.name == "line").unwrap();
+    assert!(
+        (stem.place[3] - 20.0 / 7.0).abs() < CLOSE,
+        "{:?}",
+        stem.place
+    );
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

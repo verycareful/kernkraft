@@ -201,7 +201,13 @@ impl Placer<'_> {
                 let length = (distance - first - last).max(0.0);
                 // The algorithm that holds the connector has shrunk the
                 // thickness its constraints gave with everything else.
-                let thickness = if values.get("h").is_some() {
+                // A plain line is as thick as its stem.
+                let stem = values
+                    .get("stemThick")
+                    .filter(|_| beginning != "arr" && ending == "noArr");
+                let thickness = if let Some(stem) = stem {
+                    stem
+                } else if values.get("h").is_some() {
                     self.frames[connector].height
                 } else {
                     a.height.min(b.height) / 4.0

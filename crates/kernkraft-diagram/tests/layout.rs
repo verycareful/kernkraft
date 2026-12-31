@@ -540,6 +540,30 @@ fn a_square_too_tall_for_its_holder_takes_the_holders_height() {
 }
 
 #[test]
+fn a_child_said_to_be_as_tall_as_another_stays_so_after_shrinking() {
+    // The card is half as tall as it is wide at most, so shrinking the row
+    // shortens it, and the spine beside it with it.
+    let root = "<dgm:alg type=\"lin\"/><dgm:constrLst>\
+        <dgm:constr type=\"w\" for=\"ch\" forName=\"card\" refType=\"w\"/>\
+        <dgm:constr type=\"h\" for=\"ch\" forName=\"card\" refType=\"h\"/>\
+        <dgm:constr type=\"w\" for=\"ch\" forName=\"spine\" refType=\"w\" fact=\"0.1\"/>\
+        <dgm:constr type=\"h\" for=\"ch\" forName=\"spine\" refType=\"h\" refFor=\"ch\" refForName=\"card\" op=\"equ\"/>\
+        </dgm:constrLst>\
+        <dgm:layoutNode name=\"card\"><dgm:alg type=\"sp\"/><dgm:shape type=\"rect\"/>\
+        <dgm:constrLst><dgm:constr type=\"h\" refType=\"w\" op=\"lte\" fact=\"0.5\"/></dgm:constrLst></dgm:layoutNode>\
+        <dgm:layoutNode name=\"spine\"><dgm:alg type=\"sp\"/><dgm:shape type=\"rect\"/></dgm:layoutNode>";
+    let shapes = draw(three(), root, 400.0, 200.0);
+    let (card, high) = (4000.0 / 11.0, 2000.0 / 11.0);
+    assert_places(
+        &shapes,
+        &[
+            ("card", [0.0, (200.0 - high) / 2.0, card, high]),
+            ("spine", [card, (200.0 - high) / 2.0, 400.0 - card, high]),
+        ],
+    );
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

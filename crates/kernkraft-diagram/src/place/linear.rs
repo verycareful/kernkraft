@@ -5,6 +5,7 @@
 //! fit, and in both directions where a child's height follows its width.
 
 use super::{Placer, MOST_DEPTH};
+use crate::layout::{Operator, Relation};
 
 /// Whether the algorithm stacks its children from the top or the bottom.
 fn stacks(direction: &str) -> bool {
@@ -96,6 +97,35 @@ impl Placer<'_> {
         }
     }
 
+    /// Keeps a child said to be as tall or as wide as another so, where that
+    /// other's own word on its shape changed it across the row or column.
+    /// The sizes are turned as the row's are: along, then across.
+    fn equalise(&self, node: usize, sizes: &mut [(f64, f64)], down: bool) {
+        let across = if down { "w" } else { "h" };
+        let children = &self.nodes[node].children;
+        let named = |child: usize, name: &str| self.nodes[child].name.as_str() == name;
+        for constraint in &self.nodes[node].constraints {
+            let equal = constraint.operator == Operator::Equal
+                && constraint.relation == Relation::Child
+                && constraint.from_relation == Relation::Child
+                && constraint.kind == across
+                && constraint.from_kind.as_deref() == Some(across);
+            let (true, Some(name), Some(from)) = (equal, &constraint.name, &constraint.from_name)
+            else {
+                continue;
+            };
+            let Some(source) = children.iter().position(|&c| named(c, from)) else {
+                continue;
+            };
+            let value = sizes[source].1 * constraint.factor;
+            for (target, &child) in children.iter().enumerate() {
+                if named(child, name) {
+                    sizes[target].1 = value;
+                }
+            }
+        }
+    }
+
     pub(super) fn linear(
         &mut self,
         node: usize,
@@ -151,7 +181,7 @@ impl Placer<'_> {
             over = along;
         }
         // Each child's own word on its shape holds for the shrunk size.
-        let shrunk: Vec<(f64, f64)> = children
+        let mut shrunk: Vec<(f64, f64)> = children
             .iter()
             .zip(&sizes)
             .zip(&starts)
@@ -160,6 +190,7 @@ impl Placer<'_> {
                 turned(self.own(child, turned((size * along, broad * over))))
             })
             .collect();
+        self.equalise(node, &mut shrunk, down);
         // The nodes line up with each other, and together stand in the middle.
         let group = children
             .iter()

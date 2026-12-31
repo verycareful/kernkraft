@@ -122,7 +122,15 @@ impl Placer<'_> {
             let start = self.start(child, (width, height), depth);
             starts.push(turned(start));
             sizes.push(turned(self.own(child, start)));
-            linked |= self.values[child].linked && !self.is_transition(child);
+            // Shrinking along the row or column shrinks across only where
+            // the size across follows the one along.
+            let values = &self.values[child];
+            let follows = if down {
+                values.width_follows
+            } else {
+                values.height_follows
+            };
+            linked |= follows && !self.is_transition(child);
         }
         let (length, breadth) = turned((width, height));
         // A row whose transitions are its spaces takes no other.

@@ -55,9 +55,11 @@ pub(crate) struct Values {
     pub margins: HashMap<String, f64>,
     /// Nodes of one group take the same text size.
     pub group: Option<usize>,
-    /// Whether the height follows the width, or the width the height, so that
-    /// shrinking one shrinks both.
-    pub linked: bool,
+    /// Whether the width follows the height, so that shrinking the height
+    /// shrinks both.
+    pub width_follows: bool,
+    /// Whether the height follows the width.
+    pub height_follows: bool,
 }
 
 impl Values {

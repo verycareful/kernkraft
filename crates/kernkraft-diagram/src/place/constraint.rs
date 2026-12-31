@@ -103,12 +103,20 @@ impl Placer<'_> {
         if is_font(kind) {
             return values.font;
         }
+        // An edge nothing names is that of a box set by its middle.
+        let from_middle = |middle: &str, size: &str, side: f64| {
+            Some(values.get(middle)? + side * values.get(size)? / 2.0)
+        };
         let held = match kind {
+            "l" => values.get("l").or_else(|| from_middle("ctrX", "w", -1.0)),
+            "t" => values.get("t").or_else(|| from_middle("ctrY", "h", -1.0)),
             "r" => values
                 .get("r")
+                .or_else(|| from_middle("ctrX", "w", 1.0))
                 .or_else(|| Some(values.get("l").unwrap_or(0.0) + values.get("w")?)),
             "b" => values
                 .get("b")
+                .or_else(|| from_middle("ctrY", "h", 1.0))
                 .or_else(|| Some(values.get("t").unwrap_or(0.0) + values.get("h")?)),
             "ctrX" => values
                 .get("ctrX")
@@ -258,7 +266,8 @@ impl Placer<'_> {
                 values
                     .lengths
                     .insert(kind.to_owned(), apply(constraint.operator, present, value));
-                values.linked |= follows;
+                values.width_follows |= follows && kind == "w";
+                values.height_follows |= follows && kind == "h";
             }
         }
     }

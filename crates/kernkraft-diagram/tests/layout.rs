@@ -410,6 +410,65 @@ fn a_row_spaced_by_its_transitions_takes_no_other_space() {
 }
 
 #[test]
+fn a_row_whose_widths_follow_its_heights_shrinks_along_itself_only() {
+    // Three squares of the height, 600 long in 400.
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>\
+         <dgm:constr type=\"h\" for=\"ch\" ptType=\"node\" refType=\"h\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" ptType=\"node\" refType=\"h\" refFor=\"ch\" refPtType=\"node\"/>\
+         </dgm:constrLst>{}",
+        boxes("box")
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    let wide = 400.0 / 3.0;
+    assert_places(
+        &shapes,
+        &[
+            ("box", [0.0, 0.0, wide, 200.0]),
+            ("box", [wide, 0.0, wide, 200.0]),
+            ("box", [2.0 * wide, 0.0, wide, 200.0]),
+        ],
+    );
+}
+
+#[test]
+fn an_edge_nothing_names_is_read_from_the_middle_and_size() {
+    let set = |name: &str, kind: &str, from: &str, fact: f64| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"ch\" forName=\"{name}\" refType=\"{from}\" fact=\"{fact}\"/>"
+        )
+    };
+    // A dot set by its middle, and a line from the top down to it.
+    let constraints = [
+        set("dot", "w", "w", 0.1),
+        set("dot", "h", "w", 0.1),
+        set("dot", "ctrY", "h", 0.8),
+        set("line", "w", "w", 0.1),
+        set("line", "t", "h", 0.0),
+        "<dgm:constr type=\"b\" for=\"ch\" forName=\"line\" refType=\"t\" refFor=\"ch\" refForName=\"dot\"/>"
+            .to_owned(),
+    ]
+    .concat();
+    let rect = |name: &str| {
+        format!("<dgm:layoutNode name=\"{name}\"><dgm:shape type=\"rect\"/></dgm:layoutNode>")
+    };
+    let root = format!(
+        "<dgm:alg type=\"composite\"/><dgm:constrLst>{constraints}</dgm:constrLst>{}{}",
+        rect("dot"),
+        rect("line")
+    );
+    let shapes = draw(three(), &root, 400.0, 200.0);
+    // The dot runs from 140 to 180, and both are centred.
+    assert_places(
+        &shapes,
+        &[
+            ("dot", [180.0, 150.0, 40.0, 40.0]),
+            ("line", [180.0, 10.0, 40.0, 140.0]),
+        ],
+    );
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

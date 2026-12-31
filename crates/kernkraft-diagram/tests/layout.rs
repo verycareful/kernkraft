@@ -518,13 +518,25 @@ fn edges_and_sizes_nothing_names_come_from_the_ones_named() {
 
 #[test]
 fn a_square_too_tall_for_its_holder_takes_the_holders_height() {
+    // The box beside the dot keeps its own quarter of the width, so a dot
+    // left 400 tall would not come out the same after fitting.
     let root = "<dgm:alg type=\"composite\"/><dgm:constrLst>\
         <dgm:constr type=\"w\" for=\"ch\" forName=\"dot\" refType=\"w\"/>\
         <dgm:constr type=\"h\" for=\"ch\" forName=\"dot\" refType=\"w\" refFor=\"ch\" refForName=\"dot\" op=\"equ\"/>\
+        <dgm:constr type=\"l\" for=\"ch\" forName=\"side\" refType=\"r\" refFor=\"ch\" refForName=\"dot\"/>\
+        <dgm:constr type=\"w\" for=\"ch\" forName=\"side\" refType=\"w\" fact=\"0.25\"/>\
+        <dgm:constr type=\"h\" for=\"ch\" forName=\"side\" refType=\"h\"/>\
         </dgm:constrLst>\
-        <dgm:layoutNode name=\"dot\"><dgm:shape type=\"ellipse\"/></dgm:layoutNode>";
+        <dgm:layoutNode name=\"dot\"><dgm:shape type=\"ellipse\"/></dgm:layoutNode>\
+        <dgm:layoutNode name=\"side\"><dgm:shape type=\"rect\"/></dgm:layoutNode>";
     let shapes = draw(three(), root, 400.0, 200.0);
-    assert_places(&shapes, &[("dot", [100.0, 0.0, 200.0, 200.0])]);
+    assert_places(
+        &shapes,
+        &[
+            ("dot", [50.0, 0.0, 200.0, 200.0]),
+            ("side", [250.0, 0.0, 100.0, 200.0]),
+        ],
+    );
 }
 
 #[test]

@@ -26,11 +26,17 @@ impl Placer<'_> {
     fn anchor(&self, child: usize, down: bool) -> f64 {
         let frame = &self.frames[child];
         let start = if down { frame.x } else { frame.y };
-        let own = self.nodes[child]
-            .children
-            .iter()
-            .copied()
-            .find(|&c| !self.is_tree(c) && !self.is_transition(c));
+        // What is no tree is one shape, however many it is made of.
+        let own = self
+            .is_tree(child)
+            .then(|| {
+                self.nodes[child]
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&c| !self.is_tree(c) && !self.is_transition(c))
+            })
+            .flatten();
         start
             + own.map_or_else(
                 || {

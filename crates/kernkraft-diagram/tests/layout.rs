@@ -281,6 +281,62 @@ fn a_composite_moves_edges_and_sizes_by_their_offsets() {
 }
 
 #[test]
+fn a_composite_child_with_no_width_runs_to_the_far_edge() {
+    let root = "<dgm:alg type=\"composite\"/><dgm:constrLst>\
+         <dgm:constr type=\"l\" for=\"ch\" forName=\"a\" refType=\"w\" fact=\"0.25\"/>\
+         </dgm:constrLst><dgm:layoutNode name=\"a\"><dgm:shape type=\"rect\"/></dgm:layoutNode>";
+    let shapes = draw(three(), root, 400.0, 200.0);
+    // 300 wide, and then centred.
+    assert_places(&shapes, &[("a", [50.0, 0.0, 300.0, 200.0])]);
+}
+
+#[test]
+fn a_hierarchy_centres_over_a_child_made_of_shapes_by_its_whole() {
+    let rect = |name: &str| {
+        format!("<dgm:layoutNode name=\"{name}\"><dgm:shape type=\"rect\"/></dgm:layoutNode>")
+    };
+    // A picture on a fifth of the width and words beside it.
+    let pair = format!(
+        "<dgm:layoutNode name=\"pair\"><dgm:alg type=\"composite\"/><dgm:constrLst>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"picture\" refType=\"w\" fact=\"0.2\"/>\
+         <dgm:constr type=\"l\" for=\"ch\" forName=\"words\" refType=\"w\" fact=\"0.2\"/>\
+         </dgm:constrLst>{}{}</dgm:layoutNode>",
+        rect("picture"),
+        rect("words")
+    );
+    let root = format!(
+        "<dgm:alg type=\"hierChild\"/><dgm:constrLst>\
+         <dgm:constr type=\"w\" for=\"des\" forName=\"box\" refType=\"w\"/>\
+         <dgm:constr type=\"h\" for=\"des\" forName=\"box\" refType=\"w\" fact=\"0.25\"/>\
+         <dgm:constr type=\"w\" for=\"des\" forName=\"pair\" refType=\"w\"/>\
+         <dgm:constr type=\"h\" for=\"des\" forName=\"pair\" refType=\"w\" fact=\"0.25\"/>\
+         </dgm:constrLst>\
+         <dgm:forEach name=\"tops\" axis=\"ch\" ptType=\"node\">\
+         <dgm:layoutNode name=\"top\"><dgm:alg type=\"hierRoot\"/>\
+         <dgm:layoutNode name=\"box\"><dgm:alg type=\"tx\"/><dgm:shape type=\"rect\"/>\
+         <dgm:presOf axis=\"self\"/></dgm:layoutNode>\
+         <dgm:layoutNode name=\"kids\"><dgm:alg type=\"hierChild\">\
+         <dgm:param type=\"linDir\" val=\"fromT\"/></dgm:alg>\
+         <dgm:forEach name=\"lower\" axis=\"ch\" ptType=\"node\">{pair}</dgm:forEach>\
+         </dgm:layoutNode></dgm:layoutNode></dgm:forEach>"
+    );
+    let shapes = draw(
+        data(&[("One", None), ("Two", Some(0))]),
+        &root,
+        400.0,
+        200.0,
+    );
+    assert_places(
+        &shapes,
+        &[
+            ("box", [0.0, 0.0, 400.0, 100.0]),
+            ("picture", [0.0, 100.0, 80.0, 100.0]),
+            ("words", [80.0, 100.0, 320.0, 100.0]),
+        ],
+    );
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

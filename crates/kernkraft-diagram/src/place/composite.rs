@@ -40,18 +40,21 @@ impl Placer<'_> {
             let offset = |name: &str| values.get(&format!("{name}Off")).unwrap_or(0.0);
             let edge = |name: &str| values.get(name).map(|v| v + offset(name));
             // Two edges, or an edge and the middle, give a size too.
-            let size = |own: &str, low: &str, high: &str, middle: &str, else_: f64| {
+            // A size nothing names runs from its low edge to the far side of
+            // the composite.
+            let size = |own: &str, low: &str, high: &str, middle: &str, else_: f64, room: f64| {
                 let given = match (edge(low), edge(high), values.get(middle)) {
                     _ if values.get(own).is_some() => else_,
                     (Some(l), Some(r), _) => r - l,
                     (Some(l), None, Some(c)) => (c - l) * 2.0,
                     (None, Some(r), Some(c)) => (r - c) * 2.0,
+                    (Some(l), None, None) if l > 0.0 && l < room => else_.min(room - l),
                     _ => else_,
                 };
                 given + offset(own)
             };
-            let wide = size("w", "l", "r", "ctrX", wide);
-            let tall = size("h", "t", "b", "ctrY", tall);
+            let wide = size("w", "l", "r", "ctrX", wide, width);
+            let tall = size("h", "t", "b", "ctrY", tall, height);
             let start = |low: &str, high: &str, middle: &str, offset: &str, size: f64| {
                 let at = edge(low)
                     .or_else(|| edge(high).map(|r| r - size))

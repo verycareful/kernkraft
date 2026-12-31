@@ -24,6 +24,9 @@ fn is_ratio(kind: &str) -> bool {
     matches!(kind, "alignOff" | "pyraAcctRatio" | "stemThick")
 }
 
+/// How many references to nodes that were not made are followed in a row.
+const MOST_REFERENCES: usize = 8;
+
 fn apply(operator: Operator, present: Option<f64>, value: f64) -> f64 {
     match (operator, present) {
         (Operator::AtMost, Some(p)) => p.min(value),
@@ -89,16 +92,44 @@ impl Placer<'_> {
         }
     }
 
+    /// What the constraints of `node` say a named node's `kind` is, for a
+    /// reference to a node this diagram has none of: a gap between the only
+    /// node and the next still sizes the gaps that are shares of it.
+    fn unmade(&self, node: usize, asked: &Constraint, kind: &str, steps: usize) -> Option<f64> {
+        let name = asked.from_name.as_deref()?;
+        let said = self.nodes[node].constraints.iter().find(|c| {
+            c.relation == asked.from_relation && c.name.as_deref() == Some(name) && c.kind == kind
+        })?;
+        match &said.from_kind {
+            Some(from) => self
+                .followed(node, said, from, steps.checked_sub(1)?)
+                .map(|v| v * said.factor),
+            None => said.value.map(|v| v * POINTS_PER_MILLIMETRE),
+        }
+    }
+
     /// The value a constraint takes from another node.
     fn taken(&self, node: usize, constraint: &Constraint, kind: &str) -> Option<f64> {
-        let source = *self
-            .named(
-                node,
-                constraint.from_relation,
-                constraint.from_name.as_deref(),
-                constraint.from_point,
-            )
-            .first()?;
+        self.followed(node, constraint, kind, MOST_REFERENCES)
+    }
+
+    /// As [`Self::taken`], with `steps` references left to follow.
+    fn followed(
+        &self,
+        node: usize,
+        constraint: &Constraint,
+        kind: &str,
+        steps: usize,
+    ) -> Option<f64> {
+        let found = self.named(
+            node,
+            constraint.from_relation,
+            constraint.from_name.as_deref(),
+            constraint.from_point,
+        );
+        let Some(&source) = found.first() else {
+            return self.unmade(node, constraint, kind, steps);
+        };
         let values = &self.values[source];
         if is_font(kind) {
             return values.font;

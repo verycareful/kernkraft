@@ -37,6 +37,29 @@ impl Placer<'_> {
         }
     }
 
+    /// Whether the node may be wider than it was given: a row whose rules let
+    /// its width run on, or a column that keeps one child at least as wide as
+    /// such a row.
+    fn widens(&self, node: usize, depth: usize) -> bool {
+        if depth > MOST_DEPTH || self.nodes[node].algorithm.kind != "lin" {
+            return false;
+        }
+        let endless = self.nodes[node]
+            .rules
+            .iter()
+            .any(|r| r.kind == "w" && r.endless);
+        endless
+            || self.nodes[node].constraints.iter().any(|c| {
+                c.kind == "w"
+                    && c.operator == Operator::AtLeast
+                    && c.from_name.as_deref().is_some_and(|from| {
+                        self.nodes[node].children.iter().any(|&child| {
+                            self.nodes[child].name == from && self.widens(child, depth + 1)
+                        })
+                    })
+            })
+    }
+
     /// The size a child of a row or column starts from: what it was given,
     /// and, for a row or column itself, what its own children take where
     /// nothing was given. A gap or a connector with no size of its own takes
@@ -54,7 +77,8 @@ impl Placer<'_> {
             self.values[child].get("w").is_none(),
             self.values[child].get("h").is_none(),
         );
-        if kind == "lin" && (unset.0 || unset.1) {
+        let wider = self.widens(child, depth);
+        if kind == "lin" && (unset.0 || unset.1 || wider) {
             // Measuring applies the child's constraints, which laying it out
             // applies again.
             let held = self.values.clone();
@@ -62,6 +86,8 @@ impl Placer<'_> {
             self.values = held;
             if unset.0 {
                 size.0 = taken.0;
+            } else if wider {
+                size.0 = size.0.max(taken.0);
             }
             if unset.1 {
                 size.1 = taken.1;
@@ -105,12 +131,14 @@ impl Placer<'_> {
         let children = &self.nodes[node].children;
         let named = |child: usize, name: &str| self.nodes[child].name.as_str() == name;
         for constraint in &self.nodes[node].constraints {
-            let equal = constraint.operator == Operator::Equal
+            let least = constraint.operator == Operator::AtLeast;
+            let equal = constraint.operator == Operator::Equal;
+            let binds = (equal || least)
                 && constraint.relation == Relation::Child
                 && constraint.from_relation == Relation::Child
                 && constraint.kind == across
                 && constraint.from_kind.as_deref() == Some(across);
-            let (true, Some(name), Some(from)) = (equal, &constraint.name, &constraint.from_name)
+            let (true, Some(name), Some(from)) = (binds, &constraint.name, &constraint.from_name)
             else {
                 continue;
             };
@@ -120,7 +148,11 @@ impl Placer<'_> {
             let value = sizes[source].1 * constraint.factor;
             for (target, &child) in children.iter().enumerate() {
                 if named(child, name) {
-                    sizes[target].1 = value;
+                    sizes[target].1 = if least {
+                        sizes[target].1.max(value)
+                    } else {
+                        value
+                    };
                 }
             }
         }

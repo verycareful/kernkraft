@@ -575,6 +575,96 @@ fn a_child_said_to_be_as_tall_as_another_stays_so_after_shrinking() {
 }
 
 #[test]
+fn a_share_of_a_gap_that_was_not_made_is_still_a_share() {
+    // No child is named `wide`; `gap` is half of what it would be.
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"box\" refType=\"w\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"wide\" refType=\"w\" fact=\"0.5\"/>\
+         <dgm:constr type=\"w\" for=\"ch\" forName=\"gap\" refType=\"w\" refFor=\"ch\" refForName=\"wide\" fact=\"0.5\"/>\
+         </dgm:constrLst>{}",
+        boxes_and(
+            "box",
+            "<dgm:layoutNode name=\"gap\"><dgm:alg type=\"sp\"/><dgm:shape/></dgm:layoutNode>"
+        )
+    );
+    let two = data(&[("1", None), ("2", None)]);
+    let shapes = draw(two, &root, 400.0, 200.0);
+    // 400, 100 and 400 into 400.
+    let (wide, gap) = (1600.0 / 9.0, 400.0 / 9.0);
+    assert_places(
+        &shapes,
+        &[
+            ("box", [0.0, 0.0, wide, 200.0]),
+            ("box", [wide + gap, 0.0, wide, 200.0]),
+        ],
+    );
+}
+
+#[test]
+fn a_column_over_an_endless_row_is_as_wide_as_the_row_needs() {
+    // A table of two trees: the first has two leaves, so it takes twice the
+    // width of the second, and its top box spans both.
+    let each = |name: &str, inside: &str| {
+        format!("<dgm:forEach name=\"{name}s\" axis=\"ch\" ptType=\"node\">{inside}</dgm:forEach>")
+    };
+    let shape = |name: &str| {
+        format!(
+            "<dgm:layoutNode name=\"{name}\"><dgm:alg type=\"tx\"/><dgm:shape type=\"rect\"/>\
+             <dgm:presOf axis=\"self\"/></dgm:layoutNode>"
+        )
+    };
+    let below = format!(
+        "<dgm:layoutNode name=\"below\"><dgm:alg type=\"lin\"/><dgm:ruleLst>\
+         <dgm:rule type=\"w\" val=\"INF\"/></dgm:ruleLst>{}</dgm:layoutNode>",
+        each("leaf", &shape("leaf"))
+    );
+    let tower = format!(
+        "<dgm:layoutNode name=\"tower\"><dgm:alg type=\"lin\"><dgm:param type=\"linDir\" val=\"fromT\"/>\
+         </dgm:alg><dgm:constrLst><dgm:constr type=\"w\" for=\"ch\" forName=\"top\" refType=\"w\" \
+         refFor=\"ch\" refForName=\"below\" op=\"gte\"/></dgm:constrLst>{}{below}</dgm:layoutNode>",
+        shape("top")
+    );
+    let set = |kind: &str, name: &str, from: &str, fact: f64| {
+        format!(
+            "<dgm:constr type=\"{kind}\" for=\"des\" forName=\"{name}\" refType=\"{from}\" fact=\"{fact}\"/>"
+        )
+    };
+    let constraints = [
+        set("w", "tower", "w", 1.0),
+        set("w", "top", "w", 1.0),
+        set("w", "below", "w", 1.0),
+        set("w", "leaf", "w", 1.0),
+        set("h", "top", "h", 0.5),
+        set("h", "leaf", "h", 0.5),
+    ]
+    .concat();
+    let root = format!(
+        "<dgm:alg type=\"lin\"/><dgm:constrLst>{constraints}</dgm:constrLst>{}",
+        each("tower", &tower)
+    );
+    let family = data(&[
+        ("A", None),
+        ("B", Some(0)),
+        ("C", Some(0)),
+        ("D", None),
+        ("E", Some(3)),
+    ]);
+    let shapes = draw(family, &root, 400.0, 200.0);
+    let leaf = 400.0 / 3.0;
+    assert_places(
+        &shapes,
+        &[
+            ("top", [0.0, 0.0, 2.0 * leaf, 100.0]),
+            ("leaf", [0.0, 100.0, leaf, 100.0]),
+            ("leaf", [leaf, 100.0, leaf, 100.0]),
+            ("top", [2.0 * leaf, 0.0, leaf, 100.0]),
+            ("leaf", [2.0 * leaf, 100.0, leaf, 100.0]),
+        ],
+    );
+}
+
+#[test]
 fn a_snake_breaks_into_the_rows_that_keep_cells_largest() {
     // Four cells of 400 by 240 with gaps of 40 in 400 by 200: two to a row
     // shrinks by 200/520, which no other count betters.

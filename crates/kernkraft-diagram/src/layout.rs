@@ -141,6 +141,8 @@ pub(crate) struct Constraint {
 pub(crate) struct Rule {
     pub kind: String,
     pub value: Option<f64>,
+    /// Whether the value may run on without end (`INF`).
+    pub endless: bool,
 }
 
 #[derive(Debug)]
@@ -338,6 +340,7 @@ impl Reader<'_> {
                         .map(|r| Rule {
                             kind: xml::attr(doc, r, "type").unwrap_or_default().to_owned(),
                             value: xml::number(doc, r, "val"),
+                            endless: xml::attr(doc, r, "val") == Some("INF"),
                         })
                         .collect(),
                 ),

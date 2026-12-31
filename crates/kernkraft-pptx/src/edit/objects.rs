@@ -310,6 +310,15 @@ pub enum ObjectOp {
         from: End,
         to: End,
     },
+    /// Moves one or both ends of a connector, joining an end to a site or
+    /// letting it go. An end not given stays where it is, joined or not.
+    SetConnectorEnds {
+        shape: u32,
+        #[serde(default)]
+        from: Option<End>,
+        #[serde(default)]
+        to: Option<End>,
+    },
     SetFill {
         shapes: Vec<u32>,
         fill: NewFill,
@@ -493,6 +502,7 @@ impl ObjectOp {
             ObjectOp::RotateModel { .. } | ObjectOp::SetView { .. } => "turnModel",
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
+            ObjectOp::SetConnectorEnds { .. } => "moveConnector",
             ObjectOp::Merge { .. } => "mergeShapes",
             ObjectOp::SetFill { .. } | ObjectOp::SetPictureFill { .. } => "fill",
             ObjectOp::SetLine { .. } => "line",
@@ -1282,6 +1292,45 @@ impl Tree<'_> {
         ])
     }
 
+    /// Moves the ends of the connector `id` that are given, its first and
+    /// its last, and gives the top level object that holds it.
+    pub fn move_ends(&mut self, id: u32, to: [Option<End>; 2]) -> Result<u32, PptxError> {
+        let found = self.find(id)?;
+        if found.shape.kind != ShapeKind::Connector {
+            return Err(PptxError::Unsupported(
+                "moving the ends of what is not a connector".to_owned(),
+            ));
+        }
+        if to.iter().all(Option::is_none) {
+            return Err(PptxError::BadValue("no end to move".to_owned()));
+        }
+        let mut ends = self.ends(&found)?;
+        let holder = xml::child(self.doc, found.shape.node, "nvCxnSpPr")
+            .and_then(|n| xml::child(self.doc, n, "cNvCxnSpPr"))
+            .ok_or(PptxError::BadPosition)?;
+        for (at, (end, name)) in to.into_iter().zip(["stCxn", "endCxn"]).enumerate() {
+            let join = match end {
+                None => continue,
+                Some(End::At(x, y)) => {
+                    ends[at] = (x, y);
+                    None
+                }
+                Some(End::Site { shape, site }) => {
+                    if shape == id {
+                        return Err(PptxError::BadValue(
+                            "a connector joined to itself".to_owned(),
+                        ));
+                    }
+                    ends[at] = self.site(shape, site)?;
+                    Some(self.build_one(&format!("<a:{name} id=\"{shape}\" idx=\"{site}\"/>"))?)
+                }
+            };
+            self.put(holder, CONNECTION_ORDER, name, join)?;
+        }
+        self.place(&found, between(ends[0], ends[1]))?;
+        Ok(found.top)
+    }
+
     /// Moves the joined ends of every connector that is joined to one of
     /// `moved` to its connection sites.
     pub fn follow(&mut self, moved: &HashSet<u32>) -> Result<Vec<u32>, PptxError> {
@@ -1798,6 +1847,9 @@ pub(super) fn apply(frame: Frame, (x, y): (f64, f64)) -> (f64, f64) {
     (t.xx * x + t.xy * y + t.x0, t.yx * x + t.yy * y + t.y0)
 }
 
+/// The order of what `cNvCxnSpPr` holds (19.3.1.13).
+const CONNECTION_ORDER: &[&[&str]] = &[&["cxnSpLocks"], &["stCxn"], &["endCxn"], &["extLst"]];
+
 /// The box of a straight connector from `start` to `end`.
 pub(super) fn between(start: (f64, f64), end: (f64, f64)) -> Frame {
     Frame {
@@ -2312,6 +2364,9 @@ fn object(
             tree.set_geometry(&found, &NewGeometry::Preset(preset.clone()))?;
             made.push(id);
             tops.push(id);
+        }
+        ObjectOp::SetConnectorEnds { shape, from, to } => {
+            tops.push(tree.move_ends(*shape, [*from, *to])?);
         }
         ObjectOp::Merge { shapes, how } => {
             tops.extend(tree.found(shapes)?.iter().map(|f| f.top));

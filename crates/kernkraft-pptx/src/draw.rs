@@ -18,9 +18,9 @@ pub(crate) use shape::content_xfrm;
 
 pub use details::{
     objects, Adjustment, AxisDetails, BevelDetails, Bounds, CameraDetails, ColourDetails,
-    EffectDetails, FillDetails, GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails,
-    ObjectEntry, Paint, PointDetails, ShadowDetails, StopDetails, TableDetails, TextBoxDetails,
-    ThreeDDetails,
+    ConnectorDetails, EffectDetails, FillDetails, GlowDetails, HandleDetails, Join, LineDetails,
+    MergedCell, ObjectDetails, ObjectEntry, Paint, PointDetails, ShadowDetails, StopDetails,
+    TableDetails, TextBoxDetails, ThreeDDetails,
 };
 
 use std::cell::RefCell;

@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 
 use kernkraft_drawing::{
-    adjustment_values, carry, outline, Adjustments, Axis, BodyProperties, Colour, Course,
+    adjustment_values, carry, outline, turn_of, Adjustments, Axis, BodyProperties, Colour, Course,
     EffectSpec, EndStyle, Fill, Frame, Geometry, GroupTransform, Line, Palette, Size,
 };
 use kernkraft_opc::{NodeId, XmlDoc};
-use kernkraft_scene::{Dash, EndKind};
+use kernkraft_scene::{Dash, EndKind, Rect};
 use kernkraft_typeset::frame::{Anchor, Autofit, Direction};
 
 use crate::deck::Part;
@@ -71,9 +71,29 @@ pub struct ObjectDetails {
     /// them, in points from the box's top left corner, before the box is
     /// turned.
     pub connections: Vec<[f64; 2]>,
+    /// Of a connector: where its ends are and what they are joined to.
+    pub connector: Option<ConnectorDetails>,
     /// The points of a custom outline that can be moved.
     pub points: Vec<PointDetails>,
     pub table: Option<TableDetails>,
+}
+
+/// A connector's ends, the first and the last.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorDetails {
+    /// In points on the slide.
+    pub ends: [[f64; 2]; 2],
+    pub from: Option<Join>,
+    pub to: Option<Join>,
+}
+
+/// The connection site an end is joined to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Join {
+    pub shape: u32,
+    /// Numbered as [`ObjectDetails::connections`] lists them.
+    pub site: u32,
 }
 
 /// An object's 3-D settings as the file has them.
@@ -437,11 +457,18 @@ impl<'c> Canvas<'c> {
             adjustments: Vec::new(),
             handles: Vec::new(),
             connections: Vec::new(),
+            connector: None,
             points: Vec::new(),
             table: None,
         };
         if shape.kind == ShapeKind::Frame {
             details.table = table(doc, shape.node);
+        }
+        if shape.kind == ShapeKind::Connector {
+            details.connector = details
+                .bounds
+                .as_ref()
+                .map(|b| connector(doc, shape.node, b));
         }
         if !matches!(
             shape.kind,
@@ -547,6 +574,42 @@ impl<'c> Canvas<'c> {
             frame = carry(frame, &GroupTransform::read(doc, xfrm)?);
         }
         Ok(Some(bounds_of(frame)))
+    }
+}
+
+/// The ends of a connector standing in `bounds`: the box's first and last
+/// corners, flipped and turned with it.
+fn connector(doc: &XmlDoc, node: NodeId, bounds: &Bounds) -> ConnectorDetails {
+    let turn = turn_of(&Frame {
+        rect: Rect {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        },
+        rotation: bounds.rotation,
+        flip_horizontal: bounds.flip_horizontal,
+        flip_vertical: bounds.flip_vertical,
+    });
+    let corner = |x: f64, y: f64| {
+        let (x, y) = turn.apply((x, y));
+        [x, y]
+    };
+    let held = xml::child(doc, node, "nvCxnSpPr").and_then(|n| xml::child(doc, n, "cNvCxnSpPr"));
+    let join = |name: &str| {
+        let end = xml::a_child(doc, held?, name)?;
+        Some(Join {
+            shape: xml::number(doc, end, "id")?,
+            site: xml::number(doc, end, "idx")?,
+        })
+    };
+    ConnectorDetails {
+        ends: [
+            corner(bounds.x, bounds.y),
+            corner(bounds.x + bounds.width, bounds.y + bounds.height),
+        ],
+        from: join("stCxn"),
+        to: join("endCxn"),
     }
 }
 

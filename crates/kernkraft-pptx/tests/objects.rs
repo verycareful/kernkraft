@@ -11,7 +11,7 @@ mod common;
 use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_drawing::LinearRgba;
 use kernkraft_pptx::{
-    Cells, Changed, ColourChoice, Depth, Edge, EditSession, Emphasis, End, List, MergeKind,
+    Cells, Changed, ColourChoice, Depth, Edge, EditSession, Emphasis, End, Join, List, MergeKind,
     NewEffects, NewFill, NewGeometry, NewLine, ObjectOp, Op, Paint, PictureChange, Shadow,
     ShapeKind, Sides, SlideId, SlideOp, State, StyleOptions, TableOp, TargetPart, TextAnchor,
     TextBoxChange, TextDirection, TextFit, TextPosition, TextRange, TextTarget, Tint, Tone,
@@ -2083,4 +2083,57 @@ fn an_emphasis_recolours_and_restyles_a_shape_as_the_show_has_it() {
         },
     );
     assert_eq!(of(&turned, "fill").0, [0, 255, 255]);
+}
+
+#[test]
+fn a_connector_end_is_dragged_off_one_site_and_onto_another() {
+    // A rectangle's sites are its top, left, bottom and right middles.
+    let shapes =
+        boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "") + &connector(4, (2, 3), (3, 1));
+    let mut edit = session(&shapes);
+    let drag = |from, to| ObjectOp::SetConnectorEnds { shape: 4, from, to };
+    // Its last end let go at a point: the first stays joined.
+    let changed = apply(&mut edit, drag(None, Some(End::At(60.0, 80.0))));
+    assert_eq!(changed.layers.len(), 1);
+    assert_eq!(place(&edit, 4), [20, 10, 40, 70]);
+    let slide = xml(&edit);
+    assert!(from(&slide, 4).contains("<a:stCxn id=\"2\" idx=\"3\""));
+    assert!(!from(&slide, 4).contains("endCxn"));
+    // The first end onto the top of box 3, and the last back onto its left.
+    apply(&mut edit, drag(Some(End::Site { shape: 3, site: 0 }), None));
+    apply(&mut edit, drag(None, Some(End::Site { shape: 2, site: 2 })));
+    // From (110, 0) back and down to (10, 20).
+    assert_eq!(place(&edit, 4), [10, 0, 100, 20]);
+    let slide = xml(&edit);
+    let drawn = from(&slide, 4);
+    assert!(drawn.contains("flipH=\"1\"") && !drawn.contains("flipV"));
+    let (first, last) = (drawn.find("stCxn").unwrap(), drawn.find("endCxn").unwrap());
+    assert!(first < last);
+    let found = details(&mut edit, 4).connector.unwrap();
+    assert!(close(found.ends[0], [110.0, 0.0]) && close(found.ends[1], [10.0, 20.0]));
+    assert_eq!(found.from, Some(Join { shape: 3, site: 0 }));
+    assert_eq!(found.to, Some(Join { shape: 2, site: 2 }));
+    assert_eq!(details(&mut edit, 2).connector, None);
+}
+
+#[test]
+fn what_cannot_be_dragged_is_refused() {
+    let shapes =
+        boxed(2, 0, 0, 20, 20, "") + &boxed(3, 100, 0, 20, 20, "") + &connector(4, (2, 3), (3, 1));
+    let mut edit = session(&shapes);
+    let point = Some(End::At(5.0, 5.0));
+    let refused = [
+        (2, point, None),
+        (4, None, None),
+        (4, Some(End::Site { shape: 4, site: 0 }), None),
+        (4, None, Some(End::Site { shape: 9, site: 0 })),
+        (4, None, Some(End::Site { shape: 3, site: 40 })),
+    ];
+    for (shape, from, to) in refused {
+        let op = ObjectOp::SetConnectorEnds { shape, from, to };
+        let done = edit.apply(Op::Object { slide: SLIDE, op });
+        assert!(done.is_err(), "{shape} {from:?} {to:?}");
+    }
+    // Nothing of a refused drag stays.
+    assert_eq!(edit.changed_parts().count(), 0);
 }

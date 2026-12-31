@@ -50,9 +50,10 @@ pub use clips::{Caption, ClipKind, ClipSource, ClipStart, MediaClip};
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use draw::model3d::{ModelInfo, ModelLook, ModelShot};
 pub use draw::{
-    Adjustment, AxisDetails, BevelDetails, Bounds, CameraDetails, ColourDetails, EffectDetails,
-    FillDetails, GlowDetails, HandleDetails, LineDetails, MergedCell, ObjectDetails, ObjectEntry,
-    Paint, PointDetails, ShadowDetails, StopDetails, TableDetails, TextBoxDetails, ThreeDDetails,
+    Adjustment, AxisDetails, BevelDetails, Bounds, CameraDetails, ColourDetails, ConnectorDetails,
+    EffectDetails, FillDetails, GlowDetails, HandleDetails, Join, LineDetails, MergedCell,
+    ObjectDetails, ObjectEntry, Paint, PointDetails, ShadowDetails, StopDetails, TableDetails,
+    TextBoxDetails, ThreeDDetails,
 };
 pub use edit::chart::ChartData;
 pub use edit::comments::{Comment, CommentOp, Reply, ThreadKind};

@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.3.1+0.241"
+version = "0.3.1+0.242"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -78,7 +78,7 @@ spellbook = "0.4"
 unicode-linebreak = "0.1"
 # Shaping new text (HarfBuzz's Rust port, MIT) and the script of a character
 # (UAX #24); resvg already builds both.
-harfrust = "0.15"
+harfrust = "0.16"
 unicode-script = "0.5"
 unicode-segmentation = "1.13"
 # The Unicode Bidirectional Algorithm (UAX #9), for the logical order of
@@ -121,8 +121,9 @@ yoke = { version = "0.8", features = ["derive"] }
 # (`JpegScale`), which kernkraft-thumb uses: an older lock entry would not
 # compile.
 zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "x86", "neon"] }
-hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"] }
-hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"] }
+hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
+hayro-jbig2 = { version = "0.5", default-features = false, features = ["std"] }
+# 0.6 takes Group 4 data cut off inside a row as complete; 0.5 says it is damaged.
 hayro-ccitt = "0.5"
 thiserror = "2"
 # Text in the Windows code pages, for the macro source a project stores
@@ -134,10 +135,10 @@ entities = "1"
 # YAML for the front matter of a Markdown file and the syntax check of YAML
 # files (MIT OR Apache-2.0). Before 1.0 a minor release may break its API,
 # which the caret keeps out.
-saphyr = "0.4.1"
+saphyr = "0.5.0"
 # saphyr's event parser, for reading YAML without building a tree, so that
 # aliases are never expanded (MIT OR Apache-2.0); the version saphyr uses.
-saphyr-parser = "0.4.1"
+saphyr-parser = "0.5.0"
 # Source colours and syntax errors (kernkraft-code): tree-sitter and its
 # grammars, all MIT (checked on crates.io 2026-12-21).
 tree-sitter = "0.27.3"
@@ -154,7 +155,7 @@ tree-sitter-java = "0.23.5"
 tree-sitter-kotlin-ng = "1.1.0"
 tree-sitter-swift = "0.7.4"
 tree-sitter-ruby = "0.23.1"
-tree-sitter-php = "0.25.2"
+tree-sitter-php = "0.26.0"
 tree-sitter-bash = "0.25.1"
 tree-sitter-html = "0.23.2"
 tree-sitter-css = "0.25.0"
@@ -166,7 +167,7 @@ two-face = { version = "0.5.3", default-features = false, features = ["syntect-f
 # XML 1.0 into a read-only tree (MIT OR Apache-2.0), for the syntax check of
 # XML files. It never reads a file or the network: external entities are
 # refused. The version already in the lockfile, through the font stack.
-roxmltree = "0.20"
+roxmltree = "0.21"
 # TOML 1.0 and 1.1 (MIT OR Apache-2.0), for the syntax check of TOML files;
 # the parser alone, no serializer.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
@@ -182,7 +183,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # No svgz: usvg would gunzip any input starting 1f 8b with no output cap.
 # No memmap-fonts: a mapped font file truncated by another process raises
 # SIGBUS in the thumbnailer; fonts are read into memory instead.
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 png = "0.18"
 simplecss = "0.2"
 md-5 = "0.11"

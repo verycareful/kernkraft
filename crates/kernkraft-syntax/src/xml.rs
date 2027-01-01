@@ -39,6 +39,8 @@ pub(crate) fn check(text: &str) -> Option<(usize, usize, String)> {
         // to it, at most `past_limit`'s limit.
         nodes_limit: u32::try_from(text.len().saturating_mul(2).saturating_add(MAX_ADDED))
             .unwrap_or(u32::MAX),
+        // No external entity is ever resolved.
+        entity_resolver: None,
     };
     let err = Document::parse_with_options(text, options).err()?;
     // roxmltree counts rows by line feeds and columns in characters.

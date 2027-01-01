@@ -29,7 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits, Pixel};
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{self, fontdb, ImageHrefResolver};
+use resvg::usvg::{self, FontdbResolver, ImageHrefResolver};
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
@@ -397,15 +397,9 @@ impl Drop for Held<'_> {
 
 /// System fonts, loaded once: reading the font directories is the slow part
 /// of the first SVG with text and is not repeated.
-fn fonts() -> Arc<fontdb::Database> {
-    static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
-    FONTS
-        .get_or_init(|| {
-            let mut db = fontdb::Database::new();
-            db.load_system_fonts();
-            Arc::new(db)
-        })
-        .clone()
+fn fonts() -> &'static FontdbResolver {
+    static FONTS: OnceLock<FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(FontdbResolver::system)
 }
 
 /// Mime type usvg's data resolver expects for a raster format.
@@ -447,10 +441,13 @@ fn href_resolver(dir: Option<PathBuf>, refused: Arc<AtomicUsize>) -> ImageHrefRe
     // by the declared type. usvg would parse a nested SVG with no depth or
     // compression checks, and this scan covers only the outer document.
     let data = Arc::new(
-        move |_declared: &str, bytes: Arc<Vec<u8>>, opts: &usvg::Options| {
+        move |_declared: &str,
+              bytes: Arc<Vec<u8>>,
+              opts: &usvg::Options,
+              resolvers: &usvg::Resolvers| {
             let mime = raster_mime(image::guess_format(&bytes).ok()?)?;
             if raster_within_limits(&bytes) {
-                inner_data(mime, bytes, opts)
+                inner_data(mime, bytes, opts, resolvers)
             } else {
                 None
             }
@@ -465,12 +462,14 @@ fn href_resolver(dir: Option<PathBuf>, refused: Arc<AtomicUsize>) -> ImageHrefRe
     };
     let refused_files = Arc::clone(&refused);
     ImageHrefResolver {
-        resolve_data: Box::new(move |mime, bytes, opts| count(data(mime, bytes, opts), &refused)),
-        resolve_string: Box::new(move |href, opts| {
+        resolve_data: Box::new(move |mime, bytes, opts, resolvers| {
+            count(data(mime, bytes, opts, resolvers), &refused)
+        }),
+        resolve_string: Box::new(move |href, opts, resolvers| {
             let image = dir
                 .as_deref()
                 .and_then(|dir| read_inside(dir, href))
-                .and_then(|bytes| for_files("", Arc::new(bytes), opts));
+                .and_then(|bytes| for_files("", Arc::new(bytes), opts, resolvers));
             count(image, &refused_files)
         }),
     }
@@ -1165,12 +1164,13 @@ fn draw_svg(
     target: Target,
 ) -> Result<Drawn, ThumbError> {
     let refused = Arc::new(AtomicUsize::new(0));
-    let options = usvg::Options {
-        image_href_resolver: href_resolver(dir, Arc::clone(&refused)),
-        fontdb: fonts(),
-        ..usvg::Options::default()
+    let options = usvg::Options::default();
+    let resolvers = usvg::Resolvers {
+        image_href: href_resolver(dir, Arc::clone(&refused)),
+        font: fonts(),
     };
-    let tree = usvg::Tree::from_data(data, &options).map_err(|e| ThumbError::decode(path, e))?;
+    let tree = usvg::Tree::from_data(data, &options, &resolvers)
+        .map_err(|e| ThumbError::decode(path, e))?;
 
     let size = tree.size();
     let (w, h) = (size.width(), size.height());

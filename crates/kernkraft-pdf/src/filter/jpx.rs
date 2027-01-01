@@ -62,6 +62,7 @@ fn settings() -> DecodeSettings {
         resolve_palette_indices: true,
         strict: true,
         target_resolution: None,
+        cancel: None,
     }
 }
 
@@ -104,8 +105,11 @@ pub(super) fn decode(input: &[u8], out: &mut Output) -> Result<(Stop, JpxInfo), 
     out.check_room(pixels.saturating_mul(channels))?;
 
     let mut context = DecoderContext::default();
-    let decoded = match image.decode(&mut context) {
-        Ok(decoded) => decoded,
+    let decoded = image
+        .decode(&mut context)
+        .and_then(|decoded| Ok(decoded.data_u8()?));
+    let interleaved = match decoded {
+        Ok(interleaved) => interleaved,
         Err(_) => {
             return Ok((
                 Stop::Damaged,
@@ -118,7 +122,6 @@ pub(super) fn decode(input: &[u8], out: &mut Output) -> Result<(Stop, JpxInfo), 
             ))
         }
     };
-    let interleaved = decoded.data_u8();
     let mut opacity = None;
     if total == channels {
         out.extend(&interleaved)?;

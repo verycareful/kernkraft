@@ -55,7 +55,7 @@ unicode-normalization = "0.1"
 unicode-linebreak = "0.1"
 # Shaping new text (HarfBuzz's Rust port, MIT) and the script of a character
 # (UAX #24); resvg already builds both.
-harfrust = "0.15"
+harfrust = "0.16"
 unicode-script = "0.5"
 # The Unicode Bidirectional Algorithm (UAX #9), for the logical order of
 # right-to-left and mixed text and the visual order of an edit; no

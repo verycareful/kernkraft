@@ -283,7 +283,7 @@ fn offset(previous: Point, at: Point, next: Point, side: f32, half: f32) -> Opti
 fn normal(a: Point, b: Point, side: f32) -> Option<(f32, f32)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length = dx.hypot(dy);
-    (length > 0.0).then(|| (side * dy / length, -side * dx / length))
+    (length > 0.0).then_some((side * dy / length, -side * dx / length))
 }
 
 #[cfg(test)]

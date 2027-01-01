@@ -246,7 +246,8 @@ jobs:
         timeout-minutes: 40
         run: |
           sudo apt-get update
-          sudo apt-get install -y qpdf mupdf-tools poppler-utils fonts-dejavu-core
+          sudo apt-get install -y qpdf mupdf-tools poppler-utils fonts-dejavu-core \
+            libfontconfig1-dev libfreetype-dev
           qpdf --version | head -n 1
           mutool -v 2>&1 | head -n 1
           pdftotext -v 2>&1 | head -n 1
@@ -257,6 +258,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         timeout-minutes: 5
+
+      # kernkraft-jni draws slides with kernkraft-scene, so the bridge's build
+      # links the compiled Skia.
+      - name: Compiled Skia
+        timeout-minutes: 5
+        run: scripts/fetch-skia.sh >> "$GITHUB_ENV"
 
       - name: Compacted copies (qpdf, mutool, poppler)
         timeout-minutes: 10

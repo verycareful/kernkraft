@@ -49,7 +49,7 @@ fn moved_ring(ring: &Ring, inward: f64) -> Result<Ring, Error> {
             let (x, y) = (b.x - a.x, b.y - a.y);
             let length = x.hypot(y);
             (length > 0.0)
-                .then(|| (-y / length, x / length))
+                .then_some((-y / length, x / length))
                 .ok_or(Error::BadOutline)
         })
         .collect::<Result<Vec<_>, _>>()?;

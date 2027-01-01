@@ -77,7 +77,7 @@ fn metres(doc: &XmlDoc, node: NodeId, prefix: &str) -> Vec3 {
 fn ratio(doc: &XmlDoc, node: NodeId) -> Option<f64> {
     let n: f64 = xml::number(doc, node, "n")?;
     let d: f64 = xml::number(doc, node, "d")?;
-    (d != 0.0).then(|| n / d)
+    (d != 0.0).then_some(n / d)
 }
 
 fn linear(doc: &XmlDoc, light: NodeId, palette: Palette<'_>) -> Result<[f64; 3], DrawingError> {

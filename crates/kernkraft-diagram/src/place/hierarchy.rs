@@ -37,24 +37,20 @@ impl Placer<'_> {
                     .find(|&c| !self.is_tree(c) && !self.is_transition(c))
             })
             .flatten();
+        let middle = if down {
+            frame.width / 2.0
+        } else {
+            frame.height / 2.0
+        };
         start
-            + own.map_or_else(
-                || {
-                    if down {
-                        frame.width / 2.0
-                    } else {
-                        frame.height / 2.0
-                    }
-                },
-                |own| {
-                    let own = &self.frames[own];
-                    if down {
-                        own.x + own.width / 2.0
-                    } else {
-                        own.y + own.height / 2.0
-                    }
-                },
-            )
+            + own.map_or(middle, |own| {
+                let own = &self.frames[own];
+                if down {
+                    own.x + own.width / 2.0
+                } else {
+                    own.y + own.height / 2.0
+                }
+            })
     }
 
     pub(super) fn hierarchy_children(

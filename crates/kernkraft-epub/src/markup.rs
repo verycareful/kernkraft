@@ -531,72 +531,6 @@ fn doctype_end(source: &str, at: usize) -> usize {
     source.len()
 }
 
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use super::*;
-
-    fn read(s: &str) -> Markup {
-        Markup::parse(s.to_owned(), Dialect::Html, 100, "t").unwrap()
-    }
-
-    #[test]
-    fn spans_are_the_source_s_own() {
-        let m = read("<?xml?><!DOCTYPE html [<!ENTITY a \"b\">]><p a='1 &amp; 2'>x<br>y</p>");
-        let p = m.first("p").unwrap();
-        assert_eq!(
-            &m.source[m.node(p).span.clone()],
-            "<p a='1 &amp; 2'>x<br>y</p>"
-        );
-        assert_eq!(m.attr(p, "a"), Some("1 & 2"));
-        assert_eq!(m.text(p), "xy");
-    }
-
-    #[test]
-    fn what_is_not_well_formed_is_still_read() {
-        let m = read("<body></i><p>a <3 <b>c</p><p>d</body>");
-        let ps: Vec<String> = m
-            .elements()
-            .filter(|&e| m.name(e) == "p")
-            .map(|p| m.text(p))
-            .collect();
-        assert_eq!(ps, ["a <3 c", "d"]);
-    }
-
-    #[test]
-    fn a_script_s_content_is_not_markup() {
-        let m = read("<body><script>if (a<b) {}</script><p>t</p></body>");
-        assert_eq!(m.elements().filter(|&e| m.name(e) == "b").count(), 0);
-        assert_eq!(m.text(m.first("p").unwrap()), "t");
-    }
-
-    #[test]
-    fn references_of_every_kind_are_read() {
-        assert_eq!(
-            unescape("&eacute;&#233;&#xE9;&nbsp;&amp;&bogus;&#0;"),
-            "ééé\u{a0}&&bogus;&#0;"
-        );
-    }
-
-    #[test]
-    fn a_tree_too_deep_is_refused() {
-        let deep = "<a>".repeat(20);
-        assert!(Markup::parse(deep, Dialect::Html, 10, "t").is_err());
-    }
-
-    #[test]
-    fn xml_has_no_void_or_raw_elements() {
-        let m = Markup::parse("<meta>a</meta><br></br>".to_owned(), Dialect::Xml, 10, "t").unwrap();
-        assert_eq!(m.text(m.first("meta").unwrap()), "a");
-        let m = read("<br></br>x");
-        assert_eq!(
-            &m.source[m.node(m.first("br").unwrap()).span.clone()],
-            "<br></br>"
-        );
-    }
-}
-
 /// Replaces the source in `span`.
 #[derive(Debug, Clone)]
 pub(crate) struct Change {
@@ -801,5 +735,71 @@ fn attribute_span(tag: &str, name: &str) -> Option<Range<usize>> {
         if key.eq_ignore_ascii_case(name) {
             return Some(value_from..value_end);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn read(s: &str) -> Markup {
+        Markup::parse(s.to_owned(), Dialect::Html, 100, "t").unwrap()
+    }
+
+    #[test]
+    fn spans_are_the_source_s_own() {
+        let m = read("<?xml?><!DOCTYPE html [<!ENTITY a \"b\">]><p a='1 &amp; 2'>x<br>y</p>");
+        let p = m.first("p").unwrap();
+        assert_eq!(
+            &m.source[m.node(p).span.clone()],
+            "<p a='1 &amp; 2'>x<br>y</p>"
+        );
+        assert_eq!(m.attr(p, "a"), Some("1 & 2"));
+        assert_eq!(m.text(p), "xy");
+    }
+
+    #[test]
+    fn what_is_not_well_formed_is_still_read() {
+        let m = read("<body></i><p>a <3 <b>c</p><p>d</body>");
+        let ps: Vec<String> = m
+            .elements()
+            .filter(|&e| m.name(e) == "p")
+            .map(|p| m.text(p))
+            .collect();
+        assert_eq!(ps, ["a <3 c", "d"]);
+    }
+
+    #[test]
+    fn a_script_s_content_is_not_markup() {
+        let m = read("<body><script>if (a<b) {}</script><p>t</p></body>");
+        assert_eq!(m.elements().filter(|&e| m.name(e) == "b").count(), 0);
+        assert_eq!(m.text(m.first("p").unwrap()), "t");
+    }
+
+    #[test]
+    fn references_of_every_kind_are_read() {
+        assert_eq!(
+            unescape("&eacute;&#233;&#xE9;&nbsp;&amp;&bogus;&#0;"),
+            "ééé\u{a0}&&bogus;&#0;"
+        );
+    }
+
+    #[test]
+    fn a_tree_too_deep_is_refused() {
+        let deep = "<a>".repeat(20);
+        assert!(Markup::parse(deep, Dialect::Html, 10, "t").is_err());
+    }
+
+    #[test]
+    fn xml_has_no_void_or_raw_elements() {
+        let m = Markup::parse("<meta>a</meta><br></br>".to_owned(), Dialect::Xml, 10, "t").unwrap();
+        assert_eq!(m.text(m.first("meta").unwrap()), "a");
+        let m = read("<br></br>x");
+        assert_eq!(
+            &m.source[m.node(m.first("br").unwrap()).span.clone()],
+            "<br></br>"
+        );
     }
 }

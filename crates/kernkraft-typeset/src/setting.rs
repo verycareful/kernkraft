@@ -43,12 +43,10 @@ pub(crate) fn placed(
     run: usize,
     bullet: bool,
 ) -> Glyph {
-    let turn_about = glyph.upright.then(|| {
-        (
-            x + glyph.advance / 2.0,
-            baseline - glyph.rise - EM_MIDDLE * glyph.size,
-        )
-    });
+    let turn_about = glyph.upright.then_some((
+        x + glyph.advance / 2.0,
+        baseline - glyph.rise - EM_MIDDLE * glyph.size,
+    ));
     Glyph {
         face: glyph.face,
         id: glyph.glyph,

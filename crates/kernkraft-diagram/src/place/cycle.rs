@@ -33,7 +33,7 @@ fn mixed_radius(sizes: &[(f64, f64)], start: f64, step: f64, full: bool, gap: f6
             let chord = dx.hypot(dy);
             let way = (dx / chord, dy / chord);
             let apart = clearance(sizes[n], sizes[(n + 1) % sizes.len()], way) + gap;
-            (chord > 0.0).then(|| apart / chord)
+            (chord > 0.0).then_some(apart / chord)
         })
         .fold(0.0, f64::max)
 }

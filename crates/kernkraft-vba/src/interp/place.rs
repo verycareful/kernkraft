@@ -385,14 +385,21 @@ impl Interpreter<'_, '_> {
                     format!("{} cannot be assigned to", name.text),
                 ))
             }
-            None => match self.host.global(&name.text) {
-                Some(crate::host::HostValue::Object(object)) => Target::Host {
-                    object,
-                    member: String::new(),
-                    arguments: Vec::new(),
-                },
-                _ => Target::Variable(self.implicit(frame, name)?),
-            },
+            None => {
+                // A control of the module's slide, then an object of the
+                // host's, is assigned to through its default member.
+                if let Some(value) = self.document_member(frame.module, &name.text) {
+                    return self.default_target(value, &[]);
+                }
+                match self.host.global(&name.text) {
+                    Some(crate::host::HostValue::Object(object)) => Target::Host {
+                        object,
+                        member: String::new(),
+                        arguments: Vec::new(),
+                    },
+                    _ => Target::Variable(self.implicit(frame, name)?),
+                }
+            }
         })
     }
 
@@ -424,7 +431,10 @@ impl Interpreter<'_, '_> {
                     return self.indexed(frame, Place::whole(slot), arguments);
                 }
                 if !self.program.modules[module].has_property(&name.key) {
-                    return Err(Fault::new(fault::NO_MEMBER));
+                    return match self.document_member(module, &name.text) {
+                        Some(value) => self.default_target(value, arguments),
+                        None => Err(Fault::new(fault::NO_MEMBER)),
+                    };
                 }
                 return Ok(Target::Property {
                     module,

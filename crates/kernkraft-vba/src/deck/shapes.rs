@@ -95,7 +95,14 @@ impl<D: Desk> DeckHost<'_, D> {
             "count" => Ok(long(self.top_shapes(slide)?.len())),
             "item" | "" => {
                 let shapes = self.top_shapes(slide)?;
-                self.pick(slide, &shapes, &args::one(args, "index")?)
+                let which = args::one(args, "index")?;
+                // A control is found by its name, though not counted here.
+                if let HostValue::String(name) = &which {
+                    if let Some(control) = self.control_named(slide, name)? {
+                        return Ok(control);
+                    }
+                }
+                self.pick(slide, &shapes, &which)
             }
             "hastitle" => Ok(tri(self.top_shapes(slide)?.iter().any(is_title))),
             "title" => {

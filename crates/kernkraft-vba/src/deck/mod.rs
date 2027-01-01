@@ -8,6 +8,7 @@
 
 mod args;
 mod constants;
+mod controls;
 mod shapes;
 mod show;
 mod slides;
@@ -17,7 +18,7 @@ mod text;
 
 use std::collections::HashMap;
 
-use kernkraft_pptx::{Changed, EditSession, Op, PptxError, SlideId, TextTarget};
+use kernkraft_pptx::{Changed, ControlKind, EditSession, Op, PptxError, SlideId, TextTarget};
 
 use crate::control::Control;
 use crate::error::VbaError;
@@ -258,6 +259,7 @@ enum Ref {
     Column(SlideId, u32, usize),
     Cell(Place),
     CellShape(Place),
+    Control(SlideId, u32, ControlKind),
 }
 
 impl Ref {
@@ -292,6 +294,9 @@ impl Ref {
             Ref::Row(..) => "Row",
             Ref::Column(..) => "Column",
             Ref::Cell(_) => "Cell",
+            Ref::Control(_, _, ControlKind::Label) => "Label",
+            Ref::Control(_, _, ControlKind::TextBox) => "TextBox",
+            Ref::Control(_, _, ControlKind::CommandButton) => "CommandButton",
         }
     }
 }
@@ -433,6 +438,7 @@ impl<'d, D: Desk> DeckHost<'d, D> {
             | Ref::Column(..)
             | Ref::Cell(_)
             | Ref::CellShape(_) => self.table_member(what, member, args),
+            Ref::Control(slide, shape, _) => self.control_member(slide, shape, member),
         }
     }
 
@@ -451,6 +457,16 @@ impl<'d, D: Desk> DeckHost<'d, D> {
             Ref::Fill(place) => self.set_fill(place, member, value),
             Ref::Line(place) => self.set_line(place, member, value),
             Ref::Row(..) | Ref::Column(..) => self.set_table(what, member, value),
+            // `Me.Label1 = "x"` in a slide's module.
+            Ref::Slide(slide) => {
+                let control = self.control_named(slide, member)?;
+                let Some(HostValue::Object(object)) = control else {
+                    return Err(HostError::no_member());
+                };
+                let control = self.lookup(object)?;
+                self.assign(control, "", value)
+            }
+            Ref::Control(slide, shape, kind) => self.set_control(slide, shape, kind, member, value),
             _ => Err(HostError::no_member()),
         }
     }
@@ -499,10 +515,20 @@ impl<D: Desk> Host for DeckHost<'_, D> {
             "activepresentation" => Ref::Presentation,
             "activewindow" => Ref::Window,
             "slideshowwindows" => Ref::ShowWindows,
-            _ => return constants::value(&name).map(HostValue::Long),
+            // `Me` in a slide's own module.
+            _ => match controls::module_slide(&name) {
+                Some(slide) if self.slide_ids().ok()?.contains(&slide) => Ref::Slide(slide),
+                _ => return constants::value(&name).map(HostValue::Long),
+            },
         };
         // A run names a handful of these, far below the most there can be.
         self.object(what).ok()
+    }
+
+    fn document_member(&mut self, module: &str, name: &str) -> Option<HostValue> {
+        let slide = controls::module_slide(module)?;
+        // A name that cannot be looked up is left to the rest of the run.
+        self.control_named(slide, name).ok().flatten()
     }
 
     fn get(

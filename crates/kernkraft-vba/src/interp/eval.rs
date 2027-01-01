@@ -234,10 +234,24 @@ impl Interpreter<'_, '_> {
             return Ok(Base::Value(value));
         }
         self.declared_call(&name.key)?;
+        if let Some(value) = self.document_member(frame.module, &name.text) {
+            return Ok(Base::Value(value));
+        }
         if let Some(value) = self.host.global(&name.text) {
             return Ok(Base::Value(self.value_of_host(value)));
         }
         Ok(Base::Place(self.implicit(frame, name)?))
+    }
+
+    /// What `name` stands for in the object `module` is the code of, where
+    /// it is a document module.
+    pub fn document_member(&mut self, module: usize, name: &str) -> Option<Value> {
+        let held = &self.program.modules[module];
+        if !held.is_document {
+            return None;
+        }
+        let found = self.host.document_member(&held.name, name)?;
+        Some(self.value_of_host(found))
     }
 
     /// A function of another library, named by `Declare`, is never run.
@@ -501,7 +515,10 @@ impl Interpreter<'_, '_> {
             Some(p) if visible(held.procedures[p].public) => {
                 Ok(Base::Value(self.call(frame, module, p, None, arguments)?))
             }
-            _ => Err(Fault::new(fault::NOT_DEFINED)),
+            _ => match self.document_member(module, &name.text) {
+                Some(value) => self.apply_base(frame, Base::Value(value), arguments),
+                None => Err(Fault::new(fault::NOT_DEFINED)),
+            },
         }
     }
 

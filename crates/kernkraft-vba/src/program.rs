@@ -51,6 +51,8 @@ pub(crate) struct CompiledModule {
     pub name: String,
     pub key: String,
     pub is_class: bool,
+    /// Whether it is the code of one of the document's objects.
+    pub is_document: bool,
     pub explicit: bool,
     pub base: i64,
     pub compare_text: bool,
@@ -1049,6 +1051,7 @@ pub(crate) fn compile(project: &Project) -> Result<Program, VbaError> {
             name: source.name.clone(),
             key: source.name.to_lowercase(),
             is_class: source.kind == ModuleKind::Class,
+            is_document: source.kind == ModuleKind::Document,
             explicit: module.explicit,
             base: compiler.base,
             compare_text: module.compare_text,

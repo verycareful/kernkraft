@@ -232,7 +232,9 @@ impl<'p, 'h> Interpreter<'p, 'h> {
                     .iter()
                     .position(|p| {
                         p.key == name
-                            && p.public
+                            // A control's event handler is private, and is
+                            // run by naming its module.
+                            && (p.public || module.is_some() && m.is_document)
                             && p.kind == crate::ast::ProcedureKind::Sub
                             && p.parameters
                                 .iter()

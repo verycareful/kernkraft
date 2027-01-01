@@ -148,6 +148,10 @@ impl<D: Desk> DeckHost<'_, D> {
                 Ok(HostValue::Empty)
             }
             (Ref::Transition(slide), "hidden") => Ok(tri(self.slide_hidden(slide)?)),
+            // `Me.Label1` in a slide's module.
+            (Ref::Slide(slide), name) => self
+                .control_named(slide, name)?
+                .ok_or_else(HostError::no_member),
             _ => Err(HostError::no_member()),
         }
     }

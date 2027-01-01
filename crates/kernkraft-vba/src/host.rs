@@ -97,6 +97,12 @@ pub trait Host: Send {
         None
     }
 
+    /// What `name` stands for among the members of the object that the
+    /// document module `module` is the code of, such as a control of a slide.
+    fn document_member(&mut self, _module: &str, _name: &str) -> Option<HostValue> {
+        None
+    }
+
     /// Reads a property or calls a method. A method without a result answers
     /// `Empty`.
     fn get(

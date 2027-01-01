@@ -71,7 +71,7 @@ const UNDERLINE: u32 = 4;
 const BOLD_WEIGHT: u32 = 700;
 
 /// Which of the controls Kern works with this is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ControlKind {
     Label,

@@ -7,13 +7,16 @@
 
 mod support;
 
+#[path = "../../kernkraft-pptx/tests/common/mod.rs"]
+mod common;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use kernkraft_fs::NoProgress;
 use kernkraft_pptx::{
-    new_deck, Changed, Deck, EditSession, NewGeometry, ObjectOp, Op, OpenOptions, Rect, SlideId,
-    SlideOp, TextPosition, TextRange, TextTarget,
+    new_deck, Changed, ControlChange, Deck, EditSession, NewGeometry, ObjectOp, Op, OpenOptions,
+    Rect, SlideId, SlideOp, TextPosition, TextRange, TextTarget,
 };
 use kernkraft_vba::{
     run_on_deck, Control, Desk, HostError, ModuleKind, Navigate, Outcome, ShowStand, VbaError,
@@ -712,4 +715,90 @@ fn the_reference_macro_runs() {
         panic!("{:?}", fill.paint);
     };
     assert_eq!(colour.rgb, 0x00_80_00);
+}
+
+/// The label's caption and the text box's text on a deck with controls.
+fn words(bench: &mut Bench) -> (String, String) {
+    let held = bench.edit.deck_mut().controls(SlideId(256)).unwrap();
+    (held[0].caption.clone(), held[1].text.clone())
+}
+
+#[test]
+fn a_buttons_click_reaches_the_controls_of_its_slide() {
+    let mut bench = bench_at(&common::controls::deck().file());
+    let project = project(vec![module(
+        "Slide1",
+        ModuleKind::Document,
+        "Option Explicit\n\
+         Private Sub CommandButton1_Click()\n\
+         Label1.Caption = \"Hello, \" & TextBox1.Text\n\
+         End Sub\n",
+    )]);
+    bench
+        .edit
+        .apply(Op::Object {
+            slide: SlideId(256),
+            op: ObjectOp::SetControl {
+                shape: 5,
+                change: ControlChange {
+                    text: Some("Ada".to_owned()),
+                    ..ControlChange::default()
+                },
+            },
+        })
+        .unwrap();
+    let outcome = run_on_deck(
+        &project,
+        "Slide1.CommandButton1_Click",
+        None,
+        &mut bench,
+        &Control::new(),
+    )
+    .unwrap();
+    assert_eq!(outcome.result, Ok(()));
+    assert_eq!(words(&mut bench).0, "Hello, Ada");
+    assert_eq!(bench.redrawn, [SlideId(256)]);
+    // All the run changed is one step.
+    bench.edit.undo().unwrap();
+    assert_eq!(words(&mut bench), ("Label1".to_owned(), "Ada".to_owned()));
+}
+
+#[test]
+fn controls_are_reached_by_every_way_powerpoint_offers() {
+    let mut bench = bench_at(&common::controls::deck().file());
+    let project = project(vec![
+        module(
+            "Slide1",
+            ModuleKind::Document,
+            "Sub Fill()\n\
+             TextBox1 = \"typed\"\n\
+             Me.Label1 = TextBox1\n\
+             Debug.Print TypeName(Label1); \" \"; Label1; \" \"; CommandButton1.Caption\n\
+             Label1.ForeColor = RGB(255, 0, 0)\n\
+             Debug.Print Label1.ForeColor; Label1.BackColor\n\
+             End Sub\n",
+        ),
+        module(
+            "Module1",
+            ModuleKind::Standard,
+            "Sub Main()\n\
+             Slide1.Fill\n\
+             Slide1.Label1.Caption = Slide1.TextBox1.Value & \"!\"\n\
+             With ActivePresentation.Slides(1)\n\
+             .Shapes(\"TextBox1\").OLEFormat.Object.Text = \"by name\"\n\
+             Debug.Print .Shapes.Count; .TextBox1.Text\n\
+             End With\n\
+             End Sub\n",
+        ),
+    ]);
+    let outcome = run_on_deck(&project, "Main", None, &mut bench, &Control::new()).unwrap();
+    assert_eq!(outcome.result, Ok(()));
+    assert_eq!(
+        bench.printed,
+        ["Label typed Greet me", " 255 -2147483643 ", " 0 by name"]
+    );
+    assert_eq!(
+        words(&mut bench),
+        ("typed!".to_owned(), "by name".to_owned())
+    );
 }

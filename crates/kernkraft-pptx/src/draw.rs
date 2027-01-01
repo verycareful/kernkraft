@@ -4,6 +4,7 @@
 //! A slide turned into layers, one for each top-level object (ECMA-376
 //! Part 1, 19.3).
 
+mod control;
 pub(crate) mod depth;
 mod details;
 mod frame;
@@ -797,5 +798,6 @@ pub fn slide(canvas: &Canvas<'_>, slide: &Part) -> Result<SlideDrawing, PptxErro
         &mut layers,
         &mut texts,
     )?;
+    canvas.controls(slide, &mut layers, &mut texts)?;
     Ok(SlideDrawing { layers, texts })
 }

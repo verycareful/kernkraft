@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used, dead_code)]
 
+pub mod controls;
+
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -90,6 +92,9 @@ pub struct Builder {
     pub layout_kind: String,
     /// Relationships of the presentation after the usual ones.
     pub presentation_rels: Vec<(String, String, String)>,
+    /// Written in the first slide's `cSld` after its shapes, such as its
+    /// controls.
+    pub controls: String,
 }
 
 fn rels(list: &[(String, String, String)]) -> String {
@@ -168,6 +173,16 @@ impl Builder {
              <Override PartName=\"/ppt/presentation.xml\" ContentType=\"{KINDS}.presentation.main+xml\"/>"
         );
         for (name, _) in &self.parts {
+            if name.starts_with("ppt/activeX/") && !name.contains("_rels") {
+                let kind = if name.ends_with(".bin") {
+                    "application/vnd.ms-office.activeX"
+                } else {
+                    "application/vnd.ms-office.activeX+xml"
+                };
+                types.push_str(&format!(
+                    "<Override PartName=\"/{name}\" ContentType=\"{kind}\"/>"
+                ));
+            }
             if name.starts_with("ppt/ink/") {
                 types.push_str(&format!(
                     "<Override PartName=\"/{name}\" ContentType=\"application/inkml+xml\"/>"
@@ -198,9 +213,10 @@ impl Builder {
             add(
                 &format!("ppt/slides/slide{n}.xml"),
                 format!(
-                    "<p:sld {ns} {}><p:cSld>{}</p:cSld>{}</p:sld>",
+                    "<p:sld {ns} {}><p:cSld>{}{}</p:cSld>{}</p:sld>",
                     slide.attributes,
                     tree(&slide.shapes),
+                    if n == 1 { self.controls.as_str() } else { "" },
                     slide.after
                 ),
             );

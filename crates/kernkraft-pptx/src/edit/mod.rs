@@ -7,6 +7,7 @@
 mod body;
 pub(crate) mod chart;
 pub(crate) mod comments;
+mod controls;
 pub(crate) mod design;
 pub(crate) mod diagram;
 mod diagram_shapes;

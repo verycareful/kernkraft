@@ -22,6 +22,8 @@ pub struct CompoundFile {
     /// The root's stream, which short streams are cut from.
     mini_stream: Vec<u8>,
     entries: Vec<Entry>,
+    version: u16,
+    root_class: [u8; CLASS_LEN],
 }
 
 #[derive(Debug)]
@@ -116,6 +118,8 @@ impl CompoundFile {
             mini_fat: Vec::new(),
             mini_stream: Vec::new(),
             entries: Vec::new(),
+            version,
+            root_class: [0; CLASS_LEN],
         };
         file.fat = file.read_fat()?;
         // Every sector the FAT holds in use lies in the file (section 2.3), so
@@ -129,6 +133,12 @@ impl CompoundFile {
             return Err(malformed("it is cut short"));
         }
         file.entries = file.read_directory(version, limits)?;
+        let first = u32_at(&file.bytes, FIRST_DIRECTORY)? as usize;
+        file.root_class = file
+            .sector_at(first)?
+            .get(CLASS..CLASS + CLASS_LEN)
+            .and_then(|b| b.try_into().ok())
+            .ok_or_else(|| malformed("its root entry is cut short"))?;
         file.read_tree()?;
         file.read_mini()?;
         Ok(file)
@@ -344,6 +354,45 @@ impl CompoundFile {
             at = &self.entries[at.children[found]];
         }
         Some(at)
+    }
+
+    /// 3 or 4 (MS-CFB section 2.2).
+    pub fn version(&self) -> u16 {
+        self.version
+    }
+
+    /// The class of the object the root storage holds.
+    pub fn root_class(&self) -> [u8; CLASS_LEN] {
+        self.root_class
+    }
+
+    /// Every storage and stream below the root, with the streams' bytes.
+    pub fn items(&self) -> Result<Vec<Item>, OpcError> {
+        self.items_of(0, &mut Vec::new())
+    }
+
+    fn items_of(&self, storage: usize, path: &mut Vec<String>) -> Result<Vec<Item>, OpcError> {
+        if path.len() > DEEPEST_STORAGE {
+            return Err(malformed("its storages nest too deeply"));
+        }
+        let mut out = Vec::new();
+        for &child in &self.entries[storage].children {
+            let entry = &self.entries[child];
+            path.push(entry.name.clone());
+            let name = entry.name.clone();
+            if entry.kind == STORAGE {
+                let items = self.items_of(child, path)?;
+                out.push(Item::Storage { name, items });
+            } else {
+                let names: Vec<&str> = path.iter().map(String::as_str).collect();
+                let data = self
+                    .stream(&names)?
+                    .ok_or_else(|| malformed("a stream cannot be read"))?;
+                out.push(Item::Stream { name, data });
+            }
+            path.pop();
+        }
+        Ok(out)
     }
 
     /// Whether `path` names a storage.

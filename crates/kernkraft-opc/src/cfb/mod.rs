@@ -8,7 +8,7 @@ mod read;
 mod write;
 
 pub use read::CompoundFile;
-pub use write::write;
+pub use write::{replace, write};
 
 use crate::OpcError;
 
@@ -63,6 +63,11 @@ const COLOR: usize = 67;
 const LEFT: usize = 68;
 const RIGHT: usize = 72;
 const CHILD: usize = 76;
+/// The class of the object a storage holds, `CLASS_LEN` bytes.
+const CLASS: usize = 80;
+const CLASS_LEN: usize = 16;
+/// Storages nested deeper than this are not read as a whole.
+const DEEPEST_STORAGE: usize = 32;
 const START: usize = 116;
 const SIZE: usize = 120;
 const STORAGE: u8 = 1;

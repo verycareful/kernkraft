@@ -15,7 +15,23 @@ const VERSION: u16 = 4;
 
 /// Writes a compound file whose root storage holds `items`.
 pub fn write(items: &[Item]) -> Result<Vec<u8>, OpcError> {
-    write_as(items, VERSION)
+    write_as(items, VERSION, [0; CLASS_LEN])
+}
+
+/// `file` written again with the stream `name` of its root storage holding
+/// `data`. Every other stream and storage, the root's class and the version
+/// are kept, as the object that reads the file expects.
+pub fn replace(file: &CompoundFile, name: &str, data: Vec<u8>) -> Result<Vec<u8>, OpcError> {
+    let mut items = file.items()?;
+    let held = items
+        .iter_mut()
+        .find_map(|item| match item {
+            Item::Stream { name: found, data } if sibling_order(found, name).is_eq() => Some(data),
+            _ => None,
+        })
+        .ok_or_else(|| invalid("no stream of that name"))?;
+    *held = data;
+    write_as(&items, file.version(), file.root_class())
 }
 
 /// One directory entry to be written.
@@ -158,7 +174,7 @@ fn tables(others: usize, per_sector: usize, lock: usize) -> (usize, usize) {
     }
 }
 
-fn write_as(items: &[Item], version: u16) -> Result<Vec<u8>, OpcError> {
+fn write_as(items: &[Item], version: u16, class: [u8; CLASS_LEN]) -> Result<Vec<u8>, OpcError> {
     let shift = VERSIONS
         .iter()
         .find(|v| v.0 == version)
@@ -321,6 +337,9 @@ fn write_as(items: &[Item], version: u16) -> Result<Vec<u8>, OpcError> {
             );
             put(&mut out, start + OBJECT_TYPE, &[node.kind]);
             put(&mut out, start + COLOR, &[node.colour]);
+            if node.kind == ROOT {
+                put(&mut out, start + CLASS, &class);
+            }
             put(&mut out, start + LEFT, &node.left.to_le_bytes());
             put(&mut out, start + RIGHT, &node.right.to_le_bytes());
             put(&mut out, start + CHILD, &node.child.to_le_bytes());
@@ -370,7 +389,7 @@ mod tests {
             name: "big".to_owned(),
             data: data.clone(),
         }];
-        let bytes = write_as(&items, 3).unwrap();
+        let bytes = write_as(&items, 3, [0; CLASS_LEN]).unwrap();
         let difat = u32::from_le_bytes(bytes[DIFAT_SECTORS..DIFAT_SECTORS + 4].try_into().unwrap());
         assert!(difat > 0);
         let file = CompoundFile::read(bytes, &Limits::default()).unwrap();

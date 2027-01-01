@@ -23,6 +23,7 @@ use kernkraft_metafile::Kind as VectorKind;
 use kernkraft_opc::{Limits, Name, NodeId, PartName, Target, XmlDoc};
 use kernkraft_scene::{combine, extent, pieces, Path, PathOp, Point, Rect, Segment};
 
+use crate::controls::ControlChange;
 use crate::deck::SlideId;
 use crate::draw::content_xfrm;
 use crate::ink::InkPoint;
@@ -310,6 +311,11 @@ pub enum ObjectOp {
         from: End,
         to: End,
     },
+    /// Sets what a label, button or text box holds.
+    SetControl {
+        shape: u32,
+        change: ControlChange,
+    },
     /// Moves one or both ends of a connector, joining an end to a site or
     /// letting it go. An end not given stays where it is, joined or not.
     SetConnectorEnds {
@@ -503,6 +509,7 @@ impl ObjectOp {
             ObjectOp::InsertTable { .. } => "insertTable",
             ObjectOp::InsertConnector { .. } => "insertConnector",
             ObjectOp::SetConnectorEnds { .. } => "moveConnector",
+            ObjectOp::SetControl { .. } => "control",
             ObjectOp::Merge { .. } => "mergeShapes",
             ObjectOp::SetFill { .. } | ObjectOp::SetPictureFill { .. } => "fill",
             ObjectOp::SetLine { .. } => "line",
@@ -2136,6 +2143,9 @@ impl EditSession {
             let poster = poster.as_deref();
             return self.insert_media(drafts, changed, slide, data, extension, poster, *at);
         }
+        if let ObjectOp::SetControl { shape, change } = op {
+            return self.set_control(drafts, changed, slide, *shape, change);
+        }
         if let ObjectOp::SetMedia { shape, change } = op {
             return self.set_media(drafts, changed, slide, *shape, change);
         }
@@ -2422,6 +2432,7 @@ fn object(
         | ObjectOp::SetThreeD { .. }
         | ObjectOp::InsertMedia { .. }
         | ObjectOp::SetMedia { .. }
+        | ObjectOp::SetControl { .. }
         | ObjectOp::InsertModel { .. }
         | ObjectOp::RotateModel { .. }
         | ObjectOp::SetView { .. }

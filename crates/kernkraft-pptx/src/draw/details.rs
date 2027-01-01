@@ -555,7 +555,7 @@ impl<'c> Canvas<'c> {
     }
 
     /// The box of a shape on the slide, through the groups that hold it.
-    fn bounds(
+    pub(super) fn bounds(
         &self,
         source: Source<'_>,
         shape: &Shape,

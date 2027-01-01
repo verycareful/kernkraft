@@ -5,6 +5,7 @@
 //! into layers of drawing steps, one for each top-level object.
 
 mod clips;
+mod controls;
 mod deck;
 mod draw;
 mod edit;
@@ -47,6 +48,9 @@ use parts::Parts;
 use store::Store;
 
 pub use clips::{Caption, ClipKind, ClipSource, ClipStart, MediaClip};
+pub use controls::{
+    control_colour, ControlAlign, ControlChange, ControlFont, ControlKind, SlideControl,
+};
 pub use deck::{OpenOptions, Problem, Properties, Section, SlideId, SlideInfo};
 pub use draw::model3d::{ModelInfo, ModelLook, ModelShot};
 pub use draw::{
@@ -124,6 +128,8 @@ pub enum Kind {
     Ink,
     /// A 3-D model.
     Model,
+    /// A label, button or other control.
+    Control,
     Other,
 }
 
@@ -500,6 +506,14 @@ impl Deck {
         {
             self.design = self.design_index();
         }
+        // A control's part names what it holds, which its slide draws.
+        if self
+            .package
+            .content_type(&part.name)
+            .is_some_and(|t| t.ends_with("activeX+xml"))
+        {
+            self.store.clear();
+        }
         // A comment list or its authors change nothing that is drawn.
         let drawn = self
             .package
@@ -675,10 +689,22 @@ impl Deck {
         extension: &str,
         content_type: &str,
     ) -> Result<PartName, PptxError> {
+        self.add_part_in(MEDIA, base, data, extension, content_type)
+    }
+
+    /// As [`Deck::add_part`], in the folder `folder`.
+    pub(crate) fn add_part_in(
+        &mut self,
+        folder: &str,
+        base: &str,
+        data: &[u8],
+        extension: &str,
+        content_type: &str,
+    ) -> Result<PartName, PptxError> {
         let held: Vec<PartName> = self
             .package
             .parts()
-            .filter(|p| p.as_str().starts_with(MEDIA))
+            .filter(|p| p.as_str().starts_with(folder))
             .cloned()
             .collect();
         for name in &held {
@@ -688,7 +714,7 @@ impl Deck {
         }
         let mut number = held.len() + 1;
         let name = loop {
-            let name = PartName::new(&format!("{MEDIA}{base}{number}.{extension}"))?;
+            let name = PartName::new(&format!("{folder}{base}{number}.{extension}"))?;
             if self.package.part(&name).is_err() {
                 break name;
             }

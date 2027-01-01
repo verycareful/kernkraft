@@ -286,6 +286,7 @@ fn kind(kind: Kind) -> &'static str {
         Kind::Background => "background",
         Kind::Shape => "shape",
         Kind::Connector => "connector",
+        Kind::Control => "control",
         Kind::Picture => "picture",
         Kind::Media => "media",
         Kind::Group => "group",
@@ -506,6 +507,11 @@ impl Engine {
                 .deck()
                 .notes(SlideId(request.slide))
                 .map_err(|e| wire(&e))?;
+            let controls = session
+                .edit
+                .deck_mut()
+                .controls(SlideId(request.slide))
+                .map_err(|e| wire(&e))?;
             let mut layers = drawing
                 .layers
                 .iter()
@@ -515,6 +521,7 @@ impl Engine {
                 "background": background,
                 "layers": layers.collect::<Vec<_>>(),
                 "notes": notes,
+                "controls": controls,
                 "replacedFonts": replaced(session.edit.deck()),
                 "problems": problems(session.edit.deck()),
             })))

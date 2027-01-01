@@ -428,7 +428,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -734,7 +734,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -2032,7 +2032,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "windows-link 0.100.0",
 ]
 
@@ -2097,7 +2097,7 @@ dependencies = [
  "jsonptr",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -2114,7 +2114,7 @@ dependencies = [
 name = "kernkraft-bus"
 version = "0.3.1+0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "zbus",
 ]
 
@@ -2124,7 +2124,7 @@ version = "0.3.1+0"
 dependencies = [
  "fancy-regex",
  "syntect",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
@@ -2157,7 +2157,7 @@ dependencies = [
  "skrifa 0.50.0",
  "subsetter",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "yoke",
 ]
 
@@ -2169,7 +2169,7 @@ dependencies = [
  "percent-encoding",
  "rustix",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -2197,7 +2197,7 @@ dependencies = [
  "saphyr",
  "saphyr-parser",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "unicode-bidi",
 ]
 
@@ -2220,7 +2220,7 @@ dependencies = [
  "read-fonts 0.47.0",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "tiny-skia",
  "unicode-bidi",
  "unicode-linebreak",
@@ -2278,7 +2278,7 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "toml 1.1.8+spec-1.1.0",
 ]
 
@@ -2289,7 +2289,7 @@ dependencies = [
  "kernkraft-fs",
  "rustix",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -2303,7 +2303,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "zbus",
 ]
 
@@ -2320,7 +2320,7 @@ dependencies = [
  "resvg",
  "simplecss",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "zune-jpeg",
 ]
 
@@ -2332,7 +2332,7 @@ dependencies = [
  "rustix",
  "serde",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "zbus",
 ]
 
@@ -2344,7 +2344,7 @@ dependencies = [
  "percent-encoding",
  "rustix",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -2371,9 +2371,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libredox"
@@ -2521,7 +2521,7 @@ dependencies = [
  "once_cell",
  "png 0.18.1",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "windows-sys 0.61.2",
 ]
 
@@ -3087,7 +3087,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -3232,9 +3232,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
@@ -3268,7 +3268,7 @@ dependencies = [
  "hashlink",
  "ordered-float",
  "saphyr-parser",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -3278,7 +3278,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
 dependencies = [
  "arraydeque",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -3849,7 +3849,7 @@ dependencies = [
  "regex-syntax",
  "serde",
  "serde_derive",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "walkdir",
 ]
 
@@ -3912,7 +3912,7 @@ dependencies = [
  "tauri-macros",
  "tauri-runtime",
  "tauri-utils",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "tokio",
  "url",
  "window-vibrancy",
@@ -3961,7 +3961,7 @@ dependencies = [
  "sha2 0.10.9",
  "syn 2.0.119",
  "tauri-utils",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "time",
  "url",
  "uuid",
@@ -4016,7 +4016,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri-utils",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "url",
  "webkit2gtk",
  "webview2-com",
@@ -4052,7 +4052,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "swift-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "toml 1.1.8+spec-1.1.0",
  "url",
  "urlpattern",
@@ -4078,7 +4078,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -4104,11 +4104,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "e72bd5725cd8a3a56d81a92de131c7ee547b4197a9936e3002faa58f2ab4fbf9"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.30",
 ]
 
 [[package]]
@@ -4124,13 +4124,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8ae202eebd806adbad2b4f062a93543f8994f95f6fb710b3a6a57b4b1a3f6b38"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -4438,9 +4439,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-c-sharp"
-version = "0.25.0"
+version = "0.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21693507657ac083a43a7b00452521eef1760a54dbde80d9b1567367daa5257d"
+checksum = "1aebf0e702362e056795aaf5058b52837b854ff3b992b8dd061c71ceb9ea90fb"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -4484,7 +4485,7 @@ checksum = "b1ff52625bbb5d8fa6ce19c083dbb6ac2fa2a3b15655344acc598675014156b2"
 dependencies = [
  "regex",
  "streaming-iterator",
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "tree-sitter",
 ]
 
@@ -4596,9 +4597,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-swift"
-version = "0.7.4"
+version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2688c06564afa397313e0db17d140a73e2c6a47f3884794614246167c9dd5dfd"
+checksum = "72823cee9bf99cf33f7c5a83bffe234f1e346365177aab7c8575737318a5e97f"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -5003,7 +5004,7 @@ version = "0.39.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.30",
  "windows",
  "windows-core",
 ]
@@ -5328,9 +5329,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yoke"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5"
+checksum = "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
 dependencies = [
  "stable_deref_trait",
  "yoke-derive",
@@ -5351,9 +5352,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -5386,9 +5387,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
@@ -5487,24 +5488,24 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"
-version = "0.5.5"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.17"
+version = "0.5.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]
 
 [[package]]
 name = "zvariant"
-version = "5.15.1"
+version = "5.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+checksum = "89693053b5268f840c5acca0a1308d41ada7e0ff3cfe51b32848f94543dc2a7a"
 dependencies = [
  "endi",
  "enumflags2",
@@ -5530,9 +5531,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "dce5c3075f91f12275475657f548c88e9eae55d43a9ea00de470c17b9b8a847b"
 dependencies = [
  "proc-macro2",
  "quote",

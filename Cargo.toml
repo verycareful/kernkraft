@@ -140,7 +140,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # No svgz: usvg would gunzip any input starting 1f 8b with no output cap.
 # No memmap-fonts: a mapped font file truncated by another process raises
 # SIGBUS in the thumbnailer; fonts are read into memory instead.
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 png = "0.18"
 simplecss = "0.2"
 md-5 = "0.11"

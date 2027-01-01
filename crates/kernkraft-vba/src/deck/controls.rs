@@ -15,7 +15,7 @@ use super::{args, not_found, out_of_range, DeckHost, Desk, Ref};
 const MODULE_ID_BASE: u32 = 255;
 
 /// The slide whose module is called `module`, where the name is a slide's.
-pub(super) fn module_slide(module: &str) -> Option<SlideId> {
+pub(crate) fn module_slide(module: &str) -> Option<SlideId> {
     let number: u32 = module
         .to_ascii_lowercase()
         .strip_prefix("slide")?

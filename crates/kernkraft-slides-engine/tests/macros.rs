@@ -261,3 +261,62 @@ fn a_macro_is_given_the_clicked_shape_and_moves_the_show() {
     assert_eq!(events[1]["slide"], 257);
     assert_eq!(events[1]["move"]["type"], "slide");
 }
+
+const CLICKED: &str = "Attribute VB_Name = \"Slide1\"\r\n\
+    Private Sub CommandButton1_Click()\r\n\
+    Label1.Caption = \"Hello, \" & TextBox1.Text\r\n\
+    End Sub\r\n";
+
+#[test]
+fn a_buttons_click_in_a_show_asks_for_its_handler_and_a_run_of_it_changes_the_slide() {
+    let engine = engine();
+    let mut builder = common::controls::deck();
+    builder.parts.push((
+        "ppt/vbaProject.bin".to_owned(),
+        file(&[("Slide1", false, CLICKED)]),
+    ));
+    builder.presentation_rels.push((
+        "rId9".to_owned(),
+        "http://schemas.microsoft.com/office/2006/relationships/vbaProject".to_owned(),
+        "vbaProject.bin".to_owned(),
+    ));
+    let opened = engine
+        .open(OpenRequest {
+            path: builder.file(),
+            job: None,
+            date_format: None,
+            password: None,
+        })
+        .unwrap();
+    let handle = opened["handle"].as_i64().unwrap();
+    let show = |op: Value| {
+        let request: ShowRequest =
+            serde_json::from_value(json!({ "handle": handle, "op": op })).unwrap();
+        Value::Object(engine.show(request).unwrap())
+    };
+    let clicked = |shape: u32| {
+        show(json!({ "type": "click", "origin": "slide", "shape": shape }))["move"].clone()
+    };
+    let slide = || Value::Object(engine.slide(SlideRequest { handle, slide: 256 }).unwrap());
+    assert_eq!(slide()["controls"][1]["kind"], "textBox");
+    assert_eq!(slide()["layers"][2]["kind"], "control");
+
+    show(json!({ "type": "start" }));
+    // A click on the label or the text box leaves the show where it is.
+    assert_eq!(clicked(4), json!({ "type": "stay" }));
+    assert_eq!(clicked(5), json!({ "type": "stay" }));
+    assert_eq!(
+        clicked(6),
+        json!({ "type": "refused", "why": "macro", "macro": "Slide1.CommandButton1_Click" })
+    );
+    // Nothing ran by the click: the run is what the user agrees to.
+    assert_eq!(slide()["controls"][0]["caption"], "Label1");
+    let answer = engine
+        .run_macro(
+            request(handle, "Slide1.CommandButton1_Click"),
+            &mut |_: Value| Value::Null,
+        )
+        .unwrap();
+    assert_eq!(answer["error"], Value::Null);
+    assert_eq!(slide()["controls"][0]["caption"], "Hello, ");
+}

@@ -18,6 +18,8 @@ mod text;
 
 use std::collections::HashMap;
 
+pub(crate) use controls::module_slide;
+
 use kernkraft_pptx::{Changed, ControlKind, EditSession, Op, PptxError, SlideId, TextTarget};
 
 use crate::control::Control;

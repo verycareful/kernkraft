@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use kernkraft_drawing::{composed, turn_of, turned, Frame as Box2d, LinearRgba};
+use kernkraft_opc::Limits;
 use kernkraft_pdf_engine::{Fields, JobId, WireError};
 use kernkraft_pptx::{
     Blank, ClipKind, ClipSource, ClipStart, Deck, EffectClass, EffectInfo, EffectStart, Fired,
@@ -17,6 +18,7 @@ use kernkraft_pptx::{
     ShowState, Side, SlideId, TargetPart, Timeline, Transition, TransitionKind,
 };
 use kernkraft_scene::{BlendMode, FillRule, LayerId, Paint, Path, Rect, Rgba, Step, Transform};
+use kernkraft_vba::{click_handler, Project};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -259,6 +261,29 @@ fn time(ms: f64) -> Value {
     json!(ms.is_finite().then_some(ms))
 }
 
+/// What a click on a control of the slide comes to: where its module handles
+/// the click, the answer a link to a macro gets, so that the app shows the
+/// code and asks; otherwise nothing.
+fn control_click(deck: &mut Deck, slide: SlideId, shape: u32) -> Result<ShowMove, WireError> {
+    let Some(bytes) = deck.macro_project().map_err(|e| wire(&e))? else {
+        return Ok(ShowMove::Stay);
+    };
+    let Some(control) = deck
+        .controls(slide)
+        .map_err(|e| wire(&e))?
+        .into_iter()
+        .find(|c| c.shape == shape)
+    else {
+        return Ok(ShowMove::Stay);
+    };
+    let unread = |e: &dyn std::fmt::Display| WireError::new("MacroProject", e.to_string());
+    let project = Project::read(bytes, &Limits::default()).map_err(|e| unread(&e))?;
+    let handler = click_handler(&project, slide, &control.name).map_err(|e| unread(&e))?;
+    Ok(handler.map_or(ShowMove::Stay, |name| {
+        ShowMove::Refused(Refusal::Macro(name))
+    }))
+}
+
 fn refusal(why: Refusal) -> Value {
     let (why, name) = match why {
         Refusal::Program => ("program", None),
@@ -293,6 +318,8 @@ fn moved(done: ShowMove) -> Value {
         ShowMove::Media(shape) => json!({ "type": "media", "shape": shape }),
         ShowMove::Blank(to) => json!({ "type": "blank", "colour": blank(to) }),
         ShowMove::Refused(why) => refusal(why),
+        // Answered as what it comes to before it is sent.
+        ShowMove::Control(_) => json!({ "type": "stay" }),
     }
 }
 
@@ -577,6 +604,10 @@ impl Engine {
                 ShowOp::Start { .. } | ShowOp::Stop => Ok(ShowMove::Stay),
             }
             .map_err(|e| wire(&e))?;
+            let done = match (done, show.slide()) {
+                (ShowMove::Control(shape), Some(slide)) => control_click(deck, slide, shape)?,
+                (done, _) => done,
+            };
             standing(show, deck, done)
         })
     }

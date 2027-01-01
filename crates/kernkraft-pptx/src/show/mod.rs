@@ -59,6 +59,9 @@ pub enum ShowMove {
     Blank(Option<Blank>),
     /// A link the show does not follow.
     Refused(Refusal),
+    /// A click on a control of the slide, which does not move the show: what
+    /// runs for it is a macro the host looks up.
+    Control(u32),
 }
 
 /// Where a jumped show goes back to.
@@ -393,6 +396,9 @@ impl Show {
         let Some(current) = self.current else {
             return Ok(ShowMove::Exit);
         };
+        if origin == Origin::Slide && deck.controls(current)?.iter().any(|c| c.shape == shape) {
+            return Ok(ShowMove::Control(shape));
+        }
         if let Some(action) = actions::action(deck, current, origin, shape, at)? {
             return self.act(deck, shape, action);
         }

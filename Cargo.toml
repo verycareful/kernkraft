@@ -127,7 +127,7 @@ two-face = { version = "0.5.3", default-features = false, features = ["syntect-f
 # XML 1.0 into a read-only tree (MIT OR Apache-2.0), for the syntax check of
 # XML files. It never reads a file or the network: external entities are
 # refused. The version already in the lockfile, through the font stack.
-roxmltree = "0.20"
+roxmltree = "0.21"
 # TOML 1.0 and 1.1 (MIT OR Apache-2.0), for the syntax check of TOML files;
 # the parser alone, no serializer.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }

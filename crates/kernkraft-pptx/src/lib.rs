@@ -699,6 +699,29 @@ impl Deck {
         self.add_part_in(MEDIA, base, data, extension, content_type)
     }
 
+    /// Whether one more part of `size` bytes keeps the package within what it
+    /// can be read back with: a save that is refused later takes everything
+    /// since the part was added with it.
+    fn fits(&self, size: u64) -> Result<(), PptxError> {
+        let limits = &self.options.limits;
+        let mut entries = 1u64;
+        let mut total = size;
+        for part in self.package.parts() {
+            entries += 1;
+            total = total.saturating_add(self.package.part_size(part).unwrap_or(0));
+        }
+        let what = if size > limits.max_part {
+            "part size"
+        } else if total > limits.max_total {
+            "total size"
+        } else if entries > u64::from(limits.max_entries) {
+            "entry count"
+        } else {
+            return Ok(());
+        };
+        Err(PptxError::Package(OpcError::TooLarge { what }))
+    }
+
     /// As [`Deck::add_part`], in the folder `folder`.
     pub(crate) fn add_part_in(
         &mut self,
@@ -714,11 +737,16 @@ impl Deck {
             .filter(|p| p.as_str().starts_with(folder))
             .cloned()
             .collect();
+        let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
         for name in &held {
-            if self.package.part(name)?.as_ref() == data {
+            // Sizes first: comparing bytes unpacks the part.
+            if self.package.part_size(name) == Some(size)
+                && self.package.part(name)?.as_ref() == data
+            {
                 return Ok(name.clone());
             }
         }
+        self.fits(size)?;
         let mut number = held.len() + 1;
         let name = loop {
             let name = PartName::new(&format!("{folder}{base}{number}.{extension}"))?;

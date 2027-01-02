@@ -17,6 +17,9 @@ pub struct Limits {
     pub max_ratio: u32,
     /// How deep the elements of a part's XML may nest.
     pub max_xml_depth: u32,
+    /// Elements of one part's XML. Bytes do not bound them: an element takes
+    /// well over a hundred bytes once read, from as few as four of XML.
+    pub max_xml_elements: u32,
 }
 
 /// Up to this much unpacked data the ratio is not looked at: a picture of one
@@ -41,6 +44,9 @@ impl Default for Limits {
             max_ratio: 100,
             // roxmltree recurses once a level: see the XML checker's limit.
             max_xml_depth: kernkraft_syntax::XML_DEPTH_LIMIT as u32,
+            // A million empty elements keep about 170 MB; eight million
+            // stay within what a desktop can hold.
+            max_xml_elements: 8_000_000,
         }
     }
 }

@@ -50,6 +50,18 @@ pub(super) fn document(bytes: &[u8], limits: &Limits) -> Result<XmlDoc, OpcError
     if kernkraft_syntax::xml_too_deep(&text, depth).is_some() {
         return Err(OpcError::TooLarge { what: "XML depth" });
     }
+    // Counted before anything is built for them. In well formed XML a `<`
+    // outside comments and CDATA starts a tag or an instruction.
+    let elements = text
+        .as_bytes()
+        .windows(2)
+        .filter(|w| w[0] == b'<' && !matches!(w[1], b'/' | b'!' | b'?'))
+        .count();
+    if elements > usize::try_from(limits.max_xml_elements).unwrap_or(usize::MAX) {
+        return Err(OpcError::TooLarge {
+            what: "XML elements",
+        });
+    }
     // A DTD is refused by default, so no entity can be declared.
     Document::parse(&text).map_err(malformed)?;
     tree(&text, encoding)

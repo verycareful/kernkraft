@@ -8,7 +8,8 @@
 mod common;
 
 use common::{compound, deflated, rels, stored, types, zip, Item, DEFLATE};
-use kernkraft_opc::{Limits, OpcError, Package, PartName};
+use kernkraft_opc::{Limits, OpcError, Package, PartName, XmlDoc};
+use std::sync::Arc;
 
 const MIB: u32 = 1024 * 1024;
 
@@ -223,4 +224,19 @@ fn cut_at_every_1000th_byte_never_panics() {
             }
         }
     }
+}
+
+#[test]
+fn more_elements_than_the_limit_are_refused() {
+    let xml = format!("<a>{}</a>", "<b/>".repeat(10));
+    let limits = Limits {
+        max_xml_elements: 5,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        XmlDoc::parse(Arc::from(xml.into_bytes()), &limits),
+        Err(OpcError::TooLarge {
+            what: "XML elements"
+        })
+    ));
 }

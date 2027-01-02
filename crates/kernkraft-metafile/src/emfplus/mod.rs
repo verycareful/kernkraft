@@ -403,6 +403,10 @@ impl Plus {
         mode: u16,
         region: &Region,
     ) -> Result<(), MetafileError> {
+        // The path is copied and mapped for every record that names it.
+        if let Region::Path(path) = region {
+            gdi.out.count(path.segments.len())?;
+        }
         let mut clip = self.state.clip.clone();
         match mode {
             // Replace and intersect.

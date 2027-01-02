@@ -101,7 +101,14 @@ fn words(cell: &Cell) -> String {
     }
 }
 
-fn level(column: &[Option<Cell>], numbers: bool, format: Option<&str>) -> String {
+/// What a data level says of itself besides its points.
+#[derive(Default)]
+struct Named {
+    format: Option<String>,
+    name: Option<String>,
+}
+
+fn level(column: &[Option<Cell>], numbers: bool, said: &Named) -> String {
     let points: String = column
         .iter()
         .enumerate()
@@ -116,11 +123,14 @@ fn level(column: &[Option<Cell>], numbers: bool, format: Option<&str>) -> String
             ))
         })
         .collect();
-    let format = format.map_or_else(String::new, |code| {
-        format!(" formatCode=\"{}\"", escaped(code))
-    });
+    let mut said_so = String::new();
+    for (attribute, value) in [("formatCode", &said.format), ("name", &said.name)] {
+        if let Some(value) = value {
+            said_so.push_str(&format!(" {attribute}=\"{}\"", escaped(value)));
+        }
+    }
     format!(
-        "<cx:lvl ptCount=\"{}\"{format}>{points}</cx:lvl>",
+        "<cx:lvl ptCount=\"{}\"{said_so}>{points}</cx:lvl>",
         column.len()
     )
 }
@@ -158,15 +168,23 @@ impl Chart<'_> {
                 else {
                     continue;
                 };
-                let format = self
-                    .child(dimension, "lvl")
-                    .and_then(|l| self.doc.attr(l, None, "formatCode").map(str::to_owned));
+                // Each level keeps its own, the levels standing as before.
+                let said: Vec<Named> = self
+                    .all(dimension, "lvl")
+                    .into_iter()
+                    .map(|level| Named {
+                        format: self.doc.attr(level, None, "formatCode").map(str::to_owned),
+                        name: self.doc.attr(level, None, "name").map(str::to_owned),
+                    })
+                    .collect();
                 // The level nearest a point, the right hand column, comes first.
                 columns.reverse();
                 self.remove_all(dimension, "lvl")?;
-                for column in &columns {
-                    let node = self.newer(&level(column, numbers, format.as_deref()))?;
-                    self.place(dimension, node, &[])?;
+                let unsaid = Named::default();
+                for (at, column) in columns.iter().enumerate() {
+                    let said = said.get(at).unwrap_or(&unsaid);
+                    let node = self.newer(&level(column, numbers, said))?;
+                    self.place(dimension, node, &["extLst"])?;
                 }
             }
         }

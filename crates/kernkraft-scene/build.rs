@@ -43,8 +43,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+    // The folder of all build scripts outlives a change of version, as what
+    // `skia-bindings` unpacked does; `OUT_DIR` is new for each.
+    let memory = out_dir.ancestors().nth(2).unwrap_or(&out_dir);
     let folder = pin::check_and_remember(
-        &out_dir,
+        memory,
         &env::var("TARGET")?,
         address.as_deref(),
         &set,

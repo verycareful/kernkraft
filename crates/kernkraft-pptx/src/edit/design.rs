@@ -821,6 +821,9 @@ impl EditSession {
         let doc = &mut self.draft_part(drafts, &theme)?.doc;
         let elements = xml::a_child(doc, doc.root(), "themeElements")
             .ok_or_else(|| PptxError::Unsupported("a theme without elements".to_owned()))?;
+        // What is copied takes the namespaces of the theme it goes into.
+        let rewritten = xml::in_form(from, xml::is_strict(doc))?;
+        let from = rewritten.as_ref().unwrap_or(from);
         let mut schemes = vec!["clrScheme", "fontScheme"];
         // Formats may name pictures of the theme they come from.
         let pictured = !given.theme.rels.is_empty();

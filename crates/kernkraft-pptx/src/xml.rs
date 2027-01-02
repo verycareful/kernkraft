@@ -112,5 +112,28 @@ pub fn is_drawing(doc: &XmlDoc, node: NodeId) -> bool {
 
 /// Whether the part is written in the strict namespaces.
 pub fn is_strict(doc: &XmlDoc) -> bool {
-    doc.name(doc.root()).namespace == Some(PRESENTATION[1])
+    let root = doc.name(doc.root()).namespace;
+    // A theme's root is DrawingML's.
+    root == Some(PRESENTATION[1]) || root == Some(DRAWING[1])
+}
+
+/// `doc` written in the strict namespaces or the transitional ones, for what
+/// is copied from it into a part written that way. `None` where it is already.
+pub fn in_form(doc: &XmlDoc, strict: bool) -> Result<Option<XmlDoc>, PptxError> {
+    if is_strict(doc) == strict {
+        return Ok(None);
+    }
+    let (from, to) = (usize::from(!strict), usize::from(strict));
+    let Ok(text) = String::from_utf8(doc.to_bytes()) else {
+        return Err(PptxError::Unsupported(
+            "a theme in another form and not in UTF-8".to_owned(),
+        ));
+    };
+    let text = text
+        .replace(DRAWING[from], DRAWING[to])
+        .replace(RELATIONSHIPS[from], RELATIONSHIPS[to]);
+    Ok(Some(XmlDoc::parse(
+        text.into_bytes().into(),
+        &Default::default(),
+    )?))
 }

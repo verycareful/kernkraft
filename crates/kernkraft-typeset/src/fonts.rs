@@ -117,7 +117,13 @@ struct State {
     chains: HashMap<(String, bool, bool), Arc<Chain>>,
     replaced: BTreeSet<Replaced>,
     missing: BTreeSet<char>,
+    /// What was found among all faces for the characters no chosen one has,
+    /// by bold, italic and language: walking them all for every cluster is
+    /// slow.
+    found: HashMap<FoundKey, Option<(FaceId, FontSource)>>,
 }
+
+type FoundKey = (String, bool, bool, Option<String>);
 
 /// The faces a family is set with, best first, and why the family's own face
 /// is not among them.
@@ -300,7 +306,20 @@ impl FontSet {
             }
         }
         if chosen.is_none() {
-            chosen = self.any_face(state, request, &needed)?;
+            let key = (
+                needed.iter().collect(),
+                request.bold,
+                request.italic,
+                request.language.map(str::to_owned),
+            );
+            chosen = match state.found.get(&key) {
+                Some(found) => found.clone(),
+                None => {
+                    let found = self.any_face(state, request, &needed)?;
+                    state.found.insert(key, found.clone());
+                    found
+                }
+            };
         }
         let first = chain.links.first().cloned();
         let (id, source) = match chosen {

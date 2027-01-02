@@ -5,6 +5,8 @@
 //! paragraph the equation stands in an `a14:m` element ([MS-ODRAWXML]
 //! 2.2.5), and its run properties are DrawingML's `a:rPr`.
 
+use std::collections::{HashMap, HashSet};
+
 use kernkraft_opc::{NodeId, XmlDoc};
 
 use crate::model::{
@@ -49,6 +51,8 @@ pub fn read(doc: &XmlDoc, node: NodeId) -> MathPara {
     let mut reader = Reader {
         doc,
         para: MathPara::default(),
+        kept: HashMap::new(),
+        reported: HashSet::new(),
     };
     reader.root(node);
     reader.para
@@ -60,6 +64,8 @@ pub(crate) fn read_one(doc: &XmlDoc, node: NodeId) -> Option<Node> {
     let mut reader = Reader {
         doc,
         para: MathPara::default(),
+        kept: HashMap::new(),
+        reported: HashSet::new(),
     };
     // Arguments and properties are not elements of their own.
     let name = doc.name(node).local;
@@ -91,6 +97,10 @@ pub(crate) fn read_one(doc: &XmlDoc, node: NodeId) -> Option<Node> {
 struct Reader<'a> {
     doc: &'a XmlDoc,
     para: MathPara,
+    /// Where each element of `para.properties` stands, and the problems
+    /// already in `para`: a long equation must not search its lists each time.
+    kept: HashMap<Option<NodeId>, usize>,
+    reported: HashSet<String>,
 }
 
 pub(crate) fn is_math_element(doc: &XmlDoc, node: NodeId) -> bool {
@@ -184,13 +194,10 @@ impl Reader<'_> {
     }
 
     fn keep(&mut self, properties: Option<NodeId>) -> usize {
-        match self.para.properties.iter().position(|&p| p == properties) {
-            Some(at) => at,
-            None => {
-                self.para.properties.push(properties);
-                self.para.properties.len() - 1
-            }
-        }
+        *self.kept.entry(properties).or_insert_with(|| {
+            self.para.properties.push(properties);
+            self.para.properties.len() - 1
+        })
     }
 
     fn run_properties(&self, node: NodeId) -> Option<NodeId> {
@@ -247,7 +254,7 @@ impl Reader<'_> {
     }
 
     fn report(&mut self, problem: String) {
-        if !self.para.problems.contains(&problem) {
+        if self.reported.insert(problem.clone()) {
             self.para.problems.push(problem);
         }
     }

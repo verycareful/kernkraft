@@ -492,12 +492,14 @@ pub(crate) fn paragraphs(body: &TextBody, writing: &Writing) -> String {
                 characters[at].clone()
             }
         };
-        let field_at = |at: usize| {
-            body.fields
-                .iter()
-                .find(|(p, _)| usize::try_from(*p).is_ok_and(|p| p == at))
-                .map(|(_, f)| *f)
-        };
+        // The first field of each place.
+        let fields: std::collections::HashMap<usize, Field> = body
+            .fields
+            .iter()
+            .rev()
+            .filter_map(|(p, f)| Some((usize::try_from(*p).ok()?, *f)))
+            .collect();
+        let field_at = |at: usize| fields.get(&at).copied();
         // The elements of the links over a character, a click's first.
         let links_at = |at: usize| {
             let mut over: Vec<&TextLinkElement> = writing

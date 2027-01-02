@@ -203,6 +203,8 @@ pub struct Deck {
     held: Option<(PartName, Arc<[u8]>)>,
     /// Parts as edited, which stand for those of the package.
     edited: BTreeMap<PartName, Arc<Part>>,
+    /// An unedited page kept parsed while one export reads it shape by shape.
+    parsed: Option<Arc<Part>>,
     /// The masters and layouts by their ids, `true` for a master.
     design: BTreeMap<u32, (PartName, bool)>,
     /// The time date fields show.
@@ -285,6 +287,7 @@ impl Deck {
             file,
             options: options.clone(),
             edited: BTreeMap::new(),
+            parsed: None,
             design: BTreeMap::new(),
             now: options
                 .now
@@ -474,6 +477,9 @@ impl Deck {
         match self.edited.get(name) {
             Some(part) => Ok(part.clone()),
             None => {
+                if let Some(parsed) = self.parsed.as_ref().filter(|p| &p.name == name) {
+                    return Ok(parsed.clone());
+                }
                 let mut part = deck::load(&self.package, name, &self.options.limits)?;
                 // A slide is edited with its equations in place; saving
                 // writes their alternate content again.

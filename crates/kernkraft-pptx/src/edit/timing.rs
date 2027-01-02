@@ -831,6 +831,14 @@ fn sequence_of(doc: &mut XmlDoc, trigger: Option<u32>) -> Result<NodeId, PptxErr
     Ok(seq)
 }
 
+/// Where `node` stands in its sequence's order.
+fn position(order: &[(NodeId, EffectStart)], node: NodeId) -> Result<usize, PptxError> {
+    order
+        .iter()
+        .position(|e| e.0 == node)
+        .ok_or(PptxError::BadPosition)
+}
+
 fn effect_count(found: usize, asked: usize) -> Result<(), PptxError> {
     if asked < found {
         Ok(())
@@ -840,7 +848,8 @@ fn effect_count(found: usize, asked: usize) -> Result<(), PptxError> {
 }
 
 fn time_value(ms: f64) -> Result<f64, PptxError> {
-    if ms.is_finite() && ms >= 0.0 {
+    // The schema holds times as unsigned 32 bit numbers.
+    if ms.is_finite() && (0.0..=f64::from(u32::MAX)).contains(&ms) {
         Ok(ms.round())
     } else {
         Err(PptxError::BadValue(format!("{ms} is no time")))
@@ -953,27 +962,48 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
             order.push((found.node, start));
             regroup(doc, target, &was, &order)?;
         }
+        // An index counts the listed effects, so the sequence and the place
+        // in it come from the effect's node.
         TimingOp::RemoveEffect { effect } => {
-            let (found, _, _) = at(*effect)?;
+            let (found, from, _) = at(*effect)?;
+            let own = sequence_of(doc, from)?;
+            let (was, mut order) = main_order(doc, own);
             doc.remove(found.node)?;
             // It stays in `was`, so that a wrapper it leaves empty is removed.
             order.retain(|e| e.0 != found.node);
-            regroup(doc, seq, &was, &order)?;
+            regroup(doc, own, &was, &order)?;
+            // A trigger with nothing left to run would still take clicks.
+            if from.is_some() && order.is_empty() {
+                doc.remove(own)?;
+            }
         }
         TimingOp::ReorderEffect { effect, to } => {
-            effect_count(order.len(), *effect)?;
-            effect_count(order.len(), *to)?;
-            let moved = order.remove(*effect);
-            order.insert(*to, moved);
-            regroup(doc, seq, &was, &order)?;
+            let (found, from, _) = at(*effect)?;
+            let (target, target_from, _) = at(*to)?;
+            if from != target_from {
+                return Err(PptxError::Unsupported(
+                    "an effect moves only among those of its own trigger".to_owned(),
+                ));
+            }
+            let own = sequence_of(doc, from)?;
+            let (was, mut order) = main_order(doc, own);
+            let to = position(&order, target.node)?;
+            let moved = order.remove(position(&order, found.node)?);
+            order.insert(to, moved);
+            regroup(doc, own, &was, &order)?;
         }
         TimingOp::SetStart { effect, start } => {
-            effect_count(order.len(), *effect)?;
-            order[*effect].1 = *start;
-            regroup(doc, seq, &was, &order)?;
+            let (found, from, _) = at(*effect)?;
+            let own = sequence_of(doc, from)?;
+            let (was, mut order) = main_order(doc, own);
+            let place = position(&order, found.node)?;
+            order[place].1 = *start;
+            regroup(doc, own, &was, &order)?;
         }
         TimingOp::SetDuration { effect, ms } => {
-            let (found, _, info) = at(*effect)?;
+            let (found, from, info) = at(*effect)?;
+            let own = sequence_of(doc, from)?;
+            let (was, order) = main_order(doc, own);
             let ms = time_value(*ms)?.max(1.0);
             let mut changed = false;
             for node in inner_times(doc, found.node) {
@@ -1001,13 +1031,15 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                     info.preset
                 )));
             }
-            regroup(doc, seq, &was, &order)?;
+            regroup(doc, own, &was, &order)?;
         }
         TimingOp::SetDelay { effect, ms } => {
-            let (found, _, _) = at(*effect)?;
+            let (found, from, _) = at(*effect)?;
+            let own = sequence_of(doc, from)?;
+            let (was, order) = main_order(doc, own);
             let ms = time_value(*ms)?;
             starting(doc, found.node, &format!("<p:cond delay=\"{ms}\"/>"))?;
-            regroup(doc, seq, &was, &order)?;
+            regroup(doc, own, &was, &order)?;
         }
         TimingOp::SetOption { effect, option } => {
             let (found, _, info) = at(*effect)?;
@@ -1680,7 +1712,23 @@ impl EditSession {
                 after: Some(Some(ms)),
                 ..TransitionChange::default()
             };
-            write_transition(&mut self.draft_part(drafts, &name)?.doc, &was, &change)?;
+            let doc = &mut self.draft_part(drafts, &name)?.doc;
+            if was.kind == TransitionKind::Unknown {
+                // Nothing of a transition this cannot write is lost by
+                // setting the one attribute.
+                let found: Vec<NodeId> = transition_node(doc)
+                    .map(|n| under(doc, n))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|&n| xml::local(doc, n) == "transition")
+                    .collect();
+                let after = time_value(ms)?.to_string();
+                for transition in found {
+                    set(doc, transition, "advTm", &after)?;
+                }
+            } else {
+                write_transition(doc, &was, &change)?;
+            }
             changed.slides.push(slide);
         }
         // A show set not to use timings is set to use them.

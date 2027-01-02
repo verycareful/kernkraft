@@ -224,6 +224,24 @@ impl Deck {
         page_of: &dyn Fn(SlideId) -> Option<usize>,
         slides: &[SlideId],
     ) -> Result<Placed, PptxError> {
+        let name = self.slide_part(id)?.clone();
+        self.parsed = Some(self.part(&name)?);
+        let placed = self.placed_parsed(id, place, clip, options, page, page_of, slides);
+        self.parsed = None;
+        placed
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn placed_parsed(
+        &mut self,
+        id: SlideId,
+        place: &Transform,
+        clip: Rect,
+        options: &ExportOptions,
+        page: usize,
+        page_of: &dyn Fn(SlideId) -> Option<usize>,
+        slides: &[SlideId],
+    ) -> Result<Placed, PptxError> {
         let drawing = self.layers(id)?;
         let written: HashSet<u32> = drawing
             .texts

@@ -354,6 +354,8 @@ impl Show {
     pub fn go_to(&mut self, deck: &mut Deck, id: SlideId) -> Result<ShowMove, PptxError> {
         deck.position(id)?;
         self.blank = None;
+        // A jump by hand leaves whatever was to be returned to.
+        self.back.clear();
         self.arrive(deck, id, Arrive::Start)
     }
 

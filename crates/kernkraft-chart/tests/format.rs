@@ -66,3 +66,17 @@ fn the_1904_date_system_and_a_named_colour() {
     let red = number("0;[Red]-0", -3.0, false);
     assert_eq!((red.text.as_str(), red.colour), ("-3", Some([255, 0, 0])));
 }
+
+/// A code longer than a spreadsheet can hold asks `format!` for widths past
+/// what it takes.
+#[test]
+fn an_overlong_code_shows_the_number_as_general() {
+    let long = "0".repeat(70_000);
+    for code in [
+        format!("0.{long}"),
+        format!("{}/8", "?".repeat(70_000)),
+        format!("[{}]", "h".repeat(70_000)),
+    ] {
+        assert_eq!(number(&code, 1.5, false).text, "1.5");
+    }
+}

@@ -7,6 +7,10 @@
 use jiff::civil::Date;
 use jiff::ToSpan;
 
+/// The characters a number format code may have: the limit spreadsheet
+/// programs put on one.
+const LONGEST_CODE: usize = 255;
+
 /// What a General number shows of a value's digits.
 const GENERAL_DIGITS: i32 = 10;
 /// From this size on, a General number is written with an exponent.
@@ -593,7 +597,10 @@ fn fraction(tokens: &[Token], value: f64) -> String {
 
 /// `value` as `code` shows it. An empty code is General.
 pub fn number(code: &str, value: f64, date1904: bool) -> Formatted {
-    let all = sections(if code.is_empty() { "General" } else { code });
+    // A longer code is none a spreadsheet can hold, and its digit counts
+    // pass what `format!` takes.
+    let usable = !code.is_empty() && code.chars().nth(LONGEST_CODE).is_none();
+    let all = sections(if usable { code } else { "General" });
     let conditional = all.iter().any(|s| s.condition.is_some());
     // The section, and whether the value's sign is still to be written.
     let (section, signed) = if conditional {

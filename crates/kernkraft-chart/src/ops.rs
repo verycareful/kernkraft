@@ -997,7 +997,12 @@ impl Chart<'_> {
                 )
             }
             ChartPart::DataLabels { shown } => {
-                for plot in self.plots()? {
+                let plots = self.plots()?;
+                // A surface chart has no place for data labels (21.2.2.204).
+                if plots.iter().any(|&p| self.local(p).starts_with("surface")) {
+                    return Err(ChartError::Unsupported("labels on a surface chart"));
+                }
+                for plot in plots {
                     for series in self.all(plot, "ser") {
                         self.remove_all(series, "dLbls")?;
                     }
@@ -1014,6 +1019,8 @@ impl Chart<'_> {
                             "dropLines",
                             "hiLowLines",
                             "upDownBars",
+                            "bubble3D",
+                            "gapDepth",
                             "gapWidth",
                             "overlap",
                             "serLines",
@@ -1166,6 +1173,10 @@ pub fn edit(
         ChartOp::SetRange { range } => {
             let workbook = workbook.ok_or(needs_book)?;
             let in_columns = chart.block(workbook).map_or(true, |b| b.in_columns);
+            // A range that cannot be read would empty every cache.
+            if workbook.range(range).is_none() {
+                return Err(ChartError::NoCell(range.clone()));
+            }
             let block = Block::parse(range, in_columns, workbook)?;
             chart.rebuild(&block, workbook)?;
             Ok(false)

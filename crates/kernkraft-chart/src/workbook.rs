@@ -13,7 +13,7 @@ use crate::ChartError;
 /// More cells than a chart can show as points.
 const MOST_CELLS: usize = 100_000;
 /// The elements of `CT_Workbook` that follow `calcPr` (ECMA-376-1 18.2.27).
-const AFTER_CALCULATION: [&str; 10] = [
+const AFTER_CALCULATION: [&str; 9] = [
     "oleSize",
     "customWorkbookViews",
     "pivotCaches",
@@ -22,7 +22,6 @@ const AFTER_CALCULATION: [&str; 10] = [
     "webPublishing",
     "fileRecoveryPr",
     "webPublishObjects",
-    "fileVersion",
     "extLst",
 ];
 /// The last column and row a sheet has (18.3.1.73).
@@ -115,16 +114,11 @@ fn write_cell(
     (x, y): (u32, u32),
     value: Option<&Cell>,
 ) -> Result<(), ChartError> {
-    let number_of =
-        |doc: &XmlDoc, row: NodeId| doc.attr(row, None, "r").and_then(|r| r.parse::<u32>().ok());
-    let rows: Vec<NodeId> = find(doc, data, "row").collect();
-    let row = match rows.iter().find(|&&r| number_of(doc, r) == Some(y + 1)) {
-        Some(&row) => row,
+    let rows = numbered_rows(doc, data);
+    let row = match rows.iter().find(|r| r.1 == y) {
+        Some(&(row, _)) => row,
         None => {
-            let at = rows
-                .iter()
-                .filter(|&&r| number_of(doc, r).is_some_and(|n| n < y + 1))
-                .count();
+            let at = rows.iter().filter(|r| r.1 < y).count();
             let row = like(doc, data, "row")?;
             doc.set_attr(row, plain("r"), &(y + 1).to_string())?;
             doc.insert(data, at, row)?;
@@ -133,22 +127,23 @@ fn write_cell(
     };
     // A row's spans are only a hint, and may now be wrong.
     doc.remove_attr(row, None, "spans");
-    let column_of =
-        |doc: &XmlDoc, cell: NodeId| doc.attr(cell, None, "r").and_then(cell_name).map(|c| c.0);
-    let cells: Vec<NodeId> = find(doc, row, "c").collect();
-    let cell = match cells.iter().find(|&&c| column_of(doc, c) == Some(x)) {
-        Some(&cell) => cell,
+    let cells = numbered_cells(doc, row);
+    let cell = match cells.iter().find(|c| c.1 == x) {
+        Some(&(cell, _)) => cell,
         None => {
-            let at = cells
-                .iter()
-                .filter(|&&c| column_of(doc, c).is_some_and(|n| n < x))
-                .count();
+            let at = cells.iter().filter(|c| c.1 < x).count();
             let cell = like(doc, data, "c")?;
             doc.set_attr(cell, plain("r"), &format!("{}{}", column_name(x), y + 1))?;
             doc.insert(row, at, cell)?;
             cell
         }
     };
+    // Removing the formula other cells share would leave them with none.
+    if find(doc, cell, "f").any(|f| doc.attr(f, None, "ref").is_some()) {
+        return Err(ChartError::Unsupported(
+            "a cell that holds the formula of other cells",
+        ));
+    }
     for child in doc.children(cell).collect::<Vec<_>>() {
         doc.remove(child)?;
     }
@@ -171,6 +166,34 @@ fn write_cell(
         }
     }
     Ok(())
+}
+
+/// The rows of a sheet with their index from 0. A row that does not say
+/// its number (`r` is optional, 18.3.1.73) follows the one before it.
+fn numbered_rows(doc: &XmlDoc, data: NodeId) -> Vec<(NodeId, u32)> {
+    let mut next = 0u32;
+    find(doc, data, "row")
+        .map(|row| {
+            let said = doc.attr(row, None, "r").and_then(|r| r.parse::<u32>().ok());
+            let at = said.and_then(|r| r.checked_sub(1)).unwrap_or(next);
+            next = at.saturating_add(1);
+            (row, at)
+        })
+        .collect()
+}
+
+/// The cells of a row with their column from 0, placed as [`numbered_rows`]
+/// places rows (18.3.1.4).
+fn numbered_cells(doc: &XmlDoc, row: NodeId) -> Vec<(NodeId, u32)> {
+    let mut next = 0u32;
+    find(doc, row, "c")
+        .map(|cell| {
+            let said = doc.attr(cell, None, "r").and_then(cell_name);
+            let at = said.map_or(next, |name| name.0);
+            next = at.saturating_add(1);
+            (cell, at)
+        })
+        .collect()
 }
 
 /// A cell name such as `$B$12` as its column and row, from 0.
@@ -277,11 +300,8 @@ impl Workbook {
         let doc = self.part(part).ok()?;
         let mut out = vec![None; count];
         for data in find(&doc, doc.root(), "sheetData") {
-            for row in find(&doc, data, "row") {
-                for cell in find(&doc, row, "c") {
-                    let Some((x, y)) = doc.attr(cell, None, "r").and_then(cell_name) else {
-                        continue;
-                    };
+            for (row, y) in numbered_rows(&doc, data) {
+                for (cell, x) in numbered_cells(&doc, row) {
                     if columns.contains(&x) && rows.contains(&y) {
                         let at =
                             (y - rows.start()) as usize * width + (x - columns.start()) as usize;

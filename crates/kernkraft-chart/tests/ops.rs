@@ -272,3 +272,19 @@ fn an_app_can_send_each_change() {
         assert!(op.is_ok(), "{sent}: {op:?}");
     }
 }
+
+/// A range no sheet answers would leave every cache empty.
+#[test]
+fn a_range_that_cannot_be_read_changes_nothing() {
+    for range in ["Nope!A1:B2", "Sheet1!A1:B200000"] {
+        let mut doc = parse(&chart(BARS, ""));
+        let mut book = book();
+        let before = doc.to_bytes();
+        let op = ChartOp::SetRange {
+            range: range.to_owned(),
+        };
+        let result = edit(&mut doc, Some(&mut book), &op);
+        assert!(matches!(result, Err(ChartError::NoCell(_))), "{range}");
+        assert_eq!(doc.to_bytes(), before);
+    }
+}

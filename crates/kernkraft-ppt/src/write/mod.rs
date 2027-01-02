@@ -173,6 +173,9 @@ pub(crate) fn package(
         lost: Vec::new(),
         next_id: FIRST_MASTER_ID,
     };
+    for &what in &source.document.left_out {
+        builder.note(None, what);
+    }
     builder.loose = builder.whole(&source.document.text.other);
     builder.masters()?;
     let slides = builder.slides(progress)?;
@@ -479,6 +482,9 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
         } = writer;
         for what in lost {
             self.note(slide, &what);
+        }
+        if sheet.drawing.joined {
+            self.note(slide, "the shapes a connector is tied to");
         }
         for shape in flattened(&sheet.drawing.shapes) {
             // A slide with a timing tree has its animations in that.

@@ -207,6 +207,8 @@ pub(crate) mod kind {
     pub const DRAWING: u16 = 0x040C;
     pub const FONT_COLLECTION: u16 = 0x07D5;
     pub const FONT_ENTITY: u16 = 0x0FB7;
+    pub const FONT_EMBED_DATA: u16 = 0x0FB8;
+    pub const NAMED_SHOWS: u16 = 0x0410;
     pub const COLOR_SCHEME: u16 = 0x07F0;
     pub const EX_OBJ_REF: u16 = 0x0BC1;
     pub const PLACEHOLDER: u16 = 0x0BC3;
@@ -301,6 +303,8 @@ pub(crate) mod kind {
     pub const DG_CONTAINER: u16 = 0xF002;
     pub const SPGR_CONTAINER: u16 = 0xF003;
     pub const SP_CONTAINER: u16 = 0xF004;
+    pub const SOLVER_CONTAINER: u16 = 0xF005;
+    pub const CONNECTOR_RULE: u16 = 0xF012;
     pub const FBSE: u16 = 0xF007;
     pub const FSPGR: u16 = 0xF009;
     pub const FSP: u16 = 0xF00A;

@@ -77,6 +77,8 @@ pub(crate) struct Document<'a> {
     /// Title slides show no date, footer or number.
     pub omit_title_places: bool,
     pub fonts: Vec<Font>,
+    /// What the file holds that is not carried over, for the user to be told.
+    pub left_out: Vec<&'static str>,
     pub text: TextDefaults,
     /// The defaults every shape starts from (MS-ODRAW section 2.2.12).
     pub shape_defaults: Properties,
@@ -112,6 +114,7 @@ impl<'a> Document<'a> {
             notes_master: Some(atom.u32(24)?).filter(|&id| id != 0),
             omit_title_places: atom.bytes::<1>(37)?[0] != 0,
             fonts: Vec::new(),
+            left_out: Vec::new(),
             text: TextDefaults::default(),
             shape_defaults: Properties::default(),
             pictures: Vec::new(),
@@ -142,6 +145,7 @@ impl<'a> Document<'a> {
                 }
                 kind::EXTERNAL_OBJECT_LIST => out.hyperlinks = links::hyperlinks(&record)?,
                 kind::SOUND_COLLECTION => out.sounds = links::sounds(&record)?,
+                kind::NAMED_SHOWS => out.left_out.push("custom shows"),
                 kind::HEADERS_FOOTERS if record.instance == SLIDE_HEADERS => {
                     out.headers = Some(HeadersFooters::read(&record)?);
                 }
@@ -179,6 +183,10 @@ impl<'a> Document<'a> {
                         let entry = entry?;
                         if entry.kind == kind::FONT_ENTITY {
                             self.fonts.push(font(&entry)?);
+                        } else if entry.kind == kind::FONT_EMBED_DATA
+                            && !self.left_out.contains(&"embedded fonts")
+                        {
+                            self.left_out.push("embedded fonts");
                         }
                     }
                 }

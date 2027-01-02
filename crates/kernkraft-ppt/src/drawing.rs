@@ -208,6 +208,8 @@ impl Shape<'_> {
 pub(crate) struct Drawing<'a> {
     pub shapes: Vec<Shape<'a>>,
     pub background: Option<Shape<'a>>,
+    /// Whether a connector is tied to shapes.
+    pub joined: bool,
 }
 
 impl<'a> Drawing<'a> {
@@ -224,6 +226,9 @@ impl<'a> Drawing<'a> {
                     // The patriarch holds every top-level shape.
                     let patriarch = group(&record, 0)?;
                     out.shapes.extend(patriarch.children);
+                }
+                kind::SOLVER_CONTAINER => {
+                    out.joined = record.child(kind::CONNECTOR_RULE)?.is_some();
                 }
                 kind::SP_CONTAINER => {
                     let shape = shape(&record)?;

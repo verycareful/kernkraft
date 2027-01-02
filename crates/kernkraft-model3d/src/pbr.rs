@@ -592,11 +592,19 @@ pub fn render(
         return Ok(raster.resolve());
     };
     let screen = Screen { view, basis };
-    let textures: Vec<Mipmapped> = model
-        .textures
-        .iter()
-        .map(|t| Mipmapped::new(t.clone()))
-        .collect();
+    // Many textures may show one picture, whose levels are made once.
+    let mut made = std::collections::HashMap::new();
+    let mut textures: Vec<Mipmapped> = Vec::with_capacity(model.textures.len());
+    for texture in &model.textures {
+        let first = *made
+            .entry(std::sync::Arc::as_ptr(&texture.image))
+            .or_insert(textures.len());
+        let next = match textures.get(first) {
+            Some(like) => Mipmapped::like(texture.clone(), like),
+            None => Mipmapped::new(texture.clone()),
+        };
+        textures.push(next);
+    }
     let standard = PbrMaterial::default();
     let skins: Vec<Skinning> = model
         .materials

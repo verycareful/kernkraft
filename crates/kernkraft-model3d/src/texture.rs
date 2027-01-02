@@ -4,6 +4,8 @@
 //! Reading a texture: smaller copies for small faces, and a blend of the four
 //! nearest texels.
 
+use std::sync::Arc;
+
 use crate::model::{Bitmap, Texture, Wrap};
 
 /// The sRGB transfer function undone (IEC 61966-2-1).
@@ -18,7 +20,8 @@ pub(crate) fn to_linear(v: f64) -> f64 {
 /// A texture with each level half the size of the one before.
 pub(crate) struct Mipmapped {
     texture: Texture,
-    smaller: Vec<Bitmap>,
+    /// Shared by every texture over the same picture.
+    smaller: Arc<Vec<Bitmap>>,
 }
 
 fn halved(from: &Bitmap) -> Bitmap {
@@ -81,7 +84,18 @@ impl Mipmapped {
             let next = halved(last);
             smaller.push(next);
         }
-        Self { texture, smaller }
+        Self {
+            texture,
+            smaller: Arc::new(smaller),
+        }
+    }
+
+    /// `texture` with the levels of `like`, which shows the same picture.
+    pub fn like(texture: Texture, like: &Mipmapped) -> Self {
+        Self {
+            texture,
+            smaller: Arc::clone(&like.smaller),
+        }
     }
 
     /// The colour at `uv` as shares of 1, where a pixel covers about

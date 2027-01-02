@@ -17,6 +17,10 @@ use crate::xml;
 const PERCENT: f64 = 100_000.0;
 const ANGLE: f64 = 60_000.0;
 
+/// The copies letter and word effects may make on one slide: ten of the
+/// longest effect.
+const MOST_COPIES: usize = 40_000;
+
 /// The most letters or words animated in turn; longer text moves as one. A
 /// copy of the effect is held for each, and this is more than a slide can
 /// show.
@@ -287,6 +291,8 @@ struct Reader<'a> {
     doc: &'a XmlDoc,
     colour: &'a ColourOf<'a>,
     report: &'a mut dyn FnMut(String),
+    /// Copies made for letters and words on this slide so far.
+    copies: usize,
 }
 
 /// Reads a slide's `p:timing`; a slide without one has an empty tree.
@@ -299,6 +305,7 @@ pub fn read<'a>(
         doc,
         colour,
         report,
+        copies: 0,
     };
     let mut tree = Tree::default();
     let root = reader
@@ -473,6 +480,13 @@ impl Reader<'_> {
         if units.is_empty() || units.len() > MOST_UNITS {
             return children;
         }
+        // Every effect of a long text multiplies, so the slide has a budget.
+        let copies = units.len().saturating_mul(children.len());
+        if self.copies.saturating_add(copies) > MOST_COPIES {
+            (self.report)("letter by letter animation beyond what is played in turn".to_owned());
+            return children;
+        }
+        self.copies += copies;
         let step = step.unwrap_or(0.0).max(0.0);
         units
             .into_iter()

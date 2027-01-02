@@ -494,8 +494,10 @@ impl Gdi<'_> {
             return Ok(());
         }
         self.flush()?;
-        let path = self.region(boxes);
+        // With nothing to paint no path is built: only what is filled is
+        // counted against the limits.
         if let Some(paint) = self.brush_paint(brush) {
+            let path = self.region(boxes);
             self.out
                 .fill(&self.dc.clip, path, paint, FillRule::NonZero)?;
         }

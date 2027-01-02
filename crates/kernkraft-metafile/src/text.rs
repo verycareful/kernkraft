@@ -99,12 +99,15 @@ pub(crate) fn shape(
         let face = fonts.face(id)?;
         let mut start = range.start;
         while start < range.end {
-            let Some(&(_, script)) = scripts.iter().find(|&&(at, _)| at == start) else {
+            // In order of the text, so each run is found without reading
+            // the runs before it again.
+            let Ok(first) = scripts.binary_search_by_key(&start, |s| s.0) else {
                 break;
             };
-            let end = scripts
+            let script = scripts[first].1;
+            let end = scripts[first..]
                 .iter()
-                .find(|&&(at, s)| at > start && s != script)
+                .find(|&&(at, s)| s != script || at >= range.end)
                 .map_or(range.end, |&(at, _)| at.min(range.end));
             let run = text.get(start..end).unwrap_or_default();
             let right_to_left = run.chars().any(|c| {

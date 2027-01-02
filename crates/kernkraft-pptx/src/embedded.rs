@@ -138,6 +138,8 @@ fn bare_name(path: &str) -> String {
     let name: String = last
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        // Characters that reorder text can disguise an extension.
+        .filter(|c| !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .collect();
     name.trim_matches(['.', ' ']).to_owned()
 }

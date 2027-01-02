@@ -250,6 +250,12 @@ impl Engine {
     /// is opened or run.
     pub fn save_embedded(&self, request: SaveEmbeddedRequest) -> Result<Fields, WireError> {
         let file = self.embedded(request.handle, request.slide, request.shape)?;
+        // The old presentation the deck came from is never written.
+        self.sessions
+            .with(request.handle, |session| match &session.original {
+                Some(original) => original.refuse(&request.path),
+                None => Ok(()),
+            })?;
         put(&request.path, request.replace, &file.bytes)
     }
 

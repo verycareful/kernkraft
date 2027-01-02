@@ -51,6 +51,12 @@ impl PaintThread {
     }
 
     /// The channel to the thread, which starts with its painter on first use.
+    /// A thread that panicked is let go, so the next paint starts another.
+    fn lost(&self) -> WireError {
+        *self.tasks.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        stopped()
+    }
+
     fn sender(&self) -> Result<Sender<Task>, WireError> {
         let mut held = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sender) = held.as_ref() {
@@ -93,7 +99,7 @@ impl PaintThread {
                 // Nobody waits any more only when the request was dropped.
                 let _ = answer.send(task(painter));
             }))
-            .map_err(|_| stopped())?;
+            .map_err(|_| self.lost())?;
         loop {
             match waiting.recv_timeout(CANCEL_LOOK) {
                 Ok(answer) => return Ok(answer),
@@ -102,7 +108,7 @@ impl PaintThread {
                         stop.store(true, Ordering::Relaxed);
                     }
                 }
-                Err(RecvTimeoutError::Disconnected) => return Err(stopped()),
+                Err(RecvTimeoutError::Disconnected) => return Err(self.lost()),
             }
         }
     }

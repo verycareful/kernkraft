@@ -273,6 +273,10 @@ fn package_kind(error: &OpcError) -> &'static str {
         OpcError::WrongPassword => "WrongPassword",
         OpcError::Altered => "Altered",
         OpcError::UnsupportedEncryption { .. } => "UnsupportedEncryption",
+        OpcError::Save(kernkraft_fs::FsError::Exists { .. }) => "Exists",
+        OpcError::Save(kernkraft_fs::FsError::ExternalModification { .. }) => {
+            "ExternalModification"
+        }
         _ => "Package",
     }
 }
@@ -762,6 +766,9 @@ impl Engine {
     /// new share.
     pub fn set_limits(&self, memory: Memory) -> Fields {
         *self.memory.write().unwrap_or_else(PoisonError::into_inner) = memory;
+        // Open decks take the new limit too, and set their slides again.
+        self.sessions
+            .each(|session| session.edit.deck_mut().set_memory(memory.deck));
         self.painter
             .write()
             .unwrap_or_else(PoisonError::into_inner)

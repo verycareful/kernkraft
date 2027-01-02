@@ -201,6 +201,14 @@ pub fn write_atomic(
             .map_err(fail)?;
     }
     temp.as_file().sync_all().map_err(fail)?;
+    // Writing a large file takes long enough for another program to change
+    // the target meanwhile, so it is compared again just before the rename.
+    if let Some(stamp) = expected {
+        let current = FileStamp::of(&target).ok();
+        if current.as_ref() != Some(stamp) {
+            return Err(FsError::ExternalModification { path: target });
+        }
+    }
     temp.persist(&target)
         .map_err(|e| FsError::io(&target, e.error))?;
     File::open(dir)

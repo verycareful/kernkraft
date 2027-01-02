@@ -42,6 +42,16 @@ impl<T> Registry<T> {
         handle
     }
 
+    /// Runs `body` on every open session in turn. A poisoned one is left.
+    pub fn each(&self, mut body: impl FnMut(&mut T)) {
+        let entries: Vec<_> = self.map().values().cloned().collect();
+        for entry in entries {
+            if let Ok(mut session) = entry.lock() {
+                body(&mut session);
+            }
+        }
+    }
+
     /// Runs `body` on the session `handle` names. A session whose earlier
     /// operation panicked is `SessionPoisoned`: its state is in doubt.
     pub fn with<R>(

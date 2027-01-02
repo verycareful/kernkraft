@@ -257,3 +257,18 @@ fn a_kiosk_loops_and_takes_no_bare_click() {
     assert_eq!(show.click_through(&mut deck).unwrap(), ShowMove::Stay);
     arrives(&show.next(&mut deck).unwrap(), FIRST);
 }
+
+#[test]
+fn a_link_after_a_field_is_found_by_what_the_field_shows() {
+    let body = "<p:txBody><a:bodyPr/><a:p><a:fld id=\"{1}\" type=\"slidenum\"><a:t>0000000000</a:t></a:fld>\
+        <a:r><a:rPr><a:hlinkClick r:id=\"rId7\" action=\"ppaction://hlinksldjump\"/></a:rPr>\
+        <a:t>over there</a:t></a:r></a:p></p:txBody></p:sp>";
+    let text = shape(2, "", &xfrm(10, 10, 300, 100), "").replace("</p:sp>", body);
+    let first = related(Slide::with(&text), "rId7", "slide", "slide3.xml");
+    let builder = Builder::new(vec![first, Slide::with(""), Slide::with("")]);
+    let (mut deck, mut show) = start(&builder, None);
+    let found = show
+        .click(&mut deck, Origin::Slide, 2, Some((45.0, 24.0)))
+        .unwrap();
+    arrives(&found, THIRD);
+}

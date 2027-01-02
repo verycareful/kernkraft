@@ -349,7 +349,12 @@ fn text_at(
 }
 
 /// The `a:hlinkClick` of the run that holds the spot.
-fn run_link(doc: &XmlDoc, node: NodeId, spot: &Spot) -> Option<NodeId> {
+fn run_link(
+    doc: &XmlDoc,
+    node: NodeId,
+    spot: &Spot,
+    fields: &dyn Fn(&str) -> Option<String>,
+) -> Option<NodeId> {
     let body = match spot.cell {
         None => xml::child(doc, node, "txBody")?,
         Some((row, column)) => {
@@ -369,10 +374,15 @@ fn run_link(doc: &XmlDoc, node: NodeId, spot: &Spot) -> Option<NodeId> {
         .children(body)
         .filter(|&c| xml::local(doc, c) == "p")
         .nth(spot.paragraph)?;
+    let stored = |run| xml::a_child(doc, run, "t").map_or(0, |t| doc.text(t).len());
     let mut end = 0;
     for run in kernkraft_drawing::alternate_children(doc, paragraph, &[]) {
         end += match xml::local(doc, run) {
-            "r" | "fld" => xml::a_child(doc, run, "t").map_or(0, |t| doc.text(t).len()),
+            "r" => stored(run),
+            // A field is laid out with what it shows now.
+            "fld" => xml::attr(doc, run, "type")
+                .and_then(fields)
+                .map_or_else(|| stored(run), |shown| shown.len()),
             "br" => 1,
             _ => 0,
         };
@@ -418,9 +428,10 @@ pub(crate) fn action(
     let Some(tree) = shapes::tree(doc) else {
         return Ok(None);
     };
+    let fields = deck.fields(slide)?;
     for (held, spot) in spots {
-        let link =
-            shapes::find_shown(doc, tree, held).and_then(|(node, _)| run_link(doc, node, &spot));
+        let link = shapes::find_shown(doc, tree, held)
+            .and_then(|(node, _)| run_link(doc, node, &spot, &fields));
         if let Some(action) = link.and_then(|l| read_link(deck, &part, l)) {
             return Ok(Some(action));
         }
@@ -440,6 +451,7 @@ pub(crate) fn text_links(
     layer: u64,
 ) -> Result<Vec<(Rect, Action)>, PptxError> {
     let placed = deck.layer_texts(slide, layer)?;
+    let fields = deck.fields(slide)?;
     let part = deck.part(deck.slide_part(slide)?)?;
     let doc = &part.doc;
     let Some(tree) = shapes::tree(doc) else {
@@ -461,7 +473,7 @@ pub(crate) fn text_links(
                     paragraph: line.paragraph,
                     byte: cell.start,
                 };
-                let Some(link) = run_link(doc, node, &spot) else {
+                let Some(link) = run_link(doc, node, &spot, &fields) else {
                     continue;
                 };
                 match spans.last_mut() {

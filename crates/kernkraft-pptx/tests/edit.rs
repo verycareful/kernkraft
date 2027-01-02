@@ -791,3 +791,23 @@ fn underline_kinds_double_strike_outline_and_shadow_are_written() {
         .is_err());
     assert_eq!(xml(&edit), before);
 }
+
+#[test]
+fn replace_all_leaves_a_field_as_it_is_and_says_so() {
+    let mut edit = simple("page ");
+    edit.apply(Op::InsertField {
+        target: target(2),
+        at: at(0, 5),
+        field: "slidenum".to_owned(),
+    })
+    .unwrap();
+    let done = edit
+        .apply(Op::ReplaceAll {
+            query: "1".to_owned(),
+            options: FindOptions::default(),
+            with: "one".to_owned(),
+        })
+        .unwrap();
+    assert_eq!(done.skipped_fields, 1);
+    assert_eq!(edit.find("1", FindOptions::default()).unwrap().len(), 1);
+}

@@ -292,6 +292,8 @@ pub struct Changed {
     pub comments: Vec<SlideId>,
     /// Whether the masters, layouts or themes read differently.
     pub design: bool,
+    /// The matches a Replace all left as they were, for they are in fields.
+    pub skipped_fields: usize,
     /// Where the caret goes.
     pub caret: Option<(TextTarget, TextPosition)>,
     /// The ids of objects the operation made or freed, to be selected.
@@ -563,6 +565,7 @@ impl EditSession {
         if parts.is_empty() {
             return Ok(Changed {
                 caret: changed.caret,
+                skipped_fields: changed.skipped_fields,
                 ..Changed::default()
             });
         }
@@ -817,11 +820,25 @@ impl EditSession {
             } => {
                 let with = typed(with)?;
                 // From the last match back, so that the places before stay.
+                let mut skipped = 0;
                 for found in self.find(query, *options)?.into_iter().rev() {
                     self.on_body(drafts, found.target, |b| {
-                        insert(b, found, &with, &RunStyle::default())
+                        // A field's words are worked out anew, so replacing
+                        // them would leave them fixed where they stood.
+                        let paragraph = b.paragraph(found.from.paragraph)?;
+                        let in_field = b.items(paragraph).iter().any(|item| {
+                            item.kind == ItemKind::Field
+                                && item.start < found.to.offset
+                                && item.end > found.from.offset
+                        });
+                        if in_field {
+                            skipped += 1;
+                            return Ok(());
+                        }
+                        insert(b, found, &with, &RunStyle::default()).map(drop)
                     })?;
                 }
+                changed.skipped_fields = skipped;
             }
             Op::ApplyStyle { range, style } => {
                 let range = range.ordered();

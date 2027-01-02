@@ -782,7 +782,7 @@ pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields
     });
     let deck = session.edit.deck();
     let (width, height) = deck.size();
-    Ok(object(json!({
+    let mut fields = object(json!({
         "redrawn": whole,
         "design": changed.design,
         "comments": changed.comments.iter().map(|s| s.0).collect::<Vec<_>>(),
@@ -796,7 +796,11 @@ pub(crate) fn changed(session: &mut Session, changed: &Changed) -> Result<Fields
         "modified": session.edit.is_modified(),
         "undo": session.edit.undo_name(),
         "redo": session.edit.redo_name(),
-    })))
+    }));
+    if changed.skipped_fields > 0 {
+        fields.insert("skippedFields".to_owned(), json!(changed.skipped_fields));
+    }
+    Ok(fields)
 }
 
 fn affinity(upstream: bool) -> Affinity {

@@ -378,6 +378,9 @@ impl Book {
         if bytes == *state.bytes {
             return Ok(Changed::default());
         }
+        // A level more of nesting must not leave a chapter that cannot be
+        // read again.
+        Chapter::read(&bytes, depth(&self.limits), &path)?;
         let changed = Changed {
             chapters: vec![id],
             ..Changed::default()

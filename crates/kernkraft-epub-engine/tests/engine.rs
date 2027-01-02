@@ -133,7 +133,9 @@ fn formats_and_finds_take_code_units_and_refuse_half_a_character() {
         .unwrap();
     assert_eq!(
         found["matches"],
-        json!([{ "chapter": chapter, "block": at, "from": 3, "to": 7 }])
+        json!([{
+            "chapter": chapter, "block": at, "from": 3, "to": 7, "found": "bold"
+        }])
     );
     let replaced = engine
         .replace(request(json!({

@@ -328,6 +328,7 @@ impl Engine {
                 .map(|found| {
                     let text = texts.of(book, &found.chapter, found.block)?;
                     Ok(WireMatch {
+                        found: found.found,
                         from: wire::units(text, found.from)?,
                         to: wire::units(text, found.to)?,
                         chapter: found.chapter,
@@ -348,6 +349,7 @@ impl Engine {
                 .map(|wanted| {
                     let text = texts.of(book, &wanted.chapter, wanted.block)?;
                     Ok(Match {
+                        found: wanted.found.clone(),
                         from: wire::bytes(text, wanted.from)?,
                         to: wire::bytes(text, wanted.to)?,
                         chapter: wanted.chapter.clone(),

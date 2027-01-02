@@ -84,6 +84,9 @@ pub struct WireMatch {
     pub block: usize,
     pub from: usize,
     pub to: usize,
+    /// The words found there, given back to have a replace check them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
 }
 
 /// One change to a book, by `type`, as [`BookOp`] with places in code units.

@@ -128,6 +128,9 @@ pub struct Match {
     pub block: usize,
     pub from: usize,
     pub to: usize,
+    /// The words found there. A replace is refused where they have changed
+    /// since; `None` takes whatever stands there.
+    pub found: Option<String>,
 }
 
 /// An entry before a step and after it; `None` is the file's own.
@@ -212,7 +215,7 @@ fn bytes_state(bytes: Vec<u8>) -> Option<State> {
 }
 
 /// The places to replace in one chapter, by block.
-type Spans = BTreeMap<usize, Vec<(usize, usize)>>;
+type Spans<'a> = BTreeMap<usize, Vec<(usize, usize, Option<&'a str>)>>;
 
 /// The new entries an operation makes, by name.
 type Entries = Vec<(String, Option<State>)>;
@@ -786,6 +789,7 @@ impl Book {
                 }
                 found.extend(matches_in(&read.text, query, options).into_iter().map(
                     |(from, to)| Match {
+                        found: read.text.get(from..to).map(str::to_owned),
                         chapter: info.id.clone(),
                         block,
                         from,
@@ -807,7 +811,7 @@ impl Book {
                 .or_default()
                 .entry(found.block)
                 .or_default()
-                .push((found.from, found.to));
+                .push((found.from, found.to, found.found.as_deref()));
         }
         let mut entries = Entries::new();
         let mut changed = Changed::default();
@@ -820,8 +824,11 @@ impl Book {
                 // From the end, so that the earlier places stay where they are.
                 spans.sort_unstable_by(|a, b| b.cmp(a));
                 let mut until = text.len();
-                for (from, to) in spans {
-                    if from > to || to > until || text.get(from..to).is_none() {
+                for (from, to, found) in spans {
+                    let here = text.get(from..to).filter(|_| to <= until);
+                    // The block may have changed since the words were found.
+                    let stale = found.is_some_and(|words| here != Some(words));
+                    if here.is_none() || stale {
                         return Err(EpubError::BadValue(format!("the place {from}..{to}")));
                     }
                     text.replace_range(from..to, with);

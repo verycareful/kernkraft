@@ -9,7 +9,7 @@
 mod common;
 
 use common::*;
-use kernkraft_epub::{Book, BookOp, EpubError, FindOptions, Match, Style};
+use kernkraft_epub::{Book, BookOp, EpubError, FindOptions, Match, NewBook, Style};
 
 fn book() -> (Fixture, Book) {
     let fixture = written(&entries(&[
@@ -84,6 +84,7 @@ fn a_replacement_that_fails_changes_nothing() {
     let (_fixture, mut book) = book();
     let mut found = book.find("cat", WORD).unwrap();
     found.push(Match {
+        found: None,
         chapter: "c1".to_owned(),
         block: 1,
         from: 40,
@@ -229,4 +230,29 @@ fn a_paragraph_becomes_a_heading_and_back() {
         heading: Some(1),
     };
     assert!(matches!(book.apply(item), Err(EpubError::Refused(_))));
+}
+
+#[test]
+fn a_replace_of_words_that_have_changed_is_refused() {
+    let mut matches = vec![Match {
+        chapter: "chapter-1".to_string(),
+        block: 1,
+        from: 0,
+        to: 1,
+        found: Some("\u{1}".to_string()),
+    }];
+    let dir = tempfile::tempdir().unwrap();
+    let new = NewBook {
+        title: "Book".to_string(),
+        author: "Author".to_string(),
+        language: "en".to_string(),
+        chapter_title: "One".to_string(),
+    };
+    let mut book = Book::create(&dir.path().join("book.epub"), new).unwrap();
+    matches[0].chapter = book.chapters()[0].id.clone();
+    matches[0].block = 0;
+    assert!(matches!(
+        book.replace(&matches, "x"),
+        Err(EpubError::BadValue(_))
+    ));
 }

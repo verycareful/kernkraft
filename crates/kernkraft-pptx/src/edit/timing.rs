@@ -1026,6 +1026,12 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                 .ok_or_else(|| PptxError::BadValue(format!("no option {option}")))?
                 .1;
             let node = xml::child(doc, found.node, "cTn").ok_or(PptxError::BadPosition)?;
+            // What the behaviours act on (a range of paragraphs or letters,
+            // one series of a chart) is not what the option changes.
+            let before = doc.clone();
+            let target = under(&before, node)
+                .into_iter()
+                .find(|&n| xml::local(&before, n) == "tgtEl");
             if let Some(old) = xml::child(doc, node, "childTnLst") {
                 doc.remove(old)?;
             }
@@ -1047,6 +1053,24 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                     )
                 ),
             )?;
+            if let Some(target) = target {
+                let made: Vec<NodeId> = under(doc, new)
+                    .into_iter()
+                    .filter(|&n| xml::local(doc, n) == "tgtEl")
+                    .collect();
+                for old in made {
+                    let holder = under(doc, new)
+                        .into_iter()
+                        .find(|&n| doc.children(n).any(|c| c == old));
+                    let Some(holder) = holder else {
+                        continue;
+                    };
+                    let at = doc.children(holder).take_while(|&c| c != old).count();
+                    let copy = doc.import(&before, target);
+                    doc.insert(holder, at, copy)?;
+                    doc.remove(old)?;
+                }
+            }
             let mut next = last_id(doc);
             number_ids(doc, new, false, &mut next)?;
             append(doc, node, new)?;

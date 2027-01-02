@@ -320,3 +320,12 @@ fn an_element_not_edited_is_kept() {
     assert!(text.contains("hideLeft"), "{text}");
     assert!(text.contains(">+d<") && !text.contains(">+c<"), "{text}");
 }
+
+/// Each of these builds a level a turn in a loop, past any stack.
+#[test]
+fn a_typed_equation_too_deep_to_lay_out_is_refused() {
+    for link in ["^2", "/a", "\u{302}", "┬b"] {
+        let typed = format!("x{}", link.repeat(10_000));
+        assert!(from_linear(&typed).is_err(), "{link}");
+    }
+}

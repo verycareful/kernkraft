@@ -9,7 +9,7 @@ use crate::ast::*;
 use crate::lex::TokenKind;
 
 /// How many `.name`, `!name` and `(...)` one expression may chain.
-const MAX_CHAIN: usize = 64;
+pub(super) const MAX_CHAIN: usize = 64;
 
 impl Parser<'_> {
     pub(super) fn expression(&mut self) -> Parsed<Expr> {
@@ -209,7 +209,10 @@ impl Parser<'_> {
             // A file number, as in `Input(1, #2)`.
             TokenKind::Punct("#") => {
                 self.advance();
-                self.primary()
+                self.enter()?;
+                let number = self.primary();
+                self.leave();
+                number
             }
             TokenKind::Bracketed(_) => Ok(Expr::Name(self.name()?)),
             TokenKind::Name(name) => {
@@ -233,7 +236,10 @@ impl Parser<'_> {
                     }
                     "typeof" => {
                         self.advance();
-                        let object = self.postfix()?;
+                        self.enter()?;
+                        let object = self.postfix();
+                        self.leave();
+                        let object = object?;
                         self.expect_word("is")?;
                         return Ok(Expr::TypeOf(Box::new(object), self.type_name()?));
                     }

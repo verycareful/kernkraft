@@ -416,13 +416,25 @@ impl Parser {
                 denominator: stripped(below),
                 properties: 0,
             }];
+            self.shallow(&first)?;
         }
+    }
+
+    /// Refused where `nodes` hold structures deeper than layout and the
+    /// reader take. A chain of fractions, accents or scripts is read by a
+    /// loop, and each link is a level more.
+    fn shallow(&self, nodes: &[Node]) -> Result<(), LinearError> {
+        if height(nodes) > DEPTH {
+            return self.fail("too many structures inside one another");
+        }
+        Ok(())
     }
 
     /// An operand with what stands on it: scripts, limits and accents.
     fn scripted(&mut self, until: Until) -> Result<Vec<Node>, LinearError> {
         let mut base = self.factor(until)?;
         loop {
+            self.shallow(&base)?;
             if let Some(mark) = self.mark().filter(|&c| combining(c)) {
                 self.at += 1;
                 base = vec![Node::Accent(AccentNode {
@@ -521,7 +533,13 @@ impl Parser {
         let mut out = self.signed()?;
         if self.mark() == Some(mark) {
             self.at += 1;
-            let inner = self.script(mark)?;
+            self.depth += 1;
+            if self.depth > DEPTH {
+                return self.fail("too many structures inside one another");
+            }
+            let inner = self.script(mark);
+            self.depth -= 1;
+            let inner = inner?;
             let (lower, upper) = if mark == '_' {
                 (Some(inner), None)
             } else {
@@ -1047,6 +1065,41 @@ fn names_function(nodes: &[Node]) -> bool {
             .any(|&f| f == r.text),
         [Node::Scripts { base, .. } | Node::Limit { base, .. }] => names_function(base),
         _ => false,
+    }
+}
+
+/// How many structures stand one inside another in `nodes`. It recurses once
+/// for each, so it is asked after every level a loop adds.
+fn height(nodes: &[Node]) -> usize {
+    nodes.iter().map(levels).max().unwrap_or(0)
+}
+
+fn levels(node: &Node) -> usize {
+    let some = |list: &Option<Vec<Node>>| list.as_deref().map_or(0, height);
+    1 + match node {
+        Node::Run(_) => 0,
+        Node::Fraction {
+            numerator,
+            denominator,
+            ..
+        } => height(numerator).max(height(denominator)),
+        Node::Scripts {
+            base, lower, upper, ..
+        } => height(base).max(some(lower)).max(some(upper)),
+        Node::Radical { degree, body, .. } => some(degree).max(height(body)),
+        Node::Nary(n) => some(&n.lower).max(some(&n.upper)).max(height(&n.body)),
+        Node::Delimiter(d) => d.parts.iter().map(|p| height(p)).max().unwrap_or(0),
+        Node::Function { name, argument } => height(name).max(height(argument)),
+        Node::Accent(a) => height(&a.body),
+        Node::Bar { body, .. }
+        | Node::GroupCharacter { body, .. }
+        | Node::Boxed { body, .. }
+        | Node::Resized { body, .. } => height(body),
+        Node::Limit { base, limit, .. } => height(base).max(height(limit)),
+        Node::BorderBox(b) => height(&b.body),
+        Node::Phantom(p) => height(&p.body),
+        Node::Matrix { rows, .. } => rows.iter().flatten().map(|c| height(c)).max().unwrap_or(0),
+        Node::EquationArray { rows, .. } => rows.iter().map(|r| height(r)).max().unwrap_or(0),
     }
 }
 

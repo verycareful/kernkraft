@@ -3,6 +3,7 @@
 
 //! Statements (MS-VBAL section 5.4).
 
+use super::expression::MAX_CHAIN;
 use super::{Parsed, Parser};
 use crate::ast::*;
 use crate::lex::TokenKind;
@@ -143,8 +144,16 @@ impl Parser<'_> {
         Ok(statements)
     }
 
-    /// The statements of one part of a one-line `If`.
+    /// The statements of one part of a one-line `If`. Each `If` among them
+    /// is a level deeper, as a block `If` would be.
     fn line_statements(&mut self) -> Parsed<Vec<Statement>> {
+        self.enter()?;
+        let statements = self.line_part();
+        self.leave();
+        statements
+    }
+
+    fn line_part(&mut self) -> Parsed<Vec<Statement>> {
         let mut statements = Vec::new();
         loop {
             while self.take_punct(":") {}
@@ -503,7 +512,12 @@ impl Parser<'_> {
         let mut targets = Vec::new();
         loop {
             let mut target = self.primary()?;
+            let mut links = 0;
             while self.take_punct(".") {
+                links += 1;
+                if links > MAX_CHAIN {
+                    return self.fail("an expression chains too many members");
+                }
                 target = Expr::Member(Box::new(target), self.name()?);
             }
             self.expect_punct("(")?;

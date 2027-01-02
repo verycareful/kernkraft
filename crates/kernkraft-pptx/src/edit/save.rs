@@ -260,6 +260,17 @@ impl EditSession {
         let mut changed: BTreeMap<PartName, (Vec<u8>, Vec<Relationship>)> = BTreeMap::new();
         let mut painter = None;
         for part in self.deck.edited.values() {
+            // A page edited and undone is written as it was read, with the
+            // relationships nothing names that it came with. One holding an
+            // equation is stored otherwise than it is edited.
+            if !equation::holds(&part.doc, part.doc.root())
+                && read
+                    .part(&part.name)
+                    .is_ok_and(|bytes| *bytes == *part.doc.to_bytes())
+                && read.relationships(Some(&part.name))? == part.rels
+            {
+                continue;
+            }
             let mut rels = part.rels.clone();
             if pages.contains(&part.name) {
                 drop_unnamed(part, read, &mut rels);

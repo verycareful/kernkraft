@@ -1288,6 +1288,29 @@ impl Tree<'_> {
         {
             return Ok(true);
         }
+        // A sequence that a click on a shape starts can never start without
+        // that shape.
+        if local == "seq" {
+            let mut conditions: Vec<NodeId> = self.doc.children(node).collect();
+            if let Some(start) =
+                xml::child(self.doc, node, "cTn").and_then(|c| xml::child(self.doc, c, "stCondLst"))
+            {
+                conditions.push(start);
+            }
+            let orphaned = conditions.into_iter().any(|c| {
+                matches!(
+                    xml::local(self.doc, c),
+                    "stCondLst" | "nextCondLst" | "prevCondLst"
+                ) && self.mentions(c, gone)
+            });
+            if orphaned {
+                return Ok(true);
+            }
+        }
+        let listed = |doc: &XmlDoc| {
+            xml::child(doc, node, "cTn").and_then(|c| xml::child(doc, c, "childTnLst"))
+        };
+        let had_list = local == "par" && listed(self.doc).is_some();
         let children: Vec<NodeId> = self.doc.children(node).collect();
         let had = !children.is_empty();
         let mut removed = false;
@@ -1296,6 +1319,11 @@ impl Tree<'_> {
                 self.doc.remove(child)?;
                 removed = true;
             }
+        }
+        // A click step whose effects are all gone would still wait for its
+        // click.
+        if had_list && listed(self.doc).is_none() {
+            return Ok(true);
         }
         let emptied = had && removed && self.doc.children(node).next().is_none();
         if local == "par" && removed {
@@ -2037,6 +2065,12 @@ impl EditSession {
                 let fill = xml::child(tree.doc, found.shape.node, "blipFill");
                 if let Some(source) = fill.and_then(|f| xml::a_child(tree.doc, f, "srcRect")) {
                     tree.doc.remove(source)?;
+                    // An SVG copy is still whole, and would be shown stretched
+                    // into the cropped frame.
+                    let svg = blip_svg(tree.doc, blip);
+                    if let Some(svg) = svg {
+                        tree.doc.remove(svg)?;
+                    }
                 }
                 Ok(vec![found.top])
             })?;
@@ -2791,6 +2825,15 @@ fn png(bitmap: &kernkraft_scene::Bitmap) -> Result<Vec<u8>, PptxError> {
 /// The `blip` of a picture object (19.3.1.4).
 fn blip(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
     xml::a_child(doc, xml::child(doc, node, "blipFill")?, "blip")
+}
+
+/// The extension of a blip that holds its SVG.
+fn blip_svg(doc: &XmlDoc, blip: NodeId) -> Option<NodeId> {
+    let list = xml::a_child(doc, blip, "extLst")?;
+    let found = doc
+        .children(list)
+        .find(|&ext| doc.children(ext).any(|c| xml::local(doc, c) == "svgBlip"));
+    found
 }
 
 /// The shares cut from the left, top, right and bottom of a picture.

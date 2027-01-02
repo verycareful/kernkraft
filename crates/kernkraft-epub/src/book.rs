@@ -335,11 +335,18 @@ impl Book {
         }
         let mut seen = BTreeSet::new();
         let package = &self.package;
+        // Backwards, so that the first of two items with one id stands.
+        let items: BTreeMap<&str, _> = package
+            .items
+            .iter()
+            .rev()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
         Ok(package
             .spine_items
             .iter()
             .filter_map(|r| {
-                let item = package.item(&r.idref)?;
+                let item = *items.get(r.idref.as_str())?;
                 let path = item.path.clone().filter(|p| self.exists(p))?;
                 seen.insert(item.id.clone()).then(|| ChapterInfo {
                     id: item.id.clone(),

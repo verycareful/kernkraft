@@ -153,9 +153,15 @@ impl Markup {
 
     /// The elements with the local name `name` under `id`, itself excluded.
     pub fn descendants<'a>(&'a self, id: Id, name: &'a str) -> impl Iterator<Item = Id> + 'a {
-        self.elements()
-            .filter(move |&e| e != id && self.name(e) == name)
-            .filter(move |&e| self.ancestors(e).any(|a| a == id))
+        // Walked from `id` down, so that asking of every element in turn does
+        // not take the square of their number.
+        let mut open: Vec<Id> = self.nodes[id].children.iter().rev().copied().collect();
+        std::iter::from_fn(move || {
+            let at = open.pop()?;
+            open.extend(self.nodes[at].children.iter().rev().copied());
+            Some(at)
+        })
+        .filter(move |&e| self.name(e) == name)
     }
 
     pub fn children_named<'a>(&'a self, id: Id, name: &'a str) -> impl Iterator<Item = Id> + 'a {

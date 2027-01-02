@@ -31,6 +31,8 @@ struct Block {
     taken: bool,
     /// The lines around the block are kept.
     outer: bool,
+    /// Its `#Else` has been passed.
+    closed: bool,
 }
 
 fn value(expr: &Expr, constants: &HashMap<String, f64>) -> Option<f64> {
@@ -129,6 +131,9 @@ pub(super) fn compile(tokens: Vec<Token>) -> Result<Vec<Token>, Failure> {
         match word(body.first()).as_str() {
             "const" if active => {
                 let name = word(body.get(1));
+                if !matches!(body.get(2).map(|t| &t.kind), Some(TokenKind::Punct("="))) {
+                    return Err((at_line, "'#Const' needs a name, '=' and a value".to_owned()));
+                }
                 let value = condition(body.get(3..).unwrap_or_default(), &constants)?;
                 constants.insert(name, value);
             }
@@ -139,16 +144,18 @@ pub(super) fn compile(tokens: Vec<Token>) -> Result<Vec<Token>, Failure> {
                     active: holds,
                     taken: holds,
                     outer: active,
+                    closed: false,
                 });
             }
             "elseif" => {
-                let block = blocks.last_mut().ok_or_else(stray)?;
+                let block = blocks.last_mut().filter(|b| !b.closed).ok_or_else(stray)?;
                 block.active =
                     block.outer && !block.taken && condition(&body[1..], &constants)? != 0.0;
                 block.taken |= block.active;
             }
             "else" => {
-                let block = blocks.last_mut().ok_or_else(stray)?;
+                let block = blocks.last_mut().filter(|b| !b.closed).ok_or_else(stray)?;
+                block.closed = true;
                 block.active = block.outer && !block.taken;
                 block.taken = true;
             }

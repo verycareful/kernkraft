@@ -119,11 +119,17 @@ impl Interpreter<'_, '_> {
         };
         self.constants.insert(cached.clone(), None);
         let mut frame = Frame::new(module, procedure, None);
-        let value = self.enter_expression(&mut frame, &def.value)?;
-        let value = match &def.ty {
-            Some(ty) => self.convert(value, ty)?,
-            None => value,
-        };
+        let value = self
+            .enter_expression(&mut frame, &def.value)
+            .and_then(|value| match &def.ty {
+                Some(ty) => self.convert(value, ty),
+                None => Ok(value),
+            });
+        // A failure is not a cycle: the next use reports it again.
+        if value.is_err() {
+            self.constants.remove(&cached);
+        }
+        let value = value?;
         self.constants.insert(cached, Some(value.clone()));
         Ok(value)
     }

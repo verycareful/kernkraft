@@ -323,6 +323,32 @@ impl Workbook {
         Some(out)
     }
 
+    /// Whether the range `formula` names holds any of the cells `written`.
+    pub(crate) fn covers(&self, formula: &str, written: &[(String, Option<Cell>)]) -> bool {
+        let Some((sheet, range)) = formula.trim().rsplit_once('!') else {
+            return false;
+        };
+        let sheet = unquoted(sheet);
+        let (first, last) = range.split_once(':').unwrap_or((range, range));
+        let (Some(first), Some(last)) = (cell_name(first), cell_name(last)) else {
+            return false;
+        };
+        written.iter().any(|(reference, _)| {
+            let (on, name) = match reference.rsplit_once('!') {
+                Some((on, name)) => (unquoted(on), name),
+                None => (
+                    self.first_sheet().unwrap_or_default().to_owned(),
+                    reference.as_str(),
+                ),
+            };
+            on == sheet
+                && cell_name(name).is_some_and(|(x, y)| {
+                    (first.0.min(last.0)..=first.0.max(last.0)).contains(&x)
+                        && (first.1.min(last.1)..=first.1.max(last.1)).contains(&y)
+                })
+        })
+    }
+
     /// The first sheet's name.
     pub fn first_sheet(&self) -> Option<&str> {
         self.sheets.first().map(|s| s.0.as_str())

@@ -408,6 +408,26 @@ impl Chart<'_> {
         Ok(())
     }
 
+    /// Refreshes the caches whose cells were written. The others stay as the
+    /// program that made them computed them.
+    fn refresh_covering(
+        &mut self,
+        workbook: &Workbook,
+        written: &[(String, Option<Cell>)],
+    ) -> Result<(), ChartError> {
+        let mut references = Vec::new();
+        self.references(self.doc.root(), &mut references);
+        for reference in references {
+            let touched = self
+                .formula(reference)
+                .is_some_and(|f| workbook.covers(&f, written));
+            if touched {
+                self.refresh(reference, workbook)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The block the series of the chart's one plot come from, as their
     /// references stand.
     fn block(&self, workbook: &Workbook) -> Result<Block, ChartError> {
@@ -910,7 +930,9 @@ impl Chart<'_> {
         let root = self.doc.root();
         // A newer style in alternate content would win over this one.
         for node in self.all(root, "AlternateContent") {
-            self.doc.remove(node)?;
+            if self.holds_a_style(node) {
+                self.doc.remove(node)?;
+            }
         }
         let xml = format!("<c:style val=\"{style}\"/>");
         self.replace(
@@ -919,6 +941,10 @@ impl Chart<'_> {
             Some(&xml),
             &["clrMapOvr", "pivotSource", "protection", "chart"],
         )
+    }
+
+    fn holds_a_style(&self, node: NodeId) -> bool {
+        self.local(node) == "style" || self.doc.children(node).any(|c| self.holds_a_style(c))
     }
 
     fn title(
@@ -978,6 +1004,21 @@ impl Chart<'_> {
                 )
             }
             ChartPart::Legend { at } => {
+                // A legend that is there only moves: its entries, layout and
+                // text formatting stay.
+                let held = self
+                    .child(chart, "legend")
+                    .and_then(|legend| self.child(legend, "legendPos"));
+                if let (Some(position), Some(at)) = (held, at) {
+                    let side = match at {
+                        LegendAt::Right => "r",
+                        LegendAt::Left => "l",
+                        LegendAt::Top => "t",
+                        LegendAt::Bottom => "b",
+                    };
+                    self.doc.set_attr(position, plain("val"), side)?;
+                    return Ok(());
+                }
                 let xml = at.map(|at| {
                     let side = match at {
                         LegendAt::Right => "r",
@@ -1003,8 +1044,17 @@ impl Chart<'_> {
                     return Err(ChartError::Unsupported("labels on a surface chart"));
                 }
                 for plot in plots {
+                    // A series' own labels are kept and shown with the rest;
+                    // hiding the labels takes them all away.
                     for series in self.all(plot, "ser") {
-                        self.remove_all(series, "dLbls")?;
+                        if !*shown {
+                            self.remove_all(series, "dLbls")?;
+                        } else if let Some(value) = self
+                            .child(series, "dLbls")
+                            .and_then(|labels| self.child(labels, "showVal"))
+                        {
+                            self.doc.set_attr(value, plain("val"), "1")?;
+                        }
                     }
                     let flag = u8::from(*shown);
                     let xml = format!(
@@ -1167,7 +1217,7 @@ pub fn edit(
                 .map(|c| (c.reference.clone(), c.value.clone()))
                 .collect();
             workbook.write(&writes)?;
-            chart.refresh_all(workbook)?;
+            chart.refresh_covering(workbook, &writes)?;
             Ok(true)
         }
         ChartOp::SetRange { range } => {

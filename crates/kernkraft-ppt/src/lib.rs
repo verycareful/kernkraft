@@ -80,6 +80,11 @@ pub fn read(
         let main = record.kind == kind::MAIN_MASTER;
         masters.push((listed.clone(), Sheet::read(&record)?, main));
     }
+    // A slide listed a thousand times would be read and written as often.
+    let mut listed_once = std::collections::HashSet::new();
+    if !read.slides.iter().all(|s| listed_once.insert(s.persist)) {
+        return Err(PptError::Malformed("a slide is listed twice"));
+    }
     let slides: Vec<(Listed, Sheet)> = read
         .slides
         .iter()

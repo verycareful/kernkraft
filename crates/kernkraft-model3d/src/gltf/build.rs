@@ -142,6 +142,17 @@ impl Builder<'_> {
                 .map(|w| [w[0], w[1], w[2], w[3]])
                 .collect();
         }
+        // Each target is a vertex's worth again, and each primitive holds its
+        // own copy of the mesh's weights. Both may be zeros that no buffer
+        // backs, so the file stays small while they grow.
+        let held = primitive
+            .targets
+            .len()
+            .checked_mul(count)
+            .and_then(|n| n.checked_add(weights.len()))
+            .filter(|&n| n <= self.limits.vertices - self.vertices)
+            .ok_or(Error::TooLarge("the morph targets"))?;
+        self.vertices += held;
         for target in &primitive.targets {
             out.targets.push(self.target(target, count)?);
         }
@@ -508,7 +519,7 @@ impl Builder<'_> {
                 .len()
                 .checked_mul(per_key * width)
                 .ok_or(Error::TooLarge("an animation"))?;
-            if wanted > budget {
+            if wanted.checked_add(times.len()).is_none_or(|n| n > budget) {
                 return Err(Error::TooLarge("the animations"));
             }
             let output = self.buffers.accessor(sampler.output, wanted)?;
@@ -626,6 +637,27 @@ pub(super) fn model(
             primitives.extend(builder.primitive(primitive, &mesh.weights)?);
         }
         meshes.push(primitives);
+    }
+    // A pose copies a mesh once for each node that shows it, and a skinned
+    // node lists its joints again.
+    let (mut vertices, mut triangles) = (0usize, 0usize);
+    for node in &nodes {
+        let primitives: &[Primitive] = node
+            .mesh
+            .and_then(|m| meshes.get(m))
+            .map_or(&[], Vec::as_slice);
+        for primitive in primitives {
+            vertices = vertices.saturating_add(primitive.positions.len());
+            triangles = triangles.saturating_add(primitive.triangles.len());
+        }
+        let joints = node
+            .skin
+            .and_then(|s| root.skins.get(s))
+            .map_or(0, |s| s.joints.len());
+        vertices = vertices.saturating_add(joints);
+    }
+    if vertices > limits.vertices || triangles > limits.triangles {
+        return Err(Error::TooLarge("the model's nodes together"));
     }
     let materials = root
         .materials

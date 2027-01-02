@@ -20,7 +20,11 @@ pub(crate) fn project(record: &Record, limits: &Limits) -> Result<Vec<u8>, PptEr
         return Ok(record.data.to_vec());
     }
     let stated = u64::from(record.u32(0)?);
-    if stated > limits.max_total {
+    // The ratio a package's parts are held to holds here too.
+    let most = limits
+        .max_total
+        .min((record.data.len() as u64).saturating_mul(u64::from(limits.max_ratio)));
+    if stated > most {
         return Err(PptError::Container(OpcError::TooLarge {
             what: "macro project size",
         }));

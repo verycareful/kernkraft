@@ -138,7 +138,8 @@ impl Model {
         let mut left: Vec<(usize, Affine)> =
             self.roots.iter().map(|&r| (r, Affine::IDENTITY)).collect();
         while let Some((index, parent)) = left.pop() {
-            let Some(node) = self.nodes.get(index) else {
+            // A root the scene lists twice is placed once.
+            let Some(node) = self.nodes.get(index).filter(|_| world[index].is_none()) else {
                 continue;
             };
             let change = &changes[index];

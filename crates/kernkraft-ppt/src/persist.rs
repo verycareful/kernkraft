@@ -5,7 +5,7 @@
 //! the user edits are followed from the newest back and the newest offset of
 //! each object wins (MS-PPT section 2.1.2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use kernkraft_opc::OpcError;
 
@@ -38,6 +38,10 @@ pub(crate) struct Persist {
     pub session: Option<u32>,
 }
 
+/// The most directory entries all edits together may hold: an id has 20 bits
+/// (section 2.3.5), and few files rewrite every object four times over.
+const MOST_ENTRIES: usize = 4 << 20;
+
 impl Persist {
     pub fn read(current_user: &[u8], stream: &[u8]) -> Result<Persist, PptError> {
         let current = Record::at(current_user, 0)?;
@@ -54,6 +58,8 @@ impl Persist {
         let mut offsets = BTreeMap::new();
         let mut document = None;
         let mut named = None;
+        let mut read = HashSet::new();
+        let mut entries = 0;
         loop {
             let edit = read_at(stream, at, kind::USER_EDIT)?;
             if document.is_none() {
@@ -62,8 +68,12 @@ impl Persist {
                     named = Some(edit.u32(SESSION_AT)?).filter(|&id| id != 0);
                 }
             }
-            let directory = read_at(stream, edit.u32(DIRECTORY_AT)?, kind::PERSIST_DIRECTORY)?;
-            add_entries(&directory, &mut offsets)?;
+            // Every edit may name one large directory: it is read once.
+            let at_directory = edit.u32(DIRECTORY_AT)?;
+            if read.insert(at_directory) {
+                let directory = read_at(stream, at_directory, kind::PERSIST_DIRECTORY)?;
+                add_entries(&directory, &mut offsets, &mut entries)?;
+            }
             let previous = edit.u32(LAST_EDIT_AT)?;
             if previous == 0 {
                 break;
@@ -127,12 +137,20 @@ fn read_at(stream: &[u8], offset: u32, wanted: u16) -> Result<Record<'_>, PptErr
 
 /// A directory's entries (sections 2.3.4 to 2.3.6). Edits are read newest
 /// first, so an id already held keeps its offset.
-fn add_entries(directory: &Record, offsets: &mut BTreeMap<u32, u32>) -> Result<(), PptError> {
+fn add_entries(
+    directory: &Record,
+    offsets: &mut BTreeMap<u32, u32>,
+    entries: &mut usize,
+) -> Result<(), PptError> {
     let mut fields = Fields::new(directory.data);
     while !fields.is_empty() {
         let head = fields.u32()?;
         let first = head & 0x000F_FFFF;
         let count = head >> 20;
+        *entries += count as usize;
+        if *entries > MOST_ENTRIES {
+            return Err(PptError::Malformed("it lists too many objects"));
+        }
         for n in 0..count {
             let offset = fields.u32()?;
             offsets.entry(first + n).or_insert(offset);

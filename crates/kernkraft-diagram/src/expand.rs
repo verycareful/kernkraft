@@ -4,7 +4,7 @@
 //! Running a layout definition over the data: the loops and choices give the
 //! tree of layout nodes that are placed and drawn (21.4.2.14, 21.4.2.6).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::data::{Custom, DataModel, PointKind};
 use crate::layout::{
@@ -20,6 +20,9 @@ const MOST_NODES: usize = 4_000;
 const MOST_TURNS: usize = 200_000;
 /// Deeper than any real layout's loops nest.
 const MOST_DEPTH: usize = 96;
+/// Constraints, rules and variables over all nodes: every turn of a loop adds
+/// them again, and this many are some tens of megabytes.
+const MOST_ENTRIES: usize = 200_000;
 
 /// One layout node made for one data point.
 #[derive(Debug)]
@@ -52,6 +55,8 @@ struct Run<'a> {
     nodes: Vec<PresNode>,
     /// How often a list of items has been followed.
     turns: usize,
+    /// Constraints, rules and variables held by the nodes so far.
+    entries: usize,
 }
 
 impl Run<'_> {
@@ -91,7 +96,7 @@ impl Run<'_> {
         // The last transition is in the sequence while looking for `point`,
         // and leaves it only afterwards.
         let all = self.sequence(parent, false);
-        let shown = self.sequence(parent, hide_last);
+        let shown: HashSet<usize> = self.sequence(parent, hide_last).into_iter().collect();
         let Some(at) = all.iter().position(|&p| p == point) else {
             return (Vec::new(), Vec::new());
         };
@@ -303,6 +308,15 @@ impl Run<'_> {
         Ok(at)
     }
 
+    /// Counts `more` entries against [`MOST_ENTRIES`].
+    fn take(&mut self, more: usize) -> Result<(), DiagramError> {
+        self.entries = self.entries.saturating_add(more);
+        if self.entries > MOST_ENTRIES {
+            return Err(DiagramError::TooLarge(MOST_ENTRIES));
+        }
+        Ok(())
+    }
+
     fn run(
         &mut self,
         items: &[Item],
@@ -324,9 +338,18 @@ impl Run<'_> {
                 Item::PresentationOf(select) => {
                     self.nodes[node].text = self.select(point, select);
                 }
-                Item::Constraints(c) => self.nodes[node].constraints.extend(c.iter().cloned()),
-                Item::Rules(r) => self.nodes[node].rules.extend(r.iter().cloned()),
-                Item::Variables(v) => self.nodes[node].variables.extend(v.iter().cloned()),
+                Item::Constraints(c) => {
+                    self.take(c.len())?;
+                    self.nodes[node].constraints.extend(c.iter().cloned());
+                }
+                Item::Rules(r) => {
+                    self.take(r.len())?;
+                    self.nodes[node].rules.extend(r.iter().cloned());
+                }
+                Item::Variables(v) => {
+                    self.take(v.len())?;
+                    self.nodes[node].variables.extend(v.iter().cloned());
+                }
                 Item::Node(definition) => {
                     self.make(definition, point, Some(node), depth)?;
                 }
@@ -394,6 +417,7 @@ pub(crate) fn expand(data: &DataModel, layout: &LayoutDefinition) -> Result<Tree
         layout,
         nodes: Vec::new(),
         turns: 0,
+        entries: 0,
     };
     run.make(&layout.root, data.root, None, 0)?;
     Ok(Tree { nodes: run.nodes })

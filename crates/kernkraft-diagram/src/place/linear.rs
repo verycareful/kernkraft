@@ -48,15 +48,16 @@ impl Placer<'_> {
             .rules
             .iter()
             .any(|r| r.kind == "w" && r.endless);
+        // Each child is looked into once, however many constraints name it:
+        // once for each would multiply at every level down.
         endless
-            || self.nodes[node].constraints.iter().any(|c| {
-                c.kind == "w"
-                    && c.operator == Operator::AtLeast
-                    && c.from_name.as_deref().is_some_and(|from| {
-                        self.nodes[node].children.iter().any(|&child| {
-                            self.nodes[child].name == from && self.widens(child, depth + 1)
-                        })
-                    })
+            || self.nodes[node].children.iter().any(|&child| {
+                let named = self.nodes[node].constraints.iter().any(|c| {
+                    c.kind == "w"
+                        && c.operator == Operator::AtLeast
+                        && c.from_name.as_deref() == Some(self.nodes[child].name.as_str())
+                });
+                named && self.widens(child, depth + 1)
             })
     }
 

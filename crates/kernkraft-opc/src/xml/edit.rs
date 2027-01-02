@@ -328,6 +328,28 @@ impl XmlDoc {
         Ok(())
     }
 
+    /// A copy of the subtree at `node`, not yet part of the tree.
+    pub fn duplicate(&mut self, node: NodeId) -> NodeId {
+        let mut copy = Element::clone(self.element(node));
+        copy.parent = None;
+        let id = NodeId(self.elements.len());
+        let content = std::mem::take(&mut copy.content);
+        self.elements.push(Arc::new(copy));
+        let content = content
+            .into_iter()
+            .map(|c| match c {
+                Content::Element(child) => {
+                    let child = self.duplicate(child);
+                    self.element_mut(child).parent = Some(id);
+                    Content::Element(child)
+                }
+                other => other,
+            })
+            .collect();
+        self.element_mut(id).content = content;
+        id
+    }
+
     /// Copies an element of another document, with all that is inside it. The
     /// copy is detached: [`XmlDoc::insert`] puts it in place.
     pub fn import(&mut self, from: &XmlDoc, node: NodeId) -> NodeId {

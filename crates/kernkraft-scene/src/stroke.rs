@@ -352,17 +352,21 @@ fn with_ends(line: &Polyline, stroke: &Stroke, areas: &mut Vec<SkiaPath>) -> Vec
 
 /// Takes `by` of the line's length off its start.
 fn trim_start(points: &mut Vec<Point>, mut by: f64) {
-    while points.len() > 1 {
-        let (a, b) = (points[0], points[1]);
+    // The points that fall away leave together: one at a time would move all
+    // the others for each.
+    let mut gone = 0;
+    while points.len() - gone > 1 {
+        let (a, b) = (points[gone], points[gone + 1]);
         let long = (b.0 - a.0).hypot(b.1 - a.1);
         if long > by {
             let t = by / long;
-            points[0] = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-            return;
+            points[gone] = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            break;
         }
         by -= long;
-        points.remove(0);
+        gone += 1;
     }
+    points.drain(..gone);
 }
 
 /// The line `by` to the right of `points`.

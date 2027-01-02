@@ -183,8 +183,7 @@ impl Writer<'_> {
     }
 
     fn copied(&mut self, parent: NodeId, node: NodeId) -> Result<(), OpcError> {
-        let source = self.doc.clone();
-        let copy = self.doc.import(&source, node);
+        let copy = self.doc.duplicate(node);
         self.append(parent, copy)
     }
 
@@ -198,8 +197,7 @@ impl Writer<'_> {
         };
         let properties = match self.run {
             Some(like) => {
-                let source = self.doc.clone();
-                let copy = self.doc.import(&source, like);
+                let copy = self.doc.duplicate(like);
                 self.doc.rename(copy, "rPr")?;
                 copy
             }

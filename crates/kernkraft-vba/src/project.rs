@@ -216,10 +216,11 @@ impl Project {
                 record::NAME => project_name = data.to_vec(),
                 record::REFERENCE_NAME => references.push(data.to_vec()),
                 record::MODULE_NAME => {
-                    current = Some(ModuleRecord {
+                    // A record with no end record is a module all the same.
+                    modules.extend(current.replace(ModuleRecord {
                         name: data.to_vec(),
                         ..ModuleRecord::default()
-                    });
+                    }));
                 }
                 _ => {
                     let Some(module) = current.as_mut() else {
@@ -243,6 +244,7 @@ impl Project {
                 }
             }
         }
+        modules.extend(current.take());
 
         let kinds = kinds(&decode(&stream(&["PROJECT"])?, code_page)?);
         let mut read = Vec::with_capacity(modules.len());

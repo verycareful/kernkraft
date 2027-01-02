@@ -114,6 +114,9 @@ impl Spelling {
             let problems: Vec<String> =
                 speller.problems().iter().map(ToString::to_string).collect();
             *self.speller.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(speller);
+            // Words set while it was being made went to the one it replaces.
+            let words = UserWords::new(self.words().iter());
+            self.speller().set_words(words);
             Ok(object(json!({ "problems": problems })))
         })
     }
@@ -168,8 +171,8 @@ impl Spelling {
     /// Replaces the user's own words, which count in every language.
     pub fn set_words(&self, request: &str) -> String {
         run(request, |request: WordsRequest| {
+            *self.words() = request.words.clone();
             self.speller().set_words(UserWords::new(&request.words));
-            *self.words() = request.words;
             Ok(Fields::new())
         })
     }

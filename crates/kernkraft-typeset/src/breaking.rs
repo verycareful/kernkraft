@@ -159,22 +159,27 @@ impl<'t> Breaks<'t> {
     /// fits nowhere is cut inside its first word, after at least one group
     /// of characters.
     pub(crate) fn ends(&self, start: usize, available: f64, lead: f64) -> Vec<usize> {
-        let mut found = Vec::new();
         let first = self.opportunities.partition_point(|o| o.at <= start);
-        let mut limit = self.text.len();
-        for opportunity in &self.opportunities[first..] {
-            if !fits(
-                self.content(&(start..opportunity.at), available, lead).1,
-                available,
-            ) {
-                limit = opportunity.at;
-                break;
-            }
-            found.push(opportunity.at);
-            if opportunity.mandatory {
-                return found;
-            }
+        let rest = &self.opportunities[first..];
+        let holds =
+            |o: &Opportunity| fits(self.content(&(start..o.at), available, lead).1, available);
+        // A line only grows with each place, so the last that fits is found
+        // in doubling steps and then by halving. Trying each in turn would
+        // measure a line that does not wrap once for every word in it.
+        let end = rest
+            .iter()
+            .position(|o| o.mandatory)
+            .map_or(rest.len(), |at| at + 1);
+        let mut step = 1;
+        while step <= end && holds(&rest[step - 1]) {
+            step *= 2;
         }
+        let fitting = step / 2 + rest[step / 2..step.min(end)].partition_point(holds);
+        let mut found: Vec<usize> = rest[..fitting].iter().map(|o| o.at).collect();
+        if fitting == end && rest[..end].last().is_some_and(|o| o.mandatory) {
+            return found;
+        }
+        let limit = rest.get(fitting).map_or(self.text.len(), |o| o.at);
         if found.is_empty() {
             found.push(self.inside(start, limit, available, lead));
         }

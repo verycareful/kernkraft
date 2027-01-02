@@ -492,6 +492,9 @@ impl Setting<'_> {
             })
             .collect();
         let starts: BTreeSet<usize> = spans.iter().map(|span| span.0).collect();
+        // By start, so that a group finds its own without reading them all.
+        let mut spans = spans;
+        spans.sort_by_key(|span| span.0);
         // Characters that no shaped cluster starts inside of belong together.
         let mut groups: Vec<Vec<Range<usize>>> = Vec::new();
         for character in characters {
@@ -509,7 +512,9 @@ impl Setting<'_> {
                 continue;
             };
             let held = first.start..last.end;
-            let mine = || spans.iter().filter(|span| held.contains(&span.0));
+            let from = spans.partition_point(|span| span.0 < held.start);
+            let to = spans.partition_point(|span| span.0 < held.end);
+            let mine = || spans[from..to.max(from)].iter();
             let left = mine().map(|s| s.1).reduce(f64::min);
             let right = mine().map(|s| s.2).reduce(f64::max);
             let rtl = mine().next().is_some_and(|s| s.3);

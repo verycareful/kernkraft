@@ -71,7 +71,10 @@ fn walk<'v>(value: &'v Value, path: &[Step]) -> Result<&'v Value> {
                 .offset(at)
                 .map(|i| &array.data[i])
                 .ok_or_else(|| Fault::new(fault::SUBSCRIPT)),
-            (Step::Field(at), Value::Record(record)) => Ok(&record.fields[*at]),
+            (Step::Field(at), Value::Record(record)) => record
+                .fields
+                .get(*at)
+                .ok_or_else(|| Fault::new(fault::SUBSCRIPT)),
             _ => Err(Fault::new(fault::SUBSCRIPT)),
         })
 }
@@ -83,7 +86,10 @@ fn walk_mut<'v>(value: &'v mut Value, path: &[Step]) -> Result<&'v mut Value> {
                 Some(i) => Ok(&mut array.data[i]),
                 None => Err(Fault::new(fault::SUBSCRIPT)),
             },
-            (Step::Field(at), Value::Record(record)) => Ok(&mut record.fields[*at]),
+            (Step::Field(at), Value::Record(record)) => record
+                .fields
+                .get_mut(*at)
+                .ok_or_else(|| Fault::new(fault::SUBSCRIPT)),
             _ => Err(Fault::new(fault::SUBSCRIPT)),
         })
 }
@@ -103,9 +109,9 @@ impl Interpreter<'_, '_> {
         for step in &place.path {
             ty = match (step, value) {
                 (Step::Index(_), Value::Array(array)) => array.elem.clone(),
-                (Step::Field(at), Value::Record(record)) => {
-                    self.declared_type_of_record(record.def, *at)
-                }
+                (Step::Field(at), Value::Record(record)) => self
+                    .declared_type_of_record(record.def, *at)
+                    .ok_or_else(|| Fault::new(fault::SUBSCRIPT))?,
                 _ => return Err(Fault::new(fault::SUBSCRIPT)),
             };
             value = walk(value, std::slice::from_ref(step))?;

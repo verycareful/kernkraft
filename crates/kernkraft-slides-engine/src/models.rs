@@ -53,6 +53,7 @@ pub struct ModelPictureRequest {
 
 impl Engine {
     pub fn insert_model(&self, request: ModelFileRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         let data = file_bytes(&request.path, "a model")?;
         let [x, y, width, height] = request.at;
         let at = Rect {

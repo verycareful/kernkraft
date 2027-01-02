@@ -742,11 +742,13 @@ impl<'p, 'h> Interpreter<'p, 'h> {
         ))
     }
 
-    pub(crate) fn declared_type_of_record(&self, def: usize, field: usize) -> Type {
-        let field = &self.program.records[def].fields[field];
-        match field.dimensions {
+    /// `None` where the record has no such field: a `Variant` may hold a
+    /// record of another `Type` than the one a place was made in.
+    pub(crate) fn declared_type_of_record(&self, def: usize, field: usize) -> Option<Type> {
+        let field = self.program.records.get(def)?.fields.get(field)?;
+        Some(match field.dimensions {
             Some(_) => Type::Array(Box::new(field.ty.clone())),
             None => field.ty.clone(),
-        }
+        })
     }
 }

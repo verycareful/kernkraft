@@ -343,7 +343,8 @@ impl<D: Desk> DeckHost<'_, D> {
                 let after = usize::try_from(after).map_err(|_| out_of_range(after))?;
                 match self.locate(place, span, &wanted, case, after)? {
                     Some(at) => {
-                        self.replace(place, at, at + units(&wanted), &with)?;
+                        // As searched for: CR LF is one character there.
+                        self.replace(place, at, at + units(&typed(&wanted)), &with)?;
                         self.written(place, at, &with)
                     }
                     None => Ok(HostValue::Nothing),

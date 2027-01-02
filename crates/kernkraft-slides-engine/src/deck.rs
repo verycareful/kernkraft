@@ -241,6 +241,7 @@ impl Engine {
     /// Saves. The answer has `saved`, and in `asks` what the user has to agree
     /// to before anything is written.
     pub fn save(&self, request: SaveRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         self.sessions.with(request.handle, |session| {
             if let (Some(original), Some(path)) = (&session.original, &request.path) {
                 original.refuse(path)?;
@@ -273,6 +274,7 @@ impl Engine {
     /// Sets or removes the password the deck is saved with. The answer has
     /// `protected` and `modified`.
     pub fn set_password(&self, request: PasswordRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         let password = request.password.map(Password::new);
         if password.as_ref().is_some_and(Password::is_empty) {
             return Err(WireError::bad_request("a password cannot be empty"));
@@ -321,6 +323,7 @@ impl Engine {
     /// A picture file put on a slide, answered as an edit is.
     /// Gives an item of a diagram the picture in a file.
     pub fn diagram_picture(&self, request: DiagramPictureRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         let data = file_bytes(&request.path, "a picture")?;
         self.sessions.with(request.handle, |session| {
             let made = session
@@ -340,7 +343,8 @@ impl Engine {
 
     /// An audio or video file put on a slide, answered as an edit is.
     pub fn insert_media(&self, request: InsertMediaRequest) -> Result<Fields, WireError> {
-        let data = file_bytes(&request.path, "a picture")?;
+        self.idle(request.handle)?;
+        let data = file_bytes(&request.path, "a video or sound")?;
         let poster = request
             .poster
             .as_deref()
@@ -378,6 +382,7 @@ impl Engine {
 
     /// Gives a clip the picture in a file.
     pub fn set_poster(&self, request: PosterRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         let poster = Some(file_bytes(&request.path, "a picture")?);
         self.sessions.with(request.handle, |session| {
             let made = session
@@ -399,7 +404,8 @@ impl Engine {
 
     /// Adds a caption track to a clip from a file.
     pub fn add_caption(&self, request: AddCaptionRequest) -> Result<Fields, WireError> {
-        let track = file_bytes(&request.path, "a picture")?;
+        self.idle(request.handle)?;
+        let track = file_bytes(&request.path, "a caption file")?;
         let label = request.label.unwrap_or_else(|| {
             let stem = request.path.file_stem().unwrap_or_default();
             stem.to_string_lossy().into_owned()
@@ -428,6 +434,7 @@ impl Engine {
     }
 
     pub fn insert_picture(&self, request: PictureRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         let data = file_bytes(&request.path, "a picture")?;
         let [x, y, width, height] = request.at;
         let at = Rect {
@@ -450,6 +457,7 @@ impl Engine {
 
     /// Fills shapes, or the slide's background, with a picture file.
     pub fn picture_fill(&self, request: PictureFillRequest) -> Result<Fields, WireError> {
+        self.idle(request.handle)?;
         let data = file_bytes(&request.path, "a picture")?;
         let slide = SlideId(request.slide);
         let op = if request.shapes.is_empty() {

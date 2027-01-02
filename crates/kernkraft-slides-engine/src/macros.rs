@@ -413,11 +413,11 @@ impl Engine {
                     let _ = reply.send(answer);
                 }
             }
-            worker
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            worker.join()
         });
+        // Freed before a panic goes on, or the deck would stay busy.
         self.running().remove(&handle);
+        let ran = ran.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         let outcome = ran.map_err(|e| WireError::new("Macro", format!("{e:?}")))?;
         let mut fields = self
             .sessions

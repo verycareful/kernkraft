@@ -256,6 +256,21 @@ fn slides_and_shapes_are_counted_and_named() {
     assert_eq!(lines[8], "True");
 }
 
+/// CR LF is searched for as one character, and no more may be replaced.
+#[test]
+fn replacing_a_line_break_takes_only_the_break() {
+    let mut bench = bench("break");
+    let lines = printed(
+        &mut bench,
+        "Dim t As TextRange\n\
+         Set t = ActivePresentation.Slides(2).Shapes(\"Box\").TextFrame.TextRange\n\
+         t.Text = \"one\" & vbCrLf & \"two\"\n\
+         t.Replace vbCrLf, \" \"\n\
+         Debug.Print t.Text",
+    );
+    assert_eq!(lines[0], "one two");
+}
+
 #[test]
 fn text_is_written_read_and_formatted() {
     let mut bench = bench("text");

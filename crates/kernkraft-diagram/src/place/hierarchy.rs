@@ -137,7 +137,7 @@ impl Placer<'_> {
         // The side of the children the node's shape stands on.
         let side = align.chars().next().unwrap_or('t');
         let down = matches!(side, 't' | 'b');
-        let rest = &align[side.len_utf8()..];
+        let rest = align.get(side.len_utf8()..).unwrap_or_default();
         let (root_wide, root_tall) = (self.frames[root].width, self.frames[root].height);
         for &tree in &trees {
             let (wide, tall) = (self.frames[tree].width, self.frames[tree].height);

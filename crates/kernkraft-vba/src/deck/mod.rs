@@ -16,6 +16,8 @@ mod style;
 mod table;
 mod text;
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
 use std::collections::HashMap;
 
 pub(crate) use controls::module_slide;
@@ -166,7 +168,20 @@ pub fn run_on_deck<D: Desk>(
         .into_iter()
         .collect();
     let result = match arguments {
-        Ok(arguments) => crate::run_with(project, entry, &arguments, &mut host, control),
+        Ok(arguments) => {
+            let run = catch_unwind(AssertUnwindSafe(|| {
+                crate::run_with(project, entry, &arguments, &mut host, control)
+            }));
+            match run {
+                Ok(result) => result,
+                Err(panic) => {
+                    // The step is closed, so what the run changed can be
+                    // undone, before the panic goes on.
+                    desk.with_deck(|deck| deck.end_step(mark, "macro"))?;
+                    resume_unwind(panic)
+                }
+            }
+        }
         Err(error) => Err(VbaError::Start {
             why: format!("{error:?}"),
         }),

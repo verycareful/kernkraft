@@ -105,7 +105,10 @@ fn hostile_source_never_panics() {
         format!("Sub Main()\n{}End Sub", "If 1 Then\n".repeat(20_000)),
         format!("Sub Main()\n{}x = 1\nEnd Sub", "If 1 Then ".repeat(20_000)),
         format!("Sub Main()\n x = {}1\nEnd Sub", "#".repeat(100_000)),
-        format!("Sub Main()\n x = {}a Is B\nEnd Sub", "TypeOf ".repeat(100_000)),
+        format!(
+            "Sub Main()\n x = {}a Is B\nEnd Sub",
+            "TypeOf ".repeat(100_000)
+        ),
         format!("Sub Main()\n ReDim a{}(1)\nEnd Sub", ".b".repeat(200_000)),
         format!("Sub Main()\n x = {}True\nEnd Sub", "Not ".repeat(50_000)),
     ] {

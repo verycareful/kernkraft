@@ -333,6 +333,13 @@ pub enum ObjectOp {
         shapes: Vec<u32>,
         line: NewLine,
     },
+    /// Gives one end of a gradient another colour and leaves the rest of the
+    /// fill as it is: its shape, its other stops and the stop's transparency.
+    SetGradientColour {
+        shapes: Vec<u32>,
+        last: bool,
+        colour: ColourChoice,
+    },
     /// Fills the objects with a picture, stretched over each or tiled.
     #[serde(skip)]
     SetPictureFill {
@@ -511,7 +518,9 @@ impl ObjectOp {
             ObjectOp::SetConnectorEnds { .. } => "moveConnector",
             ObjectOp::SetControl { .. } => "control",
             ObjectOp::Merge { .. } => "mergeShapes",
-            ObjectOp::SetFill { .. } | ObjectOp::SetPictureFill { .. } => "fill",
+            ObjectOp::SetFill { .. }
+            | ObjectOp::SetPictureFill { .. }
+            | ObjectOp::SetGradientColour { .. } => "fill",
             ObjectOp::SetLine { .. } => "line",
             ObjectOp::SetEffects { .. } => "effects",
             ObjectOp::SetThreeD { .. } => "threeD",
@@ -805,6 +814,49 @@ impl Tree<'_> {
                 self.put(properties, paint::SHAPE_ORDER, "noFill", node)?;
                 tops.push(found.top);
             }
+        }
+        Ok(tops)
+    }
+
+    fn gradient_colour(
+        &mut self,
+        shapes: &[u32],
+        last: bool,
+        choice: &ColourChoice,
+    ) -> Result<Vec<u32>, PptxError> {
+        let none = || PptxError::Unsupported("that colour of this fill".to_owned());
+        let mut tops = Vec::new();
+        for found in self.drawn(shapes)? {
+            let properties = self.geometry_holder(&found)?;
+            let list = xml::a_child(self.doc, properties, "gradFill")
+                .and_then(|fill| xml::a_child(self.doc, fill, "gsLst"))
+                .ok_or_else(none)?;
+            let at = |doc: &XmlDoc, stop: NodeId| {
+                xml::attr(doc, stop, "pos").and_then(|p| p.parse::<f64>().ok())
+            };
+            let stops = self
+                .doc
+                .children(list)
+                .filter_map(|c| Some((at(self.doc, c)?, c)));
+            let order = |a: &(f64, NodeId), b: &(f64, NodeId)| a.0.total_cmp(&b.0);
+            let (_, stop) = if last {
+                stops.max_by(order)
+            } else {
+                stops.min_by(order)
+            }
+            .ok_or_else(none)?;
+            let old: Vec<NodeId> = self.doc.children(stop).collect();
+            let transparency = old
+                .iter()
+                .find_map(|&colour| xml::a_child(self.doc, colour, "alpha"))
+                .and_then(|a| xml::attr(self.doc, a, "val")?.parse::<f64>().ok())
+                .map_or(0.0, |alpha| (1.0 - alpha / 100_000.0).clamp(0.0, 1.0));
+            let new = self.build_one(&paint::colour(choice, transparency)?)?;
+            for colour in old {
+                self.doc.remove(colour)?;
+            }
+            self.doc.insert(stop, 0, new)?;
+            tops.push(found.top);
         }
         Ok(tops)
     }
@@ -2386,6 +2438,13 @@ fn object(
                 tops.push(tree.find(*id)?.top);
             }
             made.extend(merged);
+        }
+        ObjectOp::SetGradientColour {
+            shapes,
+            last,
+            colour,
+        } => {
+            tops.extend(tree.gradient_colour(shapes, *last, colour)?);
         }
         ObjectOp::SetFill { shapes, fill } => {
             tops.extend(tree.fill(shapes, paint::fill(fill)?.as_deref())?);

@@ -57,32 +57,11 @@ fn shown(paint: &Paint, layer: Layer) -> Option<&kernkraft_pptx::ColourDetails> 
 }
 
 /// The fill `paint` becomes when the colour of `layer` is set to `colour`,
-/// or `None` where the fill has no such colour.
-fn recoloured(paint: &Paint, layer: Layer, colour: ColourChoice) -> Option<NewFill> {
+/// or `None` where the fill has no such colour. A gradient is not made anew:
+/// see [`ObjectOp::SetGradientColour`].
+fn recoloured(paint: &Paint, colour: ColourChoice, layer: Layer) -> Option<NewFill> {
     match paint {
-        Paint::Gradient { stops, angle } => {
-            let at = match layer {
-                Layer::Fore => 0,
-                Layer::Back => stops.len().checked_sub(1)?,
-            };
-            let stops = stops
-                .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    let new = if i == at {
-                        colour.clone()
-                    } else {
-                        choice(&s.colour).0
-                    };
-                    (s.at, new)
-                })
-                .collect();
-            Some(NewFill::Gradient {
-                stops,
-                angle: angle.unwrap_or_default(),
-            })
-        }
-        Paint::Pattern { .. } => None,
+        Paint::Gradient { .. } | Paint::Pattern { .. } => None,
         _ if layer == Layer::Fore => Some(NewFill::Solid {
             colour,
             transparency: match paint {
@@ -130,6 +109,10 @@ impl<D: Desk> DeckHost<'_, D> {
                 fill,
             },
         };
+        self.apply_to_fill(place, op)
+    }
+
+    fn apply_to_fill(&mut self, place: Place, op: ObjectOp) -> Result<(), HostError> {
         self.apply(Op::Object {
             slide: place.slide,
             op,
@@ -382,7 +365,18 @@ impl<D: Desk> DeckHost<'_, D> {
                     }
                 } else {
                     let now = self.fill_details(place)?;
-                    recoloured(&now.paint, layer, colour)
+                    // One end of a gradient is changed where it stands.
+                    if matches!(now.paint, Paint::Gradient { .. }) {
+                        return self.apply_to_fill(
+                            place,
+                            ObjectOp::SetGradientColour {
+                                shapes: vec![place.shape],
+                                last: layer == Layer::Back,
+                                colour,
+                            },
+                        );
+                    }
+                    recoloured(&now.paint, colour, layer)
                 };
                 let fill = fill.ok_or_else(|| out_of_range("that colour of this fill"))?;
                 self.paint_fill(place, fill)

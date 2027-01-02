@@ -15,6 +15,59 @@ const DRAWING: [&str; 2] = [
     "http://purl.oclc.org/ooxml/drawingml/main",
 ];
 const FONT: &str = "Cambria Math";
+/// The properties the typed form of an equation says, so that an old value of
+/// one must not outlive an edit.
+const TYPED: [&str; 11] = [
+    "type", "chr", "pos", "vertJc", "begChr", "sepChr", "endChr", "degHide", "limLoc", "subHide",
+    "supHide",
+];
+/// Property elements in the order the schema has them within any one
+/// properties element (ECMA-376-1 22.1).
+const PROPERTY_ORDER: [&str; 43] = [
+    "type",
+    "chr",
+    "pos",
+    "vertJc",
+    "begChr",
+    "sepChr",
+    "endChr",
+    "degHide",
+    "limLoc",
+    "grow",
+    "shp",
+    "subHide",
+    "supHide",
+    "alnScr",
+    "baseJc",
+    "maxDist",
+    "objDist",
+    "plcHide",
+    "rSpRule",
+    "cGpRule",
+    "rSp",
+    "cSp",
+    "cGp",
+    "mcs",
+    "opEmu",
+    "noBreak",
+    "diff",
+    "brk",
+    "aln",
+    "show",
+    "zeroWid",
+    "zeroAsc",
+    "zeroDesc",
+    "transp",
+    "hideTop",
+    "hideBot",
+    "hideLeft",
+    "hideRight",
+    "strikeH",
+    "strikeV",
+    "strikeBLTR",
+    "strikeTLBR",
+    "ctrlPr",
+];
 
 /// An element of the equation being edited, and what it says.
 struct Old {
@@ -190,9 +243,43 @@ impl Writer<'_> {
         local: &str,
         fill: &[(&str, &str)],
     ) -> Result<NodeId, OpcError> {
+        // The old structure of this kind whose text changed: what the typed
+        // form cannot say (hidden sides, column alignment) is taken from it.
+        let kind = self.doc.name(parent).local.to_owned();
+        let held = self
+            .old
+            .iter()
+            .position(|o| self.doc.name(o.node).local == kind)
+            .map(|at| self.old.remove(at).node)
+            .and_then(|node| {
+                self.doc
+                    .children(node)
+                    .find(|&c| self.doc.name(c).local == local)
+            });
+        let mut kept: Vec<NodeId> = held.map_or_else(Vec::new, |old| {
+            self.doc
+                .children(old)
+                .filter(|&c| {
+                    let name = self.doc.name(c).local;
+                    name != "ctrlPr" && !TYPED.contains(&name) && fill.iter().all(|f| f.0 != name)
+                })
+                .collect()
+        });
         let properties = self.add(parent, local)?;
+        // Both go in the order the schema gives a properties element.
+        let rank = |name: &str| PROPERTY_ORDER.iter().position(|&p| p == name);
         for &(name, value) in fill {
+            while let Some(&first) = kept.first() {
+                if rank(self.doc.name(first).local) >= rank(name) {
+                    break;
+                }
+                self.copied(properties, first)?;
+                kept.remove(0);
+            }
             self.val(properties, name, value)?;
+        }
+        for node in kept {
+            self.copied(properties, node)?;
         }
         match self.control {
             Some(control) => self.copied(properties, control)?,
@@ -265,6 +352,11 @@ impl Writer<'_> {
             return Ok(());
         }
         let run = self.add(parent, "r")?;
+        // A run whose text changed keeps its look (bold, colour, size).
+        if !normal && self.doc.name(parent).local != "fName" && self.restyle(run, text)? {
+            let t = self.add(run, "t")?;
+            return self.doc.set_text(t, text);
+        }
         // A function's name, and text in quotes, stand upright.
         let in_name = self.doc.name(parent).local == "fName";
         if normal || in_name {
@@ -278,6 +370,31 @@ impl Writer<'_> {
         self.run_properties(run, !(normal || in_name))?;
         let t = self.add(run, "t")?;
         self.doc.set_text(t, text)
+    }
+
+    /// Gives `run` the properties of the old run its `text` was edited from:
+    /// one that starts or ends the same way. `false` where there is none.
+    fn restyle(&mut self, run: NodeId, text: &str) -> Result<bool, OpcError> {
+        let like = |o: &str| {
+            o.chars().next() == text.chars().next()
+                || o.chars().next_back() == text.chars().next_back()
+        };
+        let found = self.old.iter().position(
+            |old| matches!(&old.says[..], [Node::Run(o)] if !o.style.normal && like(&o.text)),
+        );
+        let Some(found) = found else {
+            return Ok(false);
+        };
+        let old = self.old.remove(found).node;
+        let properties: Vec<NodeId> = self
+            .doc
+            .children(old)
+            .filter(|&c| self.doc.name(c).local == "rPr")
+            .collect();
+        for node in &properties {
+            self.copied(run, *node)?;
+        }
+        Ok(!properties.is_empty())
     }
 
     fn structure(&mut self, parent: NodeId, node: &Node) -> Result<(), OpcError> {

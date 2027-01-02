@@ -329,3 +329,18 @@ fn a_typed_equation_too_deep_to_lay_out_is_refused() {
         assert!(from_linear(&typed).is_err(), "{link}");
     }
 }
+
+/// A structure whose content changed keeps the properties the typed form
+/// cannot say.
+#[test]
+fn an_edited_structure_keeps_its_own_properties() {
+    let mut doc = held(
+        "<m:borderBox><m:borderBoxPr><m:hideTop m:val=\"1\"/><m:strikeH m:val=\"1\"/>\
+         </m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox>",
+    );
+    let old = doc.children(doc.root()).next().unwrap();
+    let typed = to_linear(&kernkraft_math::read(&doc, old).equations[0].nodes).replace('x', "y");
+    let text = retyped(&mut doc, &typed);
+    assert!(text.contains("hideTop"), "{text}");
+    assert!(text.contains("strikeH"), "{text}");
+}

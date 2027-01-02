@@ -10,7 +10,7 @@ mod common;
 
 use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_pptx::{
-    CustomShowOp, Deck, EditSession, EffectClass, EffectStart, Fired, ObjectOp, Op, Show,
+    CustomShowOp, Deck, DeckKind, EditSession, EffectClass, EffectStart, Fired, ObjectOp, Op, Show,
     ShowStart, ShowState, SlideId, TimingOp, TransitionChange, TransitionKind,
 };
 
@@ -540,4 +540,51 @@ fn text_is_animated_by_paragraph() {
         },
     );
     assert_eq!(s.deck().effects(FIRST).unwrap()[0].paragraphs, Some((0, 0)));
+}
+
+#[test]
+fn an_edit_of_a_timing_held_twice_is_made_to_both_forms() {
+    let shape = shape(2, "", &format!("{}{RED}", xfrm(10, 10, 100, 100)), "");
+    let timing = "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" nodeType=\"tmRoot\"/></p:par></p:tnLst></p:timing>";
+    let mut slide = Slide::with(&shape);
+    slide.after = format!(
+        "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+         <mc:Choice xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" Requires=\"p14\">{timing}</mc:Choice>\
+         <mc:Fallback>{timing}</mc:Fallback></mc:AlternateContent>"
+    );
+    let mut edit = EditSession::new(Builder::new(vec![slide]).open());
+    let id = edit.deck().slides().next().unwrap().id;
+    let add = TimingOp::AddEffect {
+        shape: 2,
+        class: EffectClass::Entrance,
+        effect: "fade".to_owned(),
+        option: None,
+        start: EffectStart::OnClick,
+        by_paragraph: false,
+    };
+    edit.apply(Op::Timing { slide: id, op: add }).unwrap();
+    assert_eq!(edit.deck().effects(id).unwrap().len(), 1);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("twice.pptx");
+    edit.save_as(&path, DeckKind::Pptx, false, &[]).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut written = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("ppt/slides/slide1.xml").unwrap(),
+        &mut written,
+    )
+    .unwrap();
+    assert_eq!(written.matches("<p:timing>").count(), 2, "{written}");
+    assert_eq!(written.matches("spid=\"2\"").count() % 2, 0, "{written}");
+    assert_eq!(
+        written.matches("presetClass=\"entr\"").count(),
+        2,
+        "{written}"
+    );
+    edit.apply(Op::Timing {
+        slide: id,
+        op: TimingOp::RemoveEffect { effect: 0 },
+    })
+    .unwrap();
+    assert!(edit.deck().effects(id).unwrap().is_empty());
 }

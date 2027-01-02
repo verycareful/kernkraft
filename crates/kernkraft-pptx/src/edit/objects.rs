@@ -1262,7 +1262,8 @@ impl Tree<'_> {
                 }
             }
         }
-        if let Some(timing) = xml::child(self.doc, self.doc.root(), "timing") {
+        // Both forms of a timing that is held twice.
+        for timing in super::wrapped::timings(self.doc) {
             self.prune(timing, gone, false)?;
         }
         Ok(loosed)
@@ -1271,7 +1272,7 @@ impl Tree<'_> {
     /// Removes from the timing what was for a part of `shape`: its paragraphs
     /// or the pieces of its graphic. What is for the whole shape stays.
     pub fn forget_parts(&mut self, shape: u32) -> Result<(), PptxError> {
-        if let Some(timing) = xml::child(self.doc, self.doc.root(), "timing") {
+        for timing in super::wrapped::timings(self.doc) {
             self.prune(timing, &HashSet::from([shape]), true)?;
         }
         Ok(())
@@ -1355,6 +1356,11 @@ impl Tree<'_> {
                 self.doc.remove(child)?;
                 removed = true;
             }
+        }
+        // A form of a timing held twice stays, empty or not: the wrapper
+        // needs it.
+        if matches!(local.as_str(), "Choice" | "Fallback") {
+            return Ok(false);
         }
         // A click step whose effects are all gone would still wait for its
         // click.

@@ -24,6 +24,7 @@ pub(crate) mod slides;
 mod style;
 pub(crate) mod timing;
 pub(crate) mod timing_types;
+mod wrapped;
 
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};

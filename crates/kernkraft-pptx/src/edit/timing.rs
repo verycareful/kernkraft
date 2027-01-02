@@ -13,6 +13,7 @@ use kernkraft_opc::{Limits, Name, NodeId, PartName, Relationship, XmlDoc};
 use super::timing_types::{
     CustomShowOp, EffectClass, EffectStart, MediaChange, TimingOp, TransitionChange,
 };
+use super::wrapped;
 use super::{relate, Changed, Drafts, EditSession};
 use crate::clips::{self, ClipKind};
 use crate::deck::Part;
@@ -863,6 +864,55 @@ fn main_order(doc: &XmlDoc, seq: NodeId) -> (Vec<Placed>, Vec<(NodeId, EffectSta
     (was, order)
 }
 
+/// Changes the slide's animations, each of the two forms where the file
+/// holds them twice.
+fn change_timing(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Result<(), PptxError> {
+    if !wrapped::held_twice(doc) {
+        return change_effects(doc, shapes_here, op);
+    }
+    wrapped::change(
+        doc,
+        |newer| change_effects(newer, shapes_here, op),
+        |plain, newer| match counterpart(op, newer, plain) {
+            Some(op) => change_effects(plain, shapes_here, &op),
+            None => Ok(()),
+        },
+    )
+}
+
+/// `op`, which counts the effects of `newer`, as it counts those of `plain`:
+/// an effect of one is that of the other with the same time node id. `None`
+/// where `plain` lacks it.
+fn counterpart(op: &TimingOp, newer: &XmlDoc, plain: &XmlDoc) -> Option<TimingOp> {
+    let id = |doc: &XmlDoc, node: NodeId| {
+        xml::child(doc, node, "cTn").and_then(|c| xml::number::<u32>(doc, c, "id"))
+    };
+    let (from, to) = (effects_in(newer), effects_in(plain));
+    let there = |effect: usize| {
+        let wanted = id(newer, from.get(effect)?.0.node)?;
+        to.iter().position(|e| id(plain, e.0.node) == Some(wanted))
+    };
+    let mut op = op.clone();
+    match &mut op {
+        TimingOp::SetTrigger { effect, .. }
+        | TimingOp::RemoveEffect { effect }
+        | TimingOp::SetStart { effect, .. }
+        | TimingOp::SetDuration { effect, .. }
+        | TimingOp::SetDelay { effect, .. }
+        | TimingOp::SetOption { effect, .. }
+        | TimingOp::SetPath { effect, .. } => *effect = there(*effect)?,
+        TimingOp::ReorderEffect { effect, to } => {
+            *effect = there(*effect)?;
+            *to = there(*to)?;
+        }
+        TimingOp::AddEffect { .. }
+        | TimingOp::Paint { .. }
+        | TimingOp::SetTransition { .. }
+        | TimingOp::ApplyToAll => {}
+    }
+    Some(op)
+}
+
 fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Result<(), PptxError> {
     let listed = effects_in(doc);
     let at = |effect: usize| -> Result<(Placed, Option<u32>, EffectInfo), PptxError> {
@@ -1456,7 +1506,7 @@ fn place_transition(doc: &mut XmlDoc, node: NodeId) -> Result<(), PptxError> {
     let root = doc.root();
     let at = doc
         .children(root)
-        .position(|c| matches!(xml::local(doc, c), "timing" | "extLst"))
+        .position(|c| xml::local(doc, c) == "extLst" || wrapped::timings(doc).contains(&c))
         .unwrap_or_else(|| doc.children(root).count());
     Ok(doc.insert(root, at, node)?)
 }
@@ -1602,7 +1652,12 @@ impl Deck {
     /// shape's click runs.
     pub fn effects(&self, id: SlideId) -> Result<Vec<EffectInfo>, PptxError> {
         let part = self.part(self.slide_part(id)?)?;
-        Ok(effects_in(&part.doc).into_iter().map(|e| e.2).collect())
+        let listed = if wrapped::held_twice(&part.doc) {
+            effects_in(&wrapped::view(&part.doc, wrapped::Branch::Choice)?)
+        } else {
+            effects_in(&part.doc)
+        };
+        Ok(listed.into_iter().map(|e| e.2).collect())
     }
 
     pub fn custom_shows(&self) -> Vec<CustomShow> {
@@ -1692,7 +1747,7 @@ impl EditSession {
             _ => {
                 let draft = self.draft_part(drafts, &name)?;
                 let here = Self::shape_ids(&draft.doc);
-                change_effects(&mut draft.doc, &here, op)?;
+                change_timing(&mut draft.doc, &here, op)?;
                 changed.slides.push(slide);
             }
         }

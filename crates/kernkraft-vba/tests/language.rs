@@ -453,3 +453,31 @@ fn nothing_runs_unless_asked_for() {
         );
     }
 }
+
+#[test]
+fn a_static_in_a_class_method_belongs_to_its_instance() {
+    let project = project(vec![
+        module(
+            "Module1",
+            ModuleKind::Standard,
+            "Sub Main()
+                Dim a As Counter, b As Counter
+                Set a = New Counter
+                Set b = New Counter
+                Debug.Print a.NextOne(); a.NextOne(); b.NextOne()
+            End Sub",
+        ),
+        module(
+            "Counter",
+            ModuleKind::Class,
+            "Public Function NextOne() As Long
+                Static count As Long
+                count = count + 1
+                NextOne = count
+            End Function",
+        ),
+    ]);
+    let mut host = Recorder::default();
+    run(&project, "Main", &mut host, &Control::new()).unwrap();
+    assert_eq!(host.printed, [" 1  2  1 "]);
+}

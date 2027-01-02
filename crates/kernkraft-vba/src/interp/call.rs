@@ -279,21 +279,31 @@ impl Interpreter<'_, '_> {
             frame.vars.insert(local.key.clone(), Place::whole(slot));
         }
         for local in &body.statics {
-            let held = self
-                .statics
-                .get(&(module, procedure))
-                .and_then(|s| s.get(&local.key))
-                .cloned();
+            let held = match &frame.me {
+                Some(me) => me.statics.borrow().get(&procedure).cloned(),
+                None => self.statics.get(&(module, procedure)).cloned(),
+            }
+            .and_then(|s| s.get(&local.key).cloned());
             let slot = match held {
                 Some(slot) => slot,
                 None => {
                     let slot = self
                         .new_variable(&frame, local)
                         .map_err(|f| f.locate(name, body.line))?;
-                    self.statics
-                        .entry((module, procedure))
-                        .or_default()
-                        .insert(local.key.clone(), slot.clone());
+                    let made = (local.key.clone(), slot.clone());
+                    match &frame.me {
+                        Some(me) => me
+                            .statics
+                            .borrow_mut()
+                            .entry(procedure)
+                            .or_default()
+                            .extend([made]),
+                        None => self
+                            .statics
+                            .entry((module, procedure))
+                            .or_default()
+                            .extend([made]),
+                    }
                     slot
                 }
             };
@@ -353,6 +363,7 @@ impl Interpreter<'_, '_> {
         }
         let terminates = class.procedure("class_terminate", Wanted::Call).is_some();
         let instance = Rc::new(Instance {
+            statics: Default::default(),
             module,
             fields: RefCell::new(fields),
             released: terminates.then(|| self.released.clone()),
@@ -388,6 +399,7 @@ impl Interpreter<'_, '_> {
                 continue;
             };
             let instance = Rc::new(Instance {
+                statics: Default::default(),
                 module,
                 fields: RefCell::new(fields),
                 released: None,

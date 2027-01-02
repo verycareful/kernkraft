@@ -5,6 +5,7 @@
 //! are charged to.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::decimal::Decimal;
@@ -323,6 +324,9 @@ pub(crate) struct Instance {
     /// Where the fields go when the last reference is dropped; `None` for a
     /// class without `Class_Terminate`.
     pub released: Option<Released>,
+    /// The `Static` variables of its methods, by procedure: each instance
+    /// has its own.
+    pub statics: RefCell<HashMap<usize, HashMap<String, Slot>>>,
     pub _charge: Charge,
 }
 

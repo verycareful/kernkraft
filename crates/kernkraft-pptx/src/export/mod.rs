@@ -91,6 +91,19 @@ struct Placed {
     links: Vec<PdfLink>,
 }
 
+/// Whether opening `address` would run code: a scheme readers execute.
+fn runs_script(address: &str) -> bool {
+    // A reader ignores white space and control characters in a scheme.
+    let scheme: String = address
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .take_while(|&c| c != ':')
+        .collect();
+    ["javascript", "vbscript", "data"]
+        .iter()
+        .any(|known| scheme.eq_ignore_ascii_case(known))
+}
+
 impl Deck {
     /// The deck as a PDF. `progress` counts pages as they are written.
     pub fn export_pdf(
@@ -277,7 +290,10 @@ impl Deck {
             }
             for (area, leads) in found {
                 let target = match leads {
-                    Action::Url(address) => Some(PdfTarget::Address(address)),
+                    // A page is no place for a link a reader would run.
+                    Action::Url(address) => {
+                        (!runs_script(&address)).then_some(PdfTarget::Address(address))
+                    }
                     Action::Slide(to) | Action::Zoom { slide: to, .. } => {
                         page_of(to).map(PdfTarget::Page)
                     }

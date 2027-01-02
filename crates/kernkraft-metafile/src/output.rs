@@ -24,6 +24,8 @@ const CLIP_DEPTH: usize = 16;
 const REACH: f64 = 64.0;
 /// The most repeats of a dash pattern along one path.
 const MOST_DASHES: f64 = 20_000.0;
+/// The most dashes of all lines of a picture.
+const MOST_ALL_DASHES: f64 = 1_000_000.0;
 /// What one glyph counts against the segment limit: about the segments of a
 /// Latin letter's outline.
 const GLYPH_SEGMENTS: usize = 32;
@@ -277,6 +279,8 @@ pub(crate) struct Output {
     items: Vec<(Clip, Step)>,
     skipped: BTreeMap<String, u32>,
     segments: usize,
+    /// Dashes of all patterned lines together.
+    dashes: f64,
     pixels: u64,
 }
 
@@ -292,6 +296,7 @@ impl Output {
             items: Vec::new(),
             skipped: BTreeMap::new(),
             segments: 0,
+            dashes: 0.0,
             pixels: 0,
         })
     }
@@ -392,9 +397,17 @@ impl Output {
         }
         if let Dash::Custom(pattern) = &stroke.dash {
             let period: f64 = pattern.iter().map(|(on, off)| on + off).sum();
-            if length(&path) > MOST_DASHES * period * stroke.width {
+            // Each dash is painted on its own, so all of them together are
+            // held too.
+            let dashes = length(&path) / (period * stroke.width);
+            if dashes > MOST_DASHES {
                 self.skip("a dash pattern too fine for its line, drawn solid");
                 stroke.dash = Dash::Solid;
+            } else if self.dashes + dashes > MOST_ALL_DASHES {
+                self.skip("more dashes than a picture may hold, the rest drawn solid");
+                stroke.dash = Dash::Solid;
+            } else if dashes.is_finite() {
+                self.dashes += dashes;
             }
         }
         self.count(weight(&paint))?;

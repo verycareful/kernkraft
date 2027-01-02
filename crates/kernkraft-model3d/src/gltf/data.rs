@@ -204,6 +204,18 @@ impl<'a> Buffers<'a> {
 
     /// The accessor's elements, sparse replacements made (3.6.3). `most` is
     /// the largest element count the caller can use.
+    /// The elements an accessor says it holds and the numbers in each, told
+    /// without reading them.
+    pub fn declared(&self, index: usize) -> Result<(usize, usize), Error> {
+        let accessor = self
+            .root
+            .accessors
+            .get(index)
+            .ok_or(Error::IndexOutOfRange("an accessor"))?;
+        let (rows, columns) = shape(&accessor.kind)?;
+        Ok((accessor.count, rows * columns))
+    }
+
     pub fn accessor(&self, index: usize, most: usize) -> Result<Numbers, Error> {
         let accessor = self
             .root

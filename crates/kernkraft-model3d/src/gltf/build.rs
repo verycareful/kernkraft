@@ -513,9 +513,14 @@ impl Builder<'_> {
                 Some(_) => return Err(Error::Model("an animation has an unknown interpolation")),
             };
             let budget = self.limits.animation_values - self.values;
+            // Checked before reading: an accessor with no data is as large
+            // as it says it is.
+            let (_, width_of_time) = self.buffers.declared(sampler.input)?;
+            if width_of_time != 1 {
+                return Err(Error::Model("an animation's times do not rise"));
+            }
             let times = self.buffers.accessor(sampler.input, budget)?;
-            if times.width != 1
-                || times.values.first().is_none_or(|&t| t < 0.0)
+            if times.values.first().is_none_or(|&t| t < 0.0)
                 || times.values.windows(2).any(|w| w[1] <= w[0])
             {
                 return Err(Error::Model("an animation's times do not rise"));
@@ -532,6 +537,10 @@ impl Builder<'_> {
                 .ok_or(Error::TooLarge("an animation"))?;
             if wanted.checked_add(times.len()).is_none_or(|n| n > budget) {
                 return Err(Error::TooLarge("the animations"));
+            }
+            let (count, each) = self.buffers.declared(sampler.output)?;
+            if count.checked_mul(each) != Some(wanted) {
+                return Err(Error::Model("an animation's values do not match its times"));
             }
             let output = self.buffers.accessor(sampler.output, wanted)?;
             if output.values.len() != wanted {

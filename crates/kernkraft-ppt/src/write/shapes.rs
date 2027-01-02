@@ -347,7 +347,16 @@ impl<'a> Writer<'a, '_, '_> {
     pub(super) fn identity(&mut self, shape: &Shape) -> String {
         let id = Some(shape.id)
             .filter(|&id| id > 1 && !self.ids.contains(&id))
-            .unwrap_or_else(|| self.ids.iter().next_back().map_or(2, |last| last + 1));
+            .unwrap_or_else(|| {
+                let next = self
+                    .ids
+                    .iter()
+                    .next_back()
+                    .map_or(Some(2), |l| l.checked_add(1));
+                // With the last number taken, the lowest free one.
+                next.or_else(|| (2..u32::MAX).find(|id| !self.ids.contains(id)))
+                    .unwrap_or(u32::MAX)
+            });
         self.ids.insert(id);
         self.renamed.insert(shape.id, id);
         let mut links = String::new();

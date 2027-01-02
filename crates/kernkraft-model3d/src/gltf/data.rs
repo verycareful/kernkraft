@@ -237,6 +237,12 @@ impl<'a> Buffers<'a> {
             if sparse.count > accessor.count {
                 return Err(Error::Model("a sparse accessor replaces too much"));
             }
+            if !matches!(
+                sparse.indices.component_type,
+                UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT
+            ) {
+                return Err(Error::Model("a sparse accessor's indices are not unsigned"));
+            }
             let index_layout = Layout {
                 component: sparse.indices.component_type,
                 size: component_size(sparse.indices.component_type)?,

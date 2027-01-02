@@ -38,6 +38,8 @@ const DEFLATED: u8 = 0;
 
 /// The most a metafile may unpack to.
 const MAX_METAFILE: u64 = 256 * 1024 * 1024;
+/// The size of a `BITMAPCOREHEADER`.
+const CORE_HEADER: u32 = 12;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Picture {
@@ -97,31 +99,39 @@ fn blip(record: &Record) -> Result<Option<Picture>, PptError> {
         PNG => picture("png", "image/png", after(ids + 1)?.to_vec()),
         TIFF => picture("tiff", "image/tiff", after(ids + 1)?.to_vec()),
         DIB => picture("bmp", "image/bmp", bitmap_file(after(ids + 1)?)?),
-        EMF => picture("emf", "image/x-emf", metafile(after(ids)?)?.1),
-        WMF => {
-            let (header, data) = metafile(after(ids)?)?;
-            picture("wmf", "image/x-wmf", placeable(header, data)?)
-        }
+        EMF => match metafile(after(ids)?)? {
+            Some((_, data)) => picture("emf", "image/x-emf", data),
+            None => Ok(None),
+        },
+        WMF => match metafile(after(ids)?)? {
+            Some((header, data)) => picture("wmf", "image/x-wmf", placeable(header, data)?),
+            None => Ok(None),
+        },
         PICT => Ok(None),
         _ => Ok(None),
     }
 }
 
-/// A metafile's header and its bytes, unpacked.
-fn metafile(data: &[u8]) -> Result<(&[u8], Vec<u8>), PptError> {
+/// A metafile's header and its bytes.
+type Unpacked<'a> = (&'a [u8], Vec<u8>);
+
+/// A metafile's header and its bytes, unpacked; `None` for one too large to
+/// be held, which is not stored cut short.
+fn metafile(data: &[u8]) -> Result<Option<Unpacked<'_>>, PptError> {
     let header = data
         .get(..METAFILE_HEADER)
         .ok_or(PptError::Malformed("a metafile is too short"))?;
     let body = data.get(METAFILE_HEADER..).unwrap_or_default();
     if header[COMPRESSION] != DEFLATED {
-        return Ok((header, body.to_vec()));
+        return Ok(Some((header, body.to_vec())));
     }
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(body)
-        .take(MAX_METAFILE)
+        .take(MAX_METAFILE + 1)
         .read_to_end(&mut out)
         .map_err(|_| PptError::Malformed("a metafile does not unpack"))?;
-    Ok((header, out))
+    let held = u64::try_from(out.len()).is_ok_and(|length| length <= MAX_METAFILE);
+    Ok(held.then_some((header, out)))
 }
 
 /// The key of an Aldus placeable metafile header, which a WMF file in a
@@ -165,9 +175,17 @@ fn bitmap_file(dib: &[u8]) -> Result<Vec<u8>, PptError> {
             .ok_or(PptError::Malformed("a bitmap is too short"))
     };
     let header = field(0)?;
-    let bits = field(14)? & 0xFFFF;
-    let compression = field(16)?;
-    let used = field(32)?;
+    // `BITMAPCOREHEADER` has 16 bit sizes, no count of colours, and three
+    // bytes for each of them.
+    let core = header == CORE_HEADER;
+    let bits = if core {
+        field(8)? >> 16
+    } else {
+        field(14)? & 0xFFFF
+    };
+    let compression = if core { 0 } else { field(16)? };
+    let used = if core { 0 } else { field(32)? };
+    let entry = if core { 3 } else { 4 };
     let colours = if used != 0 {
         used
     } else if bits <= 8 {
@@ -181,7 +199,7 @@ fn bitmap_file(dib: &[u8]) -> Result<Vec<u8>, PptError> {
     } else {
         0
     };
-    let pixels = u64::from(header) + u64::from(colours) * 4 + masks + FILE_HEADER as u64;
+    let pixels = u64::from(header) + u64::from(colours) * entry + masks + FILE_HEADER as u64;
     let length = dib.len() + FILE_HEADER;
     let (Ok(pixels), Ok(length)) = (u32::try_from(pixels), u32::try_from(length)) else {
         return Err(PptError::Malformed("a bitmap is too large"));

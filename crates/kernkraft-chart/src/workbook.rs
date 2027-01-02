@@ -12,6 +12,8 @@ use crate::ChartError;
 
 /// More cells than a chart can show as points.
 const MOST_CELLS: usize = 100_000;
+/// More text than a chart's names and categories can show.
+const MOST_TEXT: usize = 16 << 20;
 /// The elements of `CT_Workbook` that follow `calcPr` (ECMA-376-1 18.2.27).
 const AFTER_CALCULATION: [&str; 9] = [
     "oleSize",
@@ -299,6 +301,8 @@ impl Workbook {
         let part = &self.sheets.iter().find(|s| s.0 == sheet)?.1;
         let doc = self.part(part).ok()?;
         let mut out = vec![None; count];
+        // One shared string may stand in every cell, each a copy of it.
+        let mut text = 0usize;
         for data in find(&doc, doc.root(), "sheetData") {
             for (row, y) in numbered_rows(&doc, data) {
                 for (cell, x) in numbered_cells(&doc, row) {
@@ -306,6 +310,12 @@ impl Workbook {
                         let at =
                             (y - rows.start()) as usize * width + (x - columns.start()) as usize;
                         out[at] = self.value(&doc, cell);
+                        if let Some(Cell::Text(value)) = &out[at] {
+                            text = text.saturating_add(value.len());
+                            if text > MOST_TEXT {
+                                return None;
+                            }
+                        }
                     }
                 }
             }

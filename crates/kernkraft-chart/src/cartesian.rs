@@ -268,6 +268,9 @@ fn date_serial(value: f64, unit: &str, date1904: bool) -> Option<f64> {
     Some(f64::from(days) + 61.0)
 }
 
+/// More date slots than any plot can tell apart.
+const MOST_SLOTS: f64 = 20_000.0;
+
 fn categories(model: &Model, axis: Option<usize>, between: bool) -> Categories {
     let groups = || {
         model
@@ -284,12 +287,25 @@ fn categories(model: &Model, axis: Option<usize>, between: bool) -> Categories {
     let between = between || groups().any(|g| g.plot == Plot::Bar);
     let named = series().find(|s| !s.categories.is_empty());
     if let (Some(axis), Some(named)) = (axis.filter(|a| a.kind == AxisKind::Date), named) {
-        let unit = axis.base_unit.as_deref().unwrap_or("days");
-        let at: Vec<Option<f64>> = named
-            .category_numbers
-            .iter()
-            .map(|n| n.and_then(|n| date_unit(n, unit, model.date1904)))
-            .collect();
+        // Dates far apart are counted in a coarser unit: a slot and a tick
+        // for every day between them would be millions.
+        let counted = |unit: &str| -> Vec<Option<f64>> {
+            named
+                .category_numbers
+                .iter()
+                .map(|n| n.and_then(|n| date_unit(n, unit, model.date1904)))
+                .collect()
+        };
+        let mut unit = axis.base_unit.as_deref().unwrap_or("days");
+        let mut at = counted(unit);
+        for coarser in ["months", "years"] {
+            let too_many = range(at.iter().copied().flatten())
+                .is_some_and(|(low, high)| high - low > MOST_SLOTS);
+            if too_many {
+                unit = coarser;
+                at = counted(unit);
+            }
+        }
         if let Some((low, high)) = range(at.iter().copied().flatten()) {
             let slots = high - low + if between { 1.0 } else { 0.0 };
             let slots = slots.max(1.0);

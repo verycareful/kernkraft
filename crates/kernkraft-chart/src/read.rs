@@ -20,6 +20,8 @@ const CHART: [&str; 2] = [
 /// More points than a chart can show, so that a file cannot ask for any
 /// amount of memory.
 const MOST_POINTS: usize = 100_000;
+/// The points of all a chart's caches together: ten of the longest series.
+pub(crate) const MOST_CHART_POINTS: usize = 1_000_000;
 /// `ST_GapAmount`'s default (21.2.3.11).
 const GAP_WIDTH: f64 = 150.0;
 /// The angle of view a perspective view gives none (CT_Perspective).
@@ -37,6 +39,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) doc: &'a XmlDoc,
     pub(crate) workbook: Option<&'a Workbook>,
     pub(crate) dates: Option<&'a ShortDate>,
+    /// The points the chart's caches may still ask for, together.
+    pub(crate) points: std::cell::Cell<usize>,
 }
 
 /// The style a chart that names none takes (21.2.2.168).
@@ -203,6 +207,15 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// `wanted` points, or what is left of the chart's budget. Each cache
+    /// says its own count, so a small part of many series could ask for
+    /// gigabytes.
+    pub(crate) fn grant(&self, wanted: usize) -> usize {
+        let granted = wanted.min(self.points.get());
+        self.points.set(self.points.get() - granted);
+        granted
+    }
+
     /// The points of a `strCache`, `numCache`, `strLit` or `numLit`.
     fn cache(&self, cache: NodeId) -> Vec<Option<String>> {
         let points = self.all(cache, "pt");
@@ -218,7 +231,7 @@ impl<'a> Reader<'a> {
                     .map_or(0, |m| m + 1)
             })
             .min(MOST_POINTS);
-        let mut out = vec![None; count];
+        let mut out = vec![None; self.grant(count)];
         for point in points {
             if let Some(slot) = index(point).and_then(|i| out.get_mut(i)) {
                 *slot = self.child(point, "v").map(|v| self.doc.text(v));
@@ -254,7 +267,8 @@ impl<'a> Reader<'a> {
                     Some(level) => {
                         let mut out = self.cache(level);
                         let count = self.integer(cache, "ptCount").unwrap_or(0) as usize;
-                        out.resize(count.min(MOST_POINTS).max(out.len()), None);
+                        let more = count.min(MOST_POINTS).saturating_sub(out.len());
+                        out.resize(out.len() + self.grant(more), None);
                         out
                     }
                     None => self.cache(cache),
@@ -830,6 +844,7 @@ pub fn read(
         doc,
         workbook,
         dates,
+        points: std::cell::Cell::new(MOST_CHART_POINTS),
     }
     .model()
 }

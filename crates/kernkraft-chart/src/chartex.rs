@@ -9,6 +9,7 @@ use kernkraft_opc::{NodeId, XmlDoc};
 use crate::dates::ShortDate;
 use crate::model::{Format, TextLook};
 use crate::read::Reader;
+use crate::read::MOST_CHART_POINTS;
 use crate::workbook::{Cell, Workbook};
 use crate::ChartError;
 
@@ -168,7 +169,7 @@ impl Reader<'_> {
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(0)
             .min(MOST_POINTS);
-        let mut out = vec![None; count];
+        let mut out = vec![None; self.grant(count)];
         for point in self.all(level, "pt") {
             let index = self
                 .attr(point, "idx")
@@ -443,6 +444,7 @@ pub fn read_ex(
         doc,
         workbook,
         dates,
+        points: std::cell::Cell::new(MOST_CHART_POINTS),
     }
     .chartex()
 }

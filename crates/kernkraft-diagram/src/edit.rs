@@ -102,8 +102,16 @@ fn append(doc: &mut XmlDoc, parent: NodeId, inner: &str) -> Result<Vec<NodeId>, 
     let found: Vec<NodeId> = parsed.children(parsed.root()).collect();
     let mut out = Vec::with_capacity(found.len());
     for node in found {
+        // The schema has `extLst` last, and a point's `spPr` before its `t`.
+        let properties = xml::local(&parsed, node) == "spPr";
         let copied = doc.import(&parsed, node);
-        let at = doc.children(parent).count();
+        let at = doc
+            .children(parent)
+            .position(|c| {
+                let next = xml::local(doc, c);
+                next == "extLst" || (properties && next == "t")
+            })
+            .unwrap_or_else(|| doc.children(parent).count());
         doc.insert(parent, at, copied)?;
         out.push(copied);
     }

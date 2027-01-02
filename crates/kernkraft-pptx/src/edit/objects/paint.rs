@@ -56,11 +56,88 @@ pub fn token(value: &str) -> Result<&str, PptxError> {
     Ok(value)
 }
 
+/// `ST_SchemeColorVal`: the names a theme colour goes by.
+const SCHEME_COLOURS: [&str; 17] = [
+    "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink", "phClr", "dk1", "lt1", "dk2", "lt2",
+];
+
+/// `ST_PresetPatternVal`.
+const PATTERNS: [&str; 54] = [
+    "pct5",
+    "pct10",
+    "pct20",
+    "pct25",
+    "pct30",
+    "pct40",
+    "pct50",
+    "pct60",
+    "pct70",
+    "pct75",
+    "pct80",
+    "pct90",
+    "horz",
+    "vert",
+    "ltHorz",
+    "ltVert",
+    "dkHorz",
+    "dkVert",
+    "narHorz",
+    "narVert",
+    "dashHorz",
+    "dashVert",
+    "cross",
+    "dnDiag",
+    "upDiag",
+    "ltDnDiag",
+    "ltUpDiag",
+    "dkDnDiag",
+    "dkUpDiag",
+    "wdDnDiag",
+    "wdUpDiag",
+    "dashDnDiag",
+    "dashUpDiag",
+    "diagCross",
+    "smCheck",
+    "lgCheck",
+    "smGrid",
+    "lgGrid",
+    "dotGrid",
+    "smConfetti",
+    "lgConfetti",
+    "horzBrick",
+    "diagBrick",
+    "solidDmnd",
+    "openDmnd",
+    "dotDmnd",
+    "plaid",
+    "sphere",
+    "weave",
+    "divot",
+    "shingle",
+    "wave",
+    "trellis",
+    "zigZag",
+];
+
+fn listed<'a>(value: &'a str, list: &[&str]) -> Result<&'a str, PptxError> {
+    if list.contains(&value) {
+        Ok(value)
+    } else {
+        Err(PptxError::BadValue(value.to_owned()))
+    }
+}
+
 pub fn colour(choice: &ColourChoice, transparency: f64) -> Result<String, PptxError> {
+    if !(0.0..=1.0).contains(&transparency) {
+        return Err(PptxError::BadValue(format!(
+            "a transparency of {transparency}"
+        )));
+    }
     let (element, value) = match choice {
         ColourChoice::Rgb(rgb) if *rgb <= 0x00FF_FFFF => ("srgbClr", format!("{rgb:06X}")),
         ColourChoice::Rgb(rgb) => return Err(PptxError::BadValue(format!("colour {rgb:#x}"))),
-        ColourChoice::Theme(name) => ("schemeClr", token(name)?.to_owned()),
+        ColourChoice::Theme(name) => ("schemeClr", listed(name, &SCHEME_COLOURS)?.to_owned()),
     };
     let alpha = share(1.0 - transparency)?;
     Ok(if transparency == 0.0 {
@@ -117,7 +194,7 @@ pub fn fill(fill: &NewFill) -> Result<Option<String>, PptxError> {
             background,
         } => format!(
             "<a:pattFill prst=\"{}\"><a:fgClr>{}</a:fgClr><a:bgClr>{}</a:bgClr></a:pattFill>",
-            token(preset)?,
+            listed(preset, &PATTERNS)?,
             colour(foreground, 0.0)?,
             colour(background, 0.0)?
         ),

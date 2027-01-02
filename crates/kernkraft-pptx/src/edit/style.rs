@@ -181,6 +181,11 @@ pub enum List {
     },
 }
 
+/// `ST_TextMargin` and `ST_TextIndent` reach this far, in points.
+const MOST_MARGIN: f64 = 4032.0;
+/// The last number `ST_TextBulletStartAtNum` allows.
+const MOST_START: i64 = 32767;
+
 fn emu(points: f64) -> String {
     ((points * EMU_PER_POINT).round() as i64).to_string()
 }
@@ -262,6 +267,7 @@ impl Body<'_> {
             self.set(properties, "sz", &written.to_string())?;
         }
         if let Some(baseline) = style.baseline {
+            let baseline = within(baseline, -10.0..=10.0, "a baseline")?;
             let written = (baseline * PERCENT).round() as i64;
             self.set(properties, "baseline", &written.to_string())?;
         }
@@ -402,9 +408,11 @@ impl Body<'_> {
             self.set(properties, "rtl", if rtl { "1" } else { "0" })?;
         }
         if let Some(margin) = change.margin_left {
+            let margin = within(margin, 0.0..=MOST_MARGIN, "a margin")?;
             self.set(properties, "marL", &emu(margin))?;
         }
         if let Some(indent) = change.indent {
+            let indent = within(indent, -MOST_MARGIN..=MOST_MARGIN, "an indent")?;
             self.set(properties, "indent", &emu(indent))?;
         }
         let spacings = [
@@ -468,7 +476,8 @@ impl Body<'_> {
                 (mark, Some(BULLET_HANG))
             }
             List::None => {
-                self.set(properties, "marL", "0")?;
+                // A line keeps the indent of its level.
+                self.set(properties, "marL", &(level * LEVEL_STEP).to_string())?;
                 self.set(properties, "indent", "0")?;
                 (self.create("buNone")?, None)
             }
@@ -483,6 +492,11 @@ impl Body<'_> {
                 }
                 let mark = self.create("buAutoNum")?;
                 self.set(mark, "type", scheme)?;
+                if !(1..=MOST_START).contains(&i64::from(*start)) {
+                    return Err(PptxError::BadValue(format!(
+                        "a list that starts at {start}"
+                    )));
+                }
                 if *start != 1 {
                     self.set(mark, "startAt", &start.to_string())?;
                 }

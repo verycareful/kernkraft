@@ -307,8 +307,14 @@ impl EditSession {
                  <p:grpSpPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{wide}\" cy=\"{tall}\"/>\
                  <a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"{wide}\" cy=\"{tall}\"/></a:xfrm></p:grpSpPr></p:grpSp>"
             ))?;
+            let from = xml::child(tree.doc, frame, "nvGraphicFramePr");
+            let to = xml::child(tree.doc, group, "nvGrpSpPr");
+            if let (Some(from), Some(to)) = (from, to) {
+                tree.carry_identity(from, to)?;
+            }
             tree.doc.remove(frame)?;
             tree.doc.insert(parent, at, group)?;
+            tree.forget_parts(shape)?;
             for &source in &sources {
                 convert(tree, group, &drawing.doc, source, &links)?;
             }
@@ -381,8 +387,14 @@ impl EditSession {
                 tree.doc.remove(said)?;
                 tree.append(holder, said)?;
             }
+            let from = xml::child(tree.doc, old, "nvSpPr");
+            let to = xml::child(tree.doc, frame, "nvGraphicFramePr");
+            if let (Some(from), Some(to)) = (from, to) {
+                tree.carry_identity(from, to)?;
+            }
             tree.doc.remove(old)?;
             tree.doc.insert(parent, at, frame)?;
+            tree.forget_parts(shape)?;
             tree.write_frame(frame, ShapeKind::Frame, size)?;
             Ok(vec![found.top])
         })?;

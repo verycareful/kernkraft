@@ -1263,27 +1263,63 @@ impl Tree<'_> {
             }
         }
         if let Some(timing) = xml::child(self.doc, self.doc.root(), "timing") {
-            self.prune(timing, gone)?;
+            self.prune(timing, gone, false)?;
         }
         Ok(loosed)
+    }
+
+    /// Removes from the timing what was for a part of `shape`: its paragraphs
+    /// or the pieces of its graphic. What is for the whole shape stays.
+    pub fn forget_parts(&mut self, shape: u32) -> Result<(), PptxError> {
+        if let Some(timing) = xml::child(self.doc, self.doc.root(), "timing") {
+            self.prune(timing, &HashSet::from([shape]), true)?;
+        }
+        Ok(())
+    }
+
+    /// Gives `to` what the `cNvPr` under `from` says of the object besides its
+    /// id and name: its description, its title and what a click on it does.
+    pub fn carry_identity(&mut self, from: NodeId, to: NodeId) -> Result<(), PptxError> {
+        let (Some(from), Some(to)) = (
+            xml::child(self.doc, from, "cNvPr"),
+            xml::child(self.doc, to, "cNvPr"),
+        ) else {
+            return Ok(());
+        };
+        for name in ["descr", "title"] {
+            if let Some(value) = xml::attr(self.doc, from, name).map(str::to_owned) {
+                self.set(to, name, value)?;
+            }
+        }
+        let held: Vec<NodeId> = self.doc.children(from).collect();
+        for child in held {
+            self.doc.remove(child)?;
+            self.append(to, child)?;
+        }
+        Ok(())
     }
 
     fn names(&self, node: NodeId, gone: &HashSet<u32>) -> bool {
         xml::number(self.doc, node, "spid").is_some_and(|id: u32| gone.contains(&id))
     }
 
-    fn mentions(&self, node: NodeId, gone: &HashSet<u32>) -> bool {
-        self.names(node, gone) || self.doc.children(node).any(|c| self.mentions(c, gone))
+    /// With `parts`, only a target that is a part of its shape counts.
+    fn mentions(&self, node: NodeId, gone: &HashSet<u32>, parts: bool) -> bool {
+        (self.names(node, gone) && (!parts || self.doc.children(node).next().is_some()))
+            || self
+                .doc
+                .children(node)
+                .any(|c| self.mentions(c, gone, parts))
     }
 
     /// Removes from the timing what was for `gone`, and any list left empty.
-    fn prune(&mut self, node: NodeId, gone: &HashSet<u32>) -> Result<bool, PptxError> {
+    fn prune(&mut self, node: NodeId, gone: &HashSet<u32>, parts: bool) -> Result<bool, PptxError> {
         let local = xml::local(self.doc, node).to_owned();
         let effect = local == "par"
             && xml::child(self.doc, node, "cTn")
                 .is_some_and(|c| xml::attr(self.doc, c, "presetID").is_some());
         let whole = effect || matches!(local.as_str(), "video" | "audio");
-        if (whole && self.mentions(node, gone))
+        if (whole && self.mentions(node, gone, parts))
             || (matches!(local.as_str(), "bldP" | "bldGraphic") && self.names(node, gone))
         {
             return Ok(true);
@@ -1301,7 +1337,7 @@ impl Tree<'_> {
                 matches!(
                     xml::local(self.doc, c),
                     "stCondLst" | "nextCondLst" | "prevCondLst"
-                ) && self.mentions(c, gone)
+                ) && self.mentions(c, gone, parts)
             });
             if orphaned {
                 return Ok(true);
@@ -1315,7 +1351,7 @@ impl Tree<'_> {
         let had = !children.is_empty();
         let mut removed = false;
         for child in children {
-            if self.prune(child, gone)? {
+            if self.prune(child, gone, parts)? {
                 self.doc.remove(child)?;
                 removed = true;
             }

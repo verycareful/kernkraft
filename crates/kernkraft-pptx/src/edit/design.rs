@@ -849,6 +849,9 @@ impl EditSession {
             if let Some(held) = xml::child(doc, doc.root(), "clrMap") {
                 for (key, value) in map {
                     if let Some(key) = new::MAP_NAMES.iter().find(|n| *n == key) {
+                        if !SLOTS.contains(&value.as_str()) {
+                            return Err(PptxError::BadValue(format!("a colour map to {value}")));
+                        }
                         doc.set_attr(held, plain(key), value)?;
                     }
                 }

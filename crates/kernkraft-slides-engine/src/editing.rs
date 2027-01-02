@@ -507,7 +507,14 @@ fn style(style: &Style) -> Result<RunStyle, WireError> {
             Caps::All => CapsChoice::All,
         }),
         spacing: style.spacing,
-        colour: style.colour.as_ref().map(colour).transpose()?.flatten(),
+        colour: style
+            .colour
+            .as_ref()
+            .map(|given| {
+                // Text always has a colour: "none" would change nothing.
+                colour(given)?.ok_or_else(|| WireError::bad_request("text cannot have no colour"))
+            })
+            .transpose()?,
         highlight: style.highlight.as_ref().map(colour).transpose()?,
         typeface: style.typeface.clone(),
         language: style.language.clone(),

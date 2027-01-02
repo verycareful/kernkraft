@@ -677,6 +677,19 @@ impl Markup {
         }
     }
 
+    /// The change that takes an attribute off an element, where it has it.
+    pub fn remove_attr(&self, id: Id, name: &str) -> Option<Change> {
+        let (start, _) = self.tags(id);
+        let tag = &self.source[start.clone()];
+        let value = attribute_span(tag, name)?;
+        let from = tag[..tag[..value.start].rfind(name)?].trim_end().len();
+        Some(Change {
+            // The value's closing quote goes too.
+            span: start.start + from..start.start + value.end + 1,
+            text: String::new(),
+        })
+    }
+
     /// The prefix of an element's name, with its colon.
     pub fn prefix(&self, id: Id) -> String {
         match &self.nodes[id].kind {

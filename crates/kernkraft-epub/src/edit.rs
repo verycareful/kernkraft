@@ -666,6 +666,21 @@ impl Book {
                 }
             }
         }
+        // What names the removed item by its id goes, or stops naming it.
+        let refines = format!("#{id}");
+        changes.extend(
+            markup
+                .elements()
+                .filter(|&e| markup.attr(e, "refines") == Some(refines.as_str()))
+                .map(gone),
+        );
+        changes.extend(
+            package
+                .items
+                .iter()
+                .filter(|i| i.id != id && markup.attr(i.node, "fallback") == Some(id))
+                .filter_map(|i| markup.remove_attr(i.node, "fallback")),
+        );
         // EPUB 2's guide leads into chapters too.
         let base = folder(&self.opf_path);
         changes.extend(

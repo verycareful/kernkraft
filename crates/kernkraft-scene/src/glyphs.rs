@@ -65,7 +65,9 @@ impl Outlines {
                         program.insert(parsed.with_variations(face.variations())?)
                     }
                 };
-                let path = read(program, glyph)?;
+                // One damaged outline in a font must not take the text, and the
+                // object with it, off the slide.
+                let path = read(program, glyph).unwrap_or_else(|_| missing());
                 #[cfg(test)]
                 {
                     self.read += 1;
@@ -80,6 +82,23 @@ impl Outlines {
             .collect()
     }
 }
+
+/// The box drawn for a glyph whose outline cannot be read, in ems with `y`
+/// down: a frame, the second contour cutting out the first.
+fn missing() -> Option<SkiaPath> {
+    let mut path = Path::new();
+    for (left, top, right, bottom) in [MISSING_OUTER, MISSING_INNER] {
+        path.move_to((left, top));
+        path.line_to((right, top));
+        path.line_to((right, bottom));
+        path.line_to((left, bottom));
+        path.close();
+    }
+    skia(&path, FillRule::EvenOdd)
+}
+
+const MISSING_OUTER: (f64, f64, f64, f64) = (0.05, -0.7, 0.45, 0.0);
+const MISSING_INNER: (f64, f64, f64, f64) = (0.1, -0.65, 0.4, -0.05);
 
 fn read(program: &Program<'_>, glyph: &Glyph) -> Result<Option<SkiaPath>, SceneError> {
     let [a, b, c, d, e, f] = program.font_matrix().map(f64::from);

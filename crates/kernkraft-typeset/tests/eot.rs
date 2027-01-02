@@ -83,7 +83,7 @@ fn a_root_string_or_a_wrong_checksum_is_refused() {
 }
 
 #[test]
-fn a_claimed_size_beyond_the_limit_is_refused_before_it_is_allocated() {
+fn a_block_that_claims_more_than_it_holds_is_refused() {
     // A block that claims 16 MiB of output from a few bytes runs out of
     // input; it must not panic or hang.
     let mut block = vec![0xFF; 16];
@@ -92,6 +92,15 @@ fn a_claimed_size_beyond_the_limit_is_refused_before_it_is_allocated() {
     data.extend(block);
     data.push(0);
     assert!(decode(&eot(&data, COMPRESSED)).is_err());
+}
+
+#[test]
+fn a_font_size_beyond_the_limit_is_refused_before_it_is_allocated() {
+    let mut file = eot(OWN, 0);
+    // `FontDataSize`, the second field of the header.
+    file[4..8].copy_from_slice(&(65u32 * 1024 * 1024).to_le_bytes());
+    let refused = decode(&file).unwrap_err().to_string();
+    assert!(refused.contains("larger than any font"), "{refused}");
 }
 
 #[test]

@@ -947,6 +947,9 @@ impl EditSession {
             .iter()
             .filter(|s| !gone.contains(&s.info.id.0))
             .map(|s| s.part.clone())
+            // A button on a master or layout may jump to a slide too, and a
+            // part still linked to is still saved.
+            .chain(self.deck.design.values().map(|(part, _)| part.clone()))
             .collect();
         for name in staying {
             let rels = match self.deck.edited.get(&name) {

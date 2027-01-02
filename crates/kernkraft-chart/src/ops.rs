@@ -947,6 +947,31 @@ impl Chart<'_> {
         self.local(node) == "style" || self.doc.children(node).any(|c| self.holds_a_style(c))
     }
 
+    /// The category or value axis of a plot area. Scatter and bubble charts
+    /// have two value axes: the one along the bottom or top takes the part of
+    /// the categories.
+    fn axis(&self, area: NodeId, which: AxisOf) -> Option<NodeId> {
+        let named = self
+            .doc
+            .children(area)
+            .find(|&c| matches!(self.local(c), "catAx" | "dateAx"));
+        let values = self.all(area, "valAx");
+        if named.is_some() || values.len() < 2 {
+            return match which {
+                AxisOf::Category => named,
+                AxisOf::Value => values.first().copied(),
+            };
+        }
+        let lies = |&axis: &NodeId| {
+            let at = self.val(axis, "axPos");
+            matches!(at.as_deref(), Some("b" | "t"))
+        };
+        match which {
+            AxisOf::Category => values.iter().copied().find(|a| lies(a)),
+            AxisOf::Value => values.iter().copied().find(|a| !lies(a)),
+        }
+    }
+
     fn title(
         &mut self,
         parent: NodeId,
@@ -1091,9 +1116,7 @@ impl Chart<'_> {
             ChartPart::Gridlines { shown } => {
                 let area = self.area()?;
                 let value = self
-                    .all(area, "valAx")
-                    .into_iter()
-                    .next()
+                    .axis(area, AxisOf::Value)
                     .ok_or(ChartError::Unsupported("it has no value axis"))?;
                 if *shown && self.child(value, "majorGridlines").is_some() {
                     return Ok(());
@@ -1119,12 +1142,7 @@ impl Chart<'_> {
             ChartPart::AxisTitle { axis, text } => {
                 let area = self.area()?;
                 let found = self
-                    .doc
-                    .children(area)
-                    .find(|&c| match axis {
-                        AxisOf::Category => matches!(self.local(c), "catAx" | "dateAx"),
-                        AxisOf::Value => self.local(c) == "valAx",
-                    })
+                    .axis(area, *axis)
                     .ok_or(ChartError::Unsupported("it has no such axis"))?;
                 self.title(
                     found,

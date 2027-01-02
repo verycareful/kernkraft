@@ -858,6 +858,23 @@ impl Tree<'_> {
                 if *row >= rows || *column >= columns || tall > MOST_ROWS || wide > MOST_COLUMNS {
                     return Err(PptxError::BadPosition);
                 }
+                // A value in a cell a merge covers would be saved and never
+                // shown.
+                let hidden = values.iter().enumerate().any(|(down, line)| {
+                    line.iter().enumerate().any(|(across, value)| {
+                        let (at_row, at_column) = (row + down, column + across);
+                        !value.is_empty()
+                            && merges.iter().any(|block| {
+                                holds(block, at_row, at_column)
+                                    && (at_row, at_column) != (block.row, block.column)
+                            })
+                    })
+                });
+                if hidden {
+                    return Err(PptxError::Unsupported(
+                        "pasting into cells a merge covers".to_owned(),
+                    ));
+                }
                 if tall > rows {
                     self.insert_rows(&grid, rows, tall - rows)?;
                     let grid = self.grid(found)?;

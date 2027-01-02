@@ -340,7 +340,13 @@ impl Setting<'_> {
         held.iter().fold((0.0, 0.0), |(size, ascent), &i| {
             let run = &self.text.runs[i];
             let face = &self.text.primary[i];
-            let share = face.ascent() / (face.ascent() + face.descent());
+            let height = face.ascent() + face.descent();
+            // A font may give no height at all.
+            let share = if height > 0.0 {
+                face.ascent() / height
+            } else {
+                1.0
+            };
             (
                 f64::max(size, run.size),
                 f64::max(ascent, SINGLE_LINE * run.size * share),

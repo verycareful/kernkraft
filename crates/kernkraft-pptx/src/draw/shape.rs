@@ -334,7 +334,7 @@ impl<'c> Canvas<'c> {
         pictures: &dyn Fn(&str) -> Option<Picture>,
     ) -> Result<Local, PptxError> {
         let (fill, fill_palette) = &looks.fill;
-        let blank = Fill::Solid(Colour::rgb([0; 3]));
+        let blank = Fill::Solid(Colour::srgb([0; 3]));
         let emphasis = self.emphasis;
         let fill = match fill {
             Fill::None if emphasis.is_some_and(Emphasis::fills) => &blank,

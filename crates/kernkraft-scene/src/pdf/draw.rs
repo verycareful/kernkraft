@@ -329,7 +329,8 @@ impl<'a> Writer<'a> {
                 Join::Bevel => out.op(&[2.0], "j")?,
             }
             let dashes = stroke.dash.lengths(stroke.width);
-            if !dashes.is_empty() {
+            // A pattern of nothing but zeros is not allowed (8.4.3.6).
+            if dashes.iter().any(|&length| length > 0.0) {
                 out.dash(&dashes)?;
             }
             out.path(path)?;

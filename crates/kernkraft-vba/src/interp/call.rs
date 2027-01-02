@@ -421,8 +421,8 @@ impl Interpreter<'_, '_> {
                 .ok_or_else(|| Fault::new(fault::BAD_CALL))
         } else {
             let n = coerce::to_i64(&index, &self.env)?;
-            usize::try_from(n - 1)
-                .ok()
+            n.checked_sub(1)
+                .and_then(|i| usize::try_from(i).ok())
                 .filter(|&i| i < held.items.len())
                 .ok_or_else(|| Fault::new(fault::SUBSCRIPT))
         }

@@ -494,5 +494,5 @@ pub fn shade(colour: Rgba, share: f64) -> Rgba {
 /// The grey of chart text, as a theme-free colour.
 fn grey() -> Result<kernkraft_drawing::Colour, ChartError> {
     let Rgba { r, g, b, .. } = TEXT_GREY;
-    Ok(kernkraft_drawing::Colour::rgb([r, g, b]))
+    Ok(kernkraft_drawing::Colour::srgb([r, g, b]))
 }

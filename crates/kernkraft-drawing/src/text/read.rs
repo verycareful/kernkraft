@@ -26,6 +26,9 @@ use crate::text::{
 use crate::xml;
 use crate::DrawingError;
 
+/// The most characters of one bullet.
+const MOST_BULLET: usize = 16;
+
 /// The namespaces of relationship ids, transitional and strict.
 const RELATIONSHIPS: [&str; 2] = [
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -678,7 +681,13 @@ impl<'a> Reader<'a, '_> {
             return Ok((None, look));
         };
         let kind = match xml::local(doc, node) {
-            "buChar" => BulletKind::Character(xml::required(doc, node, "char")?.to_owned()),
+            // It is repeated on every paragraph, so its length is held.
+            "buChar" => BulletKind::Character(
+                xml::required(doc, node, "char")?
+                    .chars()
+                    .take(MOST_BULLET)
+                    .collect(),
+            ),
             "buAutoNum" => BulletKind::Number {
                 scheme: xml::needed(doc, node, "type", NumberScheme::from_name)?,
                 start_at: xml::optional(doc, node, "startAt", |t| {

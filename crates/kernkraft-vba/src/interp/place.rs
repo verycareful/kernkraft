@@ -681,8 +681,9 @@ impl Interpreter<'_, '_> {
         let source = coerce::to_units(&value, &self.env)?;
         let held = self.read(&place)?;
         let mut units = coerce::to_units(&held, &self.env)?;
-        let from = usize::try_from(start - 1)
-            .ok()
+        let from = start
+            .checked_sub(1)
+            .and_then(|f| usize::try_from(f).ok())
             .filter(|&f| f < units.len())
             .ok_or_else(|| Fault::new(fault::BAD_CALL))?;
         let most = match length {

@@ -440,8 +440,7 @@ fn legend(
     let mut used = 0.0;
     for (i, &width) in widths.iter().enumerate() {
         let full = in_column || used + width > across;
-        if let Some(row) = rows.last_mut().filter(|r| !r.is_empty() && full) {
-            let _ = row;
+        if full && rows.last().is_some_and(|r| !r.is_empty()) {
             rows.push(Vec::new());
             used = 0.0;
         }

@@ -1068,7 +1068,6 @@ fn trace(path: &mut Path, points: &[(f64, f64)], smooth: bool) {
 /// Where each point of a series of lines, areas or x-y values stands.
 fn places(
     model: &Model,
-    group: &Group,
     pair: &Pair,
     plane: Plane,
     series: &Series,
@@ -1088,7 +1087,6 @@ fn places(
                 }
                 None => pair.along(model, i),
             };
-            let _ = group;
             Some(plane.deep(along, pair.up(model, value), back))
         })
         .collect()
@@ -1147,17 +1145,17 @@ fn lines(
         } else {
             (0.0, 0.0)
         };
-        let points = places(model, group, pair, plane, series, &spans[j], near);
+        let points = places(model, pair, plane, series, &spans[j], near);
         // PowerPoint labels a ribbon seen in perspective at its back edge.
         let labelled = if plane.lens.is_some() {
-            places(model, group, pair, plane, series, &spans[j], far)
+            places(model, pair, plane, series, &spans[j], far)
         } else {
             points.clone()
         };
         let colour = canvas.accent(series.index);
         if group.three_d {
             // A ribbon in the series' own row.
-            let behind = places(model, group, pair, plane, series, &spans[j], far);
+            let behind = places(model, pair, plane, series, &spans[j], far);
             let front = canvas.colour_of(&series.format, colour);
             let known: Vec<_> = points
                 .iter()
@@ -1217,7 +1215,7 @@ fn lines(
             .iter()
             .zip(&spans)
             .filter_map(|(s, spans)| {
-                places(model, group, pair, plane, s, spans, 0.0)
+                places(model, pair, plane, s, spans, 0.0)
                     .get(i)
                     .copied()
                     .flatten()
@@ -1366,7 +1364,7 @@ fn bubbles(
         plane.rect.width.min(plane.rect.height) * BUBBLE_SHARE * group.bubble_scale / 100.0;
     let spans = spans(model, group);
     for (series, spans) in group.series.iter().zip(&spans) {
-        let points = places(model, group, pair, plane, series, spans, 0.0);
+        let points = places(model, pair, plane, series, spans, 0.0);
         let colour = canvas.accent(series.index);
         for (i, point) in points.iter().enumerate() {
             let Some(at) = *point else { continue };

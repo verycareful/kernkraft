@@ -79,7 +79,7 @@ pub(crate) fn remap(
             None => match &previous {
                 Some((before, _)) => before.as_ref().map(|before| Label {
                     range: before.range,
-                    number: before.number + 1,
+                    number: before.number.saturating_add(1),
                 }),
                 None => first.as_ref().map(|label| Label {
                     range: label.range,

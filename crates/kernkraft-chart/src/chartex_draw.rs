@@ -766,7 +766,7 @@ fn funnel(
     let height = band / (1.0 + gap);
     let colour = canvas.accent(0);
     let mut look = label_look(model, series);
-    look.colour = look.colour.or_else(|| Some(Colour::rgb([255, 255, 255])));
+    look.colour = look.colour.or_else(|| Some(Colour::srgb([255, 255, 255])));
     canvas.hairline((plot.x, plot.y), (plot.x, plot.y + plot.height), GRID, HAIR);
     for (i, value) in (0u32..).zip(&values) {
         let value = value.unwrap_or(0.0);

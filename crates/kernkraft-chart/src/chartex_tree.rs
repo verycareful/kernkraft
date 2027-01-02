@@ -195,7 +195,7 @@ fn inside_look(model: &ChartEx, series: &Series) -> TextLook {
         .labels
         .as_ref()
         .map_or_else(|| model.look.clone(), |l| l.look.over(&model.look));
-    look.colour = look.colour.or_else(|| Some(Colour::rgb([255, 255, 255])));
+    look.colour = look.colour.or_else(|| Some(Colour::srgb([255, 255, 255])));
     look
 }
 

@@ -38,9 +38,15 @@ pub(crate) const WEEKDAYS: [&str; 7] = [
 /// The length of the short names of months and days.
 pub(crate) const SHORT_NAME: usize = 3;
 
+/// Years and days are held within this before they are counted.
+const FARTHEST_YEAR: i64 = 1_000_000_000;
+
 /// The serial day of a calendar date. The month must be 1 to 12; a day past
 /// the month's end runs into the next.
 pub(crate) fn serial_day(year: i64, month: i64, day: i64) -> i64 {
+    // Far outside any date, and small enough for the sums below.
+    let year = year.clamp(-FARTHEST_YEAR, FARTHEST_YEAR);
+    let day = day.clamp(-FARTHEST_YEAR, FARTHEST_YEAR);
     // Counted in years that start in March, so the leap day comes last.
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);

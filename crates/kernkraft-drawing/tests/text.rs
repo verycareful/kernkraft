@@ -250,6 +250,42 @@ fn each_property_is_found_at_each_level() {
     }
 }
 
+/// A start number past `ST_TextBulletStartAtNum`, or a margin past
+/// `ST_TextMargin`, is refused: either would ask for gigabytes of label or
+/// underline.
+#[test]
+fn a_start_number_or_margin_beyond_the_schema_is_refused() {
+    for paragraph in [
+        r#"<a:pPr><a:buAutoNum type="alphaLcPeriod" startAt="4294967295"/></a:pPr>"#,
+        r#"<a:pPr><a:buAutoNum type="romanLcPeriod" startAt="0"/></a:pPr>"#,
+        r#"<a:pPr marL="1270000000000000000000"/>"#,
+        r#"<a:pPr marR="-1"/>"#,
+        r#"<a:pPr indent="51206401"/>"#,
+    ] {
+        let doc = body(
+            "",
+            "",
+            &format!("<a:p>{paragraph}<a:r><a:t>x</a:t></a:r></a:p>"),
+        );
+        let theme = loaded();
+        let result = read_text(
+            &TextSource {
+                doc: &doc,
+                body: doc.root(),
+                inherited: &[],
+                style: &StyleText::default(),
+            },
+            &TextContext {
+                theme: &theme,
+                fonts: &FontSet::new(Vec::new(), Arc::new(FontList::default())),
+                fields: &|_| None,
+                pictures: &|_| None,
+            },
+        );
+        assert!(result.is_err(), "{paragraph} was accepted");
+    }
+}
+
 #[test]
 fn text_with_nothing_said_has_the_defaults() {
     let doc = body("", "", "<a:p><a:r><a:t>x</a:t></a:r></a:p>");

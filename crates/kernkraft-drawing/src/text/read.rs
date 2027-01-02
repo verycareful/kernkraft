@@ -37,6 +37,12 @@ const RELATIONSHIPS: [&str; 2] = [
 const HUNDREDTHS: f64 = 100.0;
 /// The size of text that says none: `sz` of 1800 (21.1.2.3.9).
 const DEFAULT_SIZE: f64 = 18.0;
+/// The most a paragraph margin or indent may measure, in points: 51206400
+/// EMU (`ST_TextMargin` 20.1.10.72, `ST_TextIndent` 20.1.10.65).
+const MOST_MARGIN: f64 = 4032.0;
+/// The numbers a numbered list may start at (`ST_TextBulletStartAtNum`,
+/// 20.1.10.65).
+const START_AT: std::ops::RangeInclusive<u32> = 1..=32_767;
 /// Text that names no size to kern from is not kerned: PowerPoint breaks
 /// its lines so, whatever 21.1.2.3.9 says of an omitted `kern`.
 const DEFAULT_KERN: f64 = f64::INFINITY;
@@ -597,6 +603,11 @@ impl<'a> Reader<'a, '_> {
         let length = |name, otherwise| -> Result<f64, DrawingError> {
             Ok(chain.attribute(name, xml::points)?.unwrap_or(otherwise))
         };
+        let margin = |name, least: f64| -> Result<f64, DrawingError> {
+            let within =
+                |t: &str| xml::points(t).filter(|points| (least..=MOST_MARGIN).contains(points));
+            Ok(chain.attribute(name, within)?.unwrap_or(0.0))
+        };
         let spacing = |name: &str, otherwise: Spacing| -> Result<Spacing, DrawingError> {
             let Some((doc, node)) = chain.child(&[name]) else {
                 return Ok(otherwise);
@@ -618,9 +629,9 @@ impl<'a> Reader<'a, '_> {
             before: spacing("spcBef", plain.before)?,
             after: spacing("spcAft", plain.after)?,
             line: spacing("lnSpc", plain.line)?,
-            margin_left: length("marL", 0.0)?,
-            indent: length("indent", 0.0)?,
-            margin_right: length("marR", 0.0)?,
+            margin_left: margin("marL", 0.0)?,
+            indent: margin("indent", -MOST_MARGIN)?,
+            margin_right: margin("marR", 0.0)?,
             latin_break: chain
                 .attribute("latinLnBrk", xml::boolean)?
                 .unwrap_or_default(),
@@ -670,7 +681,10 @@ impl<'a> Reader<'a, '_> {
             "buChar" => BulletKind::Character(xml::required(doc, node, "char")?.to_owned()),
             "buAutoNum" => BulletKind::Number {
                 scheme: xml::needed(doc, node, "type", NumberScheme::from_name)?,
-                start_at: xml::optional(doc, node, "startAt", |t| t.parse().ok())?.unwrap_or(1),
+                start_at: xml::optional(doc, node, "startAt", |t| {
+                    t.parse().ok().filter(|n| START_AT.contains(n))
+                })?
+                .unwrap_or(1),
             },
             "buBlip" => {
                 let blip = xml::required_child(doc, node, "blip")?;

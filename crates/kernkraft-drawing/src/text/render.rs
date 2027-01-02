@@ -479,28 +479,41 @@ impl Mark {
         };
         let mut paths = Vec::new();
         let mut at = x0;
+        let unit = pattern_unit(self.thickness, x1 - x0);
         for (index, length) in dashes.iter().cycle().enumerate() {
-            let end = (at + length * self.thickness).min(x1);
+            let end = (at + length * unit).min(x1);
             if index % 2 == 0 {
                 paths.push(band(map, at, end, top, bottom));
             }
-            at = end;
-            if at >= x1 || self.thickness <= 0.0 {
+            // A step too small to move `at` would never reach the end.
+            if end >= x1 || end <= at {
                 break;
             }
+            at = end;
         }
         paths
     }
 }
 
+/// The most dashes or waves one line is drawn with. A longer line has them
+/// coarser, which bounds the memory a file can ask for: 20 000 dashes are a
+/// few megabytes of path.
+const MOST_MARKS: f64 = 20_000.0;
+
+/// The length one unit of a line's pattern has: its thickness, or more on a
+/// line too long for [`MOST_MARKS`].
+fn pattern_unit(thickness: f64, length: f64) -> f64 {
+    thickness.max(length / MOST_MARKS)
+}
+
 /// A zigzag from `x0` to `x1` as thick as the line, rising and falling by its
 /// thickness.
 fn wave(map: &Transform, x0: f64, x1: f64, top: f64, thickness: f64) -> Path {
-    let step = 2.0 * thickness;
+    let step = 2.0 * pattern_unit(thickness, x1 - x0);
     let mut points = vec![(x0, top)];
     let mut x = x0;
     let mut low = true;
-    while x < x1 && step > 0.0 {
+    while x < x1 && step > 0.0 && x + step > x {
         x = (x + step).min(x1);
         points.push((x, if low { top + thickness } else { top }));
         low = !low;

@@ -288,3 +288,51 @@ fn a_range_that_cannot_be_read_changes_nothing() {
         assert_eq!(doc.to_bytes(), before);
     }
 }
+
+#[test]
+fn a_new_grouping_and_title_keep_what_the_chart_said_of_them() {
+    let series = "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:shape val=\"box\"/></c:ser>";
+    let plot = format!(
+        "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>{series}\
+         <c:dLbls><c:showVal val=\"1\"/></c:dLbls><c:gapWidth val=\"30\"/>\
+         <c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>"
+    );
+    let mut doc = parse(&chart(&plot, ""));
+    let mut book = book();
+    let kind = ChartKind::Column;
+    apply(
+        &mut doc,
+        &mut book,
+        ChartOp::SetKind {
+            kind,
+            stacking: Stacking::Stacked,
+        },
+    );
+    let title =
+        "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr b=\"1\"/><a:t>Old</a:t></a:r></a:p>\
+                 </c:rich></c:tx><c:overlay val=\"1\"/></c:title>";
+    let mut titled = parse(&chart("", title));
+    let text = Some("New".to_owned());
+    apply(
+        &mut titled,
+        &mut book,
+        ChartOp::SetPart(ChartPart::Title { text }),
+    );
+    let written = String::from_utf8(doc.to_bytes()).unwrap();
+    for kept in [
+        "<c:dLbls>",
+        "<c:gapWidth val=\"30\"/>",
+        "<c:shape val=\"box\"/>",
+        "<c:grouping val=\"stacked\"/>",
+    ] {
+        assert!(written.contains(kept), "{kept}: {written}");
+    }
+    let written = String::from_utf8(titled.to_bytes()).unwrap();
+    for kept in [
+        "<a:rPr b=\"1\"/>",
+        "<a:t>New</a:t>",
+        "<c:overlay val=\"1\"/>",
+    ] {
+        assert!(written.contains(kept), "{kept}: {written}");
+    }
+}

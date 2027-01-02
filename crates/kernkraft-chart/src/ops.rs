@@ -665,6 +665,11 @@ impl Chart<'_> {
                 "<c:radarStyle val=\"marker\"/><c:varyColors val=\"0\"/>".to_owned(),
             ),
         };
+        if let [plot] = plots[..] {
+            if self.local(plot) == tag {
+                return self.regroup(plot, kind, stacking);
+            }
+        }
         let axes = !matches!(kind, ChartKind::Pie | ChartKind::Doughnut);
         let tail = match kind {
             ChartKind::Column | ChartKind::Bar => {
@@ -713,10 +718,56 @@ impl Chart<'_> {
             self.doc.move_to(node, group, head_count + i)?;
             self.reshape(node, kind, scatter_before)?;
         }
+        // Labels set for the whole plot go with the series they label.
+        if let Some(labels) = self.child(plots[0], "dLbls") {
+            self.doc.move_to(labels, group, head_count + series.len())?;
+        }
         for plot in plots {
             self.doc.remove(plot)?;
         }
         self.axes(area, kind)
+    }
+
+    /// Changes how a plot that is already of the kind asked for groups its
+    /// series, leaving the rest of it.
+    fn regroup(
+        &mut self,
+        plot: NodeId,
+        kind: ChartKind,
+        stacking: Stacking,
+    ) -> Result<(), ChartError> {
+        let bars = matches!(kind, ChartKind::Column | ChartKind::Bar);
+        if bars {
+            let direction = if kind == ChartKind::Bar { "bar" } else { "col" };
+            if let Some(held) = self.child(plot, "barDir") {
+                self.doc.set_attr(held, plain("val"), direction)?;
+            }
+        }
+        if let Some(grouping) = self.child(plot, "grouping") {
+            let value = match stacking {
+                Stacking::None if bars => "clustered",
+                Stacking::None => "standard",
+                Stacking::Stacked => "stacked",
+                Stacking::Percent => "percentStacked",
+            };
+            self.doc.set_attr(grouping, plain("val"), value)?;
+        }
+        if !bars {
+            return Ok(());
+        }
+        // Stacked bars stand on one another; side by side ones keep any gap
+        // or overlap of their own.
+        let full = self
+            .child(plot, "overlap")
+            .is_some_and(|o| self.doc.attr(o, None, "val") == Some("100"));
+        let after = ["serLines", "axId", "extLst"];
+        if stacking != Stacking::None {
+            self.replace(plot, "overlap", Some("<c:overlap val=\"100\"/>"), &after)
+        } else if full {
+            self.remove_all(plot, "overlap")
+        } else {
+            Ok(())
+        }
     }
 
     /// Gives a series the children its new kind takes, in that kind's order.
@@ -746,12 +797,14 @@ impl Chart<'_> {
                 "tx",
                 "spPr",
                 "invertIfNegative",
+                "pictureOptions",
                 "dPt",
                 "dLbls",
                 "trendline",
                 "errBars",
                 "cat",
                 "val",
+                "shape",
                 "extLst",
             ],
             ChartKind::Line => &[
@@ -774,6 +827,7 @@ impl Chart<'_> {
                 "order",
                 "tx",
                 "spPr",
+                "pictureOptions",
                 "dPt",
                 "dLbls",
                 "trendline",
@@ -869,28 +923,38 @@ impl Chart<'_> {
         } else {
             ["catAx", "valAx"]
         };
-        let suits = existing.len() == 2
-            && existing
-                .iter()
-                .map(|&a| self.local(a))
-                .eq(wanted.iter().copied());
+        // The first axis of each sort stays with all it holds, a date axis
+        // standing for a category axis; a second pair of a combined chart
+        // has nothing left to measure.
+        let mut kept = Vec::with_capacity(wanted.len());
+        for sort in wanted {
+            let found = existing.iter().copied().find(|&a| {
+                let local = self.local(a);
+                !kept.contains(&a) && (local == sort || (sort == "catAx" && local == "dateAx"))
+            });
+            kept.extend(found);
+        }
         let (first, second) = if kind == ChartKind::Bar {
             ("l", "b")
         } else {
             ("b", "l")
         };
-        if suits {
-            let ids: Vec<String> = existing
-                .iter()
-                .filter_map(|&a| self.val(a, "axId"))
-                .collect();
-            for (node, id) in self.all(plot, "axId").into_iter().zip(ids) {
-                self.doc.set_attr(node, plain("val"), &id)?;
+        if kept.len() == wanted.len() {
+            let ids: Vec<String> = kept.iter().filter_map(|&a| self.val(a, "axId")).collect();
+            for (node, id) in self.all(plot, "axId").into_iter().zip(&ids) {
+                self.doc.set_attr(node, plain("val"), id)?;
             }
-            for (axis, side) in existing.into_iter().zip([first, second]) {
+            for (at, (&axis, side)) in kept.iter().zip([first, second]).enumerate() {
                 if let Some(position) = self.child(axis, "axPos") {
                     self.doc.set_attr(position, plain("val"), side)?;
                 }
+                // The two cross one another, whatever they crossed before.
+                if let (Some(cross), Some(other)) = (self.child(axis, "crossAx"), ids.get(1 - at)) {
+                    self.doc.set_attr(cross, plain("val"), other)?;
+                }
+            }
+            for axis in existing.into_iter().filter(|a| !kept.contains(a)) {
+                self.doc.remove(axis)?;
             }
             return Ok(());
         }
@@ -978,6 +1042,10 @@ impl Chart<'_> {
         text: Option<&str>,
         after: &[&str],
     ) -> Result<(), ChartError> {
+        let held = self.child(parent, "title");
+        if let (Some(title), Some(text)) = (held, text) {
+            return self.retitle(title, text);
+        }
         let xml = text.map(|text| {
             let paragraphs: String = text
                 .lines()
@@ -993,6 +1061,52 @@ impl Chart<'_> {
             )
         });
         self.replace(parent, "title", xml.as_deref(), after)
+    }
+
+    /// Writes `text` into a title that is there, which keeps its place, its
+    /// look and the look of its first line and first words.
+    fn retitle(&mut self, title: NodeId, text: &str) -> Result<(), ChartError> {
+        let rich = self
+            .child(title, "tx")
+            .and_then(|tx| self.child(tx, "rich"));
+        let rich = match rich {
+            Some(rich) => rich,
+            None => {
+                self.remove_all(title, "tx")?;
+                let tx = self.one("<c:tx><c:rich><a:bodyPr/></c:rich></c:tx>")?;
+                self.doc.insert(title, 0, tx)?;
+                self.child(tx, "rich").ok_or(ChartError::NotAChart)?
+            }
+        };
+        let first = self.child(rich, "p");
+        let paragraph_look = first.and_then(|p| self.child(p, "pPr"));
+        let run_look = first
+            .and_then(|p| self.child(p, "r"))
+            .and_then(|r| self.child(r, "rPr"));
+        let lines: Vec<&str> = if text.is_empty() {
+            vec![""]
+        } else {
+            text.lines().collect()
+        };
+        // The old paragraphs' nodes stay readable once they are taken out.
+        self.remove_all(rich, "p")?;
+        for line in lines {
+            let paragraph = self.one(&format!(
+                "<a:p><a:r><a:t>{}</a:t></a:r></a:p>",
+                escaped(line)
+            ))?;
+            // In place first: the looks then take the prefixes around it.
+            self.place(rich, paragraph, &[])?;
+            if let (Some(look), Some(run)) = (run_look, self.child(paragraph, "r")) {
+                let look = self.doc.duplicate(look);
+                self.doc.insert(run, 0, look)?;
+            }
+            if let Some(look) = paragraph_look {
+                let look = self.doc.duplicate(look);
+                self.doc.insert(paragraph, 0, look)?;
+            }
+        }
+        Ok(())
     }
 
     fn set_part(&mut self, part: &ChartPart) -> Result<(), ChartError> {

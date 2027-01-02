@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
 //! The view of a three-dimensional chart whose axes are not at right angles
-//! (`c:rAngAx` 0, ECMA-376 part 1 section 21.2.2.158): a box turned, then
+//! (`c:rAngAx` 0, ECMA-376 part 1 section 21.2.2.155): a box turned, then
 //! tilted, and seen in perspective, framed in the plot as PowerPoint frames
 //! it.
 

@@ -22,13 +22,13 @@ const CHART: [&str; 2] = [
 const MOST_POINTS: usize = 100_000;
 /// The points of all a chart's caches together: ten of the longest series.
 pub(crate) const MOST_CHART_POINTS: usize = 1_000_000;
-/// `ST_GapAmount`'s default (21.2.3.11).
+/// `ST_GapAmount`'s default (21.2.3.16).
 const GAP_WIDTH: f64 = 150.0;
 /// The angle of view a perspective view gives none (CT_Perspective).
 const PERSPECTIVE: f64 = 30.0;
-/// `ST_HoleSize`'s default (21.2.3.15).
+/// `ST_HoleSize`'s default (21.2.3.18).
 const HOLE: f64 = 10.0;
-/// `ST_SecondPieSize`'s default (21.2.3.35).
+/// `ST_SecondPieSize`'s default (21.2.3.41).
 const SECOND_SIZE: f64 = 75.0;
 /// Size units of a `defRPr` to a point (21.1.2.3.9).
 const SIZE_UNITS: f64 = 100.0;
@@ -43,7 +43,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) points: std::cell::Cell<usize>,
 }
 
-/// The style a chart that names none takes (21.2.2.168).
+/// The style a chart that names none takes (21.2.2.202).
 const STYLE: u32 = 2;
 
 impl<'a> Reader<'a> {
@@ -100,7 +100,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A `CT_Boolean` child: absent is `otherwise`, and present with no `val`
-    /// is true (21.2.3.1).
+    /// is true.
     fn flag(&self, node: NodeId, name: &str, otherwise: bool) -> bool {
         self.child(node, name).map_or(otherwise, |c| {
             !matches!(self.attr(c, "val"), Some("0" | "false"))
@@ -491,7 +491,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The points of a pie's second plot, as `splitType` picks them
-    /// (21.2.3.40).
+    /// (21.2.3.45).
     fn second_pie(&self, node: NodeId, series: &Series) -> Vec<usize> {
         let count = series.values.len();
         let value = |i: usize| series.values[i].unwrap_or(0.0).abs();

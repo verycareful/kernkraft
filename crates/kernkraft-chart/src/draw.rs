@@ -59,11 +59,11 @@ pub struct Entry {
     index: u32,
 }
 
-/// The marker symbols series take in turn (`ST_MarkerStyle`, 21.2.3.20).
+/// The marker symbols series take in turn (`ST_MarkerStyle`, 21.2.3.27).
 const SYMBOLS: [&str; 9] = [
     "diamond", "square", "triangle", "x", "star", "circle", "plus", "dot", "dash",
 ];
-/// `ST_MarkerSize`'s default (21.2.3.19).
+/// `ST_MarkerSize`'s default (21.2.3.26).
 const MARKER_SIZE: f64 = 5.0;
 /// The width of a series line that says none.
 pub const SERIES_LINE: f64 = 2.25;
@@ -311,7 +311,7 @@ pub fn name_of(series: &Series) -> String {
     series
         .name
         .clone()
-        .unwrap_or_else(|| format!("Series{}", series.index + 1))
+        .unwrap_or_else(|| format!("Series{}", series.index.saturating_add(1)))
 }
 
 /// The words of the title: its own, or for a chart of one series the

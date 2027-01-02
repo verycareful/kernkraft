@@ -33,7 +33,7 @@ const RELATIONSHIPS: [&str; 2] = [
 ];
 
 /// `ST_TextFontSize` and the other text measures are in hundredths of a
-/// point (20.1.10.72).
+/// point (20.1.10.68).
 const HUNDREDTHS: f64 = 100.0;
 /// The size of text that says none: `sz` of 1800 (21.1.2.3.9).
 const DEFAULT_SIZE: f64 = 18.0;

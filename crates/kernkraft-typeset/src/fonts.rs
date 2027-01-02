@@ -235,7 +235,10 @@ impl FontSet {
             }
         }
         if let Some(face) = installed_exact {
-            links.push((state.faces.installed(face)?, FontSource::Installed));
+            match state.faces.installed(face) {
+                Ok(id) => links.push((id, FontSource::Installed)),
+                Err(_) => refused = Some(Reason::Unreadable),
+            }
         }
         for embedded in others {
             match state.faces.embedded(&embedded.font) {
@@ -244,7 +247,10 @@ impl FontSet {
             }
         }
         if let Some(face) = installed {
-            links.push((state.faces.installed(face)?, FontSource::Installed));
+            match state.faces.installed(face) {
+                Ok(id) => links.push((id, FontSource::Installed)),
+                Err(_) => refused = Some(Reason::Unreadable),
+            }
         }
         // A bundled face by the family's own name counts as installed.
         if let Some(data) = bundled::face(family, bold, italic) {
@@ -354,8 +360,9 @@ impl FontSet {
         let source = FontSource::Closest {
             instead_of: request.family.to_owned(),
         };
-        if let Some(face) = installed {
-            return Ok(Some((state.faces.installed(face)?, source)));
+        // A face that cannot be read leaves the bundled ones to try.
+        if let Some(Ok(id)) = installed.map(|face| state.faces.installed(face)) {
+            return Ok(Some((id, source)));
         }
         for data in bundled::all(request.bold, request.italic) {
             let id = state.faces.bundled(data)?;

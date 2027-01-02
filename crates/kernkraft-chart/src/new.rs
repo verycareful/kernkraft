@@ -451,7 +451,12 @@ fn levels(table: Table, columns: std::ops::Range<usize>) -> String {
         .collect()
 }
 
-fn newer(kind: NewKind, table: Table) -> String {
+fn newer(kind: NewKind, table: Table, strict: bool) -> String {
+    let (drawing, relationships) = if strict {
+        (STRICT_DRAWING, STRICT_RELATIONSHIPS)
+    } else {
+        (DRAWING, RELATIONSHIPS)
+    };
     let rows = table.len();
     let columns = table[0].len();
     let layout = match kind {
@@ -567,7 +572,7 @@ fn newer(kind: NewKind, table: Table) -> String {
     };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-         <cx:chartSpace xmlns:a=\"{DRAWING}\" xmlns:r=\"{RELATIONSHIPS}\" xmlns:cx=\"{NEWER}\">\
+         <cx:chartSpace xmlns:a=\"{drawing}\" xmlns:r=\"{relationships}\" xmlns:cx=\"{NEWER}\">\
          <cx:chartData><cx:externalData r:id=\"rId1\" cx:autoUpdate=\"0\"/>{data}</cx:chartData>\
          <cx:chart><cx:title pos=\"t\" align=\"ctr\" overlay=\"0\"/>\
          <cx:plotArea><cx:plotAreaRegion>{all}</cx:plotAreaRegion>{axes}</cx:plotArea>{legend}</cx:chart></cx:chartSpace>"
@@ -595,7 +600,7 @@ pub fn new_chart(kind: NewKind, stacking: Stacking, strict: bool) -> Result<NewC
         _ => None,
     };
     let part = if requires.is_some() {
-        newer(kind, table).into_bytes()
+        newer(kind, table, strict).into_bytes()
     } else {
         let xml = older(kind, stacking, table, strict)?;
         let limits = Limits::default();

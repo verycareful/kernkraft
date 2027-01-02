@@ -15,7 +15,7 @@ use crate::ChartError;
 const PIECES: u32 = 64;
 /// Half the width of an error bar's cap.
 const CAP: f64 = 3.0;
-/// The highest order of a polynomial trendline (`ST_Order`, 21.2.3.28).
+/// The highest order of a polynomial trendline (`ST_Order`, 21.2.3.29).
 const MOST_ORDER: u32 = 6;
 
 fn mean(values: &[f64]) -> f64 {

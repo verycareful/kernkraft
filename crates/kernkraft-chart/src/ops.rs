@@ -16,7 +16,7 @@ mod newer;
 
 /// More series than a chart can show apart.
 const MOST_SERIES: usize = 255;
-/// `ST_Style`'s range (21.2.3.38).
+/// `ST_Style`'s range (21.2.3.46).
 const STYLES: std::ops::RangeInclusive<u32> = 1..=48;
 /// The ids Kern gives new axes, any two that differ.
 const AXIS_IDS: [u32; 2] = [500_000_001, 500_000_002];

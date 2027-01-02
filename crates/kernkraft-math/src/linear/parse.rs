@@ -493,18 +493,14 @@ impl Parser {
     }
 
     /// Whether an operand starts after the character here.
-    fn operand_follows(&self, until: Until) -> bool {
-        let after = Parser {
-            items: self.items.clone(),
-            at: self.at + 1,
-            end: self.end,
-            depth: self.depth,
-            in_angle: self.in_angle,
-        };
-        !after.ends(until)
-            && after
+    fn operand_follows(&mut self, until: Until) -> bool {
+        self.at += 1;
+        let follows = !self.ends(until)
+            && self
                 .mark()
-                .is_some_and(|c| operand(c) || matches!(c, '(' | '〖' | '√'))
+                .is_some_and(|c| operand(c) || matches!(c, '(' | '〖' | '√'));
+        self.at -= 1;
+        follows
     }
 
     /// The scripts that follow `_` and `^`, in either order.

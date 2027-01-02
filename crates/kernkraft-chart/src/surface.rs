@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
 
-//! Surface charts (21.2.2.202): values over categories and series, coloured
+//! Surface charts (21.2.2.204): values over categories and series, coloured
 //! by the band of the value axis they lie in, seen at the view's angles.
 
 use kernkraft_scene::{Path, Rect, Rgba};

@@ -59,7 +59,7 @@ pub struct Canvas<'a> {
     shaded: Option<(Slot, u32)>,
 }
 
-/// The colour a chart style shades from (ECMA-376 Part 1, 21.2.2.168): the
+/// The colour a chart style shades from (ECMA-376 Part 1, 21.2.2.202): the
 /// styles come in rows of eight, the first of each in greys, the second in
 /// every accent and the other six in one accent each.
 fn shaded_from(style: u32) -> Option<Slot> {

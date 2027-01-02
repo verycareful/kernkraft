@@ -40,7 +40,7 @@ impl TextLook {
 }
 
 /// A place a title, the legend or the plot area is put by hand, in shares of
-/// the chart (21.2.2.95).
+/// the chart (21.2.2.104).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Manual {
     pub x: Option<f64>,

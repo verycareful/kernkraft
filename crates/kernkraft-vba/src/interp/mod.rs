@@ -418,6 +418,9 @@ impl<'p, 'h> Interpreter<'p, 'h> {
 
     fn print(&mut self, frame: &mut Frame, items: &[PrintItem]) -> Result<()> {
         let mut line = String::new();
+        // The characters of `line`, counted up to the byte `counted`: counting
+        // the whole line at every comma takes the square of their number.
+        let (mut width, mut counted) = (0, 0);
         for item in items {
             match item {
                 PrintItem::Value(expr) => {
@@ -441,8 +444,12 @@ impl<'p, 'h> Interpreter<'p, 'h> {
                     self.reserve(line.len())?;
                 }
                 PrintItem::Zone => {
-                    let width = line.chars().count();
-                    line.extend(std::iter::repeat_n(' ', PRINT_ZONE - width % PRINT_ZONE));
+                    width += line[counted..].chars().count();
+                    let blanks = PRINT_ZONE - width % PRINT_ZONE;
+                    line.extend(std::iter::repeat_n(' ', blanks));
+                    width += blanks;
+                    counted = line.len();
+                    self.reserve(line.len())?;
                 }
                 PrintItem::Join => {}
             }

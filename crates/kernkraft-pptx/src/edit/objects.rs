@@ -2059,8 +2059,17 @@ impl EditSession {
         // Each picture with its size on the slide, in inches, and its crop.
         let mut shown = Vec::new();
         self.on_tree(drafts, changed, slide, |tree| {
-            for found in tree.all() {
-                let named = ids.is_empty() || ids.contains(&found.shape.id);
+            let all = tree.all();
+            // A group named stands for all it holds.
+            let groups: HashSet<NodeId> = all
+                .iter()
+                .filter(|f| ids.contains(&f.shape.id))
+                .map(|f| f.shape.node)
+                .collect();
+            for found in all {
+                let named = ids.is_empty()
+                    || ids.contains(&found.shape.id)
+                    || found.groups.iter().any(|g| groups.contains(g));
                 if !named || found.shape.kind != ShapeKind::Picture {
                     continue;
                 }

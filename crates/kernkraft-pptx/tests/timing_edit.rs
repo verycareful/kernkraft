@@ -588,3 +588,43 @@ fn an_edit_of_a_timing_held_twice_is_made_to_both_forms() {
     .unwrap();
     assert!(edit.deck().effects(id).unwrap().is_empty());
 }
+
+#[test]
+fn the_painter_leaves_effects_on_words_the_shape_does_not_have() {
+    let words = |id, text: &str| {
+        let body = format!("<p:txBody><a:bodyPr/>{text}</p:txBody></p:sp>");
+        boxed(id).replace("</p:spPr></p:sp>", &format!("</p:spPr>{body}"))
+    };
+    let line = "<a:p><a:r><a:t>line</a:t></a:r></a:p>";
+    let shapes = format!(
+        "{}{}{}",
+        words(2, &line.repeat(2)),
+        words(3, line),
+        boxed(4)
+    );
+    let mut s = EditSession::new(Builder::new(vec![Slide::with(&shapes)]).open());
+    timing(
+        &mut s,
+        TimingOp::AddEffect {
+            shape: 2,
+            class: EffectClass::Entrance,
+            effect: "fade".to_owned(),
+            option: None,
+            start: OnClick,
+            by_paragraph: true,
+        },
+    );
+    timing(
+        &mut s,
+        TimingOp::Paint {
+            from: 2,
+            to: vec![3, 4],
+        },
+    );
+    let effects = s.deck().effects(FIRST).unwrap();
+    let on: Vec<_> = effects.iter().map(|e| (e.shape, e.paragraphs)).collect();
+    assert_eq!(
+        on,
+        [(2, Some((0, 0))), (2, Some((1, 1))), (3, Some((0, 0)))]
+    );
+}

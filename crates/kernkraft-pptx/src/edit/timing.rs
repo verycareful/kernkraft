@@ -913,6 +913,18 @@ fn counterpart(op: &TimingOp, newer: &XmlDoc, plain: &XmlDoc) -> Option<TimingOp
     Some(op)
 }
 
+/// How many paragraphs of text the shape numbered `shape` holds.
+fn paragraphs_of(doc: &XmlDoc, shape: u32) -> usize {
+    shapes::tree(doc)
+        .and_then(|tree| shapes::find_shown(doc, tree, shape))
+        .and_then(|(holder, _)| xml::child(doc, holder, "txBody"))
+        .map_or(0, |body| {
+            doc.children(body)
+                .filter(|&c| xml::local(doc, c) == "p")
+                .count()
+        })
+}
+
 fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Result<(), PptxError> {
     let listed = effects_in(doc);
     let at = |effect: usize| -> Result<(Placed, Option<u32>, EffectInfo), PptxError> {
@@ -1195,11 +1207,30 @@ fn change_effects(doc: &mut XmlDoc, shapes_here: &[u32], op: &TimingOp) -> Resul
                     doc.remove(*node)?;
                 }
                 order.retain(|e| !own.contains(&e.0));
+                let paragraphs = paragraphs_of(doc, shape);
                 for &(node, start) in &copied {
+                    // An effect on words the shape does not have stays
+                    // behind: a target that is not there spoils the file.
+                    let lacking = under(&source, node).into_iter().any(|n| {
+                        xml::local(&source, n) == "txEl" && paragraphs == 0
+                            || xml::local(&source, n) == "pRg"
+                                && xml::number(&source, n, "st")
+                                    .is_some_and(|st: usize| st >= paragraphs)
+                    });
+                    if lacking {
+                        continue;
+                    }
                     let copy = doc.import(&source, node);
                     for target in under(doc, copy) {
-                        if xml::local(doc, target) == "spTgt" {
-                            set(doc, target, "spid", &shape.to_string())?;
+                        match xml::local(doc, target) {
+                            "spTgt" => set(doc, target, "spid", &shape.to_string())?,
+                            "pRg"
+                                if xml::number(doc, target, "end")
+                                    .is_some_and(|end: usize| end >= paragraphs) =>
+                            {
+                                set(doc, target, "end", &(paragraphs - 1).to_string())?;
+                            }
+                            _ => {}
                         }
                     }
                     number_ids(doc, copy, true, &mut next)?;

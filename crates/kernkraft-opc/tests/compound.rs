@@ -26,6 +26,7 @@ fn stream(name: &str, data: Vec<u8>) -> Item {
 
 fn storage(name: &str, items: Vec<Item>) -> Item {
     Item::Storage {
+        meta: [0; 36],
         name: name.to_owned(),
         items,
     }
@@ -257,4 +258,20 @@ fn what_is_cut_or_wrong_is_an_error() {
             let _ = file.stream(&["\u{6}DataSpaces", "Version"]);
         }
     }
+}
+
+#[test]
+fn a_storages_class_and_times_survive_a_rewrite() {
+    let mut meta = [0u8; 36];
+    for (at, byte) in meta.iter_mut().enumerate() {
+        *byte = at as u8 + 1;
+    }
+    let items = [Item::Storage {
+        name: "Form".to_string(),
+        items: Vec::new(),
+        meta,
+    }];
+    let bytes = cfb::write(&items).unwrap();
+    let file = read(bytes).unwrap();
+    assert_eq!(file.items().unwrap(), items);
 }

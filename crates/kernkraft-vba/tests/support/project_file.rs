@@ -82,6 +82,7 @@ pub fn file_in(code_page: u16, modules: &[(&str, bool, &[u8])]) -> Vec<u8> {
             data: listing.as_bytes().to_vec(),
         },
         Item::Storage {
+            meta: [0; 36],
             name: "VBA".to_owned(),
             items: vba,
         },

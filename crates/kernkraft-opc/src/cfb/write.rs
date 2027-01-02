@@ -42,6 +42,7 @@ struct Node<'a> {
     left: u32,
     right: u32,
     child: u32,
+    meta: [u8; STORAGE_META_LEN],
     colour: u8,
 }
 
@@ -73,9 +74,9 @@ fn lay_out<'a>(nodes: &mut Vec<Node<'a>>, items: &'a [Item]) -> Result<u32, OpcE
     }
     let first = nodes.len();
     for item in &sorted {
-        let (kind, data) = match item {
-            Item::Stream { data, .. } => (STREAM, data.as_slice()),
-            Item::Storage { .. } => (STORAGE, [].as_slice()),
+        let (kind, data, meta) = match item {
+            Item::Stream { data, .. } => (STREAM, data.as_slice(), [0; STORAGE_META_LEN]),
+            Item::Storage { meta, .. } => (STORAGE, [].as_slice(), *meta),
         };
         nodes.push(Node {
             name: item.name(),
@@ -85,6 +86,7 @@ fn lay_out<'a>(nodes: &mut Vec<Node<'a>>, items: &'a [Item]) -> Result<u32, OpcE
             right: NO_STREAM,
             child: NO_STREAM,
             colour: BLACK,
+            meta,
         });
     }
     // A tree split at its middle is full on every level but the last, so
@@ -189,6 +191,7 @@ fn write_as(items: &[Item], version: u16, class: [u8; CLASS_LEN]) -> Result<Vec<
         right: NO_STREAM,
         child: NO_STREAM,
         colour: BLACK,
+        meta: [0; STORAGE_META_LEN],
     }];
     let child = lay_out(&mut nodes, items)?;
     nodes[0].child = child;
@@ -337,6 +340,9 @@ fn write_as(items: &[Item], version: u16, class: [u8; CLASS_LEN]) -> Result<Vec<
             );
             put(&mut out, start + OBJECT_TYPE, &[node.kind]);
             put(&mut out, start + COLOR, &[node.colour]);
+            if node.kind == STORAGE {
+                put(&mut out, start + CLASS, &node.meta);
+            }
             if node.kind == ROOT {
                 put(&mut out, start + CLASS, &class);
             }

@@ -37,6 +37,7 @@ fn stream(name: &str, data: Vec<u8>) -> Item {
 
 fn storage_of(name: &str, items: Vec<Item>) -> Item {
     Item::Storage {
+        meta: [0; 36],
         name: name.to_owned(),
         items,
     }

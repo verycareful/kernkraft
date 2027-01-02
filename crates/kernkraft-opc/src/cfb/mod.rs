@@ -66,6 +66,9 @@ const CHILD: usize = 76;
 /// The class of the object a storage holds, `CLASS_LEN` bytes.
 const CLASS: usize = 80;
 const CLASS_LEN: usize = 16;
+/// The class, the state bits and the two times of a directory entry, which
+/// lie together from `CLASS`.
+pub const STORAGE_META_LEN: usize = 36;
 /// Storages nested deeper than this are not read as a whole.
 const DEEPEST_STORAGE: usize = 32;
 const START: usize = 116;
@@ -86,10 +89,19 @@ const BARRED: [char; 4] = ['/', '\\', ':', '!'];
 const RANGE_LOCK_OFFSET: u64 = 0x7FFF_FF00;
 
 /// One storage or stream to be written.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
-    Stream { name: String, data: Vec<u8> },
-    Storage { name: String, items: Vec<Item> },
+    Stream {
+        name: String,
+        data: Vec<u8>,
+    },
+    Storage {
+        name: String,
+        items: Vec<Item>,
+        /// The storage's class, state bits and times as its directory entry
+        /// holds them. All zero for a new storage.
+        meta: [u8; STORAGE_META_LEN],
+    },
 }
 
 impl Item {

@@ -412,10 +412,13 @@ fn rights_management_is_said() {
             data: vec![0; 24],
         },
         Item::Storage {
+            meta: [0; 36],
             name: "\u{6}DataSpaces".to_owned(),
             items: vec![Item::Storage {
+                meta: [0; 36],
                 name: "TransformInfo".to_owned(),
                 items: vec![Item::Storage {
+                    meta: [0; 36],
                     name: "DRMEncryptedTransform".to_owned(),
                     items: vec![],
                 }],

@@ -37,6 +37,7 @@ struct Entry {
     left: u32,
     right: u32,
     child: u32,
+    meta: [u8; STORAGE_META_LEN],
     /// A storage's entries, in the order of [`sibling_order`].
     children: Vec<usize>,
 }
@@ -231,6 +232,10 @@ impl CompoundFile {
                     left: u32_at(raw, LEFT)?,
                     right: u32_at(raw, RIGHT)?,
                     child: u32_at(raw, CHILD)?,
+                    meta: raw
+                        .get(CLASS..CLASS + STORAGE_META_LEN)
+                        .and_then(|bytes| bytes.try_into().ok())
+                        .ok_or_else(|| malformed("a directory entry is cut short"))?,
                     children: Vec::new(),
                 });
             }
@@ -388,7 +393,11 @@ impl CompoundFile {
             let name = entry.name.clone();
             if entry.kind == STORAGE {
                 let items = self.items_of(child, path, held)?;
-                out.push(Item::Storage { name, items });
+                out.push(Item::Storage {
+                    name,
+                    items,
+                    meta: entry.meta,
+                });
             } else {
                 let names: Vec<&str> = path.iter().map(String::as_str).collect();
                 let data = self

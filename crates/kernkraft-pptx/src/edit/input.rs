@@ -670,10 +670,20 @@ impl EditSession {
             body.doc.remove(fill)?;
         }
         let paragraph = body.drawing_child(paragraph, "pPr");
+        let bullet = paragraph.and_then(|properties| {
+            let blip = body.drawing_child(properties, "buBlip")?;
+            let blip = body.drawing_child(blip, "blip")?;
+            let id = xml::RELATIONSHIPS
+                .iter()
+                .find_map(|ns| body.doc.attr(blip, Some(ns), "embed"))?;
+            let picture = part.rels.iter().find(|r| r.id == id)?;
+            Some((blip, picture.clone()))
+        });
         Ok(CopiedStyle {
             doc,
             run,
             paragraph,
+            bullet,
         })
     }
 }

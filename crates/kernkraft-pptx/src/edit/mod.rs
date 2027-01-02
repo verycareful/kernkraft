@@ -138,6 +138,8 @@ pub struct CopiedStyle {
     doc: XmlDoc,
     run: Option<NodeId>,
     paragraph: Option<NodeId>,
+    /// The `a:blip` of a picture bullet and what its slide relates it to.
+    bullet: Option<(NodeId, Relationship)>,
 }
 
 #[derive(Debug, Clone)]
@@ -822,7 +824,27 @@ impl EditSession {
             }
             Op::ApplyStyle { range, style } => {
                 let range = range.ordered();
-                self.on_body(drafts, range.target, |b| apply_style(b, range, style))?;
+                // A bullet's picture is named by a relationship of the slide
+                // it was copied from.
+                let mut style_doc = style.doc.clone();
+                if let Some((node, picture)) = &style.bullet {
+                    let name = self.deck.slide_part(range.target.slide)?.clone();
+                    let part = self.draft_part(drafts, &name)?;
+                    let id = relate(part, picture.kind.clone(), picture.target.clone());
+                    for namespace in xml::RELATIONSHIPS {
+                        if style_doc.attr(*node, Some(namespace), "embed").is_some() {
+                            let embed = Name {
+                                namespace: Some(namespace),
+                                prefix: "r",
+                                local: "embed",
+                            };
+                            style_doc.set_attr(*node, embed, &id)?;
+                        }
+                    }
+                }
+                self.on_body(drafts, range.target, |b| {
+                    apply_style(b, range, style, &style_doc)
+                })?;
             }
             Op::Object { slide, op } => self.draft_object(*slide, op, drafts, changed)?,
             Op::Chart { slide, shape, op } => {
@@ -1181,12 +1203,13 @@ fn apply_style(
     body: &mut Body<'_>,
     range: TextRange,
     style: &CopiedStyle,
+    style_doc: &XmlDoc,
 ) -> Result<(), PptxError> {
     each_stretch(body, range, |body, node, end| {
         let name = if end { "endParaRPr" } else { "rPr" };
         let old = body.drawing_child(node, name);
         let new = match style.run {
-            Some(run) => body.doc.import(&style.doc, run),
+            Some(run) => body.doc.import(style_doc, run),
             None => body.create(name)?,
         };
         body.doc.rename(new, name)?;
@@ -1225,7 +1248,7 @@ fn apply_style(
         if let Some(old) = body.drawing_child(paragraph, "pPr") {
             body.doc.remove(old)?;
         }
-        let new = body.doc.import(&style.doc, source);
+        let new = body.doc.import(style_doc, source);
         body.doc.insert(paragraph, 0, new)?;
     }
     Ok(())

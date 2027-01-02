@@ -822,7 +822,7 @@ impl Interpreter<'_, '_> {
             }
             Concatenate => ops::concatenate(&a, &b, &self.env, self.room())?,
             And | Or | Xor | Eqv | Imp => ops::logical(op, &a, &b, &self.env)?,
-            _ => ops::binary(op, &a, &b, &self.env, &|| {
+            _ => ops::binary(op, &a, &b, &self.env, self.room(), &|| {
                 self.is_variant(frame, left_expr) || self.is_variant(frame, right_expr)
             })?,
         })

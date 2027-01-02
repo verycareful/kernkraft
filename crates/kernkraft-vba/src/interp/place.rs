@@ -11,7 +11,7 @@ use crate::coerce;
 use crate::fault::{self, Fault, Result};
 use crate::program::{Declared, Wanted};
 use crate::value::{
-    too_deep, Array, Bound, Object, Record, Slot, Type, Value, Var, MAX_DEPTH_OF_VALUES,
+    too_deep, Array, Bound, Charge, Object, Record, Slot, Type, Value, Var, MAX_DEPTH_OF_VALUES,
 };
 
 /// How deeply `Type`s may hold one another, against a declaration that holds
@@ -249,6 +249,9 @@ impl Interpreter<'_, '_> {
                 if depth == MAX_RECORD_DEPTH {
                     return Err(Fault::new(fault::OUT_OF_STACK));
                 }
+                // One `Dim` may make millions of records: a stop and the
+                // memory limit are looked at for each.
+                self.check()?;
                 let record = &self.program.records[*def];
                 let mut frame = Frame::new(record.module, None, None);
                 let mut fields = Vec::with_capacity(record.fields.len());
@@ -264,7 +267,13 @@ impl Interpreter<'_, '_> {
                         None => self.default_at(&field.ty, depth + 1)?,
                     });
                 }
-                Value::Record(Box::new(Record { def: *def, fields }))
+                let charge =
+                    Charge::new(&self.env.meter, fields.len() * std::mem::size_of::<Value>());
+                Value::Record(Box::new(Record {
+                    def: *def,
+                    fields,
+                    charge,
+                }))
             }
             Type::Array(elem) => Value::Array(Box::new(Array::unallocated(
                 (**elem).clone(),

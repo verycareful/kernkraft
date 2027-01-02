@@ -183,7 +183,7 @@ impl<'p, 'h> Interpreter<'p, 'h> {
         Ok(())
     }
 
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         if self.control.is_stopped() {
             return Err(Fault::Stopped);
         }
@@ -533,7 +533,8 @@ impl<'p, 'h> Interpreter<'p, 'h> {
                 let (limit, step) = (limit.clone(), step.clone());
                 let value = self.value(frame, variable)?;
                 let typed = self.is_variant(frame, variable);
-                let value = ops::binary(BinaryOp::Add, &value, &step, &self.env, &|| typed)?;
+                let room = self.room();
+                let value = ops::binary(BinaryOp::Add, &value, &step, &self.env, room, &|| typed)?;
                 self.assign(frame, AssignKind::Let, variable, value.clone())?;
                 if self.for_goes_on(&value, &limit, &step)? {
                     return Ok(Flow::Jump(*top));

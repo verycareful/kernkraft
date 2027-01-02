@@ -332,6 +332,7 @@ pub(crate) fn binary(
     a: &Value,
     b: &Value,
     env: &Env,
+    room: usize,
     variant: &dyn Fn() -> bool,
 ) -> Result<Value> {
     if either_null(a, b)? {
@@ -340,7 +341,7 @@ pub(crate) fn binary(
     let (ka, kb) = (kind(a)?, kind(b)?);
     match op {
         BinaryOp::Add if ka == Some(Kind::String) && kb == Some(Kind::String) => {
-            concatenate(a, b, env, usize::MAX)
+            concatenate(a, b, env, room)
         }
         BinaryOp::Add => combine(Sum::Add, a, b, arithmetic(ka, kb), env, variant),
         BinaryOp::Subtract if ka == Some(Kind::Date) && kb == Some(Kind::Date) => {

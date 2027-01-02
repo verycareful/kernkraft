@@ -269,8 +269,16 @@ pub(crate) fn to_string(value: &Value, env: &Env) -> Result<String> {
     })
 }
 
+/// The most a byte array made from a string may take: the default memory
+/// limit of a run.
+const MOST_BYTE_ARRAY: usize = 256 << 20;
+
 /// The bytes of a string, two for each unit.
-fn byte_array(units: &[u16], env: &Env) -> Value {
+fn byte_array(units: &[u16], env: &Env) -> Result<Value> {
+    // A byte is held as a whole value, many times the string's own size.
+    if units.len() > MOST_BYTE_ARRAY / (2 * std::mem::size_of::<Value>()) {
+        return Err(Fault::new(fault::OUT_OF_MEMORY));
+    }
     let data: Vec<Value> = units
         .iter()
         .flat_map(|u| u.to_le_bytes())
@@ -285,7 +293,7 @@ fn byte_array(units: &[u16], env: &Env) -> Value {
         .charge
         .resize(data.len() * std::mem::size_of::<Value>());
     array.data = data;
-    Value::Array(Box::new(array))
+    Ok(Value::Array(Box::new(array)))
 }
 
 /// The value as a variable of the declared type `ty` holds it. An object is
@@ -322,7 +330,7 @@ pub(crate) fn coerce(value: Value, ty: &Type, env: &Env) -> Result<Value> {
         },
         Type::Array(elem) => match value {
             Value::Array(ref array) if array.elem == **elem => value,
-            Value::String(s) if **elem == Type::Byte => byte_array(s.units(), env),
+            Value::String(s) if **elem == Type::Byte => byte_array(s.units(), env)?,
             _ => return Err(Fault::new(fault::TYPE_MISMATCH)),
         },
     })

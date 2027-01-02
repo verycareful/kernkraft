@@ -273,6 +273,8 @@ impl Array {
 pub(crate) struct Record {
     pub def: usize,
     pub fields: Vec<Value>,
+    /// What the fields take, counted against the macro's memory limit.
+    pub charge: Charge,
 }
 
 /// How deeply arrays and records may hold one another. Copying and dropping

@@ -185,8 +185,6 @@ fn question(question: Question) -> &'static str {
     }
 }
 
-/// A picture file's bytes, refused before reading where it is larger than any
-/// part may be.
 /// The bytes of a file a person picked, `what` naming what it should be.
 pub(crate) fn file_bytes(path: &Path, what: &str) -> Result<Arc<[u8]>, WireError> {
     let refused = |why: String| WireError::new("Io", why);

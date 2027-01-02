@@ -7,6 +7,7 @@
 //! timing plays it (ECMA-376 Part 1, 19.5.2 and 19.5.94). A file outside the
 //! deck is named and never opened.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use kernkraft_opc::{NodeId, PartName, Target, XmlDoc};
@@ -176,51 +177,66 @@ fn tracks<'a>(part: &'a Part, picture: &Picture) -> Vec<(Caption, Option<&'a Tar
         .collect()
 }
 
-/// The `cMediaNode` that plays `shape`, and the element around it.
-pub(crate) fn node(doc: &XmlDoc, shape: u32) -> Option<(NodeId, NodeId)> {
-    under(doc, doc.root())
-        .into_iter()
-        .filter(|&n| matches!(xml::local(doc, n), "video" | "audio"))
-        .find_map(|outer| {
-            let inner = xml::child(doc, outer, "cMediaNode")?;
-            let targets = named(doc, inner, "spTgt")?;
-            (xml::number::<u32>(doc, targets, "spid") == Some(shape)).then_some((outer, inner))
-        })
+/// The `cMediaNode` of each shape that plays, and the element around it: the
+/// first of each shape.
+fn nodes(doc: &XmlDoc) -> HashMap<u32, (NodeId, NodeId)> {
+    let mut found = HashMap::new();
+    for outer in under(doc, doc.root()) {
+        if !matches!(xml::local(doc, outer), "video" | "audio") {
+            continue;
+        }
+        let Some(inner) = xml::child(doc, outer, "cMediaNode") else {
+            continue;
+        };
+        let shape = named(doc, inner, "spTgt").and_then(|t| xml::number::<u32>(doc, t, "spid"));
+        if let Some(shape) = shape {
+            found.entry(shape).or_insert((outer, inner));
+        }
+    }
+    found
 }
 
-/// How a `playFrom` command starts `shape`: under an interactive sequence by a
-/// click on it, else as the effect holding the command says.
-fn start(doc: &XmlDoc, at: NodeId, interactive: bool, kind: &str, shape: u32) -> Option<ClipStart> {
+/// The `cMediaNode` that plays `shape`, and the element around it.
+pub(crate) fn node(doc: &XmlDoc, shape: u32) -> Option<(NodeId, NodeId)> {
+    nodes(doc).remove(&shape)
+}
+
+/// How the first `playFrom` command of each shape under `at` starts it: under
+/// an interactive sequence by a click on it, else as the effect holding the
+/// command says.
+fn starts(
+    doc: &XmlDoc,
+    at: NodeId,
+    interactive: bool,
+    kind: &str,
+    found: &mut HashMap<u32, ClipStart>,
+) {
     let mut interactive = interactive;
     let mut kind = kind;
     if xml::local(doc, at) == "cTn" {
         match xml::attr(doc, at, "nodeType") {
             Some("interactiveSeq") => interactive = true,
-            Some(found @ ("clickEffect" | "withEffect" | "afterEffect")) => kind = found,
+            Some(effect @ ("clickEffect" | "withEffect" | "afterEffect")) => kind = effect,
             _ => {}
         }
     }
     let plays = xml::local(doc, at) == "cmd"
-        && xml::attr(doc, at, "cmd").is_some_and(|c| c.starts_with("playFrom"))
-        && named(doc, at, "spTgt").and_then(|t| xml::number::<u32>(doc, t, "spid")) == Some(shape);
-    if plays {
-        return Some(match kind {
+        && xml::attr(doc, at, "cmd").is_some_and(|c| c.starts_with("playFrom"));
+    let shape = plays
+        .then(|| named(doc, at, "spTgt"))
+        .flatten()
+        .and_then(|t| xml::number::<u32>(doc, t, "spid"));
+    if let Some(shape) = shape {
+        found.entry(shape).or_insert(match kind {
             _ if interactive => ClipStart::WhenClicked,
             "clickEffect" => ClipStart::InClickSequence,
             _ => ClipStart::Automatically,
         });
     }
     // A cTn's own attributes hold for the elements beside its children.
-    let mut found = None;
     for child in doc.children(at) {
-        if let Some(c) = start(doc, child, interactive, kind, shape) {
-            found = Some(c);
-        }
-        if found.is_some() {
-            break;
-        }
+        starts(doc, child, interactive, kind, found);
     }
-    found
 }
 
 fn number(doc: &XmlDoc, node: Option<NodeId>, name: &str) -> f64 {
@@ -233,6 +249,9 @@ impl Deck {
         let part = self.part(self.slide_part(id)?)?;
         let doc = &part.doc;
         let mut found = Vec::new();
+        let playing_nodes = nodes(doc);
+        let mut start_of = HashMap::new();
+        starts(doc, doc.root(), false, "", &mut start_of);
         for picture in pictures(doc) {
             let source = match source(&part, &picture) {
                 Some(Target::Part(name)) => ClipSource::Embedded {
@@ -251,7 +270,7 @@ impl Deck {
             let media = named(doc, picture.settings, "media");
             let trim = media.and_then(|m| named(doc, m, "trim"));
             let fade = media.and_then(|m| named(doc, m, "fade"));
-            let playing = node(doc, picture.shape);
+            let playing = playing_nodes.get(&picture.shape).copied();
             let settings = playing.map(|(_, inner)| inner);
             let time = settings.and_then(|s| xml::child(doc, s, "cTn"));
             let flag = |name: &str| settings.and_then(|s| xml::flag(doc, s, name));
@@ -269,7 +288,9 @@ impl Deck {
                     .unwrap_or(VOLUME)
                     / PERCENT,
                 mute: flag("mute").unwrap_or(false),
-                start: start(doc, doc.root(), false, "", picture.shape)
+                start: start_of
+                    .get(&picture.shape)
+                    .copied()
                     .unwrap_or(ClipStart::WhenClicked),
                 looping: time.and_then(|t| xml::attr(doc, t, "repeatCount")) == Some("indefinite"),
                 across_slides: settings

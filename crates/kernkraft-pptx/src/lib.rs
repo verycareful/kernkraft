@@ -223,11 +223,12 @@ impl Deck {
     ) -> Result<Deck, PptxError> {
         // Taken before reading: a change while reading must not pass for what
         // was read.
-        let file = FileStamp::of(path)
-            .ok()
-            .map(|stamp| (path.to_owned(), stamp));
+        let stamp = FileStamp::of(path);
         let package =
             Package::open_with(path, options.password.as_ref(), &options.limits, progress)?;
+        // A file that was read but cannot be stamped would save over any change
+        // made to it from outside.
+        let file = Some((path.to_owned(), stamp.map_err(OpcError::from)?));
         Deck::build(package, deck::read_only(path), file, options, progress)
     }
 

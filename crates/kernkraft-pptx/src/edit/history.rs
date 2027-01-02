@@ -50,6 +50,8 @@ fn weigh(parts: &[Change]) -> usize {
 pub(super) struct History {
     done: VecDeque<Step>,
     undone: Vec<Step>,
+    /// The redo steps an open group has set aside, put back if it is abandoned.
+    stashed: Vec<Step>,
     /// Names the deck's state; 0 is the deck as opened.
     current: u64,
     next: u64,
@@ -64,6 +66,7 @@ impl History {
         History {
             done: VecDeque::new(),
             undone: Vec::new(),
+            stashed: Vec::new(),
             current: 0,
             next: 1,
             held: 0,
@@ -127,7 +130,10 @@ impl History {
 
     fn forget_undone(&mut self) {
         self.held -= self.undone.iter().map(|step| step.bytes).sum::<usize>();
-        self.undone.clear();
+        let gone = std::mem::take(&mut self.undone);
+        if self.grouping && self.stashed.is_empty() {
+            self.stashed = gone;
+        }
     }
 
     /// Records a step, joined to the last one where `join` says so.
@@ -197,6 +203,7 @@ impl History {
     /// Starts a group and gives the mark that ends it.
     pub fn open_group(&mut self) -> u64 {
         self.seal();
+        self.stashed.clear();
         self.grouping = true;
         self.next
     }
@@ -204,6 +211,7 @@ impl History {
     /// Makes one step of all recorded since `mark`.
     pub fn close_group(&mut self, mark: u64, name: &str) {
         self.grouping = false;
+        self.stashed.clear();
         let from = self
             .done
             .iter()
@@ -230,7 +238,7 @@ impl History {
 
     /// Takes back all recorded since `mark`, and gives the parts to put back,
     /// the newest step's first, with what the steps had changed. What it took
-    /// back cannot be redone.
+    /// back cannot be redone; what could be redone before the group still can.
     pub fn abandon_group(&mut self, mark: u64) -> (Vec<Arc<Part>>, Changed) {
         self.grouping = false;
         let mut back = Vec::new();
@@ -244,6 +252,10 @@ impl History {
             }
         }
         self.trim();
+        if !self.stashed.is_empty() {
+            self.held += self.stashed.iter().map(|step| step.bytes).sum::<usize>();
+            self.undone = std::mem::take(&mut self.stashed);
+        }
         (back, changed)
     }
 }

@@ -5,6 +5,7 @@
 //! XML namespaces; the tree is then taken from the same characters, piece by
 //! piece, so that each piece can be written back as it was.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use roxmltree::Document;
@@ -212,13 +213,25 @@ fn start_tag(rest: &str) -> Result<(Element, usize, bool), OpcError> {
 fn resolve(doc: &mut XmlDoc, id: NodeId) {
     let element = doc.element(id);
     let namespace = doc.bound(id, &element.prefix).map(str::to_owned);
+    // Each prefix is looked up once: an element may hold very many attributes.
+    let mut seen: HashMap<&str, Option<String>> = element
+        .attributes
+        .iter()
+        .filter_map(|a| {
+            let declared = Some(a.value.clone()).filter(|v| !v.is_empty());
+            a.declares().map(|prefix| (prefix, declared))
+        })
+        .collect();
     let attributes: Vec<Option<String>> = element
         .attributes
         .iter()
         .map(|a| match a.prefix.as_str() {
             // The default namespace is not an attribute's.
             "" | "xmlns" => None,
-            prefix => doc.bound(id, prefix).map(str::to_owned),
+            prefix => seen
+                .entry(prefix)
+                .or_insert_with(|| doc.bound(id, prefix).map(str::to_owned))
+                .clone(),
         })
         .collect();
     let element = doc.element_mut(id);

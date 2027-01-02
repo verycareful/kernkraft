@@ -471,6 +471,10 @@ impl Reader {
         let html = self.dialect == Dialect::Html;
         let void = html && VOID.contains(&lower.as_str());
         let raw = html && RAW.contains(&lower.as_str()) && !empty;
+        // An XML edit writes inside the tag, so the tag has to be whole.
+        if !html && !source[at..cursor].ends_with('>') {
+            return Err("a tag is not closed");
+        }
         let tag = at..cursor;
         let id = self.add(
             Kind::Element {
@@ -654,7 +658,13 @@ impl Markup {
                 text: written,
             },
             None => {
-                let close = if tag.ends_with("/>") { 2 } else { 1 };
+                // A tag the file cuts off has nothing to step back over,
+                // and stepping back could land inside a character.
+                let close = if tag.ends_with("/>") {
+                    2
+                } else {
+                    usize::from(tag.ends_with('>'))
+                };
                 Change::insert(start.end - close, format!(" {name}=\"{written}\""))
             }
         }

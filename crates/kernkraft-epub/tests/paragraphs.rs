@@ -438,3 +438,18 @@ fn every_place_splits_and_joins_back_or_is_refused() {
     }
     assert!(split_made > 50, "{split_made}");
 }
+
+/// A paragraph emptied of its words may still hold a picture or an anchor,
+/// which joining must not take with it.
+#[test]
+fn a_join_that_would_remove_more_than_text_is_refused() {
+    for body in [
+        "<p>A</p><p><img src=\"fig.png\" alt=\"f\"/></p>",
+        "<p>A</p><p><a id=\"page12\"></a><br/></p>",
+        "<p>A</p><p id=\"here\"><br/></p>",
+    ] {
+        let (_fixture, mut book) = one(body);
+        let joined = join(&mut book, 1);
+        assert!(matches!(joined, Err(EpubError::Refused(_))), "{body}");
+    }
+}

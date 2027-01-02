@@ -12,6 +12,12 @@ use super::{is_block, visible, BlockKind, Chapter, Segment};
 use crate::markup::{self, Change, Id, Kind, CDATA_END, CDATA_START};
 use crate::{Caret, EpubError};
 
+/// Elements that only carry or break text, which an emptied paragraph can
+/// lose with itself.
+const INLINE_TEXT: [&str; 14] = [
+    "a", "b", "big", "br", "code", "em", "font", "i", "small", "span", "strong", "sub", "sup", "u",
+];
+
 /// Elements that hold one item each, so that two of them are two items.
 const ITEMS: [&str; 3] = ["li", "dt", "dd"];
 const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
@@ -260,12 +266,14 @@ impl Chapter {
         let start = |id: Id| self.markup.node(id).span.start;
 
         if visible(&after).is_empty() {
+            self.holds_only_text(second.owner)?;
             let removed = self.removal(second.owner)?;
             let caret_at = start(first.owner);
             let length = before.len();
             return self.restructured(vec![removed], &expected, caret_at, |_| length);
         }
         if visible(&before).is_empty() {
+            self.holds_only_text(first.owner)?;
             let removed = self.removal(first.owner)?;
             let caret_at = start(second.owner) - removed.span.len();
             return self.restructured(vec![removed], &expected, caret_at, |_| 0);
@@ -328,6 +336,26 @@ impl Chapter {
         self.restructured(changes, &expected, start(first.owner), |joined: &str| {
             joined.len().saturating_sub(typed)
         })
+    }
+
+    /// Refuses where removing `owner` would also remove something a reader
+    /// sees or a link leads to: a picture, a table, an anchor.
+    fn holds_only_text(&self, owner: Id) -> Result<(), EpubError> {
+        let markup = &self.markup;
+        let inside = markup
+            .elements()
+            .filter(|&e| markup.ancestors(e).any(|a| a == owner));
+        let lost = std::iter::once(owner).chain(inside).any(|e| {
+            markup.attr(e, "id").is_some()
+                || markup.attr(e, "name").is_some()
+                || (e != owner && !INLINE_TEXT.contains(&markup.name(e).as_str()))
+        });
+        if lost {
+            return Err(EpubError::Refused(
+                "the emptied paragraph holds more than text",
+            ));
+        }
+        Ok(())
     }
 
     /// The change that takes a block's element out, with the list it leaves

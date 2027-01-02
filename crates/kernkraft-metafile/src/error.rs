@@ -14,6 +14,8 @@ pub enum MetafileError {
     BadRecord(u32),
     #[error("the picture has more {0} than the limit")]
     TooLarge(&'static str),
+    #[error("stopped before the picture was read")]
+    Cancelled,
     #[error("the picture makes more objects than it says it holds")]
     ObjectTable,
     #[error("the picture says nothing of its size")]

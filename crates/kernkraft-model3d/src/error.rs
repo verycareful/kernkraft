@@ -25,6 +25,8 @@ pub enum Error {
     IndexOutOfRange(&'static str),
     #[error("too large to draw: {0} of the model")]
     TooLarge(&'static str),
+    #[error("stopped before the model was read")]
+    Cancelled,
     #[error("the model needs {0}, which Kern cannot read")]
     Unsupported(String),
     #[error("a picture in the model cannot be read: {0}")]

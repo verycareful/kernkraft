@@ -12,6 +12,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+kernkraft-fs.workspace = true
 flate2.workspace = true
 image.workspace = true
 kernkraft-font.workspace = true
@@ -23,7 +24,6 @@ thiserror.workspace = true
 [dev-dependencies]
 kernkraft-opc.workspace = true
 flate2.workspace = true
-kernkraft-fs.workspace = true
 
 [lints]
 workspace = true

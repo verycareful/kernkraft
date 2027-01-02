@@ -8,6 +8,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use image::{ImageFormat, ImageReader, Limits};
+use kernkraft_fs::Progress;
 
 use super::data::{data_uri, Buffers, Numbers};
 use super::{json, ModelLimits};
@@ -53,6 +54,7 @@ struct Builder<'a> {
     root: &'a json::Root,
     buffers: Buffers<'a>,
     limits: &'a ModelLimits,
+    progress: &'a dyn Progress,
     problems: Vec<String>,
     vertices: usize,
     triangles: usize,
@@ -79,11 +81,20 @@ impl Builder<'_> {
         Ok(self.exact(index, 3, count)?.elements().map(vec3).collect())
     }
 
+    /// Fails once the read has been cancelled.
+    fn go_on(&self) -> Result<(), Error> {
+        if self.progress.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    }
+
     fn primitive(
         &mut self,
         primitive: &json::Primitive,
         weights: &[f64],
     ) -> Result<Option<Primitive>, Error> {
+        self.go_on()?;
         let mode = primitive.mode.unwrap_or(TRIANGLES);
         if !matches!(mode, TRIANGLES | TRIANGLE_STRIP | TRIANGLE_FAN) {
             self.report("the model's points and lines are not drawn");
@@ -589,6 +600,7 @@ pub(super) fn model(
     root: &json::Root,
     binary: Option<&[u8]>,
     limits: &ModelLimits,
+    progress: &dyn Progress,
 ) -> Result<Model, Error> {
     if !root.asset.version.starts_with("2.") {
         return Err(Error::Model("only glTF version 2 can be read"));
@@ -600,6 +612,7 @@ pub(super) fn model(
         root,
         buffers: Buffers::new(root, binary)?,
         limits,
+        progress,
         problems: Vec::new(),
         vertices: 0,
         triangles: 0,

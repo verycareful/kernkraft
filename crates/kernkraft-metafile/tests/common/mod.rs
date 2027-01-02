@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use kernkraft_font::FontList;
+use kernkraft_fs::NoProgress;
 use kernkraft_metafile::{read, Limits, MetafileError, Picture};
 use kernkraft_scene::{Layer, LayerId, Painter, PainterOptions, Pixels, Step};
 use kernkraft_typeset::fonts::FontSet;
@@ -28,7 +29,7 @@ pub fn fonts() -> FontSet {
 }
 
 pub fn draw(bytes: &[u8]) -> Result<Picture, MetafileError> {
-    read(bytes, &fonts(), &Limits::default())
+    read(bytes, &fonts(), &Limits::default(), &NoProgress)
 }
 
 pub fn words(values: &[u16]) -> Vec<u8> {

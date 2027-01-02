@@ -11,6 +11,7 @@ mod data;
 mod json;
 
 use crate::{Error, Model};
+use kernkraft_fs::Progress;
 
 /// What a model may not exceed, so that a small hostile file cannot make Kern
 /// use unbounded memory or time.
@@ -95,12 +96,20 @@ fn chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), Error> {
     ))
 }
 
-/// The model in a GLB file.
-pub fn read_glb(bytes: &[u8], limits: &ModelLimits) -> Result<Model, Error> {
+/// The model in a GLB file. `progress` is asked between its parts whether to
+/// stop.
+pub fn read_glb(
+    bytes: &[u8],
+    limits: &ModelLimits,
+    progress: &dyn Progress,
+) -> Result<Model, Error> {
+    if progress.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
     if bytes.len() > limits.file_bytes {
         return Err(Error::TooLarge("the file"));
     }
     let (json, binary) = chunks(bytes)?;
     let root: json::Root = serde_json::from_slice(json).map_err(|e| Error::Json(e.to_string()))?;
-    build::model(&root, binary, limits)
+    build::model(&root, binary, limits, progress)
 }

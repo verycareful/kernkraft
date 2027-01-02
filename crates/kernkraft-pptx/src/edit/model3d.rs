@@ -14,6 +14,7 @@ use std::io::Cursor;
 
 use image::{ImageFormat, RgbaImage};
 use kernkraft_drawing::Frame;
+use kernkraft_fs::NoProgress;
 use kernkraft_model3d::{read_glb, Model, ModelLimits};
 use kernkraft_opc::{Name, NodeId, Relationship, Target, XmlDoc};
 use kernkraft_scene::{Bitmap, Rect};
@@ -256,7 +257,7 @@ impl EditSession {
         if !(at.width > 0.0 && at.height > 0.0) {
             return Err(PptxError::BadValue("the model's box is empty".to_owned()));
         }
-        let model = read_glb(data, &ModelLimits::default()).map_err(unreadable)?;
+        let model = read_glb(data, &ModelLimits::default(), &NoProgress).map_err(unreadable)?;
         let setup = Setup::new(&model)?;
         // The setup read back, with a viewport of one point, says how large a
         // share of it the model covers.
@@ -343,7 +344,7 @@ impl EditSession {
             (frame, target)
         };
         let bytes = self.deck.package.part(&model_name)?.into_owned();
-        let model = read_glb(&bytes, &ModelLimits::default()).map_err(unreadable)?;
+        let model = read_glb(&bytes, &ModelLimits::default(), &NoProgress).map_err(unreadable)?;
         let frame = ModelFrame {
             turns: turn(frame.turns),
             ..frame

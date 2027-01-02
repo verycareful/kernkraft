@@ -614,7 +614,12 @@ impl<'c> Canvas<'c> {
 
     /// A metafile or SVG stretched over `rect`, less what is cropped.
     fn metafile(&self, bytes: &[u8], fill: &PictureFill, rect: Rect) -> Result<Step, PptxError> {
-        let read = kernkraft_metafile::read(bytes, self.fonts, &Default::default());
+        let read = kernkraft_metafile::read(
+            bytes,
+            self.fonts,
+            &Default::default(),
+            &kernkraft_fs::NoProgress,
+        );
         let picture = match read {
             Ok(picture) => picture,
             Err(error) => {

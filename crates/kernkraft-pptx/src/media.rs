@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 
 use image::{ImageReader, Limits};
 use kernkraft_drawing::Picture;
+use kernkraft_fs::NoProgress;
 use kernkraft_model3d::{read_glb, Model, ModelLimits};
 use kernkraft_opc::{Package, PartName};
 use kernkraft_scene::Bitmap;
@@ -57,7 +58,7 @@ impl Media {
             return Ok(model);
         }
         let bytes = package.part(part).map_err(|e| e.to_string())?;
-        let model = read_glb(&bytes, &ModelLimits::default())
+        let model = read_glb(&bytes, &ModelLimits::default(), &NoProgress)
             .map_err(|e| format!("{}: {e}", part.as_str()))?;
         let model = Arc::new(model);
         if models.len() >= MODELS {

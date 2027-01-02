@@ -10,11 +10,12 @@ mod common;
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use common::{floats, glb, triangle};
+use kernkraft_fs::NoProgress;
 use kernkraft_model3d::{read_glb, Model, ModelLimits, Vec3};
 use serde_json::{json, Value};
 
 fn read(asset: &Value, bin: &[u8]) -> Model {
-    read_glb(&glb(asset, bin), &ModelLimits::default()).unwrap()
+    read_glb(&glb(asset, bin), &ModelLimits::default(), &NoProgress).unwrap()
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {

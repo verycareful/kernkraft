@@ -7,6 +7,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use kernkraft_fs::Progress;
 use kernkraft_scene::{Point, Transform};
 use kernkraft_typeset::fonts::FontSet;
 
@@ -167,6 +168,7 @@ pub(crate) fn play(
     bytes: &[u8],
     fonts: &FontSet,
     limits: &Limits,
+    progress: &dyn Progress,
 ) -> Result<crate::Picture, MetafileError> {
     let mut bytes = Bytes(bytes);
     let mut placed = None;
@@ -212,6 +214,9 @@ pub(crate) fn play(
         free: 0,
     };
     for record in records(body) {
+        if progress.is_cancelled() {
+            return Err(MetafileError::Cancelled);
+        }
         let record = record?;
         one(&mut gdi, &mut table, &record)?;
     }

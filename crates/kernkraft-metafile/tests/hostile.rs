@@ -9,6 +9,7 @@
 mod common;
 
 use common::*;
+use kernkraft_fs::NoProgress;
 use kernkraft_metafile::{read, Limits, MetafileError};
 use kernkraft_scene::{Layer, LayerId, Pixels};
 
@@ -127,7 +128,7 @@ fn survives(bytes: &[u8]) {
         image_pixels: 1 << 20,
         svg_side: 64,
     };
-    if let Ok(picture) = read(bytes, &fonts(), &limits) {
+    if let Ok(picture) = read(bytes, &fonts(), &limits, &NoProgress) {
         let scale = 64.0 / picture.width.max(picture.height);
         let layer = Layer::new(LayerId(1), picture.steps).unwrap();
         let mut pixels = Pixels {
@@ -282,7 +283,7 @@ fn a_large_clip_or_outline_copied_into_many_steps_counts_each_time() {
     };
     let too_much = |file: Vec<u8>| {
         assert!(matches!(
-            read(&file, &fonts(), &limits),
+            read(&file, &fonts(), &limits, &NoProgress),
             Err(MetafileError::TooLarge("path segments"))
         ));
     };

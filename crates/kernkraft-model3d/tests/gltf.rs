@@ -8,11 +8,12 @@
 mod common;
 
 use common::{floats, glb, triangle};
+use kernkraft_fs::NoProgress;
 use kernkraft_model3d::{read_glb, AlphaMode, Error, Model, ModelLimits, Vec3};
 use serde_json::json;
 
 fn read(bytes: &[u8]) -> Result<Model, Error> {
-    read_glb(bytes, &ModelLimits::default())
+    read_glb(bytes, &ModelLimits::default(), &NoProgress)
 }
 
 #[test]
@@ -188,14 +189,17 @@ fn limits_are_kept() {
         ..ModelLimits::default()
     };
     assert_eq!(
-        read_glb(&bytes, &limits),
+        read_glb(&bytes, &limits, &NoProgress),
         Err(Error::TooLarge("an accessor"))
     );
     let limits = ModelLimits {
         file_bytes: bytes.len() - 1,
         ..ModelLimits::default()
     };
-    assert_eq!(read_glb(&bytes, &limits), Err(Error::TooLarge("the file")));
+    assert_eq!(
+        read_glb(&bytes, &limits, &NoProgress),
+        Err(Error::TooLarge("the file"))
+    );
 }
 
 #[test]
@@ -213,4 +217,20 @@ fn cut_and_altered_files_never_panic() {
         }
     }
     assert_eq!(read(b"PK\x03\x04"), Err(Error::NotGlb));
+}
+
+struct Cancelled;
+
+impl kernkraft_fs::Progress for Cancelled {
+    fn report(&self, _done: u64, _total: u64, _stage: &str) {}
+
+    fn is_cancelled(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_cancelled_read_stops() {
+    let read = read_glb(&[], &ModelLimits::default(), &Cancelled);
+    assert_eq!(read.map(drop), Err(Error::Cancelled));
 }

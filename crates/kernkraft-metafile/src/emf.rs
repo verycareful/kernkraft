@@ -8,6 +8,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use kernkraft_fs::Progress;
 use kernkraft_scene::{Bitmap, FillRule, Paint, Path, Point, Rect, Space, Stops, Transform};
 use kernkraft_typeset::fonts::FontSet;
 
@@ -121,6 +122,7 @@ pub(crate) fn play(
     bytes: &[u8],
     fonts: &FontSet,
     limits: &Limits,
+    progress: &dyn Progress,
 ) -> Result<crate::Picture, MetafileError> {
     let file = Bytes(bytes);
     let (_, header) = record(file, 0)?;
@@ -166,6 +168,9 @@ pub(crate) fn play(
         let (kind, r) = record(file, at)?;
         if kind == EOF {
             break;
+        }
+        if progress.is_cancelled() {
+            return Err(MetafileError::Cancelled);
         }
         player.one(kind, r)?;
         at += r.len();

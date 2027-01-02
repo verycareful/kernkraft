@@ -11,6 +11,7 @@ mod common;
 use std::f64::consts::FRAC_PI_4;
 
 use common::{floats, glb};
+use kernkraft_fs::NoProgress;
 use kernkraft_model3d::*;
 use serde_json::{json, Value};
 
@@ -61,7 +62,7 @@ fn square(material: Value) -> Model {
         ],
         "buffers": [{"byteLength": bin.len()}]
     });
-    read_glb(&glb(&asset, &bin), &ModelLimits::default()).unwrap()
+    read_glb(&glb(&asset, &bin), &ModelLimits::default(), &NoProgress).unwrap()
 }
 
 /// Looking down -z at the origin, with only an ambient light of `ambient`.

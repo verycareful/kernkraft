@@ -10,6 +10,7 @@ mod common;
 use std::io::Write;
 
 use common::*;
+use kernkraft_fs::NoProgress;
 use kernkraft_metafile::{read, Limits, MetafileError};
 use kernkraft_scene::Step;
 
@@ -26,7 +27,7 @@ fn an_svg_is_drawn_at_its_size_in_points_at_the_side_asked_for() {
         svg_side: 400,
         ..Limits::default()
     };
-    let picture = read(&svg(HALF_RED), &fonts(), &limits).unwrap();
+    let picture = read(&svg(HALF_RED), &fonts(), &limits, &NoProgress).unwrap();
     // CSS pixels are three quarters of a point.
     assert_eq!((picture.width, picture.height), (75.0, 30.0));
     let Some(Step::Image { image, .. }) = flat(&picture.steps).first().copied() else {
@@ -62,7 +63,7 @@ fn a_compressed_svg_is_unpacked_within_the_limit() {
         ..Limits::default()
     };
     assert!(matches!(
-        read(&packed, &fonts(), &limits),
+        read(&packed, &fonts(), &limits, &NoProgress),
         Err(MetafileError::TooLarge("bytes"))
     ));
 }
@@ -80,7 +81,23 @@ fn an_svg_is_charged_against_the_pixel_limit() {
         ..Limits::default()
     };
     assert!(matches!(
-        read(&svg(HALF_RED), &fonts(), &limits),
+        read(&svg(HALF_RED), &fonts(), &limits, &NoProgress),
         Err(MetafileError::TooLarge("bitmap pixels"))
     ));
+}
+
+struct Cancelled;
+
+impl kernkraft_fs::Progress for Cancelled {
+    fn report(&self, _done: u64, _total: u64, _stage: &str) {}
+
+    fn is_cancelled(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_cancelled_read_stops() {
+    let read = read(&svg(HALF_RED), &fonts(), &Limits::default(), &Cancelled);
+    assert!(matches!(read, Err(MetafileError::Cancelled)));
 }

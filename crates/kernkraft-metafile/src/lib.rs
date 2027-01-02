@@ -23,6 +23,7 @@ pub use error::MetafileError;
 
 use std::io::Read;
 
+use kernkraft_fs::Progress;
 use kernkraft_scene::{Bitmap, Step};
 use kernkraft_typeset::fonts::FontSet;
 
@@ -70,8 +71,14 @@ pub struct Picture {
 
 /// Reads a WMF, EMF or SVG picture, compressed (`.wmz`, `.emz`, `.svgz`) or
 /// not. Metafile text is set in the faces `fonts`
-/// chooses; an SVG's, in the fonts installed.
-pub fn read(bytes: &[u8], fonts: &FontSet, limits: &Limits) -> Result<Picture, MetafileError> {
+/// chooses; an SVG's, in the fonts installed. `progress` is asked between
+/// records whether to stop.
+pub fn read(
+    bytes: &[u8],
+    fonts: &FontSet,
+    limits: &Limits,
+    progress: &dyn Progress,
+) -> Result<Picture, MetafileError> {
     let unpacked;
     let mut bytes = bytes;
     if bytes.starts_with(&GZIP) {
@@ -81,9 +88,12 @@ pub fn read(bytes: &[u8], fonts: &FontSet, limits: &Limits) -> Result<Picture, M
     if bytes.len() > limits.bytes {
         return Err(MetafileError::TooLarge("bytes"));
     }
+    if progress.is_cancelled() {
+        return Err(MetafileError::Cancelled);
+    }
     match kind(bytes) {
-        Some(Kind::Wmf) => wmf::play(bytes, fonts, limits),
-        Some(Kind::Emf) => emf::play(bytes, fonts, limits),
+        Some(Kind::Wmf) => wmf::play(bytes, fonts, limits, progress),
+        Some(Kind::Emf) => emf::play(bytes, fonts, limits, progress),
         Some(Kind::Svg) => svg::draw(bytes, limits),
         None => Err(MetafileError::Unknown),
     }

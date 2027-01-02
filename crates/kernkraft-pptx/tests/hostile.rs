@@ -15,7 +15,7 @@ use common::{shape, xfrm, Builder, Slide, RED};
 use kernkraft_fs::NoProgress;
 use kernkraft_pptx::{
     CommentOp, Deck, DeckKind, EditSession, EffectClass, EffectStart, InkPoint, NewKind, ObjectOp,
-    Op, OpenOptions, PictureFormat, SlideId, Stacking, TextPosition, TextTarget, TimingOp,
+    Op, OpenOptions, PictureFormat, SlideId, SlideOp, Stacking, TextPosition, TextTarget, TimingOp,
     TransitionChange,
 };
 use kernkraft_scene::Rect;
@@ -159,7 +159,7 @@ fn read_whole(path: &Path) {
         return;
     };
     let slides: Vec<SlideId> = deck.slides().map(|s| s.id).collect();
-    for id in slides {
+    for &id in &slides {
         let _ = deck.layers(id);
         let _ = deck.timeline(id);
         let _ = deck.transition(id);
@@ -171,6 +171,79 @@ fn read_whole(path: &Path) {
         let _ = deck.comments(id);
         let _ = deck.export_picture(id, WIDTH, PictureFormat::Png, &NoProgress);
     }
+    edit_whole(deck, &slides, path);
+}
+
+/// Changes a damaged deck and saves it beside itself: a change may be refused,
+/// and must not stop the program.
+fn edit_whole(deck: Deck, slides: &[SlideId], path: &Path) {
+    let Some(&slide) = slides.first() else {
+        return;
+    };
+    let mut edit = EditSession::new(deck);
+    let start = TextPosition {
+        paragraph: 0,
+        offset: 0,
+    };
+    let target = TextTarget {
+        slide,
+        shape: 2,
+        cell: None,
+    };
+    let ops = [
+        Op::InsertEquation {
+            target,
+            at: start,
+            linear: "a_1".to_owned(),
+            display: false,
+        },
+        Op::Comment {
+            slide,
+            op: CommentOp::Add {
+                author: "Ana".to_owned(),
+                initials: None,
+                text: "Again".to_owned(),
+                at: None,
+            },
+        },
+        Op::Timing {
+            slide,
+            op: TimingOp::AddEffect {
+                shape: 2,
+                class: EffectClass::Exit,
+                effect: "flyOut".to_owned(),
+                option: None,
+                start: EffectStart::AfterPrevious,
+                by_paragraph: true,
+            },
+        },
+        Op::Timing {
+            slide,
+            op: TimingOp::RemoveEffect { effect: 0 },
+        },
+        Op::Timing {
+            slide,
+            op: TimingOp::SetTransition {
+                change: TransitionChange {
+                    kind: Some("fade".to_owned()),
+                    ..TransitionChange::default()
+                },
+            },
+        },
+        Op::Slides(SlideOp::Duplicate {
+            slides: vec![slide],
+        }),
+        Op::Slides(SlideOp::Delete {
+            slides: vec![slide],
+        }),
+    ];
+    for op in ops {
+        let _ = edit.apply(op);
+        let _ = edit.undo();
+        let _ = edit.redo();
+    }
+    let saved = path.with_file_name("edited.pptx");
+    let _ = edit.save_as(&saved, DeckKind::Pptx, true, &[]);
 }
 
 /// Each way the XML of one part is damaged: cut short, a byte changed, and a

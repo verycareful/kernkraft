@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use kernkraft_drawing::{turn_of, turned};
 use kernkraft_math::{from_linear, is_math, to_linear};
-use kernkraft_opc::{Limits, NodeId, Package, PartName, Relationship, Target, XmlDoc};
+use kernkraft_opc::{Limits, Name, NodeId, Package, PartName, Relationship, Target, XmlDoc};
 use kernkraft_scene::{Painter, PainterOptions, Rect};
 
 use crate::deck::Part;
@@ -142,13 +142,122 @@ pub(super) fn wrap(
     let Some(tree) = shapes::tree(doc) else {
         return Ok(());
     };
-    wrap_in(doc, tree, pictures.get(part), package, rels)
+    // What the part said when the deck was opened, for the fallbacks of
+    // equations that are not painted again.
+    let stored = match package.part(part) {
+        Ok(bytes) => Some(Stored {
+            doc: XmlDoc::parse(Arc::from(bytes.into_owned()), &Limits::default())?,
+            rels: package.relationships(Some(part))?,
+        }),
+        Err(_) => None,
+    };
+    wrap_in(
+        doc,
+        tree,
+        pictures.get(part),
+        stored.as_ref(),
+        package,
+        rels,
+    )
+}
+
+/// A slide part as it was read.
+struct Stored {
+    doc: XmlDoc,
+    rels: Vec<Relationship>,
+}
+
+/// A node and what it holds as bytes, to tell whether two say the same.
+fn serialised(doc: &XmlDoc, node: NodeId) -> Result<Vec<u8>, PptxError> {
+    let mut holder = XmlDoc::parse(Arc::from(&b"<x/>"[..]), &Limits::default())?;
+    let copy = holder.import(doc, node);
+    let root = holder.root();
+    holder.insert(root, 0, copy)?;
+    Ok(holder.to_bytes())
+}
+
+/// Puts the stored alternate content of the shape `id` back in place of
+/// `child`, fallback and all, where the shape still says what it said.
+/// `false` where there is none or the shape has changed.
+fn restore(
+    doc: &mut XmlDoc,
+    tree: NodeId,
+    child: NodeId,
+    id: u32,
+    stored: &Stored,
+    rels: &mut Vec<Relationship>,
+) -> Result<bool, PptxError> {
+    let mut open = vec![stored.doc.root()];
+    let mut found = None;
+    while let Some(node) = open.pop() {
+        if compatible(&stored.doc, node, "AlternateContent") {
+            let choice = stored
+                .doc
+                .children(node)
+                .find(|&c| compatible(&stored.doc, c, "Choice") && holds(&stored.doc, c));
+            let shape = choice.and_then(|c| {
+                stored
+                    .doc
+                    .children(c)
+                    .find(|&s| shapes::read(&stored.doc, s).is_some_and(|s| s.id == id))
+            });
+            if let Some(shape) = shape {
+                found = Some((node, shape));
+                break;
+            }
+        }
+        open.extend(stored.doc.children(node));
+    }
+    let Some((content, shape)) = found else {
+        return Ok(false);
+    };
+    if serialised(&stored.doc, shape)? != serialised(doc, child)? {
+        return Ok(false);
+    }
+    let copy = doc.import(&stored.doc, content);
+    let at = body::index_of(doc, tree, child);
+    doc.insert(tree, at, copy)?;
+    doc.remove(child)?;
+    // The fallback's pictures were dropped as unnamed while it was apart.
+    let mut open = vec![copy];
+    while let Some(node) = open.pop() {
+        open.extend(doc.children(node));
+        for namespace in xml::RELATIONSHIPS {
+            let Some(old) = doc.attr(node, Some(namespace), "embed").map(str::to_owned) else {
+                continue;
+            };
+            let Some(wanted) = stored.rels.iter().find(|r| r.id == old) else {
+                continue;
+            };
+            let mut relationship = wanted.clone();
+            if rels
+                .iter()
+                .any(|r| r.id == old && r.target != relationship.target)
+            {
+                relationship.id = (1..)
+                    .map(|n| format!("rIdEq{n}"))
+                    .find(|id| rels.iter().all(|r| r.id != *id))
+                    .unwrap_or_default();
+                let embed = Name {
+                    namespace: Some(namespace),
+                    prefix: "r",
+                    local: "embed",
+                };
+                doc.set_attr(node, embed, &relationship.id)?;
+            }
+            if rels.iter().all(|r| r.id != relationship.id) {
+                rels.push(relationship);
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn wrap_in(
     doc: &mut XmlDoc,
     tree: NodeId,
     pictures: Option<&BTreeMap<u32, (Vec<u8>, Frame)>>,
+    stored: Option<&Stored>,
     package: &mut Package,
     rels: &mut Vec<Relationship>,
 ) -> Result<(), PptxError> {
@@ -158,7 +267,7 @@ fn wrap_in(
             continue;
         };
         if shape.kind == shapes::ShapeKind::Group {
-            wrap_in(doc, child, pictures, package, rels)?;
+            wrap_in(doc, child, pictures, stored, package, rels)?;
             continue;
         }
         if !holds(doc, child) {
@@ -166,6 +275,11 @@ fn wrap_in(
         }
         let strict = xml::is_strict(doc);
         let picture = pictures.and_then(|p| p.get(&shape.id));
+        if let (None, Some(stored)) = (picture, stored) {
+            if restore(doc, tree, child, shape.id, stored, rels)? {
+                continue;
+            }
+        }
         let relation = match picture {
             Some((png, _)) => {
                 let name = unused_media(package)?;

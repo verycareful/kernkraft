@@ -40,6 +40,18 @@ pub(crate) struct Polyline {
 /// any picture within the pixel limit, and ends the recursion for any input.
 const MOST_HALVINGS: u32 = 16;
 
+/// A curve is flattened no finer than this share of how far it reaches, which
+/// bounds its points at some hundreds however large a file makes it.
+const FINEST_SHARE: f64 = 1e-5;
+
+/// `tolerance`, or coarser for a curve too large for it to be worth the points.
+fn scaled(tolerance: f64, from: Point, to: &[Point]) -> f64 {
+    let reach = to.iter().fold(0.0_f64, |most, p| {
+        most.max((p.0 - from.0).abs()).max((p.1 - from.1).abs())
+    });
+    tolerance.max(reach * FINEST_SHARE)
+}
+
 /// The distance of a cubic's control points from the ends, as a share of the
 /// radius, that draws a quarter circle: 4/3 (sqrt 2 - 1).
 const QUARTER_CIRCLE: f64 = 0.552_284_749_830_793_4;
@@ -163,6 +175,7 @@ impl Path {
                 }
                 Segment::LineTo(to) => points.push(to),
                 Segment::QuadTo(c, to) => {
+                    let tolerance = scaled(tolerance, from, &[c, to]);
                     let third =
                         |a: Point| (a.0 + (c.0 - a.0) * 2.0 / 3.0, a.1 + (c.1 - a.1) * 2.0 / 3.0);
                     cubic(
@@ -172,7 +185,10 @@ impl Path {
                         &mut points,
                     );
                 }
-                Segment::CubicTo(a, b, to) => cubic([from, a, b, to], tolerance, 0, &mut points),
+                Segment::CubicTo(a, b, to) => {
+                    let tolerance = scaled(tolerance, from, &[a, b, to]);
+                    cubic([from, a, b, to], tolerance, 0, &mut points);
+                }
                 Segment::Close => finish(&mut points, true, &mut lines),
             }
         }

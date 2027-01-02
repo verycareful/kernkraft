@@ -178,6 +178,10 @@ fn kinds(text: &str) -> HashMap<String, ModuleKind> {
     kinds
 }
 
+/// The source of all modules together. A project is typed by hand, and this
+/// is far past any that is.
+const MOST_SOURCE: usize = 64 << 20;
+
 impl Project {
     /// Reads the bytes of a `vbaProject.bin`. `limits.max_total` bounds the
     /// file and each stream unpacked.
@@ -242,6 +246,9 @@ impl Project {
 
         let kinds = kinds(&decode(&stream(&["PROJECT"])?, code_page)?);
         let mut read = Vec::with_capacity(modules.len());
+        // Records that all name one stream would each unpack it again.
+        let mut streams = std::collections::HashSet::new();
+        let mut unpacked = 0usize;
         for module in modules {
             let name = match module.unicode_name {
                 Some(name) if !name.is_empty() => name,
@@ -251,12 +258,21 @@ impl Project {
                 Some(name) if !name.is_empty() => name,
                 _ => decode(&module.stream, code_page)?,
             };
+            if !streams.insert(stream_name.to_lowercase()) {
+                return Err(damaged(format!(
+                    "two modules name the stream {stream_name}"
+                )));
+            }
             let packed = stream(&["VBA", &stream_name])?;
             let packed = module
                 .offset
                 .and_then(|at| packed.get(at..))
                 .ok_or_else(|| damaged(format!("the module {name} has no source")))?;
             let source = decode(&unpack(packed)?, code_page)?;
+            unpacked = unpacked.saturating_add(source.len());
+            if unpacked > MOST_SOURCE {
+                return Err(damaged("its source is too large".to_owned()));
+            }
             let kind = kinds.get(&name.to_lowercase()).copied().unwrap_or({
                 if module.procedural {
                     ModuleKind::Standard

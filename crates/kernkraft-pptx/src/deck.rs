@@ -322,6 +322,10 @@ fn properties(
 
 /// The fonts the presentation carries (19.2.1.9), each an EOT font in a part
 /// of its own.
+/// The decoded embedded fonts of one deck, together: four of the largest a
+/// single one may be.
+const MOST_EMBEDDED: usize = 256 << 20;
+
 pub(crate) fn embedded_fonts(
     package: &Package,
     presentation: &Presentation,
@@ -334,6 +338,8 @@ pub(crate) fn embedded_fonts(
         return Vec::new();
     };
     let mut fonts = Vec::new();
+    // Many entries may name one font part, and each is held decoded.
+    let mut held = 0usize;
     for entry in doc.children(list) {
         let Some(family) =
             xml::child(doc, entry, "font").and_then(|f| xml::attr(doc, f, "typeface"))
@@ -360,6 +366,13 @@ pub(crate) fn embedded_fonts(
                         return Err("it is too large".to_owned());
                     }
                     eot::decode(&bytes).map_err(|e| e.to_string())
+                })
+                .and_then(|data| {
+                    held = held.saturating_add(data.len());
+                    if held > MOST_EMBEDDED {
+                        return Err("the embedded fonts together are too large".to_owned());
+                    }
+                    Ok(data)
                 });
             match data {
                 Ok(data) => fonts.push(EmbeddedFont {

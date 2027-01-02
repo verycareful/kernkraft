@@ -481,3 +481,22 @@ fn a_static_in_a_class_method_belongs_to_its_instance() {
     run(&project, "Main", &mut host, &Control::new()).unwrap();
     assert_eq!(host.printed, [" 1  2  1 "]);
 }
+
+#[test]
+fn the_projects_own_constants_decide_its_conditional_lines() {
+    let mut project = project(vec![module(
+        "Module1",
+        ModuleKind::Standard,
+        "Sub Main()
+#If Debugging Then
+            Debug.Print \"debugging\"
+#Else
+            Debug.Print \"released\"
+#End If
+        End Sub",
+    )]);
+    project.constants = vec![("DEBUGGING".to_string(), 1)];
+    let mut host = Recorder::default();
+    run(&project, "Main", &mut host, &Control::new()).unwrap();
+    assert_eq!(host.printed, ["debugging"]);
+}

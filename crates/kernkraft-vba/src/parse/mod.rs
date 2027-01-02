@@ -567,14 +567,19 @@ impl Parser<'_> {
     }
 }
 
-pub(crate) fn module(name: &str, source: &str) -> Result<Module, VbaError> {
+pub(crate) fn module(
+    name: &str,
+    source: &str,
+    constants: &[(String, i64)],
+) -> Result<Module, VbaError> {
     let syntax = |line, why| VbaError::Syntax {
         module: name.to_owned(),
         line,
         why,
     };
     let tokens = lex::tokens(source).map_err(|e| syntax(e.line, e.why))?;
-    let tokens = conditional::compile(tokens).map_err(|(line, why)| syntax(line, why))?;
+    let tokens =
+        conditional::compile(tokens, constants).map_err(|(line, why)| syntax(line, why))?;
     Parser::new(name, tokens).module()
 }
 

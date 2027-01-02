@@ -120,6 +120,7 @@ pub fn module(name: &str, kind: ModuleKind, source: &str) -> SourceModule {
 
 pub fn project(modules: Vec<SourceModule>) -> Project {
     Project {
+        constants: Vec::new(),
         name: "Test".to_owned(),
         modules,
         references: Vec::new(),

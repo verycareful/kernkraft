@@ -107,9 +107,12 @@ fn word(token: Option<&Token>) -> String {
     }
 }
 
-pub(super) fn compile(tokens: Vec<Token>) -> Result<Vec<Token>, Failure> {
-    let mut constants: HashMap<String, f64> =
-        DEFINED.iter().map(|&(n, v)| (n.to_owned(), v)).collect();
+pub(super) fn compile(tokens: Vec<Token>, set: &[(String, i64)]) -> Result<Vec<Token>, Failure> {
+    let mut constants: HashMap<String, f64> = DEFINED
+        .iter()
+        .map(|&(n, v)| (n.to_owned(), v))
+        .chain(set.iter().map(|(n, v)| (n.to_lowercase(), *v as f64)))
+        .collect();
     let mut blocks: Vec<Block> = Vec::new();
     let mut kept = Vec::with_capacity(tokens.len());
     for line in tokens.split_inclusive(|t| t.kind == TokenKind::Newline) {

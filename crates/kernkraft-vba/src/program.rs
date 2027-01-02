@@ -924,7 +924,7 @@ fn parse_all(project: &Project) -> Result<Vec<Module>, VbaError> {
     project
         .modules
         .iter()
-        .map(|m| parse::module(&m.name, &m.source))
+        .map(|m| parse::module(&m.name, &m.source, &project.constants))
         .collect()
 }
 

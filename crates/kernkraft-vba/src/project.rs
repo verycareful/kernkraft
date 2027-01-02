@@ -23,6 +23,7 @@ use crate::error::VbaError;
 mod record {
     pub const CODE_PAGE: u16 = 0x0003;
     pub const NAME: u16 = 0x0004;
+    pub const CONSTANTS: u16 = 0x000C;
     pub const PROJECT_VERSION: u16 = 0x0009;
     pub const REFERENCE_NAME: u16 = 0x0016;
     pub const MODULE_NAME: u16 = 0x0019;
@@ -66,6 +67,19 @@ pub struct Project {
     pub modules: Vec<SourceModule>,
     /// The names of the libraries it refers to. None of them is loaded.
     pub references: Vec<String>,
+    /// The conditional compilation constants its properties set.
+    pub constants: Vec<(String, i64)>,
+}
+
+/// The constants of `PROJECTCONSTANTS`, written as `A = 1 : B = -1`
+/// (MS-OVBA 2.3.4.2.1.11). One whose value is no whole number is left out.
+fn constants(text: &str) -> Vec<(String, i64)> {
+    text.split(':')
+        .filter_map(|one| {
+            let (name, value) = one.split_once('=')?;
+            Some((name.trim().to_owned(), value.trim().parse().ok()?))
+        })
+        .collect()
 }
 
 fn damaged(why: impl Into<String>) -> VbaError {
@@ -202,6 +216,7 @@ impl Project {
         let mut project_name = Vec::new();
         let mut references = Vec::new();
         let mut modules = Vec::new();
+        let mut set = Vec::new();
         let mut current: Option<ModuleRecord> = None;
         loop {
             let (id, data) = records.next()?;
@@ -214,6 +229,7 @@ impl Project {
                     code_page = u16::from_le_bytes([low, high]);
                 }
                 record::NAME => project_name = data.to_vec(),
+                record::CONSTANTS => set = data.to_vec(),
                 record::REFERENCE_NAME => references.push(data.to_vec()),
                 record::MODULE_NAME => {
                     // A record with no end record is a module all the same.
@@ -285,6 +301,7 @@ impl Project {
             read.push(SourceModule { name, kind, source });
         }
         Ok(Self {
+            constants: constants(&decode(&set, code_page)?),
             name: decode(&project_name, code_page)?,
             modules: read,
             references: references

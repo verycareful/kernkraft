@@ -52,6 +52,15 @@ impl Units {
         let mut found: BTreeMap<(usize, usize), String> = BTreeMap::new();
         for line in layout.lines.iter().take(layout.shown) {
             let text = layout.texts.get(line.paragraph)?;
+            // Where each word begins, found once: looking back from every
+            // letter takes the square of a long word's length.
+            let begins: Vec<usize> = std::iter::once(0)
+                .chain(
+                    text.char_indices()
+                        .filter(|(_, c)| c.is_whitespace())
+                        .map(|(i, c)| i + c.len_utf8()),
+                )
+                .collect();
             for glyph in layout.glyphs.get(line.glyphs.clone()).unwrap_or_default() {
                 if glyph.bullet {
                     continue;
@@ -62,19 +71,20 @@ impl Units {
                 let Some(first) = at.chars().next().filter(|c| !c.is_whitespace()) else {
                     continue;
                 };
-                let (start, says) = if letters {
-                    (glyph.cluster, first.to_string())
+                let start = if letters {
+                    glyph.cluster
                 } else {
-                    let start = text[..glyph.cluster]
-                        .char_indices()
-                        .rev()
-                        .find(|(_, c)| c.is_whitespace())
-                        .map_or(0, |(i, c)| i + c.len_utf8());
-                    let word = text[start..].split(char::is_whitespace).next()?;
-                    (start, word.to_owned())
+                    let after = begins.partition_point(|&b| b <= glyph.cluster);
+                    begins.get(after.checked_sub(1)?).copied()?
                 };
                 let key = (line.paragraph, start);
-                found.insert(key, says);
+                if let std::collections::btree_map::Entry::Vacant(unit) = found.entry(key) {
+                    unit.insert(if letters {
+                        first.to_string()
+                    } else {
+                        text[start..].split(char::is_whitespace).next()?.to_owned()
+                    });
+                }
                 let id = u32::from(glyph.id.0);
                 marks.insert(mark(id, glyph.x, glyph.y, glyph.size), key);
             }

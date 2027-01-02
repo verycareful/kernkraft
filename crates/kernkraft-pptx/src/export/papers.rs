@@ -135,7 +135,7 @@ impl Deck {
                 cancelled(progress)?;
                 let (column, row) = (place_on % columns, place_on / columns);
                 let (place, area) = fitted(size, room(column, row));
-                let placed = self.placed(id, &place, area, options, index, &page_of, slides)?;
+                let placed = self.placed(id, &place, area, options, &page_of, slides)?;
                 page.objects.extend(placed.objects);
                 page.links.extend(placed.links);
                 if options.frames {
@@ -197,10 +197,9 @@ impl Deck {
             flow.add(self.fonts(), &words)?;
             let mut sheets = flow.finish().into_iter();
             let (place, area) = fitted(size, top);
-            let index = pages.len();
             // A link to a slide goes to the first sheet of its notes, which
             // is not known before the sheets are made.
-            let placed = self.placed(id, &place, area, options, index, &|_| None, slides)?;
+            let placed = self.placed(id, &place, area, options, &|_| None, slides)?;
             let mut page = PdfPage {
                 width,
                 height,
@@ -333,9 +332,7 @@ impl Deck {
             };
             if let Some(image) = sheet.image {
                 let (to_image, covered) = fitted(self.size(), super::mapped(image, &place));
-                let index = pages.len();
-                let placed =
-                    self.placed(id, &to_image, covered, options, index, &|_| None, slides)?;
+                let placed = self.placed(id, &to_image, covered, options, &|_| None, slides)?;
                 page.objects.extend(placed.objects);
                 page.links.extend(placed.links);
                 page.objects

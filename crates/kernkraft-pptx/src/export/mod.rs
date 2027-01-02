@@ -188,13 +188,13 @@ impl Deck {
             height,
         };
         let mut pages = Vec::with_capacity(slides.len());
-        for (index, &id) in slides.iter().enumerate() {
+        for &id in slides {
             if progress.is_cancelled() {
                 return Err(PptxError::Scene(kernkraft_scene::SceneError::Cancelled));
             }
             let pages_of = |to: SlideId| slides.iter().position(|&s| s == to);
             let place = Transform::default();
-            let mut placed = self.placed(id, &place, whole, options, index, &pages_of, slides)?;
+            let mut placed = self.placed(id, &place, whole, options, &pages_of, slides)?;
             if options.frames {
                 placed.objects.push(frame(whole));
             }
@@ -210,9 +210,8 @@ impl Deck {
     }
 
     /// The layers of the slide `id` as objects of a page, `place` taking
-    /// slide points to the page and `clip` the slide's room there. `page` is
-    /// the page's own place among `slides`, and `page_of` the page a slide
-    /// is on.
+    /// slide points to the page and `clip` the slide's room there. `page_of`
+    /// gives the page a slide of `slides` is on.
     #[allow(clippy::too_many_arguments)]
     fn placed(
         &mut self,
@@ -220,13 +219,12 @@ impl Deck {
         place: &Transform,
         clip: Rect,
         options: &ExportOptions,
-        page: usize,
         page_of: &dyn Fn(SlideId) -> Option<usize>,
         slides: &[SlideId],
     ) -> Result<Placed, PptxError> {
         let name = self.slide_part(id)?.clone();
         self.parsed = Some(self.part(&name)?);
-        let placed = self.placed_parsed(id, place, clip, options, page, page_of, slides);
+        let placed = self.placed_parsed(id, place, clip, options, page_of, slides);
         self.parsed = None;
         placed
     }
@@ -238,7 +236,6 @@ impl Deck {
         place: &Transform,
         clip: Rect,
         options: &ExportOptions,
-        page: usize,
         page_of: &dyn Fn(SlideId) -> Option<usize>,
         slides: &[SlideId],
     ) -> Result<Placed, PptxError> {
@@ -295,7 +292,13 @@ impl Deck {
                         .and_then(|at| slides.get(at + 1))
                         .and_then(|&s| page_of(s))
                         .map(PdfTarget::Page),
-                    Action::Previous => page.checked_sub(1).map(PdfTarget::Page),
+                    Action::Previous => slides
+                        .iter()
+                        .position(|&s| s == id)
+                        .and_then(|at| at.checked_sub(1))
+                        .and_then(|at| slides.get(at))
+                        .and_then(|&s| page_of(s))
+                        .map(PdfTarget::Page),
                     // What only a show can do has no place on a page.
                     _ => None,
                 };

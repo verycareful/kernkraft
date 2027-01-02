@@ -1211,11 +1211,29 @@ impl EditSession {
         let held = self.deck.part(&slide_name)?.of_kind("/notesSlide").cloned();
         if let Some(notes) = held {
             let part = self.draft_part(drafts, &notes)?;
-            let body = top_shapes(&part.doc)
+            let shape = top_shapes(&part.doc)
                 .into_iter()
                 .find(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "body"))
-                .and_then(|s| xml::child(&part.doc, s.node, "txBody"))
-                .ok_or_else(|| PptxError::Unsupported("notes with no place for text".to_owned()))?;
+                .ok_or_else(|| PptxError::Unsupported("notes with no place for text".to_owned()))?
+                .node;
+            let body = match xml::child(&part.doc, shape, "txBody") {
+                Some(body) => body,
+                // A notes body that never held text has none.
+                None => {
+                    let at = part
+                        .doc
+                        .children(shape)
+                        .position(|c| xml::local(&part.doc, c) == "extLst")
+                        .unwrap_or_else(|| part.doc.children(shape).count());
+                    graft(
+                        &mut part.doc,
+                        shape,
+                        at,
+                        "<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody>",
+                    )?;
+                    xml::child(&part.doc, shape, "txBody").ok_or(PptxError::BadPosition)?
+                }
+            };
             return retype(&mut part.doc, body, &text);
         }
         if text.is_empty() {

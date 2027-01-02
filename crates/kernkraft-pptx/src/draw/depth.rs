@@ -30,6 +30,8 @@ const CHORDS: u32 = 16;
 const EMU_PER_POINT: f64 = 12_700.0;
 /// Angles are written in sixty-thousandths of a degree (20.1.10.3).
 pub(super) const ANGLE_UNITS: f64 = 60_000.0;
+/// A shape with more corners than this stands without its bevel.
+const MOST_BEVEL_CORNERS: usize = 4096;
 /// Chords to each curve of a bevel's profile; a bevel is a few points wide.
 const BEVEL_CHORDS: u32 = 8;
 /// `a:bevelT`'s width and height where it says none (20.1.5.3), in points.
@@ -681,6 +683,12 @@ impl Depth {
                 .filter(|r| !outward(r) && r.first().is_some_and(|&p| inside(outer, p)))
                 .map(|r| points(r))
                 .collect();
+            // Moving an outline inwards checks every pair of its edges, once
+            // for each chord of the profile.
+            let corners = outline.len() + holes.iter().map(Vec::len).sum::<usize>();
+            if corners > MOST_BEVEL_CORNERS {
+                continue;
+            }
             let width = bevel_width(&outline, bevel.width);
             let mut below: Option<(Vec<Vec<OutlinePoint>>, f64)> = None;
             for [rise, inset] in bevel.profile.profile(BEVEL_CHORDS) {

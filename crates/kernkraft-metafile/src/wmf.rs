@@ -129,21 +129,37 @@ fn window(body: Bytes<'_>) -> Result<(Point, Point), MetafileError> {
 }
 
 /// The objects made, each in the lowest free place (2.3.4).
-struct Table(Vec<Option<Object>>);
+struct Table {
+    places: Vec<Option<Object>>,
+    /// No place below this one is free, so that filling a large table does
+    /// not search it from the start each time.
+    free: usize,
+}
 
 impl Table {
     fn add(&mut self, object: Object) -> Result<(), MetafileError> {
-        let place = self
-            .0
-            .iter_mut()
-            .find(|p| p.is_none())
+        let at = self
+            .places
+            .iter()
+            .skip(self.free)
+            .position(Option::is_none)
+            .map(|at| at + self.free)
             .ok_or(MetafileError::ObjectTable)?;
-        *place = Some(object);
+        self.places[at] = Some(object);
+        self.free = at + 1;
         Ok(())
     }
 
+    fn delete(&mut self, index: u16) {
+        let index = usize::from(index);
+        if let Some(place) = self.places.get_mut(index) {
+            *place = None;
+            self.free = self.free.min(index);
+        }
+    }
+
     fn get(&self, index: u16) -> Option<&Object> {
-        self.0.get(usize::from(index)).and_then(Option::as_ref)
+        self.places.get(usize::from(index)).and_then(Option::as_ref)
     }
 }
 
@@ -191,7 +207,10 @@ pub(crate) fn play(
     gdi.dc.window_ext = ext;
     gdi.dc.viewport_ext = (width, height);
 
-    let mut table = Table(vec![None; objects]);
+    let mut table = Table {
+        places: vec![None; objects],
+        free: 0,
+    };
     for record in records(body) {
         let record = record?;
         one(&mut gdi, &mut table, &record)?;
@@ -343,9 +362,7 @@ fn one(gdi: &mut Gdi<'_>, table: &mut Table, r: &Record<'_>) -> Result<(), Metaf
             }
         }
         0x01F0 => {
-            if let Some(place) = table.0.get_mut(usize::from(r.word(0)?)) {
-                *place = None;
-            }
+            table.delete(r.word(0)?);
         }
         0x02FA => table.add(Object::Pen(Pen {
             style: u32::from(r.word(0)?),

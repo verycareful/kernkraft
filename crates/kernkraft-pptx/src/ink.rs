@@ -315,7 +315,16 @@ impl State {
 }
 
 /// The samples of a trace's text.
+/// The most channels a trace's points may have. InkML names under twenty
+/// (position, force, tilt, colour and the like).
+const MOST_CHANNELS: usize = 64;
+
 fn samples(text: &str, count: usize) -> Result<Vec<Vec<f64>>, PptxError> {
+    // Every point takes a value for every channel, so the memory is channels
+    // times points while the file grows as their sum.
+    if count > MOST_CHANNELS {
+        return Err(bad("a trace format has too many channels"));
+    }
     let mut states = vec![State::default(); count];
     let mut out: Vec<Vec<f64>> = Vec::new();
     for point in text.split(',') {

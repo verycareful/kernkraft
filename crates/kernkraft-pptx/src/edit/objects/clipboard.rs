@@ -316,7 +316,10 @@ impl EditSession {
         for rel in &part.rels {
             if referenced.contains(&rel.id) && rel.kind.ends_with("/diagramData") {
                 if let Target::Part(data) = &rel.target {
-                    let data = self.load(data)?;
+                    // As edited: a drawing redrawn this session has an id
+                    // the part as opened does not name.
+                    let (bytes, _) = self.held(data)?;
+                    let data = xml::parse(data, &bytes, &self.deck.options.limits)?;
                     referenced.extend(drawing_of(&data).map(|(_, id)| id));
                 }
             }
@@ -488,8 +491,17 @@ impl EditSession {
                             local: "relId",
                         };
                         doc.set_attr(node, plain, new)?;
-                        data = doc.to_bytes();
+                    } else {
+                        // The old id means another part of this slide, which
+                        // a redraw would write over.
+                        let mut all = Vec::new();
+                        descendants(&doc, doc.root(), &mut all);
+                        let holder = all.into_iter().find(|&n| {
+                            xml::local(&doc, n) == "ext" && doc.children(n).any(|c| c == node)
+                        });
+                        doc.remove(holder.unwrap_or(node))?;
                     }
+                    data = doc.to_bytes();
                 }
             }
             self.deck

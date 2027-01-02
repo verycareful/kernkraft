@@ -5,7 +5,7 @@
 //! a merged block is worked on as one rectangle and written back as the spans
 //! and continuations of its cells.
 
-use kernkraft_opc::NodeId;
+use kernkraft_opc::{NodeId, XmlDoc};
 
 use super::paint;
 use super::text_box::{length, TextAnchor, TextDirection};
@@ -685,6 +685,39 @@ impl Tree<'_> {
                 let end = at.saturating_add(*count);
                 if *at >= whole || end > whole || *count == whole {
                     return Err(PptxError::BadPosition);
+                }
+                // A merged block's text is in its first cell. Where that cell
+                // goes and the block stays, the text moves to the next one.
+                let before = self.doc.clone();
+                for block in &merges {
+                    let (start, length) = if down {
+                        (block.row, block.rows)
+                    } else {
+                        (block.column, block.columns)
+                    };
+                    if start < *at || start >= end || start + length <= end {
+                        continue;
+                    }
+                    let next = if down {
+                        grid.cells[end][block.column]
+                    } else {
+                        grid.cells[block.row][end]
+                    };
+                    let own = |doc: &XmlDoc, cell| {
+                        doc.children(cell)
+                            .filter(|&c| matches!(xml::local(doc, c), "txBody" | "tcPr"))
+                            .collect::<Vec<_>>()
+                    };
+                    for child in own(self.doc, next) {
+                        self.doc.remove(child)?;
+                    }
+                    for (index, child) in own(&before, grid.cells[block.row][block.column])
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let copy = self.doc.import(&before, child);
+                        self.doc.insert(next, index, copy)?;
+                    }
                 }
                 if down {
                     for &row in &grid.rows[*at..end] {

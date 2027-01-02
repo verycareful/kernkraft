@@ -664,6 +664,33 @@ impl EditSession {
         self.new_diagram(drafts, slide, chosen, &sample(chosen.category))
     }
 
+    /// Whether a data part of `slide` other than `own` names the drawing `id`.
+    fn drawing_is_anothers(
+        &mut self,
+        drafts: &mut Drafts,
+        slide: SlideId,
+        own: &PartName,
+        id: &str,
+    ) -> Result<bool, PptxError> {
+        let others: Vec<PartName> = self
+            .drafted(drafts, slide)?
+            .rels
+            .iter()
+            .filter(|r| r.kind.ends_with("/diagramData"))
+            .filter_map(|r| match &r.target {
+                Target::Part(name) if name != own => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        for name in others {
+            let data = self.draft_part(drafts, &name)?;
+            if edit::drawing(&data.doc) == Some(id) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Lays the diagram `shape` of `slide` out as its drafts stand and makes
     /// that its stored drawing.
     pub(super) fn redraw_diagram(
@@ -696,8 +723,19 @@ impl EditSession {
         self.deck
             .package
             .set_relationships(Some(&new), &drawn.rels)?;
+        // The id is taken over only where it is a drawing no other diagram of
+        // the slide calls its own.
+        let named = match named {
+            Some(id) if !self.drawing_is_anothers(drafts, slide, &on.data, &id)? => Some(id),
+            _ => None,
+        };
         let draft = self.drafted(drafts, slide)?;
-        let kept = named.filter(|id| draft.rels.iter().any(|r| &r.id == id));
+        let kept = named.filter(|id| {
+            draft
+                .rels
+                .iter()
+                .any(|r| &r.id == id && r.kind == DRAWING_KIND)
+        });
         match kept {
             Some(id) => {
                 for relationship in draft.rels.iter_mut().filter(|r| r.id == id) {

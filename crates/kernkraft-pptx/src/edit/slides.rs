@@ -143,6 +143,10 @@ pub enum Look {
     Target,
 }
 
+/// How far a part copied with a slide may be from it, link by link. Each link
+/// is a call, and a thread's stack holds only so many.
+const MOST_LINKED: usize = 64;
+
 impl SlideOp {
     pub(super) fn name(&self) -> &'static str {
         match self {
@@ -846,6 +850,7 @@ impl EditSession {
         &mut self,
         name: &PartName,
         copied: &mut BTreeMap<PartName, PartName>,
+        depth: usize,
     ) -> Result<PartName, PptxError> {
         const SHARED: [&str; 7] = [
             "/slide",
@@ -859,6 +864,11 @@ impl EditSession {
         const SOUNDS: [&str; 3] = ["/audio", "/video", "/media"];
         if let Some(done) = copied.get(name) {
             return Ok(done.clone());
+        }
+        if depth > MOST_LINKED {
+            return Err(PptxError::Unsupported(
+                "a slide with so long a chain of linked parts".to_owned(),
+            ));
         }
         let new = self.deck.free_name(name.as_str())?;
         let content = self
@@ -885,7 +895,7 @@ impl EditSession {
                         // A notes slide names its slide: the new one.
                         Some(done) => done.clone(),
                         None if shared || self.deck.package.part(to).is_err() => to.clone(),
-                        None => self.copy_part(to, copied)?,
+                        None => self.copy_part(to, copied, depth + 1)?,
                     })
                 }
                 other => other.clone(),
@@ -1433,7 +1443,7 @@ impl EditSession {
                 for (at, (_, part)) in (last + 1..).zip(copies) {
                     // Links added since the file was read stand in the copy
                     // under the same ids.
-                    let copy = self.copy_part(part, &mut BTreeMap::new())?;
+                    let copy = self.copy_part(part, &mut BTreeMap::new(), 0)?;
                     let slide = self.list_slide(drafts, &copy, at)?;
                     self.anchor_comments(drafts, &copy, slide)?;
                     changed.slides.push(slide);

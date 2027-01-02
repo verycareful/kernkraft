@@ -457,3 +457,32 @@ fn a_join_that_would_remove_more_than_text_is_refused() {
         );
     }
 }
+
+#[test]
+fn an_edit_keeps_the_bytes_of_the_package_that_cannot_be_decoded() {
+    let mut parts = entries(&[("a.xhtml", &xhtml("<p>one</p>"))]);
+    let opf = parts
+        .iter_mut()
+        .find(|(name, _)| name.ends_with(".opf"))
+        .unwrap();
+    let text = String::from_utf8(opf.1.clone()).unwrap();
+    let at = text.find("<dc:identifier").unwrap();
+    // A Latin-1 copyright sign in a file that says nothing, so UTF-8.
+    let mut bytes = text.as_bytes()[..at].to_vec();
+    bytes.extend(b"<dc:rights>\xA9 me</dc:rights>");
+    bytes.extend(&text.as_bytes()[at..]);
+    let name = opf.0.clone();
+    opf.1 = bytes;
+    let fixture = written(&parts);
+    let mut book = open(&fixture.path);
+    book.apply(BookOp::SetMetadata {
+        title: Some("Renamed".to_string()),
+        authors: None,
+        language: None,
+    })
+    .unwrap();
+    book.save(&[]).unwrap();
+    let saved = entry(&fixture.path, &name);
+    assert!(saved.windows(4).any(|w| w == b"\xA9 me"));
+    assert!(saved.windows(7).any(|w| w == b"Renamed"));
+}

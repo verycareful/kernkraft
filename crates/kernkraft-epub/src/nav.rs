@@ -51,7 +51,7 @@ fn plain(text: &str) -> String {
 
 impl Toc {
     pub fn read(bytes: &[u8], path: &str, kind: TocKind, depth: usize) -> Result<Toc, EpubError> {
-        let mut decoded = charset::decode(bytes);
+        let mut decoded = charset::decode_keeping(bytes);
         let source = std::mem::take(&mut decoded.text);
         let markup = Markup::parse(source, dialect(kind), depth, path)?;
         Ok(Toc {
@@ -132,7 +132,7 @@ impl Toc {
                 })
                 .filter(|fragment| !fragment.is_empty()),
             target: link.map(|href| resolve(base, href)),
-            label: label.unwrap_or_default(),
+            label: charset::shown(&label.unwrap_or_default()),
         }
     }
 
@@ -189,6 +189,7 @@ impl Toc {
             decoded: Decoded {
                 bom: self.decoded.bom,
                 charset: self.decoded.charset,
+                kept: self.decoded.kept,
                 text: String::new(),
             },
             depth: self.depth,

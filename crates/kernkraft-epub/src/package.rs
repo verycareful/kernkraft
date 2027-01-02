@@ -51,7 +51,7 @@ fn plain(text: &str) -> String {
 
 impl Package {
     pub fn read(bytes: &[u8], path: &str, depth: usize) -> Result<Package, EpubError> {
-        let mut decoded = charset::decode(bytes);
+        let mut decoded = charset::decode_keeping(bytes);
         let source = std::mem::take(&mut decoded.text);
         let markup = Markup::parse(source, Dialect::Xml, depth, path)?;
         let missing = |what: &str| EpubError::Malformed {
@@ -112,7 +112,10 @@ impl Package {
         };
         let title = values("title").into_iter().next().unwrap_or_default();
         let language = values("language").into_iter().next().unwrap_or_default();
-        let authors = values("creator");
+        let authors: Vec<String> = values("creator")
+            .iter()
+            .map(|a| charset::shown(a))
+            .collect();
         Ok(Package {
             path: path.to_owned(),
             markup,
@@ -122,7 +125,7 @@ impl Package {
             spine,
             items,
             spine_items,
-            title,
+            title: charset::shown(&title),
             authors,
             language,
             pages_right_to_left,

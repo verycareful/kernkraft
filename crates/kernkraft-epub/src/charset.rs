@@ -32,6 +32,101 @@ pub(crate) struct Decoded {
     pub bom: bool,
     pub charset: Charset,
     pub text: String,
+    /// Whether `text` holds stand-ins for bytes it could not read, which
+    /// [`Decoded::encode`] writes back as they were.
+    pub kept: bool,
+}
+
+/// Where the stand-ins for unread bytes and for unpaired UTF-16 surrogates
+/// begin: private use characters, which XML carries like any other.
+const BYTES: u32 = 0x10_F000;
+const SURROGATES: u32 = 0x10_D000;
+const FIRST_SURROGATE: u32 = 0xD800;
+const LAST_SURROGATE: u32 = 0xDFFF;
+
+/// The byte or the surrogate `c` stands in for.
+enum Unread {
+    Byte(u8),
+    Surrogate(u16),
+}
+
+fn unread(c: char) -> Option<Unread> {
+    let code = u32::from(c);
+    if let Some(byte) = code.checked_sub(BYTES).and_then(|b| u8::try_from(b).ok()) {
+        return Some(Unread::Byte(byte));
+    }
+    let unit = code.checked_sub(SURROGATES)?;
+    (FIRST_SURROGATE..=LAST_SURROGATE)
+        .contains(&unit)
+        .then(|| u16::try_from(unit).ok().map(Unread::Surrogate))
+        .flatten()
+}
+
+fn stand_in(byte: u8) -> char {
+    char::from_u32(BYTES + u32::from(byte)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// `text` as it is shown: a stand-in reads as U+FFFD.
+pub(crate) fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| match unread(c) {
+            Some(_) => char::REPLACEMENT_CHARACTER,
+            None => c,
+        })
+        .collect()
+}
+
+/// As [`decode`], for a document that is rewritten whole: what the encoding
+/// cannot read stays in the text as stand-ins, so that an edit elsewhere
+/// writes it back byte for byte.
+pub(crate) fn decode_keeping(bytes: &[u8]) -> Decoded {
+    let mut decoded = decode(bytes);
+    // A document that holds these characters itself is not given stand-ins,
+    // which could not be told from them.
+    if decoded.is_lossless(bytes) || decoded.text.chars().any(|c| unread(c).is_some()) {
+        return decoded;
+    }
+    let marked = match (decoded.bom, decoded.charset) {
+        (false, _) => 0,
+        (true, Charset::Utf16Le | Charset::Utf16Be) => 2,
+        (true, _) => 3,
+    };
+    let rest = &bytes[marked..];
+    decoded.text = match decoded.charset {
+        Charset::Utf8 | Charset::Ascii => rest
+            .utf8_chunks()
+            .flat_map(|chunk| {
+                let valid = chunk.valid().chars();
+                valid.chain(chunk.invalid().iter().map(|&b| stand_in(b)))
+            })
+            .collect(),
+        Charset::Utf16Le => utf16_keeping(rest, u16::from_le_bytes),
+        Charset::Utf16Be => utf16_keeping(rest, u16::from_be_bytes),
+        Charset::Latin1 => decoded.text,
+        Charset::Windows1252 => rest
+            .iter()
+            .map(|&b| match cp1252(b) {
+                char::REPLACEMENT_CHARACTER => stand_in(b),
+                c => c,
+            })
+            .collect(),
+    };
+    decoded.kept = true;
+    decoded
+}
+
+fn utf16_keeping(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
+    let (pairs, odd) = bytes.as_chunks::<2>();
+    let mut text: String = char::decode_utf16(pairs.iter().map(|c| unit(*c)))
+        .map(|c| {
+            c.unwrap_or_else(|lone| {
+                let code = SURROGATES + u32::from(lone.unpaired_surrogate());
+                char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
+        })
+        .collect();
+    text.extend(odd.iter().map(|&b| stand_in(b)));
+    text
 }
 
 /// Reads `bytes` in the encoding they are marked or declared as. A byte that
@@ -56,6 +151,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Decoded {
         bom: marked > 0,
         charset,
         text,
+        kept: false,
     }
 }
 
@@ -156,7 +252,26 @@ impl Decoded {
             (true, Charset::Utf16Be) => vec![0xFE, 0xFF],
             (true, _) => vec![0xEF, 0xBB, 0xBF],
         };
-        out.extend(self.charset.encode(text)?);
+        if !self.kept {
+            out.extend(self.charset.encode(text)?);
+            return Some(out);
+        }
+        let mut from = 0;
+        for (at, c) in text.char_indices() {
+            let Some(found) = unread(c) else {
+                continue;
+            };
+            out.extend(self.charset.encode(&text[from..at])?);
+            match found {
+                Unread::Byte(byte) => out.push(byte),
+                Unread::Surrogate(unit) => out.extend(match self.charset {
+                    Charset::Utf16Be => unit.to_be_bytes(),
+                    _ => unit.to_le_bytes(),
+                }),
+            }
+            from = at + c.len_utf8();
+        }
+        out.extend(self.charset.encode(&text[from..])?);
         Some(out)
     }
 

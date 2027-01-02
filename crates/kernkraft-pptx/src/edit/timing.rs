@@ -8,12 +8,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use kernkraft_opc::{Limits, Name, NodeId, PartName, XmlDoc};
+use kernkraft_opc::{Limits, Name, NodeId, PartName, Relationship, XmlDoc};
 
 use super::timing_types::{
     CustomShowOp, EffectClass, EffectStart, MediaChange, TimingOp, TransitionChange,
 };
-use super::{Changed, Drafts, EditSession};
+use super::{relate, Changed, Drafts, EditSession};
 use crate::clips::{self, ClipKind};
 use crate::deck::Part;
 use crate::transition::FAST;
@@ -1359,6 +1359,29 @@ fn kind_named(name: &str) -> Result<TransitionKind, PptxError> {
 }
 
 /// The `p:transition` of a slide, or the `mc:AlternateContent` holding it.
+/// Relates `part` to each sound a transition copied from another slide
+/// names: a relationship id means nothing outside the part that has it.
+fn carry_sounds(part: &mut Part, from: &[Relationship], copy: NodeId) -> Result<(), PptxError> {
+    for node in under(&part.doc, copy) {
+        for namespace in xml::RELATIONSHIPS {
+            let Some(id) = part.doc.attr(node, Some(namespace), "embed") else {
+                continue;
+            };
+            let Some(found) = from.iter().find(|r| r.id == id) else {
+                continue;
+            };
+            let id = relate(part, found.kind.clone(), found.target.clone());
+            let embed = Name {
+                namespace: Some(namespace),
+                prefix: "r",
+                local: "embed",
+            };
+            part.doc.set_attr(node, embed, &id)?;
+        }
+    }
+    Ok(())
+}
+
 fn transition_node(doc: &XmlDoc) -> Option<NodeId> {
     doc.children(doc.root()).find(|&c| {
         xml::local(doc, c) == "transition"
@@ -1583,7 +1606,8 @@ impl EditSession {
                 changed.slides.push(slide);
             }
             TimingOp::ApplyToAll => {
-                let source = self.deck.part(&name)?.doc.clone();
+                let from = self.deck.part(&name)?;
+                let (source, rels) = (from.doc.clone(), from.rels.clone());
                 let node = transition_node(&source);
                 let others: Vec<(SlideId, PartName)> = self
                     .deck
@@ -1593,15 +1617,16 @@ impl EditSession {
                     .map(|id| Ok((id, self.deck.slide_part(id)?.clone())))
                     .collect::<Result<_, PptxError>>()?;
                 for (id, other) in others {
-                    let doc = &mut self.draft_part(drafts, &other)?.doc;
+                    let part = self.draft_part(drafts, &other)?;
                     match node {
                         Some(node) => {
-                            let copy = doc.import(&source, node);
-                            place_transition(doc, copy)?;
+                            let copy = part.doc.import(&source, node);
+                            place_transition(&mut part.doc, copy)?;
+                            carry_sounds(part, &rels, copy)?;
                         }
                         None => {
-                            if let Some(old) = transition_node(doc) {
-                                doc.remove(old)?;
+                            if let Some(old) = transition_node(&part.doc) {
+                                part.doc.remove(old)?;
                             }
                         }
                     }

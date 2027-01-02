@@ -577,7 +577,27 @@ impl EditSession {
                 changed.slides.push(page);
             }
         }
-        for &(target, top) in &drafts.touched {
+        // A change with no step could not be undone, and the next save would
+        // write it.
+        if let Err(error) = self.fit_touched(&drafts.touched, &mut parts, &mut changed) {
+            for (before, _) in &parts {
+                self.deck.put_part(before.clone());
+            }
+            return Err(error);
+        }
+        self.history
+            .record(name, parts, changed.clone(), typing, join);
+        Ok(changed)
+    }
+
+    /// Fits what each touched text belongs to, and notes its layer.
+    fn fit_touched(
+        &mut self,
+        touched: &[(TextTarget, u32)],
+        parts: &mut [Change],
+        changed: &mut Changed,
+    ) -> Result<(), PptxError> {
+        for &(target, top) in touched {
             let name = self.deck.slide_part(target.slide)?.clone();
             let Some(change) = parts.iter_mut().find(|(b, _)| b.name == name) else {
                 continue;
@@ -590,9 +610,7 @@ impl EditSession {
             }
             changed.layer(target.slide, Deck::layer_of(top));
         }
-        self.history
-            .record(name, parts, changed.clone(), typing, join);
-        Ok(changed)
+        Ok(())
     }
 
     /// The part with the box or the text of `target` fitted to the other,
@@ -904,7 +922,13 @@ fn relate(part: &mut Part, kind: String, target: Target) -> String {
         .filter_map(|r| r.id.strip_prefix("rId")?.parse::<u64>().ok())
         .max()
         .unwrap_or(0);
-    let id = format!("rId{}", highest + 1);
+    // A file may name the highest number there is; a lower one is then free.
+    let number = highest.checked_add(1).unwrap_or_else(|| {
+        (1..)
+            .find(|n| !part.rels.iter().any(|r| r.id == format!("rId{n}")))
+            .unwrap_or(highest)
+    });
+    let id = format!("rId{number}");
     part.rels.push(Relationship {
         id: id.clone(),
         kind,

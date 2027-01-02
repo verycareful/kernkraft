@@ -1284,7 +1284,9 @@ fn solve(
         d -= 1;
         tail.push((b, d));
     }
-    if b - a == 1 {
+    if (b - a).saturating_mul(d - c) > MOST_COMPARED {
+        resync(old, new, a..b, c..d, out);
+    } else if b - a == 1 {
         if let Some(found) = (c..d).find(|&at| new[at] == old[a]) {
             out.push((a, found));
         }
@@ -1302,6 +1304,45 @@ fn solve(
         solve(old, new, middle..b, c + split..d, out);
     }
     out.extend(tail.into_iter().rev());
+}
+
+/// The pairs of token counts beyond which the longest common subsequence,
+/// whose time is their product, is not looked for.
+const MOST_COMPARED: usize = 4_000_000;
+/// How far ahead [`resync`] looks for the two texts to agree again.
+const LOOKED_AHEAD: usize = 64;
+
+/// A common subsequence of two long spans in near linear time: equal tokens
+/// are paired, and after a difference the nearest place where two in a row
+/// agree again is taken. Changes spread through a long block, as a replace
+/// all leaves them, are each short, so each is found.
+fn resync(
+    old: &[&str],
+    new: &[String],
+    old_span: Range<usize>,
+    new_span: Range<usize>,
+    out: &mut Vec<(usize, usize)>,
+) {
+    let (mut a, mut c) = (old_span.start, new_span.start);
+    let agree = |a: usize, c: usize| {
+        old[a] == new[c]
+            && (a + 1 >= old_span.end || c + 1 >= new_span.end || old[a + 1] == new[c + 1])
+    };
+    while a < old_span.end && c < new_span.end {
+        if old[a] == new[c] {
+            out.push((a, c));
+            a += 1;
+            c += 1;
+            continue;
+        }
+        let next = (1..=2 * LOOKED_AHEAD).find_map(|skipped| {
+            (0..=skipped)
+                .map(|of_old| (a + of_old, c + skipped - of_old))
+                .find(|&(i, j)| i < old_span.end && j < new_span.end && agree(i, j))
+        });
+        // Nothing near agrees: both go on past what was looked at.
+        (a, c) = next.unwrap_or((a + LOOKED_AHEAD, c + LOOKED_AHEAD));
+    }
 }
 
 fn has_style(looks: &Looks, style: Style) -> bool {

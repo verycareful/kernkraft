@@ -304,3 +304,41 @@ fn a_copy_that_cannot_be_read_is_reported() {
     assert_eq!(lost, 1);
     assert!(xml.contains("Two words"), "{xml}");
 }
+
+#[test]
+fn a_title_masters_own_colours_are_its_layouts() {
+    let mut own = SCHEME;
+    own[0] = 0x00AB_CDEF;
+    let title = container(
+        0,
+        0x03EE,
+        &[
+            slide_atom(2, MASTER_ID, 0x1),
+            drawing(&[], None),
+            scheme_atom(own),
+        ],
+    );
+    let slide = container(
+        0,
+        0x03EE,
+        &[
+            slide_atom(0, MASTER_ID + 1, 0x7),
+            drawing(&[], None),
+            scheme_atom(own),
+        ],
+    );
+    let mut parts = Parts::default();
+    parts.masters.push((4, MASTER_ID + 1));
+    parts.slides.push((3, 256, Vec::new()));
+    let mut made = Made::default();
+    made.add(DOCUMENT, document(&parts));
+    made.add(MASTER, main_master(&[], &[]));
+    made.add(4, title);
+    made.add(3, slide);
+    let (deck, _) = read(&made.bytes()).unwrap();
+    let theme = saved(deck, "/ppt/theme/themeOverride1.xml");
+    assert!(theme.contains("ABCDEF"), "{theme}");
+    let (deck, _) = read(&made.bytes()).unwrap();
+    let layout = saved(deck, "/ppt/slideLayouts/_rels/slideLayout1.xml.rels");
+    assert!(layout.contains("themeOverride1.xml"), "{layout}");
+}

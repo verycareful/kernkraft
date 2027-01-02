@@ -536,6 +536,28 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
     }
 
     /// The layout a slide takes, made the first time one like it is wanted.
+    /// Gives the part `relations` are of the colours `scheme` in place of
+    /// those of master `at`.
+    fn override_scheme(&mut self, at: usize, scheme: Scheme, relations: &mut Relations) {
+        let number = self
+            .parts
+            .iter()
+            .filter(|p| p.content_type == OVERRIDE_TYPE)
+            .count()
+            + 1;
+        let name = format!("/ppt/theme/themeOverride{number}.xml");
+        let colours = self.theme(&self.masters[at].look, at + 1, scheme);
+        self.parts.push(Made {
+            name: name.clone(),
+            content_type: OVERRIDE_TYPE.to_owned(),
+            text: format!(
+                "{PROLOG}<a:themeOverride xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">{colours}</a:themeOverride>"
+            ),
+            relations: Vec::new(),
+        });
+        relations.add("themeOverride", &name);
+    }
+
     fn layout(&mut self, key: LayoutKey) -> Result<String, PptError> {
         if let Some((_, name)) = self.layouts.iter().find(|(k, _)| *k == key) {
             return Ok(name.clone());
@@ -577,6 +599,14 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
             relations = page.relations;
             show = sheet.follows_objects;
             made = page.used;
+            // A title master's own colours are the layout's.
+            let own = sheet
+                .scheme
+                .filter(|_| !sheet.follows_scheme)
+                .filter(|s| *s != self.masters[at].scheme);
+            if let Some(scheme) = own {
+                self.override_scheme(at, scheme, &mut relations);
+            }
         }
         // Placeholders the title master does not give.
         for (n, place) in key.places.iter().enumerate() {
@@ -710,17 +740,7 @@ impl<'a, 'b: 'a> Builder<'a, 'b> {
                 .filter(|_| !sheet.follows_scheme)
                 .filter(|s| *s != self.masters[at].scheme);
             if let Some(scheme) = own_scheme {
-                let name = format!("/ppt/theme/themeOverride{}.xml", n + 1);
-                self.parts.push(Made {
-                    name: name.clone(),
-                    content_type: OVERRIDE_TYPE.to_owned(),
-                    text: format!(
-                        "{PROLOG}<a:themeOverride xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">{}</a:themeOverride>",
-                        self.theme(&self.masters[at].look, at + 1, scheme)
-                    ),
-                    relations: Vec::new(),
-                });
-                relations.add("themeOverride", &name);
+                self.override_scheme(at, scheme, &mut relations);
             }
             let transition = sheet.show.map_or_else(String::new, |show| {
                 let (element, lost) = transition::element(&show, &mut self.links, &mut relations);

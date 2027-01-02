@@ -368,10 +368,16 @@ impl CompoundFile {
 
     /// Every storage and stream below the root, with the streams' bytes.
     pub fn items(&self) -> Result<Vec<Item>, OpcError> {
-        self.items_of(0, &mut Vec::new())
+        self.items_of(0, &mut Vec::new(), &mut 0)
     }
 
-    fn items_of(&self, storage: usize, path: &mut Vec<String>) -> Result<Vec<Item>, OpcError> {
+    /// `held` counts the stream bytes copied out so far.
+    fn items_of(
+        &self,
+        storage: usize,
+        path: &mut Vec<String>,
+        held: &mut usize,
+    ) -> Result<Vec<Item>, OpcError> {
         if path.len() > DEEPEST_STORAGE {
             return Err(malformed("its storages nest too deeply"));
         }
@@ -381,13 +387,19 @@ impl CompoundFile {
             path.push(entry.name.clone());
             let name = entry.name.clone();
             if entry.kind == STORAGE {
-                let items = self.items_of(child, path)?;
+                let items = self.items_of(child, path, held)?;
                 out.push(Item::Storage { name, items });
             } else {
                 let names: Vec<&str> = path.iter().map(String::as_str).collect();
                 let data = self
                     .stream(&names)?
                     .ok_or_else(|| malformed("a stream cannot be read"))?;
+                // Entries may name the same sectors, each claiming up to the
+                // file's length: together they cannot hold more than it.
+                *held = held.saturating_add(data.len());
+                if *held > self.bytes.len() {
+                    return Err(malformed("its streams hold more than the file"));
+                }
                 out.push(Item::Stream { name, data });
             }
             path.pop();

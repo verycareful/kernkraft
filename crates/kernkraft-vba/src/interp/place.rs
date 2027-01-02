@@ -272,7 +272,7 @@ impl Interpreter<'_, '_> {
                 Value::Record(Box::new(Record {
                     def: *def,
                     fields,
-                    charge,
+                    _charge: charge,
                 }))
             }
             Type::Array(elem) => Value::Array(Box::new(Array::unallocated(

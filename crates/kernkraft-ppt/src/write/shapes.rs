@@ -285,6 +285,21 @@ fn string(p: &Properties, id: u16) -> Option<String> {
     Some(String::from_utf16_lossy(&units))
 }
 
+/// A WordArt string: UTF-16, closed by a zero unit ([MS-ODRAW] 2.3.22.1).
+fn wordart(data: &[u8]) -> TextBody {
+    TextBody {
+        kind: text_type::OTHER,
+        chars: data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .take_while(|&unit| unit != 0)
+            .collect(),
+        ..TextBody::default()
+    }
+}
+
 fn default_name(shape: &Shape) -> String {
     let base = if table::is_table(shape) {
         "Table"
@@ -391,8 +406,8 @@ impl<'a> Writer<'a, '_, '_> {
         let placed = place.map(|at| transform(shape, at));
         let body = self.body(shape)?;
         let has_text = body.as_ref().is_some_and(|b| !b.chars.is_empty());
-        if properties.get(PICTURE).is_some() && held.is_none() && !has_text {
-            return self.picture(shape, &properties, placed);
+        if properties.get(PICTURE).is_some() && !has_text {
+            return self.picture(shape, held, &properties, placed);
         }
         if geometry::is_line(shape.kind) && !has_text && held.is_none() {
             return Ok(self.connector(shape, &properties, placed));
@@ -484,6 +499,7 @@ impl<'a> Writer<'a, '_, '_> {
     fn picture(
         &mut self,
         shape: &Shape<'a>,
+        held: Option<PlaceholderKind>,
         p: &Properties,
         placed: Option<Transform>,
     ) -> Result<String, PptError> {
@@ -491,7 +507,7 @@ impl<'a> Writer<'a, '_, '_> {
         let Some(id) = self.embed(number)? else {
             self.lost
                 .push("a picture in a form a deck cannot hold".to_owned());
-            return self.sp(shape, None, p, placed, None);
+            return self.sp(shape, held, p, placed, None);
         };
         // Cropping is a 16.16 fraction of the picture from each side.
         let crop = |id: u16| i64::from(p.signed(id).unwrap_or(0)) * 100_000 / FIXED_ONE;
@@ -522,8 +538,9 @@ impl<'a> Writer<'a, '_, '_> {
         let fill = self.fill(&without_default_fill(shape, p))?;
         let line = look::line(&without_default_line(shape, p), false);
         let xfrm = placed.map(|t| t.element("")).unwrap_or_default();
+        let ph = held.map_or_else(String::new, |held| self.place(held, text_type::OTHER));
         Ok(format!(
-            "<p:pic><p:nvPicPr>{}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
+            "<p:pic><p:nvPicPr>{}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr>{ph}</p:nvPr></p:nvPicPr>\
              <p:blipFill><a:blip r:embed=\"{id}\"/>{source}<a:stretch><a:fillRect/></a:stretch></p:blipFill>\
              <p:spPr>{xfrm}{geometry}{fill}{line}{}</p:spPr></p:pic>",
             self.identity(shape),
@@ -564,9 +581,15 @@ impl<'a> Writer<'a, '_, '_> {
         placed: Option<Transform>,
         body: Option<TextBody>,
     ) -> Result<String, PptError> {
-        if p.data(WORDART_TEXT).is_some() {
-            self.lost.push("WordArt, kept as plain text".to_owned());
-        }
+        // WordArt's words are a property of the shape, not its text.
+        let body = match p.data(WORDART_TEXT) {
+            Some(data) => {
+                self.lost.push("WordArt, kept as plain text".to_owned());
+                body.filter(|b| !b.chars.is_empty())
+                    .or_else(|| Some(wordart(data)))
+            }
+            None => body,
+        };
         let own = held.is_some() && !self.role.is_master();
         let shows = |id: u16| !own || p.get(id).is_some();
         let geometry = if own && shape.kind == 1 && p.data(0x0145).is_none() {
@@ -574,7 +597,14 @@ impl<'a> Writer<'a, '_, '_> {
         } else {
             self.geometry(shape.kind, p, &placed)
         };
-        let fill = if shows(prop::FILL_FLAGS) || shows(prop::FILL_COLOUR) {
+        // A picture shape with words keeps both: the picture fills it.
+        let picture = match p.get(PICTURE) {
+            Some(number) => self.embed(number)?,
+            None => None,
+        };
+        let fill = if let Some(id) = picture {
+            format!("<a:blipFill><a:blip r:embed=\"{id}\"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>")
+        } else if shows(prop::FILL_FLAGS) || shows(prop::FILL_COLOUR) {
             self.fill(p)?
         } else {
             String::new()
@@ -587,24 +617,11 @@ impl<'a> Writer<'a, '_, '_> {
         let xfrm = placed.map(|t| t.element("")).unwrap_or_default();
         let (nv, ph) = match held {
             Some(held) => {
-                let index = match held.index {
-                    Some(index) => index,
-                    None if held.counted => {
-                        let index = self.next_index;
-                        self.next_index += 1;
-                        index
-                    }
-                    None => 0,
-                };
                 let text = body.as_ref().map_or(text_type::OTHER, |b| b.kind);
-                self.used.push(PlaceUsed {
-                    placement: held,
-                    index,
-                    text,
-                });
+                let ph = self.place(held, text);
                 (
                     "<p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>".to_owned(),
-                    held.element(index),
+                    ph,
                 )
             }
             None => {
@@ -635,6 +652,25 @@ impl<'a> Writer<'a, '_, '_> {
     }
 
     /// `body` with what the shape's own newer copy adds to it.
+    /// The `p:ph` of a shape that stands in a place, noted as used.
+    fn place(&mut self, held: PlaceholderKind, text: u32) -> String {
+        let index = match held.index {
+            Some(index) => index,
+            None if held.counted => {
+                let index = self.next_index;
+                self.next_index += 1;
+                index
+            }
+            None => 0,
+        };
+        self.used.push(PlaceUsed {
+            placement: held,
+            index,
+            text,
+        });
+        held.element(index)
+    }
+
     fn with_copy(&mut self, shape: &Shape<'a>, mut body: TextBody) -> TextBody {
         if let Some(blob) = shape.properties.data(metro::METRO_BLOB) {
             match metro::read(blob, &body, self.limits) {

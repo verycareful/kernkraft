@@ -97,7 +97,8 @@ fn checked(settings: &HeaderFooter) -> Result<(), PptxError> {
         .into_iter()
         .flatten()
         .chain(typed)
-        .all(|t| t.chars().all(|c| !c.is_control()));
+        // A line end parts the paragraphs of a footer that has several.
+        .all(|t| t.chars().all(|c| c == '\n' || !c.is_control()));
     if clean {
         Ok(())
     } else {
@@ -120,7 +121,10 @@ fn body(doc: &XmlDoc, node: NodeId) -> Option<NodeId> {
 /// field's properties.
 fn paragraph(content: &Content) -> String {
     match content {
-        Content::Text(text) => format!("<a:p><a:r><a:t>{}</a:t></a:r></a:p>", escape(text)),
+        Content::Text(text) => text
+            .split('\n')
+            .map(|line| format!("<a:p><a:r><a:t>{}</a:t></a:r></a:p>", escape(line)))
+            .collect(),
         Content::Field { kind, value } => format!(
             "<a:p><a:fld id=\"{}\" type=\"{}\"><a:t>{}</a:t></a:fld></a:p>",
             guid(),
@@ -133,6 +137,10 @@ fn paragraph(content: &Content) -> String {
 /// Makes the placeholder at `node` say `content`, keeping the look of its
 /// first run.
 fn write(doc: &mut XmlDoc, node: NodeId, content: &Content) -> Result<(), PptxError> {
+    // What already says the same keeps its fields, paragraphs and looks.
+    if says(doc, node, content) {
+        return Ok(());
+    }
     let body = match body(doc, node) {
         Some(body) => body,
         None => {
@@ -160,15 +168,16 @@ fn write(doc: &mut XmlDoc, node: NodeId, content: &Content) -> Result<(), PptxEr
         || doc.children(body).count(),
         |p| doc.children(body).position(|c| c == p).unwrap_or_default(),
     );
-    let made = graft(doc, body, at, &paragraph(content))?[0];
-    let run = doc.children(made).next();
-    if let (Some(look), Some(run)) = (look, run) {
-        let copy = super::body::copy(doc, look);
-        doc.insert(run, 0, copy)?;
-    }
-    if let Some(shape) = shape {
-        let copy = super::body::copy(doc, shape);
-        doc.insert(made, 0, copy)?;
+    for made in graft(doc, body, at, &paragraph(content))? {
+        let run = doc.children(made).next();
+        if let (Some(look), Some(run)) = (look, run) {
+            let copy = super::body::copy(doc, look);
+            doc.insert(run, 0, copy)?;
+        }
+        if let Some(shape) = shape {
+            let copy = super::body::copy(doc, shape);
+            doc.insert(made, 0, copy)?;
+        }
     }
     for old in paragraphs {
         doc.remove(old)?;
@@ -176,24 +185,88 @@ fn write(doc: &mut XmlDoc, node: NodeId, content: &Content) -> Result<(), PptxEr
     Ok(())
 }
 
+/// Whether the placeholder at `node` already says `content`. A field among
+/// words counts as whatever the words give there: a slide number differs
+/// from slide to slide.
+fn says(doc: &XmlDoc, node: NodeId, content: &Content) -> bool {
+    match (read(doc, node), content) {
+        (Some(Content::Field { kind, .. }), Content::Field { kind: wanted, .. }) => kind == *wanted,
+        (Some(Content::Text(_)), Content::Text(wanted)) => {
+            body(doc, node).is_some_and(|body| fits(&fixed_parts(doc, body), wanted))
+        }
+        _ => false,
+    }
+}
+
+fn push_last(parts: &mut [String], text: &str) {
+    if let Some(last) = parts.last_mut() {
+        last.push_str(text);
+    }
+}
+
+/// The words of a body cut at each field.
+fn fixed_parts(doc: &XmlDoc, body: NodeId) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let paragraphs = doc.children(body).filter(|&c| xml::local(doc, c) == "p");
+    for (number, paragraph) in paragraphs.enumerate() {
+        if number > 0 {
+            push_last(&mut parts, "\n");
+        }
+        for child in doc.children(paragraph) {
+            let text = xml::a_child(doc, child, "t").map(|t| doc.text(t));
+            match xml::local(doc, child) {
+                "r" => push_last(&mut parts, &text.unwrap_or_default()),
+                "br" => push_last(&mut parts, "\n"),
+                "fld" => parts.push(String::new()),
+                _ => {}
+            }
+        }
+    }
+    parts
+}
+
+/// Whether `text` is the fixed `parts` in order with anything between them.
+fn fits(parts: &[String], text: &str) -> bool {
+    let Some((first, rest)) = parts.split_first() else {
+        return false;
+    };
+    let Some((last, middle)) = rest.split_last() else {
+        return first == text;
+    };
+    let Some(mut left) = text
+        .strip_prefix(first.as_str())
+        .and_then(|t| t.strip_suffix(last.as_str()))
+    else {
+        return false;
+    };
+    middle.iter().all(|part| match left.find(part.as_str()) {
+        Some(at) => {
+            left = &left[at + part.len()..];
+            true
+        }
+        None => false,
+    })
+}
+
 /// The words or the field a placeholder shows.
 fn read(doc: &XmlDoc, node: NodeId) -> Option<Content> {
     let body = body(doc, node)?;
-    let paragraphs: Vec<NodeId> = doc
+    // A field alone is the placeholder's content; one among words is part of
+    // what they say.
+    let shown: Vec<NodeId> = doc
         .children(body)
         .filter(|&c| xml::local(doc, c) == "p")
+        .flat_map(|p| doc.children(p))
+        .filter(|&c| matches!(xml::local(doc, c), "r" | "fld" | "br"))
         .collect();
-    let field = paragraphs
-        .iter()
-        .find_map(|&p| doc.children(p).find(|&c| xml::local(doc, c) == "fld"));
-    Some(match field {
-        Some(field) => Content::Field {
+    Some(match shown.as_slice() {
+        &[field] if xml::local(doc, field) == "fld" => Content::Field {
             kind: xml::attr(doc, field, "type").unwrap_or_default().to_owned(),
             value: xml::a_child(doc, field, "t")
                 .map(|t| doc.text(t))
                 .unwrap_or_default(),
         },
-        None => Content::Text(shapes::plain_text(doc, body)),
+        _ => Content::Text(shapes::plain_text(doc, body)),
     })
 }
 

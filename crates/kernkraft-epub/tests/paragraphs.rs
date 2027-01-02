@@ -444,12 +444,16 @@ fn every_place_splits_and_joins_back_or_is_refused() {
 #[test]
 fn a_join_that_would_remove_more_than_text_is_refused() {
     for body in [
-        "<p>A</p><p><img src=\"fig.png\" alt=\"f\"/></p>",
-        "<p>A</p><p><a id=\"page12\"></a><br/></p>",
-        "<p>A</p><p id=\"here\"><br/></p>",
+        "<p>A</p><p><img src=\"fig.png\" alt=\"f\"/> Caption</p>",
+        "<p>A</p><p><a id=\"page12\"></a>Caption</p>",
+        "<p>A</p><p id=\"here\">Caption</p>",
     ] {
         let (_fixture, mut book) = one(body);
+        set(&mut book, 1, "");
         let joined = join(&mut book, 1);
-        assert!(matches!(joined, Err(EpubError::Refused(_))), "{body}");
+        assert!(
+            matches!(joined, Err(EpubError::Refused(_))),
+            "{body}: {joined:?}"
+        );
     }
 }

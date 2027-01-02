@@ -342,11 +342,6 @@ impl EditSession {
         .write())
     }
 
-    fn load(&self, name: &PartName) -> Result<XmlDoc, PptxError> {
-        let bytes = self.deck.package.part(name)?;
-        xml::parse(name, &bytes, &self.deck.options.limits)
-    }
-
     /// One relationship for the clipboard, its part and what that needs added
     /// to `parts`.
     fn carry(

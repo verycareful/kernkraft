@@ -9,6 +9,7 @@
 mod wire;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::path::PathBuf;
 
 use kernkraft_epub::{
@@ -216,6 +217,11 @@ pub struct Engine {
     limits: Limits,
 }
 
+/// Whether the file at `path` may not be written.
+fn read_only(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly())
+}
+
 impl Engine {
     pub fn new() -> Engine {
         Engine::default()
@@ -225,10 +231,12 @@ impl Engine {
         self.jobs.cancel(request.job)
     }
 
-    fn opened(&self, book: Book) -> Fields {
+    fn opened(&self, book: Book, path: &Path) -> Fields {
         let mut fields = Fields::new();
         details(&book, &mut fields);
         standing(&book, &mut fields);
+        // Saving replaces the file whatever its mode, so a host has to ask.
+        fields.insert("readOnly".to_owned(), json!(read_only(path)));
         fields.insert("chapters".to_owned(), chapter_list(&book));
         fields.insert("contents".to_owned(), contents(&book));
         fields.insert("handle".to_owned(), json!(self.sessions.insert(book)));
@@ -237,11 +245,13 @@ impl Engine {
 
     pub fn open(&self, request: OpenRequest) -> Result<Fields, WireError> {
         let running = self.jobs.begin(request.job, None)?;
+        let path = request.path.clone();
         let book = Book::open(&request.path, &self.limits, &running).map_err(wire_error)?;
-        Ok(self.opened(book))
+        Ok(self.opened(book, &path))
     }
 
     pub fn create(&self, request: CreateRequest) -> Result<Fields, WireError> {
+        let path = request.path.clone();
         let new = NewBook {
             title: request.title,
             author: request.author,
@@ -249,7 +259,7 @@ impl Engine {
             chapter_title: request.chapter_title,
         };
         let book = Book::create(&request.path, new).map_err(wire_error)?;
-        Ok(self.opened(book))
+        Ok(self.opened(book, &path))
     }
 
     pub fn close(&self, request: HandleRequest) -> Fields {

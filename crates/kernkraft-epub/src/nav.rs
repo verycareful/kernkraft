@@ -6,6 +6,7 @@
 //! chapters are added, renamed, moved and deleted.
 
 use percent_encoding::percent_decode_str;
+use std::collections::HashMap;
 
 use crate::charset::{self, Decoded};
 use crate::container::{folder, relative, resolve};
@@ -339,12 +340,46 @@ impl Toc {
             } else {
                 toc.points()
             };
-            let Some(point) = points.iter().find(|p| p.target.as_deref() == Some(entry)) else {
+            // Every entry that does not lie in one already taken goes at
+            // once: one parse for each would take the square of their number.
+            let mut found: Vec<Id> = points
+                .iter()
+                .filter(|p| p.target.as_deref() == Some(entry))
+                .map(|p| p.node)
+                .collect();
+            found.sort_by_key(|&node| toc.markup.node(node).span.start);
+            let mut end = 0;
+            let mut from_list: HashMap<Id, usize> = HashMap::new();
+            let mut changes = Vec::new();
+            for node in found {
+                let span = toc.markup.node(node).span.clone();
+                if span.start < end {
+                    continue;
+                }
+                if let Some(list) = toc
+                    .markup
+                    .node(node)
+                    .parent
+                    .filter(|_| toc.kind == TocKind::Nav)
+                {
+                    let held = toc.markup.children_named(list, "li").count();
+                    let gone = from_list.entry(list).or_default();
+                    // The last entry of a list goes alone, which takes the
+                    // list with it.
+                    if *gone > 0 && *gone + 1 >= held {
+                        continue;
+                    }
+                    *gone += 1;
+                }
+                end = span.end;
+                let (own, change) = toc.detach(node, entry);
+                taken.push_str(&own);
+                changes.push(change);
+            }
+            if changes.is_empty() {
                 return Ok((toc, taken));
-            };
-            let (own, change) = toc.detach(point.node, entry);
-            taken.push_str(&own);
-            toc = toc.reparse(vec![change])?;
+            }
+            toc = toc.reparse(changes)?;
         }
     }
 

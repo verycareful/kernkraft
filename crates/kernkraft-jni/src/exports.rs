@@ -78,8 +78,9 @@ fn exchange(
 }
 
 /// Runs a macro of the deck, its events going to `screen`. An exception the
-/// screen throws stops the macro and is thrown on to the caller once the run
-/// has ended.
+/// screen throws is thrown on to the caller once the run has ended, and no
+/// later event reaches the screen. It stops a macro that waits for an answer;
+/// after an event that takes none, the macro runs on to its end.
 #[no_mangle]
 pub extern "system" fn Java_dev_kern_slidesbridge_KernkraftSlides_nativeRunMacro<'local>(
     mut env: EnvUnowned<'local>,

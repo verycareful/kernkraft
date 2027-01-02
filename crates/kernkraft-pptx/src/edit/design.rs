@@ -96,6 +96,12 @@ pub enum DesignOp {
     },
 }
 
+/// A placeholder index past the `highest` in use, from the 13 that new ones
+/// start at. A file may use the highest number there is.
+fn free_index(highest: u32) -> u32 {
+    highest.max(12).checked_add(1).unwrap_or(13)
+}
+
 impl DesignOp {
     pub(super) fn name(&self) -> &'static str {
         match self {
@@ -554,7 +560,7 @@ impl EditSession {
             .map(|(node, ..)| node)
             .collect();
         for node in listed {
-            next += 1;
+            next = next.saturating_add(1);
             master.doc.set_attr(node, plain("id"), &next.to_string())?;
         }
         self.deck.package.set_part(
@@ -722,8 +728,8 @@ impl EditSession {
         let attributes = match kind {
             "title" => " type=\"title\"".to_owned(),
             // Content is the type by default.
-            "obj" => format!(" idx=\"{}\"", highest.max(12) + 1),
-            _ => format!(" type=\"{kind}\" idx=\"{}\"", highest.max(12) + 1),
+            "obj" => format!(" idx=\"{}\"", free_index(highest)),
+            _ => format!(" type=\"{kind}\" idx=\"{}\"", free_index(highest)),
         };
         let run = if prompt.is_empty() {
             String::new()

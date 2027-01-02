@@ -268,7 +268,8 @@ pub(crate) fn unescape(s: &str) -> String {
 /// `text` as it is written in an element or a double-quoted attribute.
 pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    // A pasted form feed or the like would leave the file no longer XML.
+    for c in text.chars().filter(|&c| crate::chapter::allowed_in_xml(c)) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),

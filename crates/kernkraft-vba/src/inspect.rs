@@ -177,8 +177,15 @@ fn module_notices(
                     note(NoticeKind::Automatic, line, procedure);
                 }
             }
-            // The end of a procedure starts the count of the next.
-            codes = 0;
+            // A procedure's header starts the count of the next. `Exit Sub`
+            // and `End Sub` name one without being one.
+            let closes = at
+                .checked_sub(1)
+                .and_then(|b| word(tokens.get(b)))
+                .is_some_and(|w| matches!(w.as_str(), "exit" | "end"));
+            if !closes {
+                codes = 0;
+            }
             continue;
         }
         if begins_statement(tokens, at) {

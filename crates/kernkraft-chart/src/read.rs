@@ -578,7 +578,11 @@ impl<'a> Reader<'a> {
             grouping,
             horizontal,
             vary_colours: self.flag(node, "varyColors", false),
-            gap_width: self.number(node, "gapWidth").unwrap_or(GAP_WIDTH),
+            // A width below none would place bars nowhere (`ST_GapAmount`).
+            gap_width: self
+                .number(node, "gapWidth")
+                .unwrap_or(GAP_WIDTH)
+                .clamp(0.0, 500.0),
             gap_depth: self.number(node, "gapDepth").unwrap_or(GAP_WIDTH),
             overlap: self.number(node, "overlap").unwrap_or(0.0),
             first_slice: self.number(node, "firstSliceAng").unwrap_or(0.0),

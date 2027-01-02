@@ -145,7 +145,7 @@ pub(crate) fn read(
             flags: data.u32(4)?,
             across: data.u32(12)?,
             down: data.u32(16)?,
-            leading: data.f32(40)?,
+            leading: data.f32(36)?,
         })),
         // Image attributes change how edges are sampled.
         8 => None,

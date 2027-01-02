@@ -1191,7 +1191,7 @@ impl Chapter {
 }
 
 /// The Char production of XML 1.0, section 2.2, less the carriage return.
-fn allowed_in_xml(c: char) -> bool {
+pub(crate) fn allowed_in_xml(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
 }
 

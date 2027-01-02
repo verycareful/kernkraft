@@ -544,7 +544,7 @@ fn last_id(doc: &XmlDoc) -> u32 {
 fn number_ids(doc: &mut XmlDoc, node: NodeId, all: bool, next: &mut u32) -> Result<(), PptxError> {
     for n in under(doc, node) {
         if xml::local(doc, n) == "cTn" && (all || xml::attr(doc, n, "id") == Some("0")) {
-            *next += 1;
+            *next = next.saturating_add(1);
             set(doc, n, "id", &next.to_string())?;
         }
     }
@@ -1762,7 +1762,11 @@ impl EditSession {
                         new
                     }
                 };
-                let id = shows.iter().map(|s| s.id + 1).max().unwrap_or(0);
+                let id = shows
+                    .iter()
+                    .map(|s| s.id.saturating_add(1))
+                    .max()
+                    .unwrap_or(0);
                 let show = build(
                     doc,
                     &format!(

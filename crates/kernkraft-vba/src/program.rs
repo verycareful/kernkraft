@@ -407,14 +407,14 @@ impl Compiler<'_> {
         };
         body.statements(&procedure.body)?;
         body.patch()?;
-        let mut taken: Vec<&str> = parameters.iter().map(|p| p.key.as_str()).collect();
+        let mut taken: std::collections::HashSet<&str> =
+            parameters.iter().map(|p| p.key.as_str()).collect();
         for local in body.locals.iter().chain(&body.statics) {
-            if taken.contains(&local.key.as_str()) {
+            if !taken.insert(&local.key) {
                 return Err(
                     self.syntax(procedure.line, format!("'{}' is declared twice", local.key))
                 );
             }
-            taken.push(&local.key);
         }
         Ok(CompiledProcedure {
             key: procedure.name.key.clone(),

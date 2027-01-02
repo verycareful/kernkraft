@@ -782,7 +782,8 @@ impl Deck {
         let mut number: u32 = 1;
         loop {
             let name = PartName::new(&format!("{stem}{number}.{ending}"))?;
-            if self.package.part(&name).is_err() {
+            // Asking the size tells that a name is free without unpacking.
+            if self.package.part_size(&name).is_none() {
                 return Ok(name);
             }
             number += 1;

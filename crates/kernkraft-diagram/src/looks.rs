@@ -143,7 +143,12 @@ pub(crate) fn labels_of(layout: &XmlDoc) -> BTreeSet<String> {
         found.extend(
             xml::attr(layout, node, "styleLbl")
                 .filter(|l| !l.is_empty())
-                .map(str::to_owned),
+                // It is written into an attribute again.
+                .map(|l| {
+                    l.replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('"', "&quot;")
+                }),
         );
         open.extend(layout.children(node));
     }

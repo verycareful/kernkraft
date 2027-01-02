@@ -489,6 +489,11 @@ impl<'a> Writer<'a, '_, '_> {
             Some(number) if matches!(p.get(prop::FILL_TYPE), Some(2 | 3)) => self.embed(number)?,
             _ => None,
         };
+        // A picture that is missing, or in a form a deck cannot hold.
+        if blip.is_none() && matches!(p.get(prop::FILL_TYPE), Some(2 | 3)) {
+            self.lost
+                .push("a picture fill, drawn in its foreground colour".to_owned());
+        }
         if p.get(prop::FILL_TYPE) == Some(1) {
             self.lost
                 .push("a pattern fill, drawn in its foreground colour".to_owned());

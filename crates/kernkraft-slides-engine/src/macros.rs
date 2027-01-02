@@ -9,7 +9,7 @@
 //! deck is locked only while the macro reads or changes it, so it can be drawn
 //! all the while.
 
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::Arc;
 
 use kernkraft_opc::Limits;
@@ -79,12 +79,14 @@ impl<F: FnMut(Value) -> Value> MacroScreen for F {
 
 /// An event on its way to the screen, with where its answer goes.
 type Sent = (Value, Option<Sender<Value>>);
+/// The events a macro may be ahead of the screen by.
+const QUEUED_EVENTS: usize = 64;
 
 /// What a macro reaches, on its own thread.
 struct EngineDesk<'e> {
     engine: &'e Engine,
     handle: i64,
-    screen: Sender<Sent>,
+    screen: SyncSender<Sent>,
     control: Arc<Control>,
     editor_slide: Option<SlideId>,
     /// What has changed since the screen was last told.
@@ -388,7 +390,9 @@ impl Engine {
             }
             running.insert(handle, control.clone());
         }
-        let (sender, events) = channel::<Sent>();
+        // A macro that prints faster than the screen takes waits for it: what
+        // is queued is outside its memory limit.
+        let (sender, events) = sync_channel::<Sent>(QUEUED_EVENTS);
         let desk = EngineDesk {
             engine: self,
             handle,

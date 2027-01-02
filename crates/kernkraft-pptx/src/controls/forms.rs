@@ -139,6 +139,10 @@ pub(super) struct Block {
     pub texts: BTreeMap<u8, String>,
     /// In hundredths of a millimetre.
     pub size: Option<(i32, i32)>,
+    /// Each text as the file stores it, with its count.
+    stored: BTreeMap<u8, (u32, Vec<u8>)>,
+    /// What the block holds after its last property.
+    tail: Vec<u8>,
 }
 
 impl Block {
@@ -186,17 +190,22 @@ impl<'a> Reader<'a> {
         let length = usize::try_from(count & !COMPRESSED).ok()?;
         let bytes = self.take(length)?;
         self.align(4);
-        if count & COMPRESSED != 0 {
-            return Some(bytes.iter().map(|&b| char::from(b)).collect());
-        }
-        let units: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&pair| u16::from_le_bytes(pair))
-            .collect();
-        Some(String::from_utf16_lossy(&units))
+        Some(decoded(count, bytes))
     }
+}
+
+/// The text `bytes` spell, as their count says they do.
+fn decoded(count: u32, bytes: &[u8]) -> String {
+    if count & COMPRESSED != 0 {
+        return bytes.iter().map(|&b| char::from(b)).collect();
+    }
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// The block of `shape` at the start of `bytes`, and what follows it.
@@ -240,7 +249,11 @@ pub(super) fn read<'a>(shape: &Shape, bytes: &'a [u8]) -> Option<(Block, &'a [u8
     for &bit in shape.extra.iter().filter(|&&bit| said(bit)) {
         match counts.get(&bit) {
             Some(&count) => {
+                let start = reader.at;
                 block.texts.insert(bit, reader.text(count)?);
+                let length = usize::try_from(count & !COMPRESSED).ok()?;
+                let bytes = body.get(start..start + length)?;
+                block.stored.insert(bit, (count, bytes.to_vec()));
             }
             None => {
                 let width = i32::from_le_bytes(reader.take(4)?.try_into().ok()?);
@@ -249,6 +262,7 @@ pub(super) fn read<'a>(shape: &Shape, bytes: &'a [u8]) -> Option<(Block, &'a [u8
             }
         }
     }
+    block.tail = body.get(reader.at..).unwrap_or_default().to_vec();
     Some((block, after))
 }
 
@@ -267,6 +281,16 @@ fn letters(text: &str) -> (u32, Vec<u8>) {
     (bytes.len() as u32 | flag, bytes)
 }
 
+/// The count and bytes of the text at `bit`: as the file stores them while
+/// they still spell it, so that a text nothing changed keeps its bytes.
+fn spelled(block: &Block, bit: u8) -> Option<(u32, Vec<u8>)> {
+    let text = block.texts.get(&bit)?;
+    Some(match block.stored.get(&bit) {
+        Some((count, bytes)) if decoded(*count, bytes) == *text => (*count, bytes.clone()),
+        _ => letters(text),
+    })
+}
+
 /// `block` written as `shape` is, or `None` where it is longer than a block
 /// can say.
 pub(super) fn write(shape: &Shape, block: &Block) -> Option<Vec<u8>> {
@@ -280,7 +304,7 @@ pub(super) fn write(shape: &Shape, block: &Block) -> Option<Vec<u8>> {
             }
             Held::Text => {
                 pad(&mut body, 4);
-                let (count, _) = letters(block.texts.get(&bit)?);
+                let (count, _) = spelled(block, bit)?;
                 body.extend_from_slice(&count.to_le_bytes());
             }
             Held::Size | Held::Flag => {}
@@ -288,9 +312,9 @@ pub(super) fn write(shape: &Shape, block: &Block) -> Option<Vec<u8>> {
     }
     pad(&mut body, 4);
     for &bit in shape.extra.iter().filter(|&&bit| block.has(bit)) {
-        match block.texts.get(&bit) {
-            Some(text) => {
-                body.extend_from_slice(&letters(text).1);
+        match spelled(block, bit) {
+            Some((_, bytes)) => {
+                body.extend_from_slice(&bytes);
                 pad(&mut body, 4);
             }
             None => {
@@ -300,6 +324,7 @@ pub(super) fn write(shape: &Shape, block: &Block) -> Option<Vec<u8>> {
             }
         }
     }
+    body.extend_from_slice(&block.tail);
     let length = u16::try_from(body.len()).ok()?;
     let mut out = Vec::with_capacity(HEADER + body.len());
     out.extend_from_slice(&VERSION);
@@ -321,4 +346,27 @@ pub(super) fn font(after: &[u8], pictures: usize) -> Option<Block> {
         rest = rest.get((PICTURE_HEADER + 4).checked_add(length)?..)?;
     }
     read(&FONT, rest).map(|(block, _)| block)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_block_nothing_changed_is_written_as_it_was() {
+        let shape = Shape {
+            mask: 4,
+            data: &[(0, Held::Text)],
+            extra: &[0],
+        };
+        // Two letters stored two bytes each, a lone surrogate among them,
+        // and four bytes past the last property.
+        let mut bytes = VERSION.to_vec();
+        bytes.extend_from_slice(&[16, 0, 1, 0, 0, 0, 4, 0, 0, 0]);
+        bytes.extend_from_slice(&[b'a', 0, 0, 0xD8, 9, 9, 9, 9]);
+        let (block, _) = read(&shape, &bytes).unwrap();
+        assert_eq!(write(&shape, &block).unwrap(), bytes);
+    }
 }

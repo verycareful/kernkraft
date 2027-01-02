@@ -15,11 +15,11 @@ use crate::offsets::line_char_column;
 /// few kilobytes of opening tags would otherwise overflow a thread's stack
 /// and end the process: a debug build used about 2 KB a level, and Android's
 /// worker threads have about 1 MB. Real documents rarely pass a few dozen.
-pub(crate) const DEPTH_LIMIT: usize = 256;
+pub const DEPTH_LIMIT: usize = 256;
 
 /// The first error in `text`: its byte range and message.
 pub(crate) fn check(text: &str) -> Option<(usize, usize, String)> {
-    if let Some(at) = too_deep(text) {
+    if let Some(at) = too_deep(text, DEPTH_LIMIT) {
         return Some((
             at,
             at,
@@ -39,6 +39,8 @@ pub(crate) fn check(text: &str) -> Option<(usize, usize, String)> {
         // to it, at most `past_limit`'s limit.
         nodes_limit: u32::try_from(text.len().saturating_mul(2).saturating_add(MAX_ADDED))
             .unwrap_or(u32::MAX),
+        // No external entity is ever resolved.
+        entity_resolver: None,
     };
     let err = Document::parse_with_options(text, options).err()?;
     // roxmltree counts rows by line feeds and columns in characters.
@@ -62,11 +64,11 @@ fn message(err: &roxmltree::Error) -> String {
     }
 }
 
-/// The byte offset of the first opening tag deeper than [`DEPTH_LIMIT`], in
-/// one pass. Comments, CDATA sections, processing instructions and the
+/// The byte offset of the first opening tag deeper than `limit`, in one
+/// pass. Any reader built on roxmltree asks this first (see [`DEPTH_LIMIT`]). Comments, CDATA sections, processing instructions and the
 /// document type declaration hold no tags, and a quoted attribute value may
 /// hold `>`. Malformed markup is left to roxmltree to report.
-fn too_deep(text: &str) -> Option<usize> {
+pub fn too_deep(text: &str, limit: usize) -> Option<usize> {
     let b = text.as_bytes();
     let find = |from: usize, pat: &str| {
         text[from..]
@@ -96,7 +98,7 @@ fn too_deep(text: &str) -> Option<usize> {
             let (end, empty) = tag_end(b, i + 1);
             if !empty {
                 depth += 1;
-                if depth > DEPTH_LIMIT {
+                if depth > limit {
                     return Some(i);
                 }
             }

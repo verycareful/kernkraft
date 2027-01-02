@@ -25,16 +25,15 @@ yanked = "deny"
 # and carry unmaintained transitive crates kernkraft cannot replace. Only
 # crates the workspace depends on directly are held to this.
 unmaintained = "workspace"
-# zbus 5 is the newest release whose dependency tree opens no socket crate:
-# zbus 6 folds in zbus_utils and always pulls socket2, which is banned below.
-# zbus's TCP transport code is compiled in but unreachable: connections are
+# The workspace is on zbus 5. Moving to zbus 6, which from 6.7 does not depend
+# on socket2, changes its API and is a change of its own. zbus's TCP transport code is compiled in but unreachable: connections are
 # only built from a Unix stream that kernkraft-bus opens itself.
 # These three advisories only say that zvariant, zvariant_derive and
 # zbus_names moved into zbus 6; none reports a vulnerability.
 ignore = [
-    { id = "RUSTSEC-2026-0370", reason = "zvariant is merged into zbus 6, which requires banned socket2" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names is merged into zbus 6, which requires banned socket2" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is merged into zbus 6, which requires banned socket2" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant is merged into zbus 6; the workspace is still on zbus 5" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names is merged into zbus 6; the workspace is still on zbus 5" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is merged into zbus 6; the workspace is still on zbus 5" },
 ]
 
 [bans]

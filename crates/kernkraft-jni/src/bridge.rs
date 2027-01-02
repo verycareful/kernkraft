@@ -16,7 +16,7 @@ use kernkraft_pdf_engine::read::{PageFontsRequest, SearchRequest, TextRequest};
 use kernkraft_pdf_engine::render::RenderRequest;
 use kernkraft_pdf_engine::save::{AppendRequest, CompactRequest, ConfirmRequest};
 use kernkraft_pdf_engine::stateless::{
-    self, CompactFileRequest, ExtractRequest, MergeRequest, SplitRequest,
+    self, CompactFileRequest, ExtractRequest, MergeRequest, NewDocumentRequest, SplitRequest,
 };
 use kernkraft_pdf_engine::{path_field, paths_field, Engine, HandleRequest, PageRequest};
 
@@ -131,6 +131,13 @@ impl Bridge {
     pub fn merge_files(&self, request: &str) -> String {
         run(request, |request: MergeRequest| {
             paths_field("paths", &stateless::merge_files(&self.engine, request)?)
+        })
+    }
+
+    /// The new file `out` of blank pages. The answer has `path`.
+    pub fn new_document(&self, request: &str) -> String {
+        run(request, |request: NewDocumentRequest| {
+            path_field("path", &stateless::new_file(&self.engine, request)?)
         })
     }
 

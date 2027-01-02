@@ -11,6 +11,7 @@ mod common;
 #[path = "../pdf_fixture/mod.rs"]
 mod pdf_fixture;
 
+mod blank;
 mod merge;
 mod remove;
 mod reorder;

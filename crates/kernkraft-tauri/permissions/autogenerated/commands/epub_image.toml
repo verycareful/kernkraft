@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-epub-image"
+description = "Enables the epub_image command without any pre-configured scope."
+commands.allow = ["epub_image"]
+
+[[permission]]
+identifier = "deny-epub-image"
+description = "Denies the epub_image command without any pre-configured scope."
+commands.deny = ["epub_image"]

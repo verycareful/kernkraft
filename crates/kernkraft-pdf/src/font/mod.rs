@@ -34,7 +34,6 @@ pub(crate) mod embed;
 mod encoding;
 mod glyphlist;
 mod range_map;
-pub(crate) mod shape;
 mod simple;
 mod standard;
 mod util;

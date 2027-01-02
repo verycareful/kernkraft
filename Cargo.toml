@@ -10,7 +10,7 @@ resolver = "2"
 # commit index on a dev branch) is written as its first three parts with the
 # rest as build metadata: label 0.1.0.0 is 0.1.0+0, label 0.1.0.0.3 is
 # 0.1.0+0.3. The kernkraft-fs version test checks the two agree.
-version = "0.3.1+0"
+version = "0.3.1+0.312"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.99"
@@ -21,7 +21,10 @@ publish = false
 [workspace.dependencies]
 kernkraft-fs = { path = "crates/kernkraft-fs" }
 kernkraft-text = { path = "crates/kernkraft-text" }
+kernkraft-model3d = { path = "crates/kernkraft-model3d" }
 kernkraft-font = { path = "crates/kernkraft-font" }
+kernkraft-typeset = { path = "crates/kernkraft-typeset" }
+kernkraft-scene = { path = "crates/kernkraft-scene" }
 kernkraft-pdf = { path = "crates/kernkraft-pdf" }
 kernkraft-pdf-engine = { path = "crates/kernkraft-pdf-engine" }
 kernkraft-xdg-apps = { path = "crates/kernkraft-xdg-apps" }
@@ -31,6 +34,19 @@ kernkraft-theme = { path = "crates/kernkraft-theme" }
 kernkraft-volumes = { path = "crates/kernkraft-volumes" }
 kernkraft-markdown = { path = "crates/kernkraft-markdown" }
 kernkraft-syntax = { path = "crates/kernkraft-syntax" }
+kernkraft-opc = { path = "crates/kernkraft-opc" }
+kernkraft-drawing = { path = "crates/kernkraft-drawing" }
+kernkraft-chart = { path = "crates/kernkraft-chart" }
+kernkraft-diagram = { path = "crates/kernkraft-diagram" }
+kernkraft-math = { path = "crates/kernkraft-math" }
+kernkraft-metafile = { path = "crates/kernkraft-metafile" }
+kernkraft-pptx = { path = "crates/kernkraft-pptx" }
+kernkraft-vba = { path = "crates/kernkraft-vba" }
+kernkraft-ppt = { path = "crates/kernkraft-ppt" }
+kernkraft-slides-engine = { path = "crates/kernkraft-slides-engine" }
+kernkraft-epub = { path = "crates/kernkraft-epub" }
+kernkraft-epub-engine = { path = "crates/kernkraft-epub-engine" }
+kernkraft-spell = { path = "crates/kernkraft-spell" }
 # An adapter turns on `grammars` itself, so that kernkraft-jni can be built without it.
 kernkraft-code = { path = "crates/kernkraft-code", default-features = false }
 # Adapter crate only; no core crate may depend on tauri (scripts/check-boundary.sh).
@@ -50,13 +66,21 @@ aes = "0.9"
 cbc = "0.2"
 rc4 = "0.2"
 sha2 = "0.11"
+# SHA-1 and HMAC (RustCrypto, MIT OR Apache-2.0), for the encryption of Office
+# documents with a password (MS-OFFCRYPTO).
+sha1 = "0.11"
+hmac = "0.13"
 unicode-normalization = "0.1"
+# Spelling against Hunspell dictionaries (MPL-2.0, a rewrite of Nuspell in Rust; no
+# C and no I/O of its own).
+spellbook = "0.4"
 # Line break opportunities (UAX #14, Unicode 15.0 tables), Apache-2.0.
 unicode-linebreak = "0.1"
 # Shaping new text (HarfBuzz's Rust port, MIT) and the script of a character
 # (UAX #24); resvg already builds both.
-harfrust = "0.15"
+harfrust = "0.16"
 unicode-script = "0.5"
+unicode-segmentation = "1.13"
 # The Unicode Bidirectional Algorithm (UAX #9), for the logical order of
 # right-to-left and mixed text and the visual order of an edit; no
 # dependencies, no unsafe, MIT OR Apache-2.0.
@@ -67,6 +91,18 @@ moxcms = "0.9"
 # The page rasteriser (BSD-3-Clause): paths, strokes, clip masks, compositing.
 # No png-format: pixels leave as raw bytes.
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+# Skia (BSD-3-Clause) through rust-skia (MIT), for the painter. `binary-cache`
+# takes a compiled archive, which `scripts/fetch-skia.sh` downloads and
+# kernkraft-scene's build script checks against its pin; `no-compile` stops a
+# build that lacks one from compiling Skia instead. The other features name the
+# archive that is taken: they must match `crates/kernkraft-scene/skia.sha256`.
+skia-safe = { version = "=0.159.0", default-features = false, features = ["binary-cache", "embed-icudtl", "gl", "jpeg", "pdf", "vulkan"] }
+skia-bindings = { version = "=0.159.0", default-features = false, features = ["no-compile"] }
+# Vulkan's bindings (MIT OR Apache-2.0) and the run-time loading of the Vulkan
+# and EGL libraries (ISC): the painter opens the GPU with them, so that a
+# machine without one of these libraries still starts.
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+libloading = "0.8"
 # Font parsing, outlines and metrics (Google fontations; no unsafe, maintained).
 # skrifa reads TrueType and OpenType; read-fonts reads a bare CFF program (the
 # FontFile3 of a PDF) and the name and cmap tables of a font read in part.
@@ -85,20 +121,24 @@ yoke = { version = "0.8", features = ["derive"] }
 # (`JpegScale`), which kernkraft-thumb uses: an older lock entry would not
 # compile.
 zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "x86", "neon"] }
-hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std"] }
-hayro-jbig2 = { version = "0.4", default-features = false, features = ["std"] }
+hayro-jpeg2000 = { version = "0.6", default-features = false, features = ["std"] }
+hayro-jbig2 = { version = "0.5", default-features = false, features = ["std"] }
+# 0.6 takes Group 4 data cut off inside a row as complete; 0.5 says it is damaged.
 hayro-ccitt = "0.5"
 thiserror = "2"
+# Text in the Windows code pages, for the macro source a project stores
+# ((Apache-2.0 OR MIT) AND BSD-3-Clause; already in the lock file through saphyr).
+encoding_rs = "0.8.44"
 # The HTML5 named character references (2,231 entries, data only, no
 # dependencies; MIT), for `&copy;` and the like in Markdown.
 entities = "1"
 # YAML for the front matter of a Markdown file and the syntax check of YAML
 # files (MIT OR Apache-2.0). Before 1.0 a minor release may break its API,
 # which the caret keeps out.
-saphyr = "0.4.1"
+saphyr = "0.5.0"
 # saphyr's event parser, for reading YAML without building a tree, so that
 # aliases are never expanded (MIT OR Apache-2.0); the version saphyr uses.
-saphyr-parser = "0.4.1"
+saphyr-parser = "0.5.0"
 # Source colours and syntax errors (kernkraft-code): tree-sitter and its
 # grammars, all MIT (checked on crates.io 2026-12-21).
 tree-sitter = "0.27.3"
@@ -115,7 +155,7 @@ tree-sitter-java = "0.23.5"
 tree-sitter-kotlin-ng = "1.1.0"
 tree-sitter-swift = "0.7.4"
 tree-sitter-ruby = "0.23.1"
-tree-sitter-php = "0.25.2"
+tree-sitter-php = "0.26.0"
 tree-sitter-bash = "0.25.1"
 tree-sitter-html = "0.23.2"
 tree-sitter-css = "0.25.0"
@@ -127,10 +167,13 @@ two-face = { version = "0.5.3", default-features = false, features = ["syntect-f
 # XML 1.0 into a read-only tree (MIT OR Apache-2.0), for the syntax check of
 # XML files. It never reads a file or the network: external entities are
 # refused. The version already in the lockfile, through the font stack.
-roxmltree = "0.20"
+roxmltree = "0.21"
 # TOML 1.0 and 1.1 (MIT OR Apache-2.0), for the syntax check of TOML files;
 # the parser alone, no serializer.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# The zip container of Office Open XML packages (MIT). Only stored and DEFLATE
+# entries are read or written, DEFLATE through the flate2 backend above.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3"
 rustix = { version = "1", features = ["fs", "process", "event"] }
 # Local calendar time for the trash's DeletionDate; reads TZ or /etc/localtime.
@@ -140,7 +183,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # No svgz: usvg would gunzip any input starting 1f 8b with no output cap.
 # No memmap-fonts: a mapped font file truncated by another process raises
 # SIGBUS in the thumbnailer; fonts are read into memory instead.
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 png = "0.18"
 simplecss = "0.2"
 md-5 = "0.11"

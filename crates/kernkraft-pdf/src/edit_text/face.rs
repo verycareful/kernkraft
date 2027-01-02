@@ -25,6 +25,9 @@ use super::kept::{self, Original};
 use std::collections::HashMap;
 
 use kernkraft_font::{FaceInfo, FontList, Query};
+use kernkraft_typeset::cjk::Cjk;
+use kernkraft_typeset::script::{self as shaping_rules, JOIN_CONTROLS};
+use kernkraft_typeset::shape::Shaper;
 use read_fonts::{FontRef, TableProvider};
 use unicode_script::Script;
 
@@ -32,9 +35,6 @@ use crate::content::glyph_of;
 use crate::diagnostic::Diagnostics;
 use crate::doc::Document;
 use crate::edit_text::collect::ShowOp;
-use crate::edit_text::language::Cjk;
-use crate::edit_text::shaping;
-use crate::font::shape::Shaper;
 use crate::font::{FontEmbedder, FontKind};
 use crate::render::glyphs::{Glyphs, Presence, TEXT_FAMILIES};
 use crate::syntax::Name;
@@ -279,11 +279,11 @@ pub(super) fn embed(
     named: Option<&str>,
     language: Option<Cjk>,
 ) -> Result<Embedded, PdfError> {
-    let rules = shaping::scripts_needing_rules(text);
+    let rules = shaping_rules::scripts_needing_rules(text);
     // A join control is not drawn: no face need have a glyph for it.
     let drawn: String = text
         .chars()
-        .filter(|c| !shaping::JOIN_CONTROLS.contains(c))
+        .filter(|c| !JOIN_CONTROLS.contains(c))
         .collect();
     let text = drawn.as_str();
     let face = match named {

@@ -29,10 +29,11 @@
 
 use std::ops::Range;
 
+use kernkraft_typeset::line_break;
+use kernkraft_typeset::mirror::{is_mirrored, mirror_of};
 use unicode_bidi::{BidiInfo, Level};
 
-use super::mirrored_table::{BEST_FIT_PAIRS, BIDI_MIRRORED, MIRROR_PAIRS};
-use super::typeset::{self, Advance, Set};
+use super::typeset::{Advance, Set};
 use crate::PdfError;
 
 /// A run of characters shown side by side in the order they were typed in.
@@ -62,46 +63,6 @@ pub(super) struct Arranged {
     pub right_to_left: bool,
 }
 
-/// Whether `c` is drawn mirrored where its direction is right to left: it
-/// has the Bidi_Mirrored property.
-pub(super) fn is_mirrored(c: char) -> bool {
-    let code = u32::from(c);
-    BIDI_MIRRORED
-        .binary_search_by(|&(first, last)| {
-            if code < first {
-                std::cmp::Ordering::Greater
-            } else if code > last {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
-}
-
-/// The character whose glyph is drawn for a mirrored one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Mirror {
-    pub image: char,
-    /// Whether the glyph is only approximately the mirror image.
-    pub best_fit: bool,
-}
-
-/// The character whose glyph is the mirror image of `c`'s, exactly or as the
-/// best fit, when there is one.
-pub(super) fn mirror_of(c: char) -> Option<Mirror> {
-    let code = u32::from(c);
-    [(MIRROR_PAIRS, false), (BEST_FIT_PAIRS, true)]
-        .into_iter()
-        .find_map(|(pairs, best_fit)| {
-            let at = pairs
-                .binary_search_by_key(&code, |&(first, _)| first)
-                .ok()?;
-            let image = char::from_u32(pairs[at].1)?;
-            Some(Mirror { image, best_fit })
-        })
-}
-
 /// The characters of `text` that are drawn with an approximate mirror image:
 /// those with only a best fit that stand in a right-to-left run, each once,
 /// in the order typed.
@@ -124,7 +85,7 @@ pub(super) fn approximated(text: &str) -> Vec<char> {
 /// one, whatever the direction of its run, and the best fit of each
 /// [`approximated`] one.
 pub(super) fn with_mirror_images(text: &str) -> String {
-    let mut all = typeset::shown(text);
+    let mut all = line_break::shown(text);
     let exact: Vec<char> = all
         .chars()
         .filter_map(mirror_of)
@@ -401,27 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn a_mirror_image_says_whether_it_is_exact() {
-        let exact = |image| {
-            Some(Mirror {
-                image,
-                best_fit: false,
-            })
-        };
-        assert_eq!(mirror_of('('), exact(')'));
-        assert_eq!(mirror_of(']'), exact('['));
-        assert_eq!(
-            mirror_of('\u{2209}'),
-            Some(Mirror {
-                image: '\u{220c}',
-                best_fit: true
-            })
-        );
-        assert_eq!(mirror_of('a'), None);
-        assert_eq!(mirror_of('\u{2140}'), None);
-    }
-
-    #[test]
     fn the_approximated_characters_are_the_best_fits_drawn_right_to_left_once_each() {
         // After a right-to-left letter every neutral is level 1. The bracket
         // has an exact image and U+2140 none, so neither is approximated.
@@ -446,17 +386,5 @@ mod tests {
     fn a_bracket_in_a_left_to_right_run_is_set() {
         let all = arranged("(abc)", 99.0);
         assert_eq!(pieces(&all[0]), [("(abc)", 0.0)]);
-    }
-
-    #[test]
-    fn the_table_has_the_brackets_and_not_the_letters() {
-        for c in [
-            '(', ')', '[', ']', '{', '}', '<', '>', '\u{00ab}', '\u{00bb}',
-        ] {
-            assert!(is_mirrored(c), "{c}");
-        }
-        for c in ['a', '1', ' ', '\u{05d0}'] {
-            assert!(!is_mirrored(c), "{c}");
-        }
     }
 }

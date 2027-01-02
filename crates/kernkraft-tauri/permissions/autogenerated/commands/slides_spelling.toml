@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-spelling"
+description = "Enables the slides_spelling command without any pre-configured scope."
+commands.allow = ["slides_spelling"]
+
+[[permission]]
+identifier = "deny-slides-spelling"
+description = "Denies the slides_spelling command without any pre-configured scope."
+commands.deny = ["slides_spelling"]

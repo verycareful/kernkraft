@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-layouts"
+description = "Enables the slides_layouts command without any pre-configured scope."
+commands.allow = ["slides_layouts"]
+
+[[permission]]
+identifier = "deny-slides-layouts"
+description = "Denies the slides_layouts command without any pre-configured scope."
+commands.deny = ["slides_layouts"]

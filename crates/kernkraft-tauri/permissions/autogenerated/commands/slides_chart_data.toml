@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-chart-data"
+description = "Enables the slides_chart_data command without any pre-configured scope."
+commands.allow = ["slides_chart_data"]
+
+[[permission]]
+identifier = "deny-slides-chart-data"
+description = "Denies the slides_chart_data command without any pre-configured scope."
+commands.deny = ["slides_chart_data"]

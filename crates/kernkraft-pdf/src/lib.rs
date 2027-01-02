@@ -114,8 +114,8 @@ pub use labels::{LabelStyle, PageLabel};
 pub use links::{Link, Located};
 pub use outline::OutlineItem;
 pub use pages::{
-    extract, merge, remove, reorder, rotate, split_by_bookmarks, split_per_page, split_ranges,
-    Rotation, START_PART_TITLE,
+    extract, insert_blank_pages, merge, new_document, remove, reorder, rotate, split_by_bookmarks,
+    split_per_page, split_ranges, PageSize, Rotation, START_PART_TITLE,
 };
 pub use ranges::{parse_ranges, PageRange};
 pub use revisions::Revision;

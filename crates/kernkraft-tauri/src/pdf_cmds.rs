@@ -47,7 +47,7 @@ use kernkraft_pdf_engine::open::Source;
 use kernkraft_pdf_engine::read::{PageFontsRequest, SearchRequest, TextRequest};
 use kernkraft_pdf_engine::render::RenderRequest;
 use kernkraft_pdf_engine::stateless::{
-    self, CompactFileRequest, ExtractRequest, MergeRequest, SplitRequest,
+    self, CompactFileRequest, ExtractRequest, MergeRequest, NewDocumentRequest, SplitRequest,
 };
 use kernkraft_pdf_engine::{Engine, Fields, HandleRequest, PageRequest};
 use serde::{Deserialize, Serialize};
@@ -447,6 +447,31 @@ impl<R: Runtime> Kernkraft<R> {
         one_path(stateless::merge_files(self.engine(), request)?)
     }
 
+    /// A new document of `pages` blank pages, `width` by `height` points, at
+    /// `out`, which must not exist.
+    pub fn pdf_new(
+        &self,
+        out: WirePath,
+        width: f64,
+        height: f64,
+        pages: u32,
+        job: Option<JobId>,
+        origin: Option<String>,
+    ) -> Result<WirePath, WireError> {
+        let request = NewDocumentRequest {
+            width,
+            height,
+            pages,
+            out: PathBuf::try_from(out)?,
+            job,
+        };
+        let _owned = self.own_job(job, origin);
+        Ok(WirePath::from(&stateless::new_file(
+            self.engine(),
+            request,
+        )?))
+    }
+
     /// The listed pages of the source (counted from 1, in the order the new
     /// file shows them) as the new file `out`, which must not exist.
     pub fn pdf_extract(
@@ -543,14 +568,14 @@ fn one_path(mut made: Vec<PathBuf>) -> Result<WirePath, WireError> {
 }
 
 /// The font files found, and how many folders could not be searched.
-struct FontFiles {
-    files: Vec<PathBuf>,
-    unreadable: usize,
+pub(crate) struct FontFiles {
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) unreadable: usize,
 }
 
 /// The font files in the font folders of `base`. A folder that does not
 /// exist is not an error; one that exists and cannot be read is counted.
-fn font_files(base: &BaseDirs) -> FontFiles {
+pub(crate) fn font_files(base: &BaseDirs) -> FontFiles {
     let mut roots: Vec<PathBuf> = vec![base.home.join(".fonts"), base.data.join("fonts")];
     roots.extend(base.data_dirs.iter().map(|dir| dir.join("fonts")));
     let mut found = FontFiles {
@@ -608,7 +633,7 @@ fn is_font_file(path: &Path) -> bool {
 const FRAME_LENGTH_BYTES: usize = std::mem::size_of::<u32>();
 
 /// `answer` as JSON behind its length, then `picture`.
-fn render_frame(answer: &Fields, picture: &[u8]) -> Result<Vec<u8>, WireError> {
+pub(crate) fn render_frame(answer: &Fields, picture: &[u8]) -> Result<Vec<u8>, WireError> {
     let answer = serde_json::to_vec(answer).map_err(|error| {
         WireError::from(PluginError::Internal(format!(
             "the render answer is not JSON: {error}"

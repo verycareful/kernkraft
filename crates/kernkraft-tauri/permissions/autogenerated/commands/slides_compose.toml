@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-compose"
+description = "Enables the slides_compose command without any pre-configured scope."
+commands.allow = ["slides_compose"]
+
+[[permission]]
+identifier = "deny-slides-compose"
+description = "Denies the slides_compose command without any pre-configured scope."
+commands.deny = ["slides_compose"]

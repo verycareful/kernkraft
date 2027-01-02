@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-export-pdf"
+description = "Enables the slides_export_pdf command without any pre-configured scope."
+commands.allow = ["slides_export_pdf"]
+
+[[permission]]
+identifier = "deny-slides-export-pdf"
+description = "Denies the slides_export_pdf command without any pre-configured scope."
+commands.deny = ["slides_export_pdf"]

@@ -24,13 +24,13 @@
 //! (a CIDFontType2). The widths, the descriptor and the font's name (Adobe
 //! Technical Note 5902) are those of the instance.
 
+use kernkraft_typeset::shape::Shaper;
 use std::collections::BTreeMap;
 
 use kernkraft_font::{subset, Format, GlyphId, GlyphSet, Outline, Program, Segment, Variations};
 use md5::{Digest, Md5};
 
 use super::descriptor::FontFlags;
-use super::shape::Shaper;
 use crate::build::{number, ObjectBuilder, StreamEncoding};
 use crate::syntax::{Dictionary, Name, Object, ObjectId, PdfString, Value};
 use crate::PdfError;
@@ -177,11 +177,7 @@ impl FontEmbedder {
     /// Keeps `glyph` in the subset and gives its CID. `text`, when given,
     /// is what the glyph stands for in the ToUnicode CMap, unless an earlier
     /// use of the glyph has said.
-    pub(crate) fn add_glyph(
-        &mut self,
-        glyph: GlyphId,
-        text: Option<&str>,
-    ) -> Result<u16, PdfError> {
+    pub fn add_glyph(&mut self, glyph: GlyphId, text: Option<&str>) -> Result<u16, PdfError> {
         let cid = self.glyphs.add(glyph)?;
         if let Some(text) = text {
             self.text.entry(cid).or_insert_with(|| text.to_owned());
@@ -190,7 +186,7 @@ impl FontEmbedder {
     }
 
     /// What the ToUnicode CMap says the glyph of `cid` stands for.
-    pub(crate) fn text_of(&self, cid: u16) -> Option<&str> {
+    pub fn text_of(&self, cid: u16) -> Option<&str> {
         self.text.get(&cid).map(String::as_str)
     }
 
@@ -203,7 +199,11 @@ impl FontEmbedder {
 
     /// The font's program, to shape text with.
     pub(crate) fn shaper(&self) -> Result<Shaper, PdfError> {
-        Shaper::new(self.program.clone(), self.index, &self.variations)
+        Ok(Shaper::new(
+            self.program.clone(),
+            self.index,
+            &self.variations,
+        )?)
     }
 
     /// The ascent (Table 122) of the font's own metrics, in thousandths of

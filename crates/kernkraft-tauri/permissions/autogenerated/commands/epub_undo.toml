@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-epub-undo"
+description = "Enables the epub_undo command without any pre-configured scope."
+commands.allow = ["epub_undo"]
+
+[[permission]]
+identifier = "deny-epub-undo"
+description = "Denies the epub_undo command without any pre-configured scope."
+commands.deny = ["epub_undo"]

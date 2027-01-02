@@ -17,8 +17,8 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: ["patch"]
-    # zbus 6 always depends on socket2, which deny.toml bans: kernkraft opens
-    # no inet socket.
+    # zbus 6 changes the API that kernkraft-bus, -theme and -volumes use, so the
+    # move to it is made by hand.
     ignore:
       - dependency-name: "zbus"
         update-types: ["version-update:semver-major"]

@@ -7,6 +7,9 @@
 
 mod common;
 
+#[path = "../../kernkraft-pptx/tests/common/mod.rs"]
+mod deck;
+
 use std::path::Path;
 
 use common::{env, invoke, Env};
@@ -39,4 +42,16 @@ fn a_pdf_is_closed_again() {
     let args = json!({"path": kernkraft_tauri::WirePath::from(&sample)});
     let handle = opened_by_a_closed_window(&e, "pdf_open", args);
     assert!(e.kk.pdf_page_info(handle, 1).is_err());
+}
+
+#[test]
+fn a_deck_is_closed_again() {
+    let e = env();
+    let path = deck::Builder::new(vec![deck::Slide::with("")]).file();
+    let args = json!({"path": kernkraft_tauri::WirePath::from(&path)});
+    let handle = opened_by_a_closed_window(&e, "slides_open", args);
+    assert_eq!(
+        e.kk.slides_slide(handle, 256).unwrap_err().kind,
+        "UnknownHandle"
+    );
 }

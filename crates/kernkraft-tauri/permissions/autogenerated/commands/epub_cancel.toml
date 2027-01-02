@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-epub-cancel"
+description = "Enables the epub_cancel command without any pre-configured scope."
+commands.allow = ["epub_cancel"]
+
+[[permission]]
+identifier = "deny-epub-cancel"
+description = "Denies the epub_cancel command without any pre-configured scope."
+commands.deny = ["epub_cancel"]

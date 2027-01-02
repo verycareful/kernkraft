@@ -125,9 +125,12 @@ You need a stable Rust toolchain and the system libraries the workspace builds
 against. The CI workflow (`.github/workflows/ci.yml`) lists the exact Debian package
 names: fontconfig, FreeType and libclang for the PDF renderer, the WebKitGTK and GTK 3
 development packages for the Tauri adapter, and a D-Bus daemon that the volume tests
-start. Then run from the repository root:
+start. `kernkraft-scene` links a compiled Skia, which `scripts/fetch-skia.sh`
+downloads and checks (see Building in the README). Then run from the repository
+root:
 
 ```
+export "$(scripts/fetch-skia.sh)"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features --no-fail-fast

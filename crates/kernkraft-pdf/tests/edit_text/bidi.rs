@@ -21,7 +21,7 @@ use kernkraft_pdf::{add_text, edit_text, Edited, Follow, NewText, PdfError, Text
 
 /// The exact and the best-fit pairs the editor draws mirrored text with.
 #[allow(dead_code)]
-#[path = "../../src/edit_text/mirrored_table.rs"]
+#[path = "../../../kernkraft-typeset/src/mirrored_table.rs"]
 mod mirrored_table;
 
 const SHIN: &str = "\u{05e9}";

@@ -6,10 +6,11 @@ name: CI
 on:
   # One run per commit: a push to main, or a pull request. A tag names a
   # commit main has already run, and a pull request's branch runs through
-  # its pull request.
+  # its pull request. workflow_dispatch starts a run by hand on any branch.
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,33 +24,46 @@ jobs:
     # The limit of the step that installs packages is sized for a slow package
     # mirror, and the test step's for its time; the other step limits are
     # guards against a hang, not measurements. Nothing is cached between runs.
-    # The steps take: checkout 2 s, system libraries 23 s, toolchain 1 s,
-    # format 4 s, clippy 110 s, test 851 s, release timing 12 s, boundary 1 s,
-    # deny 9 s (run 49995468588). The
+    # The steps take: checkout 3 s, system libraries 28 s, toolchain 9 s,
+    # format 4 s, clippy 111 s, clippy and tests without grammars 164 s,
+    # test 1430 s, unpinned Skia 62 s, release timing 8 s, boundary 3 s, deny
+    # 10 s (run 53100402654). The
     # release timing step builds only kernkraft-xdg-apps and its few small
     # dependencies in release (`-p`), so a cache would save next to nothing.
     # The system libraries are a download from the package mirror, which can
     # serve a runner at tens of kB/s: 83.3 MB at 36 kB/s (run 47278678584)
-    # is about 39 minutes, so that step's limit is 40. The job limit of 75
-    # minutes holds that step at its limit and the other steps, about 18
-    # minutes, and sits above the slowest run seen, 43 minutes 51 seconds.
-    timeout-minutes: 75
+    # is about 39 minutes, so that step's limit is 40. The job limit of 95
+    # minutes holds that step at its limit and the other steps, about 31
+    # minutes, with room for a slower runner, on which the test step alone
+    # passes 30 minutes.
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v7
         timeout-minutes: 5
 
-      # dbus-daemon: the volume watcher tests start a private one.
+      # dbus-daemon: the volume watcher tests start a private one. fontconfig
+      # and FreeType: the compiled Skia links them. EGL, OpenGL ES and Vulkan
+      # with Mesa's software drivers, and the validation layer: the GPU painter's
+      # tests.
       - name: System libraries for Tauri
         timeout-minutes: 40
         run: |
           sudo apt-get update
           sudo apt-get install -y dbus-daemon libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev
+            libayatana-appindicator3-dev librsvg2-dev libfontconfig1-dev libfreetype-dev \
+            libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
+            vulkan-validationlayers
 
       - uses: dtolnay/rust-toolchain@stable
         timeout-minutes: 5
         with:
           components: rustfmt, clippy
+
+      # kernkraft-scene links this archive and no other. Three archives of
+      # about 7 MB are published; only this runner's is downloaded.
+      - name: Compiled Skia
+        timeout-minutes: 5
+        run: scripts/fetch-skia.sh >> "$GITHUB_ENV"
 
       - name: Format
         timeout-minutes: 5
@@ -79,16 +93,21 @@ jobs:
       # subvolume test of same_filesystem is ignored here: this runner is not
       # on btrfs.
       #
-      # About 4 minutes of the step build the tests and about 11 run them. 8
-      # of those are four of kernkraft-pdf's suites, features 184 s, text
-      # 128 s, write 108 s and font 70 s (run 50003744953), each waiting on
-      # its robustness tests, which read a copy of a fixture once for every
-      # byte changed, in a debug build. The limit is twice the step's time.
+      # Much of the step is robustness tests, which read a copy of a fixture
+      # once for every byte changed, in a debug build: four of kernkraft-pdf's
+      # suites alone take 8 minutes, features 184 s, text 128 s, write 108 s
+      # and font 70 s (run 50003744953). The limit is twice the step's time.
       - name: Test
-        timeout-minutes: 30
+        timeout-minutes: 50
         env:
           KERN_TEST_SUDO_MOUNTNS: "1"
         run: cargo test --workspace --all-features --no-fail-fast
+
+      # Ignored by default, as they run cargo again in a target folder of
+      # their own: the build must refuse an altered or unnamed archive.
+      - name: The build refuses an unpinned Skia
+        timeout-minutes: 10
+        run: cargo test -p kernkraft-scene --test build_pin -- --ignored
 
       - name: Timing budgets (release build)
         timeout-minutes: 30
@@ -113,6 +132,12 @@ jobs:
       - name: Release notes extraction tests
         timeout-minutes: 5
         run: python3 -I scripts/test_changelog_section.py
+
+      - name: Skia download tests
+        timeout-minutes: 5
+        run: |
+          python3 -I scripts/test_fetch_skia.py
+          python3 -I scripts/test_build_skia_armv7.py
 
       - name: cargo-deny
         timeout-minutes: 10
@@ -222,7 +247,8 @@ jobs:
         timeout-minutes: 40
         run: |
           sudo apt-get update
-          sudo apt-get install -y qpdf mupdf-tools poppler-utils fonts-dejavu-core
+          sudo apt-get install -y qpdf mupdf-tools poppler-utils fonts-dejavu-core \
+            libfontconfig1-dev libfreetype-dev
           qpdf --version | head -n 1
           mutool -v 2>&1 | head -n 1
           pdftotext -v 2>&1 | head -n 1
@@ -233,6 +259,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         timeout-minutes: 5
+
+      # kernkraft-jni draws slides with kernkraft-scene, so the bridge's build
+      # links the compiled Skia.
+      - name: Compiled Skia
+        timeout-minutes: 5
+        run: scripts/fetch-skia.sh >> "$GITHUB_ENV"
 
       - name: Compacted copies (qpdf, mutool, poppler)
         timeout-minutes: 10

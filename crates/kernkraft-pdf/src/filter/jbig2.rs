@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use hayro_jbig2::{DecodeSettings, Decoder, Globals, Page};
+use hayro_jbig2::{DecodeSettings, Globals, Page};
 
 use super::output::Output;
 use super::Stop;
@@ -54,7 +54,10 @@ impl Jbig2Globals {
 }
 
 fn settings() -> DecodeSettings {
-    DecodeSettings { strict: true }
+    DecodeSettings {
+        strict: true,
+        ..DecodeSettings::default()
+    }
 }
 
 /// The globals as the decoder takes them: `Ok(None)` for none, `Err(())`
@@ -68,55 +71,6 @@ fn parsed_globals(globals: &Jbig2Globals) -> Result<Result<Option<Globals>, ()>,
             filter: FILTER,
             key: GLOBALS_KEY,
         }),
-    }
-}
-
-/// Packs the pixels the decoder finds into the rows of `out`.
-struct Rows<'o> {
-    out: &'o mut Output,
-    row: Vec<u8>,
-    /// Pixels in the row so far.
-    filled: u32,
-    width: u32,
-    /// The first error `out` gave, after which rows are dropped.
-    error: Option<PdfError>,
-}
-
-impl Rows<'_> {
-    fn put(&mut self, black: bool) {
-        if self.filled < self.width {
-            let (byte, shift) = (
-                (self.filled / BITS_PER_BYTE) as usize,
-                BITS_PER_BYTE - 1 - self.filled % BITS_PER_BYTE,
-            );
-            // PDF image data: 0 is black.
-            if black {
-                self.row[byte] &= !(1 << shift);
-            }
-        }
-        self.filled += 1;
-    }
-}
-
-impl Decoder for Rows<'_> {
-    fn push_pixel(&mut self, black: bool) {
-        self.put(black);
-    }
-
-    fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-        for _ in 0..chunk_count.saturating_mul(BITS_PER_BYTE) {
-            self.put(black);
-        }
-    }
-
-    fn next_line(&mut self) {
-        if self.error.is_none() {
-            if let Err(error) = self.out.extend(&self.row) {
-                self.error = Some(error);
-            }
-        }
-        self.row.fill(WHITE_BYTE);
-        self.filled = 0;
     }
 }
 
@@ -136,20 +90,25 @@ pub(super) fn decode(
     let row_bytes = width.div_ceil(BITS_PER_BYTE) as usize;
     // A page that cannot fit is refused before it is decoded.
     out.check_room(row_bytes.saturating_mul(page.height() as usize))?;
-    let mut rows = Rows {
-        out,
-        row: vec![WHITE_BYTE; row_bytes],
-        filled: 0,
-        width,
-        error: None,
+    let bitmap = match page.decode() {
+        Ok(bitmap) => bitmap,
+        Err(_) => return Ok((Stop::Damaged, width, page.height())),
     };
-    let result = page.decode(&mut rows);
-    if let Some(error) = rows.error {
-        return Err(error);
+    // The bits past the width, which the decoder leaves unspecified, are white.
+    let padding = match width % BITS_PER_BYTE {
+        0 => 0,
+        used => WHITE_BYTE >> used,
+    };
+    let mut row = Vec::with_capacity(row_bytes);
+    for words in bitmap.rows() {
+        row.clear();
+        // PDF image data: 0 is black.
+        let bytes = words.iter().flat_map(|word| word.to_be_bytes());
+        row.extend(bytes.take(row_bytes).map(|byte| !byte));
+        if let Some(last) = row.last_mut() {
+            *last |= padding;
+        }
+        out.extend(&row)?;
     }
-    let stop = match result {
-        Ok(()) => Stop::EndOfData,
-        Err(_) => Stop::Damaged,
-    };
-    Ok((stop, width, page.height()))
+    Ok((Stop::EndOfData, width, page.height()))
 }

@@ -94,6 +94,8 @@ pub fn env_with_permissions(permissions: &[&str]) -> Env {
         trash: Some(Trash::with_home_trash(trash_dir.clone())),
         mime_data_dirs: Some(vec![data]),
         base_dirs: Some(xdg.clone()),
+        // The machine's own dictionaries would differ from one to another.
+        dictionary_folders: Some(Vec::new()),
     };
     let app = mock_builder()
         .plugin(kernkraft_tauri::init_with(config))

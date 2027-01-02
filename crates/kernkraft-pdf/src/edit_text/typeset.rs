@@ -20,6 +20,7 @@
 
 use std::ops::Range;
 
+use kernkraft_typeset::line_break::{without_soft_hyphens, HARD_BREAKS};
 use unicode_linebreak::{linebreaks, BreakOpportunity};
 
 use crate::PdfError;
@@ -41,23 +42,6 @@ fn fit_slack(characters: usize) -> f64 {
     f64::EPSILON * (characters + 1) as f64
 }
 
-/// The characters UAX #14 ends a line at, whatever the width (LB4, LB5).
-const HARD_BREAKS: [char; 7] = [
-    '\n', '\r', '\u{000B}', '\u{000C}', '\u{0085}', '\u{2028}', '\u{2029}',
-];
-
-/// The soft hyphen: a break opportunity that shows nothing unless the line
-/// breaks there. It is not text here, as in the text search.
-const SOFT_HYPHEN: char = '\u{00AD}';
-
-/// The characters of `text` that are drawn: neither a hard break, which ends
-/// a line, nor a soft hyphen. What the font has to show is this.
-pub(super) fn shown(text: &str) -> String {
-    text.chars()
-        .filter(|&c| c != SOFT_HYPHEN && !HARD_BREAKS.contains(&c))
-        .collect()
-}
-
 /// A line of the text set: its characters, and where they are in
 /// [`Set::text`].
 #[derive(Debug, Clone, PartialEq)]
@@ -75,11 +59,6 @@ pub(super) struct Set {
     /// slices of.
     pub text: String,
     pub lines: Vec<Line>,
-}
-
-/// `text` with its soft hyphens taken out: [`Set::text`].
-pub(super) fn without_soft_hyphens(text: &str) -> String {
-    text.chars().filter(|&c| c != SOFT_HYPHEN).collect()
 }
 
 /// `text` broken into lines no wider than `width` (text space units), or

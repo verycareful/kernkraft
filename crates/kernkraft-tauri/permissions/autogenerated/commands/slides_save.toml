@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-slides-save"
+description = "Enables the slides_save command without any pre-configured scope."
+commands.allow = ["slides_save"]
+
+[[permission]]
+identifier = "deny-slides-save"
+description = "Denies the slides_save command without any pre-configured scope."
+commands.deny = ["slides_save"]

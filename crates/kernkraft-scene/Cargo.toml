@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-scene"
+description = "Drawing steps for a page or slide, and the painter that turns them into pixels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ash.workspace = true
+kernkraft-font.workspace = true
+kernkraft-fs.workspace = true
+kernkraft-pdf.workspace = true
+kernkraft-typeset.workspace = true
+libloading.workspace = true
+skia-bindings.workspace = true
+skia-safe.workspace = true
+thiserror.workspace = true
+
+# The check that only a pinned Skia is linked (build.rs, build/pin.rs).
+[build-dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

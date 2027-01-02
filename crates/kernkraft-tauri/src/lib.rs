@@ -19,6 +19,12 @@
 //! after it started `kernkraft://launch-failed`.
 //! PDF documents are opened into sessions the plugin holds (the `pdf_*`
 //! commands; see `pdf_cmds`), which go with the window that opened them.
+//! PowerPoint decks are opened the same way (the `slides_*` commands; see
+//! `slides_cmds`), and EPUB books (the `epub_*` commands; see `epub_cmds`).
+//! Spelling is checked by the `spell_*` commands, with positions in UTF-16
+//! code units, and a deck's slides by `slides_spelling`, each text in its
+//! own language. The bundled English dictionaries and the system's Hunspell
+//! folder are read; see `spell_cmds`.
 //! Markdown renders to the preview page's body (`markdown_render`), and
 //! JSON, TOML, YAML and XML are checked for syntax errors (`syntax_check`).
 //! Code files are named (`code_language`), and an open one is told of each
@@ -36,6 +42,7 @@
 mod apps_cmds;
 mod code_cmds;
 mod commands;
+mod epub_cmds;
 mod error;
 mod fs_cmds;
 mod journal;
@@ -44,6 +51,8 @@ mod ops;
 mod pdf_cmds;
 mod preview_scheme;
 mod search_cmds;
+mod slides_cmds;
+mod spell_cmds;
 mod state;
 mod text_cmds;
 mod theme_cmds;
@@ -73,6 +82,7 @@ pub use ops::{
 pub use pdf_cmds::WirePdfSource;
 pub use preview_scheme::{preview_response, PREVIEW_CSP, PREVIEW_SCHEME};
 pub use search_cmds::{SearchHitEvent, WireScanDone, EVENT_SEARCH_HIT, SEARCH_BATCH, SEARCH_FLUSH};
+pub use spell_cmds::{WireLanguage, WireLanguages, WireMisspelling};
 pub use state::{Config, Kernkraft, KernkraftExt};
 pub use text_cmds::{WireExpect, WireReadOnly, WireStamp, WireText};
 pub use theme_cmds::{WireTheme, EVENT_THEME_CHANGED};
@@ -178,6 +188,92 @@ pub fn init_with<R: Runtime>(config: Config) -> TauriPlugin<R> {
             commands::code_highlight,
             commands::code_check,
             commands::code_close,
+            commands::pdf_new,
+            commands::epub_open,
+            commands::epub_create,
+            commands::epub_close,
+            commands::epub_blocks,
+            commands::epub_image,
+            commands::epub_edit,
+            commands::epub_undo,
+            commands::epub_redo,
+            commands::epub_find,
+            commands::epub_replace,
+            commands::epub_save,
+            commands::epub_cancel,
+            commands::slides_open,
+            commands::slides_close,
+            commands::slides_slide,
+            commands::slides_render,
+            commands::slides_thumbnail,
+            commands::slides_text,
+            commands::slides_search,
+            commands::slides_edit,
+            commands::slides_undo,
+            commands::slides_redo,
+            commands::slides_compose,
+            commands::slides_commit,
+            commands::slides_paragraphs,
+            commands::slides_caret,
+            commands::slides_hit,
+            commands::slides_hit_layer,
+            commands::slides_selection,
+            commands::slides_move_caret,
+            commands::slides_selection_style,
+            commands::slides_objects,
+            commands::slides_object_details,
+            commands::slides_chart_data,
+            commands::slides_comments,
+            commands::slides_design,
+            commands::slides_header_footer,
+            commands::slides_diagram,
+            commands::slides_diagram_gallery,
+            commands::slides_copy_style,
+            commands::slides_find,
+            commands::slides_cancel,
+            commands::slides_set_system_fonts,
+            commands::slides_set_limits,
+            commands::slides_try_gpu_again,
+            commands::slides_show,
+            commands::slides_macros,
+            commands::slides_run_macro,
+            commands::slides_answer_macro,
+            commands::slides_stop_macro,
+            commands::slides_frame,
+            commands::slides_transition,
+            commands::slides_still,
+            commands::slides_morph_picture,
+            commands::slides_media,
+            commands::slides_media_bytes,
+            commands::slides_caption,
+            commands::slides_animations,
+            commands::slides_insert_media,
+            commands::slides_set_poster,
+            commands::slides_add_caption,
+            commands::slides_layouts,
+            commands::slides_themes,
+            commands::slides_new,
+            commands::slides_save,
+            commands::slides_set_password,
+            commands::slides_export_pdf,
+            commands::slides_export_picture,
+            commands::slides_embedded_file,
+            commands::slides_save_embedded,
+            commands::slides_apply_theme_file,
+            commands::slides_copy,
+            commands::slides_guides,
+            commands::slides_insert_picture,
+            commands::slides_picture_fill,
+            commands::slides_picture_bullet,
+            commands::slides_insert_model,
+            commands::slides_model_info,
+            commands::slides_model_picture,
+            commands::slides_diagram_picture,
+            commands::slides_spelling,
+            commands::spell_languages,
+            commands::spell_check,
+            commands::spell_suggest,
+            commands::spell_set_words,
         ])
         .register_uri_scheme_protocol(PREVIEW_SCHEME, |_ctx, request| preview_response(&request))
         .setup(move |app, _api| {

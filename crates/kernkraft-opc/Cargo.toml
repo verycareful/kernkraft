@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Sricharan Suresh (github.com/verycareful)
+
+[package]
+name = "kernkraft-opc"
+description = "Office Open XML packages: the zip container, parts, content types and relationships"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kernkraft-fs.workspace = true
+kernkraft-syntax.workspace = true
+aes.workspace = true
+base64.workspace = true
+cbc.workspace = true
+flate2.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+percent-encoding.workspace = true
+rc4.workspace = true
+roxmltree.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

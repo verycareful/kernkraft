@@ -447,3 +447,43 @@ fn a_new_title_reaches_the_ncx_too() {
         "{ncx}"
     );
 }
+
+#[test]
+fn a_moved_chapter_keeps_its_nested_entries() {
+    let nav = NAV.replace(
+        "<li><a href=\"a.xhtml\">A</a></li>",
+        "<li><a href=\"a.xhtml\">Part</a><ol><li><a href=\"a.xhtml#s\">Sub</a></li>\
+<li><a href=\"c.xhtml\">Other</a></li></ol></li>",
+    );
+    let mut all = entries(&[("a.xhtml", "<p id=\"s\">a</p>"), ("b.xhtml", "<p>b</p>")]);
+    let opf = String::from_utf8(all[2].1.clone()).unwrap().replace(
+        "</manifest>",
+        "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/></manifest>",
+    );
+    all[2].1 = opf.into_bytes();
+    all.push(("OEBPS/nav.xhtml".to_owned(), nav.into()));
+    let fixture = written(&all);
+    let mut book = open(&fixture.path);
+    let first = chapter_id(&book, 0);
+    book.apply(BookOp::MoveChapter {
+        chapter: first,
+        to: 1,
+    })
+    .unwrap();
+    saved(&fixture, &mut book);
+    let nav = text_entry(&fixture.path, "OEBPS/nav.xhtml");
+    let part = &nav[nav.find(">Part<").unwrap()..];
+    let part = &part[..part.find("</ol>").unwrap()];
+    let under = part
+        .split_once("<ol")
+        .map(|(_, list)| list)
+        .unwrap_or_default();
+    assert!(
+        under.contains(">Sub<") && !under.contains(">Other<"),
+        "{nav}"
+    );
+    assert_eq!(
+        nav_order(&fixture.path),
+        ["c.xhtml", "b.xhtml", "c.xhtml", "a.xhtml", "a.xhtml#s"]
+    );
+}

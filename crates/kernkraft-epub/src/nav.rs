@@ -7,6 +7,7 @@
 
 use percent_encoding::percent_decode_str;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::charset::{self, Decoded};
 use crate::container::{folder, relative, resolve};
@@ -384,42 +385,17 @@ impl Toc {
         }
     }
 
-    /// An entry without the entries under it, and the change that takes it
-    /// out, leaving those in its place.
+    /// An entry with the entries under it that lead to `entry` too, and the
+    /// change that takes it out, leaving the others in its place.
     fn detach(&self, node: Id, entry: &str) -> (String, Change) {
         let markup = &self.markup;
         let inside = self.points_under(node);
         let span = markup.node(node).span.clone();
-        let source = &markup.source[span.clone()];
         if inside.iter().all(|p| p.target.as_deref() == Some(entry)) {
-            return (source.to_owned(), self.removal(node));
+            return (markup.source[span].to_owned(), self.removal(node));
         }
-        let children: Vec<Id> = match self.kind {
-            TocKind::Nav => markup.children_named(node, "ol").collect(),
-            TocKind::Ncx => markup.children_named(node, "navpoint").collect(),
-        };
-        let own = markup::splice(
-            source,
-            children
-                .iter()
-                .map(|&c| {
-                    let s = markup.line_span(c);
-                    Change {
-                        span: s.start - span.start..s.end - span.start,
-                        text: String::new(),
-                    }
-                })
-                .collect(),
-        )
-        .unwrap_or_else(|| source.to_owned());
-        let kept: Vec<&str> = children
-            .iter()
-            .flat_map(|&c| match self.kind {
-                TocKind::Nav => markup.children_named(c, "li").collect::<Vec<_>>(),
-                TocKind::Ncx => vec![c],
-            })
-            .map(|c| &markup.source[markup.node(c).span.clone()])
-            .collect();
+        let mut kept = Vec::new();
+        let own = self.split(node, entry, &mut kept);
         (
             own,
             Change {
@@ -427,6 +403,53 @@ impl Toc {
                 text: kept.join(&markup.indent(node)),
             },
         )
+    }
+
+    /// `node` as written, without the entries under it that lead elsewhere
+    /// than `entry`, which are added to `others` in the order of the source.
+    fn split<'a>(&'a self, node: Id, entry: &str, others: &mut Vec<&'a str>) -> String {
+        let markup = &self.markup;
+        let span = markup.node(node).span.clone();
+        let source = &markup.source[span.clone()];
+        let within = |s: Range<usize>| s.start - span.start..s.end - span.start;
+        let mine = |c: Id| self.point(c).target.as_deref() == Some(entry);
+        let lists: Vec<Id> = match self.kind {
+            TocKind::Nav => markup.children_named(node, "ol").collect(),
+            TocKind::Ncx => vec![node],
+        };
+        let mut changes = Vec::new();
+        for list in lists {
+            let name = match self.kind {
+                TocKind::Nav => "li",
+                TocKind::Ncx => "navpoint",
+            };
+            let items: Vec<Id> = markup.children_named(list, name).collect();
+            // A list with nothing to keep goes whole.
+            let whole = self.kind == TocKind::Nav && !items.iter().any(|&c| mine(c));
+            if whole {
+                changes.push(Change {
+                    span: within(markup.line_span(list)),
+                    text: String::new(),
+                });
+            }
+            for c in items {
+                if !whole && mine(c) {
+                    changes.push(Change {
+                        span: within(markup.node(c).span.clone()),
+                        text: self.split(c, entry, others),
+                    });
+                    continue;
+                }
+                others.push(&markup.source[markup.node(c).span.clone()]);
+                if !whole {
+                    changes.push(Change {
+                        span: within(markup.line_span(c)),
+                        text: String::new(),
+                    });
+                }
+            }
+        }
+        markup::splice(source, changes).unwrap_or_else(|| source.to_owned())
     }
 
     /// The change that takes an entry out, with the list it was alone in and

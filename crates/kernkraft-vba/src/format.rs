@@ -370,9 +370,9 @@ fn number_section(value: f64, section: &str) -> String {
         }
     }
     let (mut whole, mut fraction) = digits_of(value, places);
-    while whole.len() < whole_zeros {
-        whole.insert(0, '0');
-    }
+    // All at once: one at a time would move the digits for each zero.
+    let missing = whole_zeros.saturating_sub(whole.len());
+    whole.insert_str(0, &"0".repeat(missing));
     while fraction.len() > least_places && fraction.ends_with('0') {
         fraction.pop();
     }

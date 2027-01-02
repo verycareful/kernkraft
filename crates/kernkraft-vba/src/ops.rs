@@ -626,8 +626,16 @@ fn one_matches(token: &Token, c: char) -> bool {
     }
 }
 
+/// How many steps of a match go by between looks for a stop.
+const STEPS_BETWEEN_CHECKS: usize = 4096;
+
 /// `text Like pattern`.
-pub(crate) fn like(text: &[u16], mask: &[u16], ignore_case: bool) -> Result<bool> {
+pub(crate) fn like(
+    text: &[u16],
+    mask: &[u16],
+    ignore_case: bool,
+    check: impl Fn() -> Result<()>,
+) -> Result<bool> {
     let chars = |units: &[u16]| -> Vec<char> {
         if ignore_case {
             lowered(units)
@@ -642,7 +650,13 @@ pub(crate) fn like(text: &[u16], mask: &[u16], ignore_case: bool) -> Result<bool
     // Greedy matching that backs up to the last `*`.
     let (mut t, mut p) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
+    // Backing up costs the text times the pattern, so a stop is looked for.
+    let mut steps = 0usize;
     while t < text.len() {
+        steps = steps.wrapping_add(1);
+        if steps.is_multiple_of(STEPS_BETWEEN_CHECKS) {
+            check()?;
+        }
         match tokens.get(p) {
             Some(Token::Any) => {
                 star = Some((p, t));

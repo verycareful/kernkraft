@@ -823,7 +823,7 @@ impl Interpreter<'_, '_> {
                 } else {
                     let text = coerce::to_units(&a, &self.env)?;
                     let mask = coerce::to_units(&b, &self.env)?;
-                    Value::Boolean(ops::like(&text, &mask, ignore)?)
+                    Value::Boolean(ops::like(&text, &mask, ignore, || self.check())?)
                 }
             }
             Concatenate => ops::concatenate(&a, &b, &self.env, self.room())?,

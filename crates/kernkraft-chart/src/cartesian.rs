@@ -216,10 +216,11 @@ fn value_range(model: &Model, axis: Option<usize>) -> ((f64, f64), bool) {
                     values.push(from);
                 }
             }
+            let spread = crate::stats::Spread::of(&series.values);
             for bars in series.error_bars.iter().filter(|b| !b.along_x) {
                 for (i, value) in series.values.iter().enumerate() {
                     let Some(value) = value else { continue };
-                    let (minus, plus) = crate::stats::error(bars, &series.values, i, *value);
+                    let (minus, plus) = crate::stats::error(bars, spread, i, *value);
                     values.extend([value - minus, value + plus]);
                 }
             }

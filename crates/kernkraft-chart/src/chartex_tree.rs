@@ -4,6 +4,8 @@
 //! Treemaps and sunbursts: the categories as a tree, each level's largest
 //! first.
 
+use std::collections::HashMap;
+
 use kernkraft_drawing::Colour;
 use kernkraft_scene::{Path, Rect};
 
@@ -31,6 +33,8 @@ struct Node {
     /// The point this leaf is.
     point: Option<u32>,
     children: Vec<Node>,
+    /// Where each branch stands among `children` while the tree is built.
+    named: HashMap<String, usize>,
 }
 
 /// The names of a point's branch and what is under it, the top one first.
@@ -61,13 +65,7 @@ fn tree(model: &ChartEx, series: &Series) -> Node {
         node.value += value;
         for (depth, name) in path.iter().enumerate() {
             let leaf = depth + 1 == path.len();
-            let found = (!leaf)
-                .then(|| {
-                    node.children
-                        .iter()
-                        .position(|c| c.name == *name && c.point.is_none())
-                })
-                .flatten();
+            let found = (!leaf).then(|| node.named.get(*name).copied()).flatten();
             let at = found.unwrap_or_else(|| {
                 let branch = if depth == 0 {
                     // Fewer branches than points.
@@ -75,6 +73,9 @@ fn tree(model: &ChartEx, series: &Series) -> Node {
                 } else {
                     node.branch
                 };
+                if !leaf {
+                    node.named.insert((*name).to_owned(), node.children.len());
+                }
                 node.children.push(Node {
                     name: (*name).to_owned(),
                     branch,

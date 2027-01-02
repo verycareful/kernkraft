@@ -32,9 +32,26 @@ fn deviation(values: &[f64]) -> f64 {
     (sum / (values.len() - 1) as f64).sqrt()
 }
 
+/// What the error bars of a series take from all its values, worked out once
+/// for the series: for each point it would take the square of their number.
+#[derive(Debug, Clone, Copy)]
+pub struct Spread {
+    deviation: f64,
+    count: usize,
+}
+
+impl Spread {
+    pub fn of(values: &[Option<f64>]) -> Spread {
+        let known: Vec<f64> = values.iter().copied().flatten().collect();
+        Spread {
+            deviation: deviation(&known),
+            count: known.len(),
+        }
+    }
+}
+
 /// How far the bar of one point reaches below and above it.
-pub fn error(bars: &ErrorBars, values: &[Option<f64>], index: usize, value: f64) -> (f64, f64) {
-    let known: Vec<f64> = values.iter().copied().flatten().collect();
+pub fn error(bars: &ErrorBars, spread: Spread, index: usize, value: f64) -> (f64, f64) {
     let both = match &bars.amount {
         ErrorAmount::Fixed(v) => (*v, *v),
         ErrorAmount::Percent(p) => {
@@ -42,11 +59,11 @@ pub fn error(bars: &ErrorBars, values: &[Option<f64>], index: usize, value: f64)
             (v, v)
         }
         ErrorAmount::Deviations(n) => {
-            let v = deviation(&known) * n;
+            let v = spread.deviation * n;
             (v, v)
         }
         ErrorAmount::StandardError => {
-            let v = deviation(&known) / (known.len().max(1) as f64).sqrt();
+            let v = spread.deviation / (spread.count.max(1) as f64).sqrt();
             (v, v)
         }
         ErrorAmount::Custom { plus, minus } => {
@@ -223,6 +240,7 @@ pub fn decorate(
     } else {
         (1..=series.values.len()).map(|i| i as f64).collect()
     };
+    let (x_spread, spread) = (Spread::of(&series.x_values), Spread::of(&series.values));
     for bars in &series.error_bars {
         for (i, point) in points.iter().enumerate() {
             let (Some(at), Some(Some(value))) = (point, series.values.get(i)) else {
@@ -230,10 +248,10 @@ pub fn decorate(
             };
             let x = xs.get(i).copied().unwrap_or(0.0);
             let (from, to) = if bars.along_x {
-                let (minus, plus) = error(bars, &series.x_values, i, x);
+                let (minus, plus) = error(bars, x_spread, i, x);
                 (place(x - minus, *value), place(x + plus, *value))
             } else {
-                let (minus, plus) = error(bars, &series.values, i, *value);
+                let (minus, plus) = error(bars, spread, i, *value);
                 (place(x, value - minus), place(x, value + plus))
             };
             // The place along the other axis is the point's own.
